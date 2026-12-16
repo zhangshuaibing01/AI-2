@@ -35,7 +35,7 @@ AI-2 是独立项目，当前具备 12 份设计规范、12 份 HTML 参考、11
 | P06 | 06 价格与利润 | 价格、成本、利润及定价测算。详见 [P06 阶段入口](STAGES/P06_PRICE_PROFIT.md)，完整业务设计保存在第06页 price-profit-spec.md。 |
 | P07 | 07 库存与货件 | 库存预测、补货及货件管理。详见 [P07 阶段入口](STAGES/P07_INVENTORY_SHIPMENT.md)，完整业务设计保存在第07页 inventory-shipment-spec.md。 |
 | P08 | 08 运营记录 | 实际操作记录、效果复盘及经验积累。详见 [P08 阶段入口](STAGES/P08_OPERATION_RECORD.md)，完整业务设计保存在第08页 operation-record-spec.md。 |
-| P09 | 09 任务与巡检中心 | 任务调度、自动巡检、异常及执行记录。 |
+| P09 | 09 任务与巡检中心 | 任务调度、自动巡检、异常及执行记录。详见 [P09 阶段入口](STAGES/P09_TASK_INSPECTION.md)，完整详细业务设计保存在第09页 task-inspection-spec.md。 |
 | P10 | 10 运营知识库 | 知识、规则、审核及版本管理。 |
 | P11 | 11 AI 智能中心 | 模型接入、AI 能力、调用策略及记录。详见 [P11 阶段入口](STAGES/P11_AI_CENTER.md)，完整业务设计保存在第11页 ai-center-spec.md。P11详细规划优先确认不改变原建设顺序。 |
 | P12 | 12 软件对接中心 | 外部软件、客户店铺、数据能力、接口权限及真实数据验证。 |

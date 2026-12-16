@@ -40,7 +40,9 @@ P07 阶段入口：[库存与货件详细建设规划](00_PROJECT/STAGES/P07_INV
 
 P08 阶段入口：[运营记录详细建设规划](00_PROJECT/STAGES/P08_OPERATION_RECORD.md)，完整详细规范保存在 [第08页 operation-record-spec.md](01_DASHBOARD/design/02_产品运营中心/06_运营记录/operation-record-spec.md)。
 
-P11 阶段入口：[AI 智能中心详细建设规划](00_PROJECT/STAGES/P11_AI_CENTER.md)，完整详细规范保存在 [第11页 ai-center-spec.md](01_DASHBOARD/design/05_AI智能中心/ai-center-spec.md)。P11 详细规划优先确认，P09、P10 待详细规划，正式建设顺序不变。
+P11 阶段入口：[AI 智能中心详细建设规划](00_PROJECT/STAGES/P11_AI_CENTER.md)，完整详细规范保存在 [第11页 ai-center-spec.md](01_DASHBOARD/design/05_AI智能中心/ai-center-spec.md)。P09已确认，P11 V1.3第21节补充P09能力映射；P10、P12待详细规划，正式建设顺序不变。
+
+P09 阶段入口：[任务与巡检中心详细建设规划](00_PROJECT/STAGES/P09_TASK_INSPECTION.md)，完整详细规范保存在 [第09页 task-inspection-spec.md](01_DASHBOARD/design/03_任务与巡检中心/task-inspection-spec.md)。
 
 ## 设计及读取位置
 
