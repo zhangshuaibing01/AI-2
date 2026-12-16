@@ -36,6 +36,8 @@ P05 阶段入口：[关键词与广告详细建设规划](00_PROJECT/STAGES/P05_
 
 P06 阶段入口：[价格与利润详细建设规划](00_PROJECT/STAGES/P06_PRICE_PROFIT.md)，完整详细规范保存在 [第06页 price-profit-spec.md](01_DASHBOARD/design/02_产品运营中心/04_价格与利润/price-profit-spec.md)。
 
+P07 阶段入口：[库存与货件详细建设规划](00_PROJECT/STAGES/P07_INVENTORY_SHIPMENT.md)，完整详细规范保存在 [第07页 inventory-shipment-spec.md](01_DASHBOARD/design/02_产品运营中心/05_库存与货件/inventory-shipment-spec.md)。
+
 ## 设计及读取位置
 
 - `01_DASHBOARD/design/`：十二页原始 Markdown 设计规范、HTML 交互参考及 SVG 视觉参考，按原目录保存。
