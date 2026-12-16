@@ -364,27 +364,53 @@ async function encryptConfig(master,context,value) {
   return base64(iv)+"."+base64(encrypted);
 }
 
-async function modelPanel(stmt,owner,message="") {
+async function modelPanel(stmt,owner,message="", nonce="", draft={}) {
   const rows=(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC",owner).all()).results;
   const list=rows.map(row=>`<div class="task"><strong>${escapeText(row.model)}</strong><span>${escapeText(row.provider)} · 已通过文本调用验证</span></div>`).join("");
-  return `<section class="create"><h2>连接 AI 模型</h2><form method="post" action="/ai/connections">
-    <label>服务平台<select name="platform"><option value="ark">火山方舟（北京）</option><option value="direct">OpenAI / DeepSeek 官方</option></select></label>
-    <label>模型 ID 或推理接入点 ID<input name="model" required maxlength="100" placeholder="例如 ep-… 或 doubao-…" autocomplete="off"></label>
+  return `<section class="create"><h2>连接 AI 模型</h2><form id="model-form" method="post" action="/ai/connections">
+    <label>服务平台<select name="platform"><option value="ark">火山方舟（北京）</option><option value="direct" ${draft.platform==="direct"?"selected":""}>OpenAI / DeepSeek 官方</option></select></label>
+    <label>模型 ID 或推理接入点 ID<input name="model" value="${escapeText(draft.model||"")}" required maxlength="100" placeholder="例如 ep-… 或 doubao-…" autocomplete="off"></label>
     <label>API Key<input type="password" required name="key" maxlength="4096" autocomplete="off"></label>
     <p>方舟用户请从模型调用示例复制 model 参数，或从在线推理复制 ep- 开头的接入点 ID。密钥管理中的名称和资源 ID 仅用于管理密钥。验证会发起一次短文本调用，可能产生少量费用。</p>
-    ${message?'<p role="alert">'+escapeText(message)+'</p>':""}<button>验证并连接</button></form></section>
+    <div id="model-status" aria-live="polite">${message?'<p role="alert">'+escapeText(message)+'</p>':""}</div><button>验证并连接</button></form></section>
+    <script nonce="${nonce}">
+    const form=document.getElementById("model-form");
+    const statusBox=document.getElementById("model-status");
+    const button=form.querySelector("button");
+    form.addEventListener("invalid",event=>{
+      statusBox.textContent=event.target.name==="key"?"请填写 API Key。":"请填写模型 ID 或推理接入点 ID。";
+    },true);
+    form.addEventListener("submit",event=>{
+      if(button.disabled){event.preventDefault();return;}
+      button.disabled=true;
+      button.textContent="正在验证…";
+      statusBox.textContent="正在请求模型，请稍候（最长等待约 30 秒）。";
+    });
+    window.addEventListener("pageshow",event=>{
+      if(event.persisted){button.disabled=false;button.textContent="验证并连接";statusBox.textContent="";}
+    });
+    </script>
     <section><h2>已验证模型</h2>${list || "<p>暂无已验证模型。</p>"}</section>`;
+}
+
+async function modelPage(stmt,owner,message="",draft={},status=200) {
+  const nonce=crypto.randomUUID();
+  const panel=await modelPanel(stmt,owner,message,nonce,draft);
+  const response=reply(application(views.get("/ai/connections"),panel),status);
+  const policy=response.headers.get("Content-Security-Policy");
+  response.headers.set("Content-Security-Policy",policy+"; script-src 'nonce-"+nonce+"'");
+  return response;
 }
 
 async function connectModel(request,stmt,owner,master) {
   if (request.headers.get("Origin")!==new URL(request.url).origin) return reply("请求来源无效",403);
   if (!master) return reply("连接存储暂不可用",503);
-  const fail=async message=>reply(application(views.get("/ai/connections"),await modelPanel(stmt,owner,message)),400);
   const fields=new URLSearchParams(await request.text());
   const model=(fields.get("model")||"").trim();
   const key=(fields.get("key")||"").trim();
   const openai=/^(gpt-[a-z0-9.-]+|o[134](-[a-z0-9.-]+)?)$/.test(model);
   const ark=fields.get("platform")==="ark";
+  const fail=message=>modelPage(stmt,owner,message,{model:model.slice(0,100),platform:ark?"ark":"direct"},400);
   if (ark && (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,99}$/.test(model) || /^api-?key/i.test(model)))
     return fail("请填写方舟模型 ID 或推理接入点 ID。可在方舟调用示例中复制 model 参数。");
   if (!ark && ((!openai && !/^deepseek-[a-z0-9.-]+$/.test(model)) || model.length>100)) return fail("请输入 OpenAI 或 DeepSeek 官方文本模型 ID。");
@@ -447,7 +473,7 @@ async function handle(request, db, master) {
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));
     if (request.method==="POST" && path==="/ai/connections") return connectModel(request,stmt,session.admin_id,master);
-    if (get && ["/ai","/ai/connections"].includes(path)) return reply(application(views.get(path),await modelPanel(stmt,session.admin_id)));
+    if (get && ["/ai","/ai/connections"].includes(path)) return modelPage(stmt,session.admin_id);
     if (request.method==="POST" && path==="/integrations/connections") return connectSource(request,stmt,session.admin_id,master);
     if (get && ["/integrations","/integrations/connections"].includes(path)) return reply(application(views.get(path),connectionPanel(await listConnections(stmt,session.admin_id))));
     if (path==="/workspace/tasks") return saveTask(request,stmt,session.admin_id);
