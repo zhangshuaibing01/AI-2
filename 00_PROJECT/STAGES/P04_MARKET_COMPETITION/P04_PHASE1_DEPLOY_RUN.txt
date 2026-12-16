@@ -1,0 +1,44 @@
+P04 第一次交付（核心数据与监控闭环）部署运行记录
+日期：2026-12-16（UTC）
+生产站点：https://ai-2.sorilo-uk.com
+Cloudflare Account：bc7efad100a5eb6c7bf5c5b4363dce37
+Worker：ai-2
+D1 database：93b52431-259b-4df1-9d75-63c45e3471b8
+
+一、生产 D1 迁移（migrations/0012_p04_market_competition.sql）
+- 临时 workflow：.github/workflows/p04_apply_migration.yml（后已删除）
+- workflow run：49824472071（event=push, head=ee86a9585dd910f4b388f320109c5ddd6b8cb4fb）
+- 结果：completed / success（19s）
+- 执行：下载 0012 SQL，按语句逐条调用 D1 REST /query；全部语句成功。
+- 校验：SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'market_%' 返回 7 张表且在预期列表中：market_scopes、market_competitors、market_metric_observations、market_observations、market_competitor_history、market_alerts、market_alert_events；workflow 退出码 0。
+
+二、源码、测试、迁移、文档与截图发布
+- 临时 workflow：.github/workflows/p04_publish.yml（后已删除）
+- workflow run：49826539498 / P04 publish phase 1 #3；completed / success（1m 9s）
+- 发布提交：3714d0339b08f510c7ba4b2875896c12e4297de3
+  feat(P04): complete phase 1 market competition core loop
+- 提交内容：migrations/0012_p04_market_competition.sql、src/market.mjs、src/worker.mjs、scripts/build.mjs、scripts/deploy.mjs、test/foundation.test.mjs、00_PROJECT/STAGES/P04_MARKET_COMPETITION.md、00_PROJECT/STAGES/P04_MARKET_COMPETITION/P04_PHASE1_BUILD_AND_ACCEPTANCE.md、00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/ 下 12 张 PNG。
+- 发布前校验：8 个文本文件非空且非 HTML；12 张 PNG 均为有效 PNG 魔数且 >10KB；node --check src/market.mjs、src/worker.mjs 通过。
+- 备注：早期两次临时 workflow 尝试（run 49824686261 下载超时、run 49825992441 脚本自检阈值误判 build.mjs 312 字节）未产生提交且不影响最终发布；最终 run 49826539498 成功。
+
+三、P00 delivery 生产验证与部署
+- workflow run：49826783641 / P00 delivery #23（workflow_dispatch, head=3714d0339b08f510c7ba4b2875896c12e4297de3）
+- 结果：completed / success（43s）
+- verify job：success（16s）——npm ci、npm test（迁移 0001–0012，含 0012 幂等双加载与 P04 纯函数/HTTP 全覆盖）、npm run build、npm run smoke。
+- deploy job：success（9s）——npm run build、npm run deploy（Cloudflare Worker 上传）、npm run smoke。
+
+四、临时 workflow 清理
+- 提交 bdb71a7e946aec6193177d19eb8a29dadf6766ff：删除 .github/workflows/p04_apply_migration.yml。
+- 提交 6bb85e3386b6af7b8e665e459fa494bd28390b06：删除 .github/workflows/p04_publish.yml。
+- 清理后仓库 .github/workflows 仅保留正式 p00.yml。
+
+五、线上公开冒烟（2026-12-16 UTC）
+- GET https://ai-2.sorilo-uk.com/ -> 200
+- GET https://ai-2.sorilo-uk.com/login -> 200
+- GET https://ai-2.sorilo-uk.com/products/market?store=6366&asin=B0CHILD001&sku=SKU-CHILD-BLACK -> 303，Location: https://ai-2.sorilo-uk.com/login?next=%2Fproducts%2Fmarket
+- GET https://ai-2.sorilo-uk.com/products/plan?store=6366&asin=B0CHILD001&sku=SKU-CHILD-BLACK -> 303，Location: https://ai-2.sorilo-uk.com/login?next=%2Fproducts%2Fplan
+- 生产账号内 P04 交互复验需用户本人登录态；未使用猜测凭据。
+
+六、边界说明
+- 外部竞品销量/价格/BSR 数据源尚未验证接入，第一次交付以人工核实观测录入为准，不伪造数据。
+- AI 市场分析 W04/W05、AI 发现竞品 W07、关键词/Listing/评论深度分析与预测属第二次交付，页面已明确占位。
