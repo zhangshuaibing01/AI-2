@@ -1,0 +1,38 @@
+P05 关键词与广告 生产部署运行记录
+日期：2026-12-16（UTC）
+生产站点：https://ai-2.sorilo-uk.com
+Cloudflare Account：bc7efad100a5eb6c7bf5c5b4363dce37
+Worker：ai-2
+D1 database：93b52431-259b-4df1-9d75-63c45e3471b8
+
+一、发布与生产 D1 迁移（临时 workflow：.github/workflows/p05_publish.yml，后已删除）
+- 成功运行：49847539099（P05 migration deploy publish；event=push；head=9a6eab1761162b34fc759d6fbaa9dc0c1194ad73；created 2026-12-16T16:33:28Z；duration 7m 0s；completed / success）
+- 成功步骤：
+  1) Download P05 files：下载 38 个文件（20 个文本 + 18 张 PNG），校验 PNG 魔数、文本非 HTML 占位页。
+  2) Verify tests and build：node --check src/worker.mjs、src/keywords.mjs；npm ci；npm test；npm run build；确认 dist/keywords.mjs、dist/keywords_overlays_ai.mjs 存在。
+  3) Apply migration 0014 to production D1 and verify tables：按语句逐条调用 D1 REST /query 应用 migrations/0014_p05_keyword_ads.sql（51 条语句）；查询 sqlite_master 校验全部 24 张 kw_* 表存在，输出 P05_D1_OK。
+  4) Deploy Worker and smoke：npm run deploy、npm run smoke 成功。
+  5) Commit P05 source migration docs and screenshots：提交并推送 feat 提交 2cc0099a07709fed9bfaf0263f9eb3c9f4d324c5（feat(P05): complete keyword and advertising stage；2026-12-16T16:40:21Z）。
+  6) Dispatch P00 delivery：显式触发 P00 delivery workflow_dispatch。
+- 说明：调试期间临时工作流（49845982918、49846280363、49846861595、49847087506）因下载校验或超时失败，最终以 49847539099 成功运行完成迁移、部署与提交；未使用猜测凭据。
+
+二、P00 delivery 生产验证与部署
+- workflow run：49849064949 / P00 delivery（workflow_dispatch；created 2026-12-16T16:40:24Z；completed / success）
+- verify job：成功——npm ci、npm test（迁移 0001–0014，其中 0014 加载两次验证幂等，含 P05 端到端测试）、npm run build、npm run smoke。
+- deploy job：成功——npm run build、npm run deploy（Cloudflare Worker 上传）、npm run smoke。
+
+三、仓库与临时文件清理校验
+- 临时文件与工作流（.github/workflows/p05_publish.yml、.github/workflows/p05_probe.yml、.github/p05_files.json、.github/p05_download.mjs、p05_probe.txt、p05_diag.txt、p05_download.log）已删除；.github/workflows 仅保留 p00.yml。
+- P05 截图目录含 18 张 PNG，字节数与本地一致。
+
+四、线上公开冒烟（2026-12-16 UTC）
+- GET https://ai-2.sorilo-uk.com/ -> 200
+- GET https://ai-2.sorilo-uk.com/login -> 200
+- GET https://ai-2.sorilo-uk.com/api/session -> 401
+- GET https://ai-2.sorilo-uk.com/products/keywords-ads?store=6366&asin=B0CHILD001&sku=SKU-CHILD-BLACK -> 303，Location: /login?next=%2Fproducts%2Fkeywords-ads
+- 生产账号内 P05 全流程交互复验需用户本人登录态；未使用猜测凭据。
+
+五、边界说明
+- 外部关键词排名截图/后台报表等未验证接口字段以 P05 页面数据缺口提示为准，需人工录入真实数据或后续接口验证。
+- AI 分析与挖掘复用“AI 与集成”中已验证模型；用户已购火山方舟接入点 ep-20261216113103-t8shw 如验证通过，会出现在已验证模型下拉中供选择，P05 不存储 API Key。
+- 所有 AI 输出与调整候选需人工审核确认，不自动修改 Amazon 广告；P10 知识库未接入时效果复核保持 pending_kb_review。
