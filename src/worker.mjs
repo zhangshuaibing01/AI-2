@@ -318,6 +318,44 @@ section .task:first-of-type{border-top:0}
 .status-actions button{background:#2f5da8;color:#fff;border-color:#2f5da8}
 .scope-note{background:#fff;border:1px solid #e0e6ee;border-left:4px solid #3563db;border-radius:8px;padding:11px 14px;margin:0 0 16px;font-size:13px;color:#354963}
 .scope-note a{color:#2458c6}
+.task-stats{margin:18px 0 16px}
+.stats-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}
+.stats-head h2{margin:0 0 4px}
+.stats-scope{margin:0;font-size:13px;color:#62748c}
+.stats-refresh{font-size:13px;color:#2458c6;text-decoration:none;white-space:nowrap}
+.task-stats .metrics{margin:0 0 10px}
+.metrics .metric-card{display:block;text-decoration:none;color:#354963;background:#fff;border:1px solid #dae2ef;border-radius:10px;padding:18px;min-width:0;transition:border-color .15s,box-shadow .15s}
+.metrics .metric-card:hover{border-color:#8aa8dc;box-shadow:0 6px 18px rgba(36,93,168,.08)}
+.metrics .metric-card span{display:block;font-size:14px;color:#52637c}
+.metrics .metric-card b{display:block;font-size:26px;color:#18385d;margin-top:2px}
+.metrics .metric-card small{display:block;font-size:12px;color:#718198;margin-top:4px;line-height:1.45;font-weight:400}
+.metrics .metric-card.unavailable b{font-size:20px;color:#835f10}
+.stats-note{font-size:12px;color:#718198;margin:0;line-height:1.55}
+.filter-tabs{display:flex;gap:4px;overflow:auto;background:#fff;border:1px solid #e0e6ee;border-radius:9px;padding:6px;margin-bottom:12px}
+.filter-tabs a{color:#374963;text-decoration:none;padding:8px 12px;border-radius:6px;white-space:nowrap;font-size:14px}
+.filter-tabs a[aria-current="page"]{color:#214daf;background:#eaf0ff;font-weight:600}
+.queue-meta{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:#52637c;margin:0 0 12px}
+.queue-meta strong{color:#1c293d}
+.queue-filters{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;background:#fff;border:1px solid #e0e6ee;border-radius:10px;padding:14px;margin-bottom:16px}
+.queue-filters label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#52637c;min-width:130px}
+.queue-filters select{width:100%;padding:7px 8px;border:1px solid #afbdd1;border-radius:5px;font:inherit;background:#fff;color:#1c293d}
+.queue-filters select:disabled{background:#f3f5f9;color:#7a889b}
+.queue-filter-actions{display:flex;align-items:center;gap:8px}
+.queue-filters button{background:#304f87;color:#fff;border:0;border-radius:6px;padding:8px 14px;font:inherit;cursor:pointer}
+.queue-filter-actions a{font-size:13px;color:#2458c6;text-decoration:none}
+.queue-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:6px}
+.queue-head h2{margin:0 0 4px}
+.queue-head p{margin:0 0 8px;font-size:13px}
+.queue-head a{font-size:13px;color:#2458c6;text-decoration:none;white-space:nowrap}
+.task-main{min-width:0;flex:1}
+.task-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.task-detail{margin-top:8px;font-size:13px}
+.task-detail summary{cursor:pointer;color:#2458c6;font-size:13px}
+.task-detail .task-kv{grid-template-columns:116px minmax(0,1fr);font-size:12px;margin-top:8px}
+.task-detail .task-kv dd{overflow-wrap:anywhere}
+.stats-unavailable .unavailable-box{background:#fbf3df;border:1px solid #ecd9a8;border-radius:8px;padding:12px 14px;margin:10px 0}
+.unavailable-box strong{color:#835f10;font-size:16px}
+.unavailable-box p{margin:6px 0 0;font-size:13px;color:#66511e}
 .task-open{background:#304f87;color:#fff;border:0;border-radius:7px;padding:9px 16px;margin:8px 0 16px;font:inherit;cursor:pointer}
 dialog.task-dialog{border:0;border-radius:14px;padding:0;width:min(760px,calc(100vw - 32px));max-height:calc(100vh - 40px);overflow:auto;box-shadow:0 26px 70px rgba(15,28,48,.32);color:#1c293d}
 dialog.task-dialog::backdrop{background:rgba(15,28,48,.52)}
@@ -386,19 +424,55 @@ dialog.task-dialog::backdrop{background:rgba(15,28,48,.52)}
  .task-dialog-head{padding:14px 16px}
  .task-dialog form{padding:16px}
  .form-grid{grid-template-columns:1fr}
+ .stats-head,.queue-head{flex-direction:column}
+ .stats-refresh,.queue-head a{align-self:flex-start}
 }
 `;
 const taskStates = {pending:"待处理", active:"处理中", done:"已完成"};
-const taskFilters = {
-  all: ["全部任务","1"],
-  pending: ["待人工处理","status!='done'"],
-  today: ["今日待执行","status='pending' AND planned_day=date('now')"],
-  done: ["今日已完成","status='done' AND date(completed_at,'unixepoch')=date('now')"]
-};
 const escapeText = value => String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 
 const executorLabels = {human:"人工", program:"程序", ai:"AI"};
 const validTaskDay = day => /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0,10) === day;
+const taskFilterDefs = {
+  human_pending: {label:"待人工处理", condition:"status!='done' AND executor='human'", day:false, description:"需要人工介入且尚未完成的唯一任务（执行主体：人工）。"},
+  due_today: {label:"今日待执行", condition:"status='pending' AND started_at IS NULL AND planned_day=?", day:true, description:"计划于所选业务日期（UTC）且尚未开始的唯一任务。"},
+  done_today: {label:"今日已完成", condition:"status='done' AND date(completed_at,'unixepoch')=?", day:true, description:"实际完成日期为所选业务日期（UTC）且状态为已完成的唯一任务。"},
+  all: {label:"全部任务", condition:"1", day:false, description:"当前授权范围内的全部任务记录。"}
+};
+const taskFilterAliases = {pending:"human_pending", today:"due_today", done:"done_today"};
+const normalizeTaskFilter = key => key === "ai_running" ? "ai_running" : taskFilterAliases[key] || (Object.hasOwn(taskFilterDefs, key) ? key : "all");
+function taskScopeContext(scope, selectedStore) {
+  const authorized = Boolean(scope && scope.customer);
+  if (authorized) {
+    const store = selectedStore && Array.isArray(scope.stores) && scope.stores.some(item => item.id === selectedStore.id) ? selectedStore : null;
+    return {authorized:true, customerId:scope.customer.id, customerName:scope.customer.name, storeId:store ? store.id : "all", storeName:store ? store.name : "全部美国站店铺", label:scope.customer.name + " · " + (store ? store.name : "全部美国站店铺")};
+  }
+  return {authorized:false, customerId:"", customerName:"", storeId:"all", storeName:"", label:"管理员个人任务（未建立领星授权范围）"};
+}
+function taskScopeClause(owner, ctx) {
+  if (ctx.authorized) {
+    let where = "owner_id=? AND customer_id=?";
+    const args = [owner, ctx.customerId];
+    if (ctx.storeId !== "all") { where += " AND (store_id=? OR store_id='all')"; args.push(ctx.storeId); }
+    return {where, args};
+  }
+  return {where:"owner_id=? AND customer_id=''", args:[owner]};
+}
+function taskQueueUrl(filter, ctx, date, extra = {}) {
+  const params = new URLSearchParams();
+  params.set("filter", filter);
+  if (ctx.authorized) { params.set("customer", ctx.customerId); params.set("store", ctx.storeId); }
+  params.set("date", date);
+  if (extra.executor) params.set("executor", extra.executor);
+  if (extra.priority) params.set("priority", extra.priority);
+  if (extra.offset) params.set("offset", String(extra.offset));
+  return "/tasks/queue?" + params.toString();
+}
+async function loadTaskStats(stmt, owner, ctx, today) {
+  const clause = taskScopeClause(owner, ctx);
+  const row = await stmt("SELECT COUNT(CASE WHEN status!='done' AND executor='human' THEN 1 END) AS human_pending, COUNT(CASE WHEN status='pending' AND started_at IS NULL AND planned_day=? THEN 1 END) AS due_today, COUNT(CASE WHEN status='done' AND date(completed_at,'unixepoch')=? THEN 1 END) AS done_today FROM tasks WHERE " + clause.where, today, today, ...clause.args).first();
+  return {human_pending:Number(row?.human_pending) || 0, due_today:Number(row?.due_today) || 0, done_today:Number(row?.done_today) || 0};
+}
 const taskFormSnapshot = data => ({
   id:(data.get("id") || "").trim(), title:(data.get("title") || "").trim(), instructions:(data.get("instructions") || "").trim(),
   priority:data.get("priority") || "1", day:(data.get("day") || "").trim(), executor:data.get("executor") || "human",
@@ -486,33 +560,117 @@ async function saveTask(request, stmt, owner, master, url) {
   return redirect("/workspace");
 }
 
-async function taskPanel(stmt, owner, url, workspace, options = {}) {
-  const key = workspace ? "pending" : url.searchParams.get("filter") || "all";
-  const [label, condition] = Object.hasOwn(taskFilters, key) ? taskFilters[key] : taskFilters.all;
-  const offset = workspace ? 0 : Math.max(0, Number(url.searchParams.get("offset")) || 0);
-  const size = workspace ? 6 : 30;
-  const rows = (await stmt("SELECT * FROM tasks WHERE owner_id=? AND "+condition+" ORDER BY priority DESC,planned_day,created_at,id LIMIT ? OFFSET ?", owner, size+1, Number.isSafeInteger(offset) ? offset : 0).all()).results;
-  const queue = "/tasks/queue";
+async function taskQueuePanel(stmt, owner, url, options = {}) {
+  const scope = options.scope || {customer:null, stores:[], totalListings:0, modelRows:[]};
+  const selectedStore = options.selectedStore || null;
+  const ctx = taskScopeContext(scope, selectedStore);
+  const today = new Date().toISOString().slice(0,10);
+  const qCustomer = (url.searchParams.get("customer") || "").trim();
+  const qStore = (url.searchParams.get("store") || "").trim();
+  const requestedDate = (url.searchParams.get("date") || "").trim();
+  const date = validTaskDay(requestedDate) ? requestedDate : today;
+  if ((qCustomer && (!ctx.authorized || qCustomer !== ctx.customerId)) || (qStore && qStore !== ctx.storeId)) {
+    return `<section><h2>任务筛选</h2><p>筛选条件不在当前授权范围，请返回当前授权范围重新查看。</p><a href="/tasks/queue">返回任务队列</a></section>`;
+  }
+  const key = normalizeTaskFilter(url.searchParams.get("filter") || "all");
+  const tabs = `<nav class="filter-tabs" aria-label="任务队列筛选">${[["human_pending","待人工处理"],["due_today","今日待执行"],["ai_running","AI执行中"],["done_today","今日已完成"],["all","全部任务"]].map(([value,label]) => `<a href="${escapeText(taskQueueUrl(value, ctx, date))}"${key === value ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</nav>`;
+  const scopeBar = `<div class="queue-meta"><span>范围：<strong>${escapeText(ctx.label)}</strong></span><span>业务日期：<strong>${escapeText(date)}</strong>（UTC）</span><span>权限：仅当前授权范围</span></div>`;
+  if (key === "ai_running") {
+    return `${tabs}${scopeBar}<section class="stats-unavailable"><h2>AI 执行中（W07）</h2><div class="unavailable-box"><strong>未接入</strong><p>当前仅接入模型文本调用能力，尚未接入 09 任务执行实例与 11 调用记录，无法提供真实运行中的 AI 任务、模型调用关联及实际执行步骤。此处不以 0 或计划中的 AI 任务伪装运行状态。</p></div><p><a href="/ai/connections">查看 AI 接入管理</a> · <a href="${escapeText(taskQueueUrl("all", ctx, date))}">查看全部任务</a></p></section>`;
+  }
+  const executorFilter = ["human","program","ai"].includes(url.searchParams.get("executor") || "") ? url.searchParams.get("executor") : "";
+  const priorityFilter = ["1","2","3"].includes(url.searchParams.get("priority") || "") ? url.searchParams.get("priority") : "";
+  const filterForm = `<form class="queue-filters" method="get" action="/tasks/queue">
+    <input type="hidden" name="filter" value="${escapeText(key)}"><input type="hidden" name="date" value="${escapeText(date)}">
+    ${ctx.authorized ? `<input type="hidden" name="customer" value="${escapeText(ctx.customerId)}"><input type="hidden" name="store" value="${escapeText(ctx.storeId)}">` : ""}
+    <label>执行主体<select name="executor"><option value="">全部</option>${Object.entries(executorLabels).map(([value,label]) => `<option value="${value}"${executorFilter === value ? " selected" : ""}>${label}</option>`).join("")}</select></label>
+    <label>优先级<select name="priority"><option value="">全部</option>${[1,2,3].map(value => `<option value="${value}"${priorityFilter === String(value) ? " selected" : ""}>${["","普通","重要","紧急"][value]}</option>`).join("")}</select></label>
+    <label>关联产品<select disabled aria-disabled="true"><option>产品运营中心未接入，暂不可筛选</option></select></label>
+    <div class="queue-filter-actions"><button type="submit">应用筛选</button><a href="${escapeText(taskQueueUrl(key, ctx, date))}">重置</a></div>
+  </form>`;
+  const def = taskFilterDefs[key];
+  const clause = taskScopeClause(owner, ctx);
+  const wheres = [clause.where, "(" + def.condition + ")"];
+  const args = [...clause.args];
+  if (def.day) args.push(date);
+  if (executorFilter) { wheres.push("executor=?"); args.push(executorFilter); }
+  if (priorityFilter) { wheres.push("priority=?"); args.push(Number(priorityFilter)); }
+  const offset = Math.max(0, Number(url.searchParams.get("offset")) || 0);
+  const size = 30;
+  const rows = (await stmt("SELECT * FROM tasks WHERE " + wheres.join(" AND ") + " ORDER BY priority DESC,planned_day,created_at,id LIMIT ? OFFSET ?", ...args, size + 1, Number.isSafeInteger(offset) ? offset : 0).all()).results;
+  const analysisDetail = raw => {
+    if (!raw) return "";
+    try {
+      const data = JSON.parse(raw);
+      const labels = {goal:"分析目标", breakdown:"任务拆解", data_needs:"数据需求及可用性", knowledge:"适用知识", conditions:"执行条件", outputs:"预期输出", gaps:"缺口与风险"};
+      return Object.entries(labels).filter(([field]) => data[field] != null).map(([field, label]) => `<dt>${label}（AI辅助）</dt><dd>${escapeText(Array.isArray(data[field]) ? data[field].join("；") : String(data[field]))}</dd>`).join("");
+    } catch { return `<dt>AI 辅助解析</dt><dd>${escapeText(String(raw).slice(0, 1000))}</dd>`; }
+  };
   const list = rows.slice(0, size).map(row => {
     const next = row.status === "pending" ? "开始处理" : "标记完成";
     const action = row.status === "done" ? "" : `<form method="post" action="/workspace/tasks"><input type="hidden" name="action" value="advance"><input type="hidden" name="id" value="${escapeText(row.id)}"><input type="hidden" name="from" value="${row.status}"><button>${next}</button></form>`;
+    const executorText = executorLabels[row.executor] || "人工";
+    const scopeText = row.customer_name ? `${row.customer_name}${row.store_name ? " / " + row.store_name : ""}` : "个人任务";
+    const priorityText = ["","普通","重要","紧急"][row.priority] || "普通";
+    const typeDetails = key === "human_pending"
+      ? `<dt>事项类型</dt><dd>人工任务</dd><dt>原因 / 要求</dt><dd>${escapeText(row.instructions || "未填写")}</dd><dt>解决时间</dt><dd>${row.completed_at ? escapeText(formatUtcTime(row.completed_at)) : "未解决"}</dd>`
+      : key === "due_today"
+        ? `<dt>前置条件 / 依赖</dt><dd>未记录</dd><dt>计划执行日期</dt><dd>${escapeText(row.planned_day || "未排期")}（UTC）</dd><dt>状态</dt><dd>${taskStates[row.status]}</dd>`
+        : key === "done_today"
+          ? `<dt>结果</dt><dd>任务已标记完成，未记录结构化结果</dd><dt>验证情况</dt><dd>未记录验证</dd><dt>完成时间</dt><dd>${row.completed_at ? escapeText(formatUtcTime(row.completed_at)) : "未记录"}</dd>`
+          : "";
+    const detail = `<details class="task-detail"><summary>任务详情</summary><dl class="kv task-kv">
+      <dt>任务编号</dt><dd>${escapeText(row.id)}</dd>
+      <dt>任务名称</dt><dd>${escapeText(row.title || "未命名任务")}</dd>
+      <dt>执行主体</dt><dd>${escapeText(executorText)}</dd>
+      <dt>状态</dt><dd>${taskStates[row.status] || escapeText(row.status)}</dd>
+      <dt>优先级</dt><dd>${priorityText}</dd>
+      <dt>客户 / 店铺</dt><dd>${escapeText(scopeText)}</dd>
+      <dt>关联产品</dt><dd>${row.product_ref ? escapeText(row.product_ref) : "未限定单个产品（产品运营中心未接入）"}</dd>
+      <dt>负责人</dt><dd>管理员（当前账号）</dd>
+      <dt>创建时间</dt><dd>${row.created_at ? escapeText(formatUtcTime(row.created_at)) : "未记录"}</dd>
+      <dt>开始时间</dt><dd>${row.started_at ? escapeText(formatUtcTime(row.started_at)) : "未开始"}</dd>
+      ${typeDetails}${analysisDetail(row.analysis_json)}
+    </dl></details>`;
+    return `<div class="task"><div class="task-main"><strong>${escapeText(row.title || "未命名任务")}</strong><small>${priorityText} · ${taskStates[row.status]} · ${escapeText(row.planned_day || "未排期")} · ${escapeText(executorText)} · ${escapeText(scopeText)}</small><p>${escapeText(row.instructions || "")}</p>${detail}</div>${action ? `<div class="task-actions">${action}</div>` : ""}</div>`;
+  }).join("");
+  const more = rows.length > size ? `<a href="${escapeText(taskQueueUrl(key, ctx, date, {executor:executorFilter, priority:priorityFilter, offset:offset + size}))}">查看更多任务</a>` : "";
+  return `${tabs}${scopeBar}${filterForm}<section><div class="queue-head"><div><h2>${escapeText(def.label)}</h2><p>${escapeText(def.description)}</p></div><a href="/workspace#task-stats">返回工作台</a></div>${list || "<p>当前没有符合条件的任务。</p>"}${more}</section>`;
+}
+
+async function taskPanel(stmt, owner, url, workspace, options = {}) {
+  if (!workspace) return taskQueuePanel(stmt, owner, url, options);
+  const scope = options.scope || {customer:null, stores:[], totalListings:0, modelRows:[]};
+  const selectedStore = options.selectedStore || null;
+  const ctx = taskScopeContext(scope, selectedStore);
+  const today = new Date().toISOString().slice(0,10);
+  const clause = taskScopeClause(owner, ctx);
+  const stats = await loadTaskStats(stmt, owner, ctx, today);
+  const size = 6;
+  const rows = (await stmt("SELECT * FROM tasks WHERE " + clause.where + " AND status!='done' ORDER BY priority DESC,planned_day,created_at,id LIMIT ?", ...clause.args, size + 1).all()).results;
+  const list = rows.slice(0, size).map(row => {
+    const next = row.status === "pending" ? "开始处理" : "标记完成";
+    const action = `<form method="post" action="/workspace/tasks"><input type="hidden" name="action" value="advance"><input type="hidden" name="id" value="${escapeText(row.id)}"><input type="hidden" name="from" value="${row.status}"><button>${next}</button></form>`;
     const scopeText = row.customer_name ? `${row.customer_name}${row.store_name ? " / " + row.store_name : ""}` : "个人任务";
     const executorText = executorLabels[row.executor] || "人工";
     return `<div class="task"><div><strong>${escapeText(row.title || "未命名任务")}</strong><small>${["","普通","重要","紧急"][row.priority]} · ${taskStates[row.status]} · ${escapeText(row.planned_day || "未排期")} · ${escapeText(executorText)} · ${escapeText(scopeText)}</small><p>${escapeText(row.instructions || "")}</p></div>${action}</div>`;
   }).join("");
-  const more = rows.length > size ? `<a href="${queue}?filter=${Object.hasOwn(taskFilters, key) ? key : "all"}&amp;offset=${workspace ? 0 : offset + size}">查看更多任务</a>` : "";
-  const section = `<section><h2>${workspace ? "需要你处理" : label}</h2>${list || "<p>当前没有符合条件的任务。</p>"}${more}</section>`;
-  if (!workspace) return section;
-  const counts = await stmt("SELECT COUNT(CASE WHEN status!='done' THEN 1 END) AS pending, COUNT(CASE WHEN "+taskFilters.today[1]+" THEN 1 END) AS today, COUNT(CASE WHEN "+taskFilters.done[1]+" THEN 1 END) AS done FROM tasks WHERE owner_id=?", owner).first();
-  const cards = ["pending","today","ai","done"].map(k => k === "ai" ? '<div>AI 执行中<b>未接入</b></div>' : `<a href="${queue}?filter=${k}">${taskFilters[k][0]}<b>${counts[k]}</b></a>`).join("");
-  const scope = options.scope || {customer:null, stores:[], totalListings:0, modelRows:[]};
-  const selectedStore = options.selectedStore || null;
+  const more = rows.length > size ? `<a href="${escapeText(taskQueueUrl("all", ctx, today))}">查看更多任务</a>` : "";
+  const section = `<section><h2>需要你处理</h2>${list || "<p>当前没有符合条件的任务。</p>"}${more}</section>`;
+  const cards = `<a class="metric-card" href="${escapeText(taskQueueUrl("human_pending", ctx, today))}"><span>待人工处理</span><b>${stats.human_pending}</b><small>人工执行且尚未完成</small></a>
+    <a class="metric-card" href="${escapeText(taskQueueUrl("due_today", ctx, today))}"><span>今日待执行</span><b>${stats.due_today}</b><small>计划今日且尚未开始</small></a>
+    <a class="metric-card unavailable" href="${escapeText(taskQueueUrl("ai_running", ctx, today))}"><span>AI 执行中</span><b>未接入</b><small>执行实例与调用记录尚未接入</small></a>
+    <a class="metric-card" href="${escapeText(taskQueueUrl("done_today", ctx, today))}"><span>今日已完成</span><b>${stats.done_today}</b><small>实际完成于今日</small></a>`;
+  const statsSection = `<section class="task-stats" id="task-stats" aria-labelledby="task-stats-title">
+    <div class="stats-head"><div><h2 id="task-stats-title">任务统计</h2><p class="stats-scope">范围：${escapeText(ctx.label)} · 业务日期：${escapeText(today)}（UTC）</p></div><a class="stats-refresh" href="/workspace#task-stats">刷新统计</a></div>
+    <div class="metrics">${cards}</div>
+    <p class="stats-note">统计由程序按当前授权范围与 UTC 业务日期计算；卡片并非互斥，不能相加作为任务总量。AI 执行实例与调用记录尚未接入，因此“AI 执行中”显示“未接入”而不是 0。</p>
+  </section>`;
   const draftId = url.searchParams.get("draft") || "";
   let draftRow = null;
   if (/^[0-9a-f-]{36}$/.test(draftId)) {
     try { draftRow = await stmt("SELECT * FROM task_drafts WHERE id=? AND owner_id=?", draftId, owner).first(); } catch {}
   }
-  const today = new Date().toISOString().slice(0,10);
   let form = options.form;
   if (!form) {
     if (draftRow) form = {id:draftRow.id, title:draftRow.title, instructions:draftRow.instructions, priority:String(draftRow.priority || 1), day:draftRow.planned_day || today, executor:draftRow.executor || "human", customer_id:draftRow.customer_id || "", store_id:draftRow.store_id || "all", product_ref:draftRow.product_ref || "", analysis:draftRow.analysis_json || ""};
@@ -622,7 +780,7 @@ async function taskPanel(stmt, owner, url, workspace, options = {}) {
     }
   })();
   </script>`;
-  return `${modal}<div class="metrics">${cards}</div>${section}${draftSection}<a href="/tasks/queue">查看全部任务</a>`;
+  return `${modal}${statsSection}${section}${draftSection}<a href="${escapeText(taskQueueUrl("all", ctx, today))}">查看全部任务</a>`;
 }
 
 function jsonReply(data, status = 200) {
@@ -1239,9 +1397,17 @@ async function handle(request, db, master) {
     if (get && path==="/workspace") return renderWorkspace(request, stmt, session.admin_id, master, url);
     if (request.method==="POST" && path==="/workspace/tasks/analyze") return analyzeTask(request, stmt, session.admin_id, master, url);
     if (path==="/workspace/tasks") return saveTask(request, stmt, session.admin_id, master, url);
-    const showTasks = ["/workspace","/tasks","/tasks/queue"].includes(path);
-    const panel = showTasks ? await taskPanel(stmt,session.admin_id,url,path==="/workspace") : "";
-    return reply(application(views.get(path),panel,navCollapsed,path));
+    if (get && ["/tasks","/tasks/queue"].includes(path)) {
+      const scope = await loadWorkspaceScope(stmt, session.admin_id, master);
+      const selectedStore = scope.customer ? (scope.stores.find(store => store.id === readCookie(request, "ai2_store")) || null) : null;
+      const ctx = taskScopeContext(scope, selectedStore);
+      const qCustomer = (url.searchParams.get("customer") || "").trim();
+      const qStore = (url.searchParams.get("store") || "").trim();
+      if ((qCustomer && (!ctx.authorized || qCustomer !== ctx.customerId)) || (qStore && qStore !== ctx.storeId)) return reply("筛选条件不在当前授权范围",403);
+      const panel = await taskPanel(stmt, session.admin_id, url, false, {scope, selectedStore});
+      return reply(application(views.get(path), panel, navCollapsed, path));
+    }
+    return reply(application(views.get(path), "", navCollapsed, path));
   }
   if (request.method!=="POST" || !["/login","/activate","/logout"].includes(path)) return reply("请求方法不支持",405);
   if (request.headers.get("Origin")!==url.origin) return reply("请求来源无效",403);
