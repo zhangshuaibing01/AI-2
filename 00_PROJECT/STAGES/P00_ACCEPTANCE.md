@@ -1,6 +1,6 @@
 # P00 收尾验收记录
 
-验收提交为 [efde4b7](https://github.com/zhangshuaibing01/AI-2/commit/efde4b7ff2d49d6f0162a79687cdf46aaa558211)。当前阶段待自动部署复验。
+验收提交为 [efde4b7](https://github.com/zhangshuaibing01/AI-2/commit/efde4b7ff2d49d6f0162a79687cdf46aaa558211)。P00 公共基础验收已通过，下一阶段为 P01 运营工作台。
 
 | 对象 | 实测结果 |
 |---|---|
@@ -11,6 +11,6 @@
 | 公网 | GitHub 托管运行器执行 npm run smoke 成功。HTTPS 首页含平台名称，工作台、产品专项及其他一级模块需要登录。 |
 | 自动交付 | [首次运行](https://github.com/zhangshuaibing01/AI-2/actions/runs/49734313992) 的 verify 作业通过。deploy 在上传前因缺少 CLOUDFLARE_API_TOKEN 停止，部署后检查跳过。此次验收未修改线上应用及生产数据。 |
 
-## 复验
+## 复验结果
 
-在仓库的 Actions secrets 中配置 CLOUDFLARE_API_TOKEN，允许部署到 AI-2 所属账户的 Worker。工作流使用现有 D1 绑定。重新运行上述失败作业，确认上传以及随后 npm run smoke 均通过，将运行链接及结果追加到本记录，再关闭 P00 并进入 P01。当前流程发布现有 AI-2 站点；未来数据库变更应单独执行版本化迁移。
+配置 Actions 仓库密钥后，[部署作业](https://github.com/zhangshuaibing01/AI-2/actions/runs/49734313992/job/153218645919)成功完成构建、Worker 上传及部署后公网检查。HTTPS 首页返回 200，匿名会话接口返回 401，六个受保护模块入口均跳转至登录页。自动交付验收通过，P00 关闭。
