@@ -1,0 +1,48 @@
+name: P04 phase2 docs finalize
+
+on:
+  push:
+    paths:
+      - .github/workflows/p04_phase2_finalize.yml
+
+permissions:
+  contents: write
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Download and verify docs
+        run: |
+          set -euo pipefail
+          DOC="00_PROJECT/STAGES/P04_MARKET_COMPETITION/P04_PHASE2_BUILD_AND_ACCEPTANCE.md"
+          RUN="00_PROJECT/STAGES/P04_MARKET_COMPETITION/P04_PHASE2_DEPLOY_RUN.txt"
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/HuFQlFX0lg" -o "$DOC"
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/9hunOmRbeO" -o "$RUN"
+          test "$(wc -c < "$DOC")" -eq 15860
+          test "$(wc -c < "$RUN")" -eq 4794
+          echo "44ec5c789db2f23fb7529a019c637a7da17117ecb68d71142e05db9fa6dbe16b  $DOC" | sha256sum -c -
+          echo "da66c1ea87bc1e6d512ddc9d2e204fa695306d15112619e0359b07d089ebc62b  $RUN" | sha256sum -c -
+          ! grep -q "<!DOCTYPE" "$DOC"
+          ! grep -q "<!DOCTYPE" "$RUN"
+          echo "P04_PHASE2_DOCS_OK"
+      - name: Commit docs
+        run: |
+          set -euo pipefail
+          git config user.name "AI-2 Delivery"
+          git config user.email "actions@users.noreply.github.com"
+          git add "00_PROJECT/STAGES/P04_MARKET_COMPETITION/P04_PHASE2_BUILD_AND_ACCEPTANCE.md" "00_PROJECT/STAGES/P04_MARKET_COMPETITION/P04_PHASE2_DEPLOY_RUN.txt"
+          git commit -m "docs(P04): record phase 2 production deployment run evidence"
+          git push origin main
+          echo "P04_PHASE2_DOCS_COMMIT=$(git rev-parse HEAD)"
+      - name: Remove temporary workflow
+        run: |
+          set -euo pipefail
+          git rm .github/workflows/p04_phase2_finalize.yml
+          git commit -m "chore: remove temporary P04 phase2 docs workflow"
+          git push origin main
+          echo "P04_PHASE2_DOCS_CLEANUP=$(git rev-parse HEAD)"
