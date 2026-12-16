@@ -1,6 +1,9 @@
 name: P04 migrate 0012
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/p04_apply_migration.yml'
 permissions:
   contents: read
 jobs:
