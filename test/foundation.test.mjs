@@ -8,6 +8,7 @@ db.exec(migration);
 db.exec(migration);
 db.exec(readFileSync(new URL('../migrations/0002_tasks.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0003_connections.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0004_models.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -58,6 +59,21 @@ try {
   assert.equal((await req('/integrations/connections',fields,cookie)).status,400);
   assert.equal(db.prepare('SELECT encrypted_config FROM mcp_connections').get().encrypted_config,saved.encrypted_config);
 } finally {globalThis.fetch=upstream;}
+try {
+  globalThis.fetch=async (address,opts)=>{
+    assert.equal(address,'https://api.openai.com/v1/chat/completions');
+    assert.equal(JSON.parse(opts.body).model,'gpt-4o-mini');
+    return Response.json({choices:[{message:{content:'OK'}}]});
+  };
+  const model={model:'gpt-4o-mini',key:'fixture-model-key'};
+  assert.equal((await req('/ai/connections',model,cookie)).status,303);
+  const stored=db.prepare('SELECT encrypted_config FROM model_connections').get().encrypted_config;
+  assert.ok(!stored.includes(model.key));
+  assert.match(await (await req('/ai',null,cookie)).text(),/已通过文本调用验证/);
+  globalThis.fetch=async()=>new Response(null,{status:401});
+  assert.equal((await req('/ai/connections',model,cookie)).status,400);
+  assert.equal(db.prepare('SELECT encrypted_config FROM model_connections').get().encrypted_config,stored);
+} finally { globalThis.fetch=upstream; }
 assert.equal((await req('/logout',{},cookie)).status,303);
 assert.equal((await req('/api/session',null,cookie)).status,401);
 console.log('passed');

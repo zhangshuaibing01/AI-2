@@ -356,6 +356,53 @@ async function discoverTools(address,key) {
   throw Error("pages");
 }
 
+async function encryptConfig(master,context,value) {
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const aes=await crypto.subtle.importKey("raw",Uint8Array.from(atob(master),c=>c.charCodeAt(0)),"AES-GCM",false,["encrypt"]);
+  const encrypted=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:encode.encode(JSON.stringify(context))},aes,encode.encode(JSON.stringify(value)));
+  const base64=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  return base64(iv)+"."+base64(encrypted);
+}
+
+async function modelPanel(stmt,owner,message="") {
+  const rows=(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC",owner).all()).results;
+  const list=rows.map(row=>`<div class="task"><strong>${escapeText(row.model)}</strong><span>${escapeText(row.provider)} · 已通过文本调用验证</span></div>`).join("");
+  return `<section class="create"><h2>连接 AI 模型</h2><form method="post" action="/ai/connections">
+    <label>模型名称<input name="model" required maxlength="100" placeholder="例如 gpt-4o-mini" autocomplete="off"></label>
+    <label>API Key<input type="password" required name="key" maxlength="4096" autocomplete="off"></label>
+    <p>填写 OpenAI 或 DeepSeek 官方模型 ID 和对应平台的密钥。验证会发起一次短文本调用，可能产生少量费用。</p>
+    ${message?'<p role="alert">'+escapeText(message)+'</p>':""}<button>验证并连接</button></form></section>
+    <section><h2>已验证模型</h2>${list || "<p>暂无已验证模型。</p>"}</section>`;
+}
+
+async function connectModel(request,stmt,owner,master) {
+  if (request.headers.get("Origin")!==new URL(request.url).origin) return reply("请求来源无效",403);
+  if (!master) return reply("连接存储暂不可用",503);
+  const fail=async message=>reply(application(views.get("/ai/connections"),await modelPanel(stmt,owner,message)),400);
+  const fields=new URLSearchParams(await request.text());
+  const model=(fields.get("model")||"").trim();
+  const key=(fields.get("key")||"").trim();
+  const openai=/^(gpt-[a-z0-9.-]+|o[134](-[a-z0-9.-]+)?)$/.test(model);
+  if ((!openai && !/^deepseek-[a-z0-9.-]+$/.test(model)) || model.length>100) return fail("请输入 OpenAI 或 DeepSeek 官方文本模型 ID。");
+  if (!key || key.length>4096 || /\s/.test(key)) return fail("请检查 API Key 格式。");
+  const provider=openai?"OpenAI":"DeepSeek";
+  const address=openai?"https://api.openai.com/v1/chat/completions":"https://api.deepseek.com/chat/completions";
+  const payload={model,messages:[{role:"user",content:"Reply OK."}],[openai?"max_completion_tokens":"max_tokens"]:128};
+  try {
+    const res=await fetch(address,{method:"POST",redirect:"error",signal:AbortSignal.timeout(30000),
+      headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify(payload)});
+    if (!res.ok) {
+      const errors={400:"模型或请求参数不受支持",401:"API Key 无效",402:"账户余额不足",403:"模型权限不足",404:"模型不可用",429:"额度或请求频率受限"};
+      return fail(provider+" 验证失败："+(errors[res.status] || "服务暂不可用")+"（HTTP "+res.status+"）。");
+    }
+    const data=await res.json();
+    if (!data.choices?.[0]?.message?.content?.trim()) return fail("服务已响应，尚未取得有效的文本输出。");
+  } catch {return fail("模型请求超时或响应无效，请稍后重试。");}
+  const encrypted=await encryptConfig(master,[owner,"model",model],{key});
+  await stmt("INSERT INTO model_connections(owner_id,model,provider,encrypted_config) VALUES(?,?,?,?) ON CONFLICT(owner_id,model) DO UPDATE SET encrypted_config=excluded.encrypted_config,verified_at=unixepoch()",owner,model,provider,encrypted).run();
+  return redirect("/ai/connections");
+}
+
 async function connectSource(request,stmt,owner,master) {
   if (request.headers.get("Origin")!==new URL(request.url).origin) return reply("请求来源无效",403);
   const fail=async message=>reply(application(views.get("/integrations/connections"),connectionPanel(await listConnections(stmt,owner),message)),400);
@@ -370,11 +417,8 @@ async function connectSource(request,stmt,owner,master) {
   let count;
   try { count=await discoverTools(address.href,key); }
   catch(error) { return fail(error.message==="auth"?"认证失败，请检查密钥及账号权限。":"未能完成 MCP 握手或工具发现，请核对服务器地址和协议。"); }
-  const iv=crypto.getRandomValues(new Uint8Array(12));
-  const aes=await crypto.subtle.importKey("raw",Uint8Array.from(atob(master),c=>c.charCodeAt(0)),"AES-GCM",false,["encrypt"]);
-  const encrypted=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:encode.encode(JSON.stringify([owner,name]))},aes,encode.encode(JSON.stringify({address:address.href,key})));
-  const base64=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes)));
-  await stmt("INSERT INTO mcp_connections(owner_id,name,encrypted_config,tool_count) VALUES(?,?,?,?) ON CONFLICT(owner_id,name) DO UPDATE SET encrypted_config=excluded.encrypted_config,tool_count=excluded.tool_count,verified_at=unixepoch()",owner,name,base64(iv)+"."+base64(encrypted),count).run();
+  const sealed=await encryptConfig(master,[owner,name],{address:address.href,key});
+  await stmt("INSERT INTO mcp_connections(owner_id,name,encrypted_config,tool_count) VALUES(?,?,?,?) ON CONFLICT(owner_id,name) DO UPDATE SET encrypted_config=excluded.encrypted_config,tool_count=excluded.tool_count,verified_at=unixepoch()",owner,name,sealed,count).run();
   return redirect("/integrations/connections");
 }
 
@@ -393,10 +437,12 @@ async function handle(request, db, master) {
   }
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
-  if ((request.method==="POST" && ["/workspace/tasks","/integrations/connections"].includes(path)) || (get && (views.has(path) || path==="/api/session"))) {
+  if ((request.method==="POST" && ["/workspace/tasks","/integrations/connections","/ai/connections"].includes(path)) || (get && (views.has(path) || path==="/api/session"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));
+    if (request.method==="POST" && path==="/ai/connections") return connectModel(request,stmt,session.admin_id,master);
+    if (get && ["/ai","/ai/connections"].includes(path)) return reply(application(views.get(path),await modelPanel(stmt,session.admin_id)));
     if (request.method==="POST" && path==="/integrations/connections") return connectSource(request,stmt,session.admin_id,master);
     if (get && ["/integrations","/integrations/connections"].includes(path)) return reply(application(views.get(path),connectionPanel(await listConnections(stmt,session.admin_id))));
     if (path==="/workspace/tasks") return saveTask(request,stmt,session.admin_id);
