@@ -200,8 +200,101 @@ for (const [module,title,tabs] of modules) {
   for (const active of tabs) views.set("/"+module+"/"+active[0],{module,title,tabs,active});
 }
 const shellStyle = `
-.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin:18px 0}.metrics>*{background:white;padding:18px;border:1px solid #dae2ef;border-radius:10px;color:#354963;text-decoration:none}.metrics b{display:block;font-size:26px;color:#18385d}.task{display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid #e0e6ee;padding:14px 0;overflow-wrap:anywhere}.task small,.create label{display:block;color:#52637c}.task button,.create button{background:#304f87;color:white}.create summary{color:#214daf;font-weight:600}.create form{max-width:650px}.create input:not([type=hidden]),.create textarea,.create select{display:block;width:100%;padding:9px;border:1px solid #afbdd1;border-radius:5px;font:inherit;margin:4px 0 12px}.task p{white-space:pre-wrap}
-*{box-sizing:border-box}body{margin:0;display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh;background:#f3f5f9;color:#1c293d;font:16px/1.55 Inter,system-ui,sans-serif}aside{background:#192538;color:white;padding:28px 16px;display:flex;flex-direction:column}aside strong{font-size:28px;padding:0 14px 25px}nav a{display:block;text-decoration:none;padding:11px 14px;border-radius:6px}aside a{color:#dae3ef}aside a:hover,aside [aria-current]{background:#304a75;color:white}footer{margin-top:auto;padding:24px 14px 0;color:#ccd7e6}button{font:inherit;color:white;background:transparent;border:1px solid #718198;border-radius:6px;padding:5px 12px;margin-top:8px;cursor:pointer}main{min-width:0}header,section,details,.tabs{background:white;border:1px solid #e0e6ee}header{padding:19px 26px;color:#465872}article{padding:26px}h1{font-size:32px;margin:6px 0 24px}h2{font-size:20px;margin:0}section,details{padding:24px;border-radius:10px;margin-bottom:16px}p{color:#506178;margin-bottom:0}summary{cursor:pointer}.tabs{display:flex;overflow:auto;gap:4px;padding:6px;border-radius:9px;margin-bottom:16px}.tabs a{color:#374963;white-space:nowrap}.tabs [aria-current]{color:#214daf;background:#eaf0ff}a:focus-visible,button:focus-visible{outline:3px solid #5286dd}@media(max-width:720px){body{display:block}aside{padding:12px}aside strong{padding:0 8px 8px;font-size:20px}aside nav{display:flex;overflow:auto;white-space:nowrap}footer{display:flex;align-items:center;gap:16px;padding:10px 8px 0}button{margin:0}article,header{padding:16px}h1{font-size:26px}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{min-height:100vh;background:#f3f5f9;color:#1c293d;font:15px/1.55 Inter,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+a{color:inherit}
+button{font:inherit;cursor:pointer}
+a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #5286dd;outline-offset:2px}
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh;transition:grid-template-columns .18s ease}
+body.nav-collapsed .app{grid-template-columns:72px minmax(0,1fr)}
+.sidebar{background:#192538;color:#fff;padding:22px 14px 16px;display:flex;flex-direction:column;min-width:0;position:sticky;top:0;height:100vh;z-index:30}
+.nav-head{display:flex;align-items:center;padding:0 10px 20px}
+.brand{display:inline-flex;align-items:center;font-size:26px;font-weight:700;letter-spacing:.3px;color:#fff;text-decoration:none}
+.brand-short{display:none}
+.sidebar-nav{display:flex;flex-direction:column;gap:4px}
+.nav-item{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:7px;color:#dae3ef;text-decoration:none;font-size:15px;line-height:1.25;white-space:nowrap}
+.nav-item:hover{background:#263a58;color:#fff}
+.nav-item[aria-current="page"]{background:#304a75;color:#fff}
+.nav-icon{width:20px;height:20px;flex:0 0 20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.nav-label{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.nav-footer{margin-top:auto;padding:14px 0 0;border-top:1px solid rgba(255,255,255,.12);display:flex;flex-direction:column;gap:4px}
+.nav-collapse{margin:0}
+.nav-collapse button{display:flex;align-items:center;gap:11px;width:100%;background:transparent;border:0;border-radius:7px;color:#aebbd0;padding:9px 12px;text-align:left;font-size:14px}
+.nav-collapse button:hover{background:#263a58;color:#fff}
+.account-menu{position:relative;background:transparent;border:0;margin:0;padding:0}
+.account-menu>summary{list-style:none;display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;cursor:pointer;color:#e4ecf7}
+.account-menu>summary::-webkit-details-marker{display:none}
+.account-menu>summary:hover,.account-menu[open]>summary{background:#263a58}
+.avatar{width:28px;height:28px;flex:0 0 28px;border-radius:50%;background:#3f67b5;color:#fff;display:grid;place-items:center;font-size:13px;font-weight:700}
+.account-name{display:flex;flex-direction:column;min-width:0;line-height:1.25}
+.account-name strong{font-size:14px}
+.account-name small{color:#9fb0c8;font-size:11px}
+.account-chevron{margin-left:auto;color:#9fb0c8;font-size:12px}
+.account-popover{position:absolute;left:0;right:0;bottom:calc(100% + 8px);background:#fff;color:#1c293d;border:1px solid #e0e6ee;border-radius:10px;box-shadow:0 12px 32px rgba(15,28,48,.22);padding:8px;z-index:40}
+.account-head{padding:8px 10px 10px;border-bottom:1px solid #e0e6ee;display:flex;flex-direction:column;gap:2px;margin-bottom:6px}
+.account-head strong{font-size:14px}
+.account-head span{font-size:12px;color:#718198}
+.account-popover a,.account-popover button{display:block;width:100%;text-align:left;padding:8px 10px;border-radius:6px;text-decoration:none;font-size:14px;color:#1c293d;background:transparent;border:0;margin:0}
+.account-popover a:hover,.account-popover button:hover{background:#eef2fb}
+.account-popover form{margin:0}
+.account-popover .logout{color:#b54747}
+.sidebar.is-collapsed{padding-left:8px;padding-right:8px}
+.sidebar.is-collapsed .nav-head{padding:0 0 18px;justify-content:center}
+.sidebar.is-collapsed .brand-full{display:none}
+.sidebar.is-collapsed .brand-short{display:inline}
+.sidebar.is-collapsed .nav-label,.sidebar.is-collapsed .account-name,.sidebar.is-collapsed .account-chevron{display:none}
+.sidebar.is-collapsed .nav-item,.sidebar.is-collapsed .nav-collapse button{justify-content:center;padding-left:0;padding-right:0}
+.sidebar.is-collapsed .account-menu>summary{justify-content:center;padding:8px 0}
+.sidebar.is-collapsed .account-popover{left:0;right:auto;width:224px}
+.workspace{min-width:0;display:flex;flex-direction:column}
+.topbar{display:flex;align-items:center;gap:12px;background:#fff;border-bottom:1px solid #e0e6ee;padding:19px 26px;color:#465872;min-height:64px}
+.topbar-title{font-size:15px;font-weight:600}
+main{min-width:0;flex:1}
+article{padding:26px}
+h1{font-size:30px;line-height:1.25;margin:4px 0 22px}
+h2{font-size:18px;margin:0 0 10px}
+p{color:#506178;margin:0 0 10px;line-height:1.65}
+section,details.create,details.card{background:#fff;border:1px solid #e0e6ee;border-radius:10px;padding:22px;margin-bottom:16px}
+details.card summary{cursor:pointer;color:#214daf;font-weight:600}
+section .task:first-of-type{border-top:0}
+.tabs{display:flex;overflow:auto;gap:4px;padding:6px;background:#fff;border:1px solid #e0e6ee;border-radius:9px;margin-bottom:16px}
+.tabs a{color:#374963;white-space:nowrap;text-decoration:none;padding:9px 12px;border-radius:6px}
+.tabs a[aria-current="page"]{color:#214daf;background:#eaf0ff;font-weight:600}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin:18px 0}.metrics>*{background:white;padding:18px;border:1px solid #dae2ef;border-radius:10px;color:#354963;text-decoration:none}.metrics b{display:block;font-size:26px;color:#18385d}
+.task{display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid #e0e6ee;padding:14px 0;overflow-wrap:anywhere}.task small,.create label{display:block;color:#52637c}.task button,.create button{background:#304f87;color:white;border:0;border-radius:6px;padding:7px 14px;margin-top:8px}.create summary,.create h2{color:#214daf;font-weight:600}.create form{max-width:650px}.create input:not([type=hidden]),.create textarea,.create select{display:block;width:100%;padding:9px;border:1px solid #afbdd1;border-radius:5px;font:inherit;margin:4px 0 12px}.task p{white-space:pre-wrap}
+.create p{margin-bottom:10px}
+.settings-nav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px}
+.settings-nav a{color:#3563db;background:#fff;border:1px solid #e0e6ee;border-radius:999px;padding:5px 12px;text-decoration:none;font-size:13px}
+.kv{display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px 16px;margin:12px 0 0;font-size:14px}
+.kv dt{color:#718198}
+.kv dd{margin:0;color:#1c293d}
+.kv form{margin:0}
+.settings-grid button{background:#3563db;color:#fff;border:0;border-radius:6px;padding:7px 14px;margin-top:4px}
+.nav-drawer-state,.nav-scrim,.nav-drawer-button{display:none}
+@media(max-width:720px){
+ .app,body.nav-collapsed .app{display:block}
+ .nav-drawer-state{display:block;position:fixed;left:-9999px;top:0}
+ .nav-scrim{display:none;position:fixed;inset:0;background:rgba(15,28,48,.45);z-index:45}
+ .nav-drawer-state:checked ~ .nav-scrim{display:block}
+ .sidebar{position:fixed;left:0;top:0;bottom:0;width:264px;max-width:84vw;height:100%;transform:translateX(-102%);transition:transform .2s ease;padding:22px 16px 16px;box-shadow:6px 0 24px rgba(15,28,48,.25)}
+ .nav-drawer-state:checked ~ .app .sidebar{transform:translateX(0)}
+ .sidebar.is-collapsed{padding-left:16px;padding-right:16px}
+ .sidebar.is-collapsed .nav-head{justify-content:flex-start;padding:0 10px 20px}
+ .sidebar.is-collapsed .brand-full{display:inline}
+ .sidebar.is-collapsed .brand-short{display:none}
+ .sidebar.is-collapsed .nav-label{display:inline}
+ .sidebar.is-collapsed .account-name{display:flex}
+ .sidebar.is-collapsed .account-chevron{display:inline}
+ .sidebar.is-collapsed .nav-item,.sidebar.is-collapsed .nav-collapse button{justify-content:flex-start;padding-left:12px;padding-right:12px}
+ .sidebar.is-collapsed .account-menu>summary{justify-content:flex-start;padding:8px 10px}
+ .sidebar.is-collapsed .account-popover{position:static;width:auto;margin-top:6px;box-shadow:none}
+ .nav-collapse{display:none}
+ .topbar{padding:14px 16px}
+ .nav-drawer-button{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;border:1px solid #e0e6ee;border-radius:8px;color:#1c293d;background:#fff;cursor:pointer;font-size:19px;line-height:1}
+ article{padding:16px}
+ h1{font-size:26px}
+}
 `;
 const taskStates = {pending:"待处理", active:"处理中", done:"已完成"};
 const taskFilters = {
@@ -264,18 +357,82 @@ async function taskPanel(stmt,owner,url,workspace) {
   <div class="metrics">${cards}</div>${section}<a href="/tasks/queue">查看全部任务</a>`;
 }
 
-function application(view, panel="") {
+const navIcons = {
+  workspace: '<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
+  products: '<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9Z"/><path d="M4 7.5 12 12l8-4.5"/><path d="M12 12v9"/></svg>',
+  tasks: '<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 2.5 2.5L16 9"/></svg>',
+  knowledge: '<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5Z"/><path d="M4 5.5v16"/></svg>',
+  ai: '<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8Z"/></svg>',
+  integrations: '<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/><path d="M7 7h10v4a5 5 0 0 1-10 0Z"/><path d="M12 16v5"/></svg>',
+  settings: '<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>',
+  collapse: '<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>'
+};
+const isNavCollapsed = request => /(?:^|;\s*)ai2_nav=collapsed(?:;|$)/.test(request.headers.get("Cookie")||"");
+const settingsView = {module:"settings",title:"系统设置",tabs:[],active:null};
+
+function navItem(href, label, icon, current) {
+  return `<a class="nav-item" href="${href}"${current?' aria-current="page"':""} title="${escapeText(label)}">${navIcons[icon]}<span class="nav-label">${label}</span></a>`;
+}
+
+function settingsPanel(navCollapsed) {
+  return `<nav class="settings-nav" aria-label="设置分区"><a href="#profile">个人信息</a><a href="#security">安全设置</a><a href="#permissions">账号与权限</a><a href="#navigation">导航显示</a></nav>
+  <div class="settings-grid">
+    <section id="profile"><h2>个人信息</h2><dl class="kv"><dt>当前账号</dt><dd>管理员</dd><dt>账号角色</dt><dd>系统管理员</dd><dt>登录状态</dt><dd>已登录，会话有效期 8 小时</dd></dl></section>
+    <section id="security"><h2>安全设置</h2><dl class="kv"><dt>会话保护</dt><dd>会话 Cookie 启用 Secure、HttpOnly、SameSite=Strict</dd><dt>登录保护</dt><dd>同一来源 15 分钟内最多允许 12 次登录尝试</dd><dt>退出登录</dt><dd><form method="post" action="/logout"><button type="submit">退出登录</button></form></dd></dl></section>
+    <section id="permissions"><h2>账号与权限</h2><p>当前账号为系统管理员，可访问六个一级模块：运营工作台、产品运营中心、任务与巡检中心、运营知识库、AI 智能中心、软件对接中心。每次请求均由服务端校验登录会话与数据归属。</p></section>
+    <section id="navigation"><h2>导航显示</h2><p>左侧导航当前${navCollapsed?"已收起为图标导航":"已展开"}，收起状态会跨页面保留。</p><form method="post" action="/nav/toggle"><input type="hidden" name="next" value="/settings"><button type="submit">${navCollapsed?"展开左侧导航":"收起左侧导航"}</button></form></section>
+  </div>`;
+}
+
+async function toggleNav(request, url) {
+  if (request.headers.get("Origin")!==url.origin) return reply("请求来源无效",403);
+  if (!(request.headers.get("content-type")||"").startsWith("application/x-www-form-urlencoded")) return reply("表单格式无效",415);
+  const next = new URLSearchParams(await request.text()).get("next") || "";
+  const target = /^\/(?!\/)/.test(next) && !/[\r\n\\]/.test(next) ? next : "/workspace";
+  const collapsed = isNavCollapsed(request);
+  return redirect(target, {"Set-Cookie":"ai2_nav="+(collapsed?"":"collapsed")+"; Path=/; Secure; SameSite=Lax; Max-Age="+(collapsed?0:31536000)});
+}
+
+function application(view, panel="", navCollapsed=false, currentPath="") {
   const {module, title, tabs, active} = view;
   const section = active?.[1] || title;
+  const path = currentPath || ("/"+module+(active && tabs.length?"/"+active[0]:""));
   const link = (href,label,current) => `<a href="${href}"${current?' aria-current="page"':""}>${label}</a>`;
-  const menu = modules.map(([id,label])=>link("/"+id,label,id===module)).join("");
+  const menu = modules.map(([id,label])=>navItem("/"+id,label,id,id===module)).join("");
   const tabBar = tabs.length ? `<nav class="tabs" aria-label="${title}页签">${tabs.map(([id,label])=>link("/"+module+"/"+id,label,id===active[0])).join("")}</nav>` : "";
   const products = module==="products";
   const content = `<section><h2>${section}</h2><p>${products?"尚未接入产品。":"此项业务功能待建设。"}${products && active[0]==="tasks"?' <a href="/tasks">打开任务与巡检中心</a>':""}</p></section>`;
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${section} · AI-2</title><style>${shellStyle}</style>
-  <aside><strong>AI-2</strong><nav aria-label="主导航">${menu}</nav><footer>管理员<form method="post" action="/logout"><button>退出登录</button></form></footer></aside>
-  <main><header>${title}${tabs.length?"　/　"+section:""}</header><article><h1>${title}</h1>
-  ${products?'<details open><summary>产品目录</summary><p>尚未选择客户、店铺或产品。</p></details>':""}${tabBar}${panel || (tabs.length?content:'<section><h2>工作台状态</h2><p>已登录为管理员。运营业务模块待建设。</p></section>')}</article></main></html>`;
+  const settingsCurrent = module==="settings" || path.startsWith("/settings");
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeText(section)} · AI-2</title><style>${shellStyle}</style></head>
+  <body class="${navCollapsed?"nav-collapsed":""}">
+  <input type="checkbox" id="nav-drawer-toggle" class="nav-drawer-state" aria-label="切换导航抽屉">
+  <label class="nav-scrim" for="nav-drawer-toggle" aria-hidden="true"></label>
+  <div class="app">
+    <aside class="sidebar${navCollapsed?" is-collapsed":""}" aria-label="全局导航">
+      <div class="nav-head"><a class="brand" href="/workspace" title="AI-2 运营工作台"><span class="brand-full">AI-2</span><span class="brand-short" aria-hidden="true">A2</span></a></div>
+      <nav class="sidebar-nav" aria-label="主导航">${menu}</nav>
+      <footer class="nav-footer">
+        ${navItem("/settings","系统设置","settings",settingsCurrent)}
+        <form class="nav-collapse" method="post" action="/nav/toggle"><input type="hidden" name="next" value="${escapeText(path)}"><button type="submit" title="${navCollapsed?"展开导航":"收起导航"}" aria-label="${navCollapsed?"展开导航":"收起导航"}">${navIcons.collapse}<span class="nav-label">${navCollapsed?"展开导航":"收起导航"}</span></button></form>
+        <details class="account-menu">
+          <summary title="管理员菜单"><span class="avatar" aria-hidden="true">管</span><span class="account-name"><strong>管理员</strong><small>系统管理员</small></span><span class="account-chevron" aria-hidden="true">▾</span></summary>
+          <div class="account-popover">
+            <div class="account-head"><strong>管理员</strong><span>当前账号 · 系统管理员</span></div>
+            <a href="/settings#profile">个人信息</a>
+            <a href="/settings#security">安全设置</a>
+            <a href="/settings#permissions">账号与权限</a>
+            <form method="post" action="/logout"><button class="logout" type="submit">退出登录</button></form>
+          </div>
+        </details>
+      </footer>
+    </aside>
+    <main class="workspace">
+      <header class="topbar"><label class="nav-drawer-button" for="nav-drawer-toggle" title="打开导航" aria-label="打开导航">☰</label><span class="topbar-title">${title}${tabs.length?"　/　"+section:""}</span></header>
+      <article><h1>${title}</h1>
+      ${products?'<details class="card" open><summary>产品目录</summary><p>尚未选择客户、店铺或产品。</p></details>':""}${tabBar}${panel || (tabs.length?content:'<section><h2>工作台状态</h2><p>已登录为管理员。运营业务模块待建设。</p></section>')}</article>
+    </main>
+  </div>
+  </body></html>`;
 }
 
 function connectionPanel(rows, error="") {
@@ -393,10 +550,10 @@ async function modelPanel(stmt,owner,message="", nonce="", draft={}) {
     <section><h2>已验证模型</h2>${list || "<p>暂无已验证模型。</p>"}</section>`;
 }
 
-async function modelPage(stmt,owner,message="",draft={},status=200) {
+async function modelPage(stmt,owner,message="",draft={},status=200,navCollapsed=false,currentPath="/ai/connections") {
   const nonce=crypto.randomUUID();
   const panel=await modelPanel(stmt,owner,message,nonce,draft);
-  const response=reply(application(views.get("/ai/connections"),panel),status);
+  const response=reply(application(views.get("/ai/connections"),panel,navCollapsed,currentPath),status);
   const policy=response.headers.get("Content-Security-Policy");
   response.headers.set("Content-Security-Policy",policy+"; script-src 'nonce-"+nonce+"'");
   return response;
@@ -410,7 +567,7 @@ async function connectModel(request,stmt,owner,master) {
   const key=(fields.get("key")||"").trim();
   const openai=/^(gpt-[a-z0-9.-]+|o[134](-[a-z0-9.-]+)?)$/.test(model);
   const ark=fields.get("platform")==="ark";
-  const fail=message=>modelPage(stmt,owner,message,{model:model.slice(0,100),platform:ark?"ark":"direct"},400);
+  const fail=message=>modelPage(stmt,owner,message,{model:model.slice(0,100),platform:ark?"ark":"direct"},400,isNavCollapsed(request),new URL(request.url).pathname);
   if (ark && (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,99}$/.test(model) || /^api-?key/i.test(model)))
     return fail("请填写方舟模型 ID 或推理接入点 ID。可在方舟调用示例中复制 model 参数。");
   if (!ark && ((!openai && !/^deepseek-[a-z0-9.-]+$/.test(model)) || model.length>100)) return fail("请输入 OpenAI 或 DeepSeek 官方文本模型 ID。");
@@ -447,7 +604,7 @@ async function connectModel(request,stmt,owner,master) {
 
 async function connectSource(request,stmt,owner,master) {
   if (request.headers.get("Origin")!==new URL(request.url).origin) return reply("请求来源无效",403);
-  const fail=async message=>reply(application(views.get("/integrations/connections"),connectionPanel(await listConnections(stmt,owner),message)),400);
+  const fail=async message=>reply(application(views.get("/integrations/connections"),connectionPanel(await listConnections(stmt,owner),message),isNavCollapsed(request),new URL(request.url).pathname),400);
   if (!master) return reply("连接存储暂不可用",503);
   const form=new URLSearchParams(await request.text());
   const name=(form.get("name")||"").trim(), key=(form.get("key")||"").trim();
@@ -468,8 +625,9 @@ async function handle(request, db, master) {
   const url = new URL(request.url);
   const path = url.pathname;
   const get = request.method==="GET" || request.method==="HEAD";
+  const navCollapsed = isNavCollapsed(request);
   if (get && path==="/") return reply(home);
-  if (path!=="/workspace/tasks" && !views.has(path) && !["/login","/activate","/workspace","/api/session","/logout"].includes(path)) return reply("页面不存在",404);
+  if (path!=="/workspace/tasks" && !views.has(path) && !["/login","/activate","/workspace","/api/session","/logout","/settings","/nav/toggle"].includes(path)) return reply("页面不存在",404);
   const stmt = (sql,...args) => db.prepare(sql).bind(...args);
   if (get && ["/login","/activate"].includes(path)) {
     const activate = path==="/activate";
@@ -479,18 +637,20 @@ async function handle(request, db, master) {
   }
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
-  if ((request.method==="POST" && ["/workspace/tasks","/integrations/connections","/ai/connections"].includes(path)) || (get && (views.has(path) || path==="/api/session"))) {
+  if ((request.method==="POST" && ["/workspace/tasks","/integrations/connections","/ai/connections","/nav/toggle"].includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));
+    if (request.method==="POST" && path==="/nav/toggle") return toggleNav(request,url);
+    if (get && path==="/settings") return reply(application(settingsView,settingsPanel(navCollapsed),navCollapsed,path));
     if (request.method==="POST" && path==="/ai/connections") return connectModel(request,stmt,session.admin_id,master);
-    if (get && ["/ai","/ai/connections"].includes(path)) return modelPage(stmt,session.admin_id);
+    if (get && ["/ai","/ai/connections"].includes(path)) return modelPage(stmt,session.admin_id,"",{},200,navCollapsed,path);
     if (request.method==="POST" && path==="/integrations/connections") return connectSource(request,stmt,session.admin_id,master);
-    if (get && ["/integrations","/integrations/connections"].includes(path)) return reply(application(views.get(path),connectionPanel(await listConnections(stmt,session.admin_id))));
+    if (get && ["/integrations","/integrations/connections"].includes(path)) return reply(application(views.get(path),connectionPanel(await listConnections(stmt,session.admin_id)),navCollapsed,path));
     if (path==="/workspace/tasks") return saveTask(request,stmt,session.admin_id);
     const showTasks = ["/workspace","/tasks","/tasks/queue"].includes(path);
     const panel = showTasks ? await taskPanel(stmt,session.admin_id,url,path==="/workspace") : "";
-    return reply(application(views.get(path),panel));
+    return reply(application(views.get(path),panel,navCollapsed,path));
   }
   if (request.method!=="POST" || !["/login","/activate","/logout"].includes(path)) return reply("请求方法不支持",405);
   if (request.headers.get("Origin")!==url.origin) return reply("请求来源无效",403);
