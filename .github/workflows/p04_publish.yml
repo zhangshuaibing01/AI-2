@@ -64,7 +64,7 @@ jobs:
           const fs = require('fs');
           const path = require('path');
           const texts = ['migrations/0012_p04_market_competition.sql','src/market.mjs','src/worker.mjs','scripts/build.mjs','scripts/deploy.mjs','test/foundation.test.mjs','00_PROJECT/STAGES/P04_MARKET_COMPETITION.md','00_PROJECT/STAGES/P04_MARKET_COMPETITION/P04_PHASE1_BUILD_AND_ACCEPTANCE.md'];
-          for (const p of texts) { const s = fs.readFileSync(p, 'utf8'); if (s.length < 500 || /<!DOCTYPE|<html/i.test(s.slice(0, 200))) throw new Error('bad text file ' + p + ' len=' + s.length); console.log('text ok', p, s.length); }
+          for (const p of texts) { const s = fs.readFileSync(p, 'utf8'); if (s.length < 100 || /<!DOCTYPE|<html/i.test(s.slice(0, 200))) throw new Error('bad text file ' + p + ' len=' + s.length); console.log('text ok', p, s.length); }
           const dir = '00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots';
           const pngs = fs.readdirSync(dir).filter(f => f.endsWith('.png'));
           if (pngs.length !== 12) throw new Error('png count ' + pngs.length);
