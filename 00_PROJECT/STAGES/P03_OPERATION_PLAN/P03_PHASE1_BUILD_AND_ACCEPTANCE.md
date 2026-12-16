@@ -1,6 +1,6 @@
 # P03 第一次交付建设与验收记录
 
-状态：**第一次（核心闭环）已完成代码、迁移、自动化测试与本地截图验收；生产部署与线上冒烟记录在本文件末尾补充。**
+状态：**第一次（核心闭环）已完成代码、迁移、自动化测试、本地截图验收、生产 D1 迁移与 Worker 部署；线上公开冒烟通过。**
 
 对应唯一业务规范：[calendar-spec.md](calendar-spec.md)。按用户要求 P03 分两次交付，本文件只记录第一次完成范围；第二次范围见文末“第二次预留”。
 
@@ -88,4 +88,7 @@
 
 ## 七、部署与线上验证
 
-待远端提交、D1 迁移 `0010_p03_operation_plan.sql` 与 Worker 部署完成后在此记录执行结果。
+- 2026-12-16：通过临时 bootstrap 工作流向生产 D1 应用 `0010_p03_operation_plan.sql`，校验查询确认 `operation_goals`、`operation_plans`、`operation_plan_items`、`operation_plan_reviews`、`operation_plan_task_links`、`operation_plan_events` 全部存在（run `49807860193` 成功）。
+- 源码与文档提交：`5dca84c`（`feat(P03): implement phase 1 operation plan core`）；P00 delivery run `49808237391` 成功完成 `npm ci`、`npm test`、`npm run build`、`npm run deploy` 与生产冒烟。
+- 临时工作流已清理：`0e64ba4`、`0ed75a2`。
+- 线上冒烟：`https://ai-2.sorilo-uk.com` 首页 200、未登录受保护路由跳转 `/login`、`/products/plan?...` 返回 303 到 `/login?next=%2Fproducts%2Fplan`；生产页面交互依赖用户本人登录账号验证，未使用任何猜测凭据。
