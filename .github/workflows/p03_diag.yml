@@ -1,0 +1,50 @@
+name: P03 download diagnostic
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/p03_diag.yml']
+permissions:
+  contents: write
+  issues: write
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test fetch and report
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {writeFileSync} from 'node:fs';
+          const lines = [];
+          const log = (m) => { console.log(m); lines.push(m); };
+          log('time ' + new Date().toISOString());
+          for (const [name, url] of [['p03', 'https://aka.doubaocdn.com/s/SzU6xqUEB2'], ['png', 'https://aka.doubaocdn.com/s/Ue6QNDneUi']]) {
+            try {
+              log('fetch ' + name + ' ' + url);
+              const res = await fetch(url, { redirect: 'follow', headers: {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36', 'Accept': '*/*'}, signal: AbortSignal.timeout(20000) });
+              const buf = Buffer.from(await res.arrayBuffer());
+              log('result ' + name + ' status=' + res.status + ' len=' + buf.length + ' type=' + res.headers.get('content-type') + ' final=' + res.url + ' head=' + JSON.stringify(buf.subarray(0, 120).toString('utf8')));
+            } catch (err) {
+              log('error ' + name + ' ' + err.name + ': ' + err.message + ' cause=' + JSON.stringify(err.cause && {code: err.cause.code, message: err.cause.message}));
+            }
+          }
+          try {
+            const dns = await import('node:dns/promises');
+            log('dns ' + JSON.stringify(await dns.lookup('aka.doubaocdn.com', {all: true})));
+          } catch (e) { log('dns error ' + e.message); }
+          const res = await fetch('https://api.github.com/repos/zhangshuaibing01/AI-2/issues', { method: 'POST', headers: {Authorization: 'Bearer ' + process.env.GITHUB_TOKEN, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json', 'X-GitHub-Api-Version': '2022-11-28'}, body: JSON.stringify({title: 'P03 download diagnostic ' + Date.now(), body: lines.join('\n').slice(0, 60000)}), signal: AbortSignal.timeout(30000) });
+          log('issue status ' + res.status + ' ' + (await res.text()).slice(0, 200));
+          writeFileSync('/tmp/diag.txt', lines.join('\n'));
+          NODE
+      - name: Cleanup diagnostic workflow
+        if: always()
+        run: |
+          git config user.name 'AI-2 delivery bot'
+          git config user.email 'actions@users.noreply.github.com'
+          git rm --ignore-unmatch .github/workflows/p03_diag.yml || true
+          if ! git diff --cached --quiet; then
+            git commit -m 'chore(P03): remove download diagnostic workflow'
+            git push origin HEAD:main || true
+          fi
