@@ -104,7 +104,7 @@ db.prepare("INSERT INTO tasks(id,owner_id,title,instructions,priority,planned_da
 for(let i=0;i<6;i++) db.prepare("INSERT INTO tasks(id,owner_id,title,instructions,priority,planned_day,status,executor) VALUES(?,1,?,?,1,?,'pending','human')").run(crypto.randomUUID(),'人工待办'+i,'',todayDate);
 const multiWorkspace=await (await req('/workspace',null,cookie)).text();
 assert.equal(cardValue(multiWorkspace,'待人工处理'),'7');
-assert.doesNotMatch(multiWorkspace,/自动执行任务/);
+assert.doesNotMatch(multiWorkspace.split("<h2>需要你处理</h2>")[1].split("</section>")[0],/自动执行任务/);
 assert.match(multiWorkspace,/filter=human_pending[^"]*">查看更多任务/);
 const multiQueue=await (await req('/tasks/queue?filter=human_pending',null,cookie)).text();
 assert.doesNotMatch(multiQueue,/自动执行任务/);
@@ -112,6 +112,8 @@ for(let i=0;i<6;i++) assert.match(multiQueue,new RegExp('人工待办'+i));
 db.prepare("DELETE FROM tasks WHERE id!=?").run(id);
 const pendingWorkspace=await (await req('/workspace',null,cookie)).text();
 assert.match(pendingWorkspace,/核对库存/);
+for (const heading of ["重点运营任务","AI 工作动态","重点运营产品"]) assert.ok(pendingWorkspace.includes(heading));
+assert.match(pendingWorkspace,/执行实例与调用记录尚未接入/);
 assert.equal(cardValue(pendingWorkspace,'待人工处理'),'1');
 assert.equal(cardValue(pendingWorkspace,'今日待执行'),'1');
 assert.equal(cardValue(pendingWorkspace,'AI 执行中'),'未接入');

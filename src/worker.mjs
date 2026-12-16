@@ -200,6 +200,8 @@ for (const [module,title,tabs] of modules) {
   for (const active of tabs) views.set("/"+module+"/"+active[0],{module,title,tabs,active});
 }
 const shellStyle = `
+.workspace-columns{display:grid;grid-template-columns:2fr 1fr;gap:16px}.workspace-columns section{min-width:0}@media(max-width:760px){.workspace-columns{grid-template-columns:1fr}}
+
 *{box-sizing:border-box}
 html,body{margin:0}
 body{min-height:100vh;background:#f3f5f9;color:#1c293d;font:15px/1.55 Inter,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
@@ -657,6 +659,9 @@ async function taskPanel(stmt, owner, url, workspace, options = {}) {
   }).join("");
   const more = rows.length > size ? `<a href="${escapeText(taskQueueUrl("human_pending", ctx, today))}">查看更多任务</a>` : "";
   const section = `<section><h2>需要你处理</h2>${list || "<p>当前没有符合条件的任务。</p>"}${more}</section>`;
+  const priorityRows = (await stmt("SELECT * FROM tasks WHERE " + clause.where + " AND status!='done' AND priority>=2 ORDER BY priority DESC,planned_day,created_at,id LIMIT 6", ...clause.args).all()).results;
+  const priorityList = priorityRows.map(row => `<div class="task"><div><strong>${escapeText(row.title || "未命名任务")}</strong><small>${["","普通","重要","紧急"][row.priority]} · ${escapeText(taskStates[row.status] || row.status)} · ${escapeText(executorLabels[row.executor] || row.executor)} · ${escapeText(row.planned_day || "未排期")}（UTC）</small></div></div>`).join("");
+  const focusSection = `<div class="workspace-columns"><section><div class="queue-head"><h2>重点运营任务</h2><a href="${escapeText(taskQueueUrl("all",ctx,today))}">查看任务队列</a></div><p>按紧急、重要及计划日期排序</p>${priorityList || "<p>当前范围暂无重要或紧急任务。</p>"}</section><section><h2>AI 工作动态</h2><p>执行实例与调用记录尚未接入，当前无法展示实际运行动态。</p><a href="/ai/connections">查看 AI 接入管理</a></section></div><section><h2>重点运营产品</h2><p>产品身份与运营状态尚未接入，接入后将在此显示当前授权范围内的产品。</p><a href="/products">进入产品运营中心</a></section>`;
   const cards = `<a class="metric-card" href="${escapeText(taskQueueUrl("human_pending", ctx, today))}"><span>待人工处理</span><b>${stats.human_pending}</b><small>人工执行且尚未完成</small></a>
     <a class="metric-card" href="${escapeText(taskQueueUrl("due_today", ctx, today))}"><span>今日待执行</span><b>${stats.due_today}</b><small>计划今日且尚未开始</small></a>
     <a class="metric-card unavailable" href="${escapeText(taskQueueUrl("ai_running", ctx, today))}"><span>AI 执行中</span><b>未接入</b><small>执行实例与调用记录尚未接入</small></a>
@@ -780,7 +785,7 @@ async function taskPanel(stmt, owner, url, workspace, options = {}) {
     }
   })();
   </script>`;
-  return `${modal}${statsSection}${section}${draftSection}<a href="${escapeText(taskQueueUrl("all", ctx, today))}">查看全部任务</a>`;
+  return `${modal}${statsSection}${section}${focusSection}${draftSection}<a href="${escapeText(taskQueueUrl("all", ctx, today))}">查看全部任务</a>`;
 }
 
 function jsonReply(data, status = 200) {
