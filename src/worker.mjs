@@ -1,4 +1,4 @@
-import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions} from "./plans.mjs";
+import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Data, handleP03Action, renderP03Page} from "./plans.mjs";
 const home = `<!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
@@ -202,6 +202,7 @@ for (const [module,title,tabs] of modules) {
 }
 const shellStyle = `
 .plan-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px}.plan-title{font-size:24px;margin:18px 0}.plan-head,.plan-controls,.plan-controls form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.plan-head{justify-content:space-between}.plan-head nav a{display:inline-block;padding:5px 11px;text-decoration:none}.plan-head [aria-current]{background:#284e89;color:white;border-radius:5px}.plan-controls{margin:12px 0;font-size:13px}.plan-scroll{overflow-x:auto}.plan-grid{min-width:680px;border:1px solid #dbe3ef}.plan-row{display:grid;grid-template-columns:110px minmax(0,1fr);border-bottom:1px solid #e6ebf2;min-height:32px}.plan-row>strong{background:#f1f5fa;padding:6px 10px;font-size:13px}.plan-row>div{background:repeating-linear-gradient(to right,#dfe6f0 0 1px,transparent 1px calc(100% / var(--ticks)))}.plan-ticks{display:grid;grid-template-columns:repeat(var(--ticks),1fr);font-size:10px;text-align:center;align-items:center}.plan-track{padding:3px 0}.plan-bar{display:block;min-width:4px;background:#dce9ff;border:1px dashed #5077ad;border-radius:4px;overflow:hidden;white-space:nowrap;text-decoration:none;color:#173863;font-size:12px}.product-directory{max-height:80vh;overflow:auto}
+.p03-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start}.p03-main{min-width:0}.p03-side-card{padding:14px 16px}.p03-side-sub{font-size:12px;color:#6b7d94;margin:0 0 6px}.p03-mini-tabs{display:flex;gap:6px;flex-wrap:wrap;font-size:12px;margin:8px 0}.p03-mini-tabs a{padding:3px 8px;border:1px solid #d8e2f0;border-radius:999px;text-decoration:none;color:#465872}.p03-mini-tabs a[aria-current]{background:#eaf0ff;color:#214daf;border-color:#a9c0ea}.p03-schedule-list li{padding:8px 9px;border:1px solid #e2e8f1;border-radius:8px;background:#fbfcff}.p03-schedule-list a{color:#1c293d;text-decoration:none}.p03-schedule-list small{display:block;color:#6b7d94;font-size:11px;margin-top:3px;overflow-wrap:anywhere}.p03-rhythm{min-width:0}.p03-filter-row{display:flex;gap:12px;flex-wrap:wrap;margin:8px 0}.plan-filter-form{display:flex;align-items:flex-end;gap:6px;flex-wrap:wrap;font-size:12px}.plan-filter-form label{display:flex;flex-direction:column;gap:3px;color:#52637c}.plan-filter-form select{padding:5px 7px;border:1px solid #b7c4d6;border-radius:5px;font:inherit}.plan-filter-form button{padding:5px 10px;border:1px solid #3c62ad;border-radius:5px;background:#f7faff;color:#214daf;font:inherit}.plan-lane{position:relative;min-height:34px}.plan-bar{position:absolute;height:21px;line-height:21px;padding:0 6px;border-radius:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none;font-size:11px;box-sizing:border-box}.plan-bar.active{background:#2f5f9e;color:#fff;border:1px solid #1b3f6f}.plan-bar.candidate{background:#fff3d6;color:#6f4b05;border:2px dashed #b07913}.plan-bar.draft,.plan-bar[data-kind="draft"]{background:#eef2f8;color:#3a4d68;border:1px dashed #77879c}.plan-empty{position:absolute;left:8px;top:9px;color:#8a98ab;font-size:11px}.plan-marker{position:absolute;white-space:nowrap;text-decoration:none;font-size:10px;padding:1px 4px;border-radius:3px}.plan-marker.actual{bottom:1px;background:#e7f4ec;color:#1c6a41;border:1px solid #9fd0b1}.plan-marker.goal{top:7px;background:#e9efff;color:#214daf;border:1px solid #a7bff0}.p03-legend{font-size:11px;color:#5b6d84}.legend-swatch{display:inline-block;width:16px;height:8px;vertical-align:middle;margin:0 3px 0 8px}.legend-swatch.active{background:#2f5f9e}.legend-swatch.candidate{background:#fff3d6;border:1px dashed #b07913}.legend-swatch.draft{background:#eef2f8;border:1px dotted #77879c}.legend-diamond{color:#214daf;margin-left:8px}.legend-check{color:#1c6a41;margin-left:8px}.p03-form-group{border-top:1px solid #e2e8f1;margin-top:12px;padding-top:10px}.p03-form-group summary{cursor:pointer;color:#2458c6;font-size:13px;margin-bottom:8px}.p03-form label{display:block;font-size:13px;color:#52637c;margin-bottom:8px}.p03-form input,.p03-form select,.p03-form textarea,.drawer-body .p03-form input,.drawer-body .p03-form select,.drawer-body .p03-form textarea{display:block;width:100%;margin-top:4px;padding:8px 9px;border:1px solid #afbdd1;border-radius:6px;font:inherit;background:#fff;box-sizing:border-box}.p03-bullets{margin:6px 0;padding-left:20px;font-size:13px}.p03-table td small{display:block}.p03-inline-row td{border-top:0;padding-top:0}.p03-day-agenda{margin:12px 0 0;padding:14px 16px}.p03-new-plan{margin-bottom:16px}.p03-legacy{margin-top:12px}.goal-drawer{width:min(820px,calc(100vw - 24px))}.plan-drawer{width:min(860px,calc(100vw - 24px))}.item-drawer{width:min(760px,calc(100vw - 24px))}.compare-drawer{width:min(1080px,calc(100vw - 24px))}.alert.info{background:#f3f7ff;border:1px solid #b9cdf1;color:#294f92}@media(max-width:1180px){.p03-grid{grid-template-columns:minmax(0,1fr)}.p03-side-card{position:static}}@media(max-width:760px){.plan-summary{grid-template-columns:minmax(0,1fr)}}
 
 .product-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px}.product-directory{align-self:start}.product-item{display:block;padding:10px;border-bottom:1px solid #e0e6ee;overflow-wrap:anywhere}.product-item small{display:block;color:#718198}.product-main{min-width:0}@media(max-width:760px){.product-layout{grid-template-columns:minmax(0,1fr)}}
 
@@ -576,7 +577,7 @@ async function saveTask(request, stmt, owner, master, url) {
   const data = new URLSearchParams(await request.text());
   const action = data.get("action") || "";
   const id = (data.get("id") || "").trim();
-  if (!/^[0-9a-f-]{36}$/.test(id)) return reply("任务编号无效",400);
+  if (!/^[0-9a-f-]{36}$/.test(id) && !/^p03-[0-9a-f]{32}$/.test(id)) return reply("任务编号无效",400);
   if (action === "advance") {
     const current = data.get("from");
     if (!["pending","active"].includes(current)) return reply("操作无效",400);
@@ -940,8 +941,8 @@ async function taskPanel(stmt, owner, url, workspace, options = {}) {
   const aiTaskId = url.searchParams.get("ai_task") || "";
   const todoTab = ["detail","ai","knowledge","history"].includes(url.searchParams.get("tab") || "") ? url.searchParams.get("tab") : "detail";
   const drawers = [
-    /^[0-9a-f-]{36}$/i.test(todoId) ? await renderTodoDrawer(stmt, owner, clause, todoId, todoTab, scope) : "",
-    /^[0-9a-f-]{36}$/i.test(taskId) ? await renderTaskDrawer(stmt, owner, clause, taskId, ctx, scope) : "",
+    /^(?:[0-9a-f-]{36}|p03-[0-9a-f]{32})$/i.test(todoId) ? await renderTodoDrawer(stmt, owner, clause, todoId, todoTab, scope) : "",
+    /^(?:[0-9a-f-]{36}|p03-[0-9a-f]{32})$/i.test(taskId) ? await renderTaskDrawer(stmt, owner, clause, taskId, ctx, scope) : "",
     /^[0-9a-f-]{36}$/i.test(aiTaskId) ? await renderAiTaskDrawer(stmt, owner, clause, aiTaskId, activeModel, scope) : ""
   ].join("");
   return `${modal}${statsSection}${section}${focusSection}${productSection}${draftSection}<a href="${escapeText(taskQueueUrl("all", ctx, today))}">查看全部任务</a>${drawers}`;
@@ -2327,13 +2328,19 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     if (view.active[0] !== "plan") return reply("请求方法不支持", 405);
     if (request.headers.get("Origin") !== url.origin) return reply("请求来源无效", 403);
     if (!selected || !request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")) return reply("请求无效", 400);
-    const data = Object.fromEntries(new URLSearchParams(await request.text()));
+    const params = new URLSearchParams(await request.text());
+    const data = Object.fromEntries(params);
+    if (String(data.action || "").trim()) {
+      const result = await handleP03Action({db, owner, scope:planScope, product:selected, customerName:scope.customer?.name || "", form:params});
+      return redirect(productHref(selected, url.pathname, result.params || {}) + (result.hash || ""));
+    }
     try { await savePlanDraft(db, owner, planScope, data); } catch (error) { return reply(escapeText(error.message), 400); }
     return redirect(productHref(selected, url.pathname));
   }
   const today = new Date().toISOString().slice(0, 10);
   const activeTab = view.active[0];
   let stageTargets = [], histories = [], reports = [], planDrafts = [];
+  let p03Data = null, p03ActiveGoal = null, p03ActivePlan = null;
   let related = {tasks:[], events:[]};
   if (selected) {
     stageTargets = await loadProductStageTargets(stmt, owner, scope, selected);
@@ -2341,6 +2348,11 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     reports = await loadProductReports(stmt, owner, scope, selected);
     related = await loadRelatedProductData(stmt, owner, scope.customer.id, relatedRefs);
     if (["plan", "overview", "records"].includes(activeTab) || url.searchParams.has("future")) planDrafts = await listPlanDrafts(db, owner, planScope);
+    if (activeTab === "plan") {
+      p03Data = await loadP03Data(db, owner, planScope);
+      p03ActiveGoal = p03Data.goals.find(goal => goal.status === "active") || null;
+      p03ActivePlan = p03Data.plans.find(plan => plan.status === "active") || null;
+    }
   }
   const activeTarget = stageTargets.find(item => item.status === "active") || null;
   const candidates = stageTargets.filter(item => item.status === "candidate");
@@ -2419,6 +2431,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     </details></aside>`;
 
   let sections = "";
+  let p03Overlays = "";
   if (activeTab === "overview") {
     let stageHtml;
     if (selected) {
@@ -2488,17 +2501,16 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     const processSection = `<section class="product-overview card" id="product-process"><div class="section-head"><h2>运营进程</h2></div>${processHtml}<p class="overview-links"><a href="${escapeText(selected ? productHref(selected, "/products/plan") : "/products/plan")}">进入运营节奏与计划（03）</a></p></section>`;
     sections = `<div class="overview-grid">${stageSection}${aiSection}${relatedSection}${processSection}</div>`;
   } else if (activeTab === "plan") {
-    const entries = planDrafts.map(draft => `<div class="task" id="draft-${escapeText(draft.id)}"><div><strong>${escapeText(draft.title)}</strong><small>草稿 · ${escapeText(draft.start_day)} 至 ${escapeText(draft.end_day)}</small><p>${escapeText(draft.goal)}</p><p>假设与数据缺口：${escapeText(draft.assumptions || "未填写")}</p></div></div>`).join("");
-    const targetSummary = !selected ? "<p>请选择商品查看当前目标。</p>" : activeTarget
-      ? `<p><span class="status-tag ok">已生效阶段目标</span> ${escapeText(activeTarget.stage)}（v${activeTarget.version}）· ${escapeText(activeTarget.primary_goal)}</p><p class="field-note">${escapeText(stageProgress(activeTarget, today))} · 偏差：${escapeText(parseDeviation(activeTarget.primary_actual, activeTarget.primary_target).text)}</p><p><a href="${escapeText(productHref(selected, "/products/overview", {stage_panel:1, tab:"target"}) + "#w07-drawer")}">查看 W07 阶段目标与依据</a></p>`
-      : `<p>尚无已生效目标。<a href="${escapeText(productHref(selected, "/products/overview", {stage_panel:1, tab:"target"}) + "#w07-drawer")}">制定阶段目标候选</a></p>`;
-    const reportSummary = !selected ? "<p>请选择商品查看 AI 判断。</p>" : latestReport
-      ? `<p>最近报告 v${latestReport.version}：${escapeText((normalizeProductReport(parseJsonSafe(latestReport.report_json, null))?.conclusion || "内容无法解析").slice(0, 180))}</p><p><a href="${escapeText(productHref(selected, "/products/overview", {report:latestReport.id, rtab:"summary"}) + "#w08-report")}">查看 W08 完整报告</a></p>`
-      : `<p>尚无真实 AI 分析。<a href="${escapeText(productHref(selected, "/products/overview", {analyze:1}) + "#w09-dialog")}">发起专项分析</a></p>`;
-    const createOpen = url.searchParams.get("create") === "1" ? " open" : "";
-    const recentTasks = related.tasks.filter(task => task.status !== "done").slice(0, 8);
-    const scheduleList = recentTasks.length ? `<ul class="compact-list">${recentTasks.map(task => `<li><a href="${escapeText(productHref(selected, "/products/tasks"))}">${escapeText(task.title || "未命名任务")}</a> · ${escapeText(taskStates[task.status] || task.status)} · ${escapeText(task.planned_day || "未排期")}（UTC）</li>`).join("")}</ul>` : "<p>当前没有未完成的关联执行安排。</p>";
-    sections = `<h2 class="plan-title">运营节奏与计划</h2><div class="plan-summary"><section><h2>当前主要目标</h2>${selected ? targetSummary : "<p>请选择商品查看当前目标。</p>"}</section><section><h2>当前运行方案</h2><p>${activeTarget ? "当前仅建立基础版阶段目标，完整 P03 生效方案、推演与审批流尚未接入。" : "尚无已生效方案。"}</p><p class="field-note">以下计划草稿均为候选，不自动启用或创建任务。</p></section><section><h2>AI 分析与判断</h2>${selected ? reportSummary : "<p>请选择商品查看 AI 判断。</p>"}</section></div>${calendarPanel(url, planDrafts, selected, escapeText)}<section class="create"><h2>运营节奏与计划草稿</h2><p>草稿不会自动启用或创建任务；完整计划审批与推演在 P03 深化。</p>${selected ? `<details id="new-plan"${createOpen}><summary>新建计划草稿 W06</summary><form method="post" action="${escapeText(productHref(selected, "/products/plan"))}"><input type="hidden" name="id" value="${crypto.randomUUID()}"><label>计划名称<input name="title" required maxlength="120"></label><label>运营目标<textarea name="goal" required maxlength="2000"></textarea></label><label>运营维度<select name="dimension">${planDimensions.map(item => `<option>${escapeText(item)}</option>`).join("")}</select></label><label>开始日期<input type="date" name="start_day" required></label><label>结束日期<input type="date" name="end_day" required></label><label>假设与数据缺口<textarea name="assumptions" maxlength="2000"></textarea></label><button>保存草稿</button></form></details>` : "<p>请选择商品以创建计划。</p>"}${entries || "<p>暂无计划草稿。</p>"}</section><section><h2>近期执行安排</h2>${selected ? scheduleList : "<p>请选择商品查看执行安排。</p>"}<p class="field-note">生效计划与自动调度尚未接入；这里仅汇总 09 关联任务中的未完成记录。</p><p><a href="${escapeText(selected ? productHref(selected, "/products/tasks") : "/products/tasks")}">查看关联任务（W11）</a></p></section>`;
+    if (!selected) {
+      const emptyP03 = renderP03Page({url, product:null, esc:escapeText, productHref, planHref:()=>"/products/plan", data:{goals:[],plans:[],items:[],reviews:[],links:[],events:[]}, activeGoal:null, activePlan:null, activeTarget:null, latestReport:null, reports, related, planDrafts:[], parseDeviation, stageProgress, formatUtcTime, taskStates, executorLabels, normalizeProductReport, parseJsonSafe, productDisplayTitle, taskProductText});
+      sections = emptyP03.sections;
+      p03Overlays = emptyP03.overlays;
+    } else {
+      const planHref = (extra = {}, hash = "") => productHref(selected, "/products/plan", extra) + hash;
+      const p03 = renderP03Page({url, product:selected, esc:escapeText, productHref, planHref, data:p03Data, activeGoal:p03ActiveGoal, activePlan:p03ActivePlan, activeTarget, latestReport, reports, related, planDrafts, parseDeviation, stageProgress, formatUtcTime, taskStates, executorLabels, normalizeProductReport, parseJsonSafe, productDisplayTitle, taskProductText});
+      sections = p03.sections;
+      p03Overlays = p03.overlays;
+    }
   } else if (activeTab === "tasks") {
     const taskStore = selected ? {id:selected.storeId, name:selected.storeName, listing_count:products.filter(product => product.storeId === selected.storeId).length} : selectedStore;
     const queueOptions = {scope, selectedStore:taskStore, basePath:"/products/tasks"};
@@ -2561,6 +2573,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       if (token) overlays += renderProcessDrawer({kind, token, product:selected, basePath:url.pathname, scope, histories, stageTargets, tasks:related.tasks, events:related.events, reports, drafts:planDrafts});
     }
   }
+  overlays += p03Overlays;
   const nonce = topbar.match(/nonce="([^"]+)"/)?.[1];
   const panel = `<div data-product-workspace><div class="product-layout">${directory}<div class="product-main">${identity}<nav class="tabs" aria-label="产品运营页签">${tabs}</nav>${sections}</div></div>${overlays}${nonce ? `<script nonce="${nonce}">
   (function(){
