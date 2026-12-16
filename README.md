@@ -40,11 +40,13 @@ P07 阶段入口：[库存与货件详细建设规划](00_PROJECT/STAGES/P07_INV
 
 P08 阶段入口：[运营记录详细建设规划](00_PROJECT/STAGES/P08_OPERATION_RECORD.md)，完整详细规范保存在 [第08页 operation-record-spec.md](01_DASHBOARD/design/02_产品运营中心/06_运营记录/operation-record-spec.md)。
 
-P11 阶段入口：[AI 智能中心详细建设规划](00_PROJECT/STAGES/P11_AI_CENTER.md)，完整详细规范保存在 [第11页 ai-center-spec.md](01_DASHBOARD/design/05_AI智能中心/ai-center-spec.md)。P09、P10已确认，P11 V1.4第21–22节补充P09/P10能力映射；P09 V2.5第26节补充P10知识联动；P12待详细规划，正式建设顺序不变。
+P11 阶段入口：[AI 智能中心详细建设规划](00_PROJECT/STAGES/P11_AI_CENTER.md)，完整详细规范保存在 [第11页 ai-center-spec.md](01_DASHBOARD/design/05_AI智能中心/ai-center-spec.md)。P09、P10、P12已确认，P11 V1.5第21–23节补充P09/P10/P12联动；P09 V2.6第26–27节补充P10/P12联动，P10 V1.3第24节补充P12联动；P00–P12详细规划已归档，P13、P14待规划，正式建设顺序不变。
 
 P09 阶段入口：[任务与巡检中心详细建设规划](00_PROJECT/STAGES/P09_TASK_INSPECTION.md)，完整详细规范保存在 [第09页 task-inspection-spec.md](01_DASHBOARD/design/03_任务与巡检中心/task-inspection-spec.md)。
 
 P10 阶段入口：[运营知识库详细建设规划](00_PROJECT/STAGES/P10_KNOWLEDGE_BASE.md)，完整详细规范保存在 [第10页 knowledge-spec.md](01_DASHBOARD/design/04_运营知识库/knowledge-spec.md)。
+
+P12 阶段入口：[软件对接中心详细建设规划](00_PROJECT/STAGES/P12_INTEGRATION_CENTER.md)，完整详细规范保存在 [第12页 integration-center-spec.md](01_DASHBOARD/design/06_软件对接中心/integration-center-spec.md)。
 
 ## 设计及读取位置
 
