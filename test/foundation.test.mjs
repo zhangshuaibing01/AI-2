@@ -26,6 +26,8 @@ db.exec(readFileSync(new URL('../migrations/0012_p04_market_competition.sql', im
 db.exec(readFileSync(new URL('../migrations/0012_p04_market_competition.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0013_p04_phase2_ai.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0013_p04_phase2_ai.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0014_p05_keyword_ads.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0014_p05_keyword_ads.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -565,7 +567,7 @@ try {
     const marketChild=await (await req('/products/market?'+childQuery,null,cookie)).text();
     for(const marker of ['P04 市场与竞品','市场需求','有效样本','子体黑色','ASIN B0CHILD001','产品档案 W05']) assert.ok(marketChild.includes(marker),marker);
     assert.match(marketChild,/href="\/products\/market\?store=6366&amp;asin=B0CHILD002&amp;sku=SKU-CHILD-WHITE"/);
-    for(const [tab,label] of [['keywords-ads','关键词与广告'],['price-profit','价格与利润'],['inventory','库存与货件']]) {
+    for(const [tab,label] of [['price-profit','价格与利润'],['inventory','库存与货件']]) {
       const html=await (await req('/products/'+tab+'?'+childQuery,null,cookie)).text();
       assert.ok(html.includes(label),label);
       assert.ok(html.includes('专项页签待深化'),tab);
@@ -1843,6 +1845,272 @@ const p02Today=new Date().toISOString().slice(0,10);
     throw error;
   }
 }
+
+// ===== P05 关键词与广告完整流程 =====
+    const p05Url='/products/keywords-ads?store=6366&asin=B0CHILD001&sku=SKU-CHILD-BLACK';
+    const p05Period={period_mode:'custom',ps:'2026-12-01',pe:'2026-12-31'};
+    const p05Query=new URLSearchParams(p05Period).toString();
+    const p05Get=p05Url+'&'+p05Query;
+    const postP05=body=>req(p05Url,{...p05Period,...body},cookie);
+    const p05Loc=res=>new URL(res.headers.get('location'),origin);
+    let p05html=await (await req(p05Get,null,cookie)).text();
+    for(const marker of ['关键词与广告','有效关键词资产','自然排名目标达成','推广监控 W05–W09','关键词库 W10–W14','广告结构 W15–W17','搜索词分析 W18–W19','待优化事项','尚无成功的基础推广综合分析报告']) assert.ok(p05html.includes(marker),marker);
+    p05html=await (await req(p05Get+'&tab=library',null,cookie)).text();
+    for(const marker of ['关键词库（W10–W14）','W10 新增关键词','W11 批量管理','W12 AI 关键词挖掘','W22 新建推广计划']) assert.ok(p05html.includes(marker),marker);
+
+    // W10 新增关键词、规范化去重、属性编辑、目标字段生成候选版本且不直接覆盖生效目标
+    let p05res=await postP05({action:'keyword_add',keywords:'wireless earbuds\nwireless earbuds'}); assert.equal(p05res.status,303);
+    assert.match(p05Loc(p05res).searchParams.get('error')||'',/重复关键词/);
+    p05res=await postP05({action:'keyword_add',keywords:'wireless earbuds',value:'key',promo_status:'testing',source:'manual',relevance:'5',tags:'核心词,音频',target_natural_rank:'10',target_ad_rank:'3',cost_budget_limit:'60',budget_currency:'USD',source_note:'人工核实'});
+    assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'keywords_added');
+    assert.equal(db.prepare("SELECT count(*) AS n FROM kw_keywords WHERE owner_id=1 AND normalized_key='wireless earbuds' AND archived=0").get().n,1);
+    const kw1=db.prepare("SELECT * FROM kw_keywords WHERE owner_id=1 AND normalized_key='wireless earbuds' AND archived=0").get();
+    assert.ok(kw1); assert.equal(kw1.value,'key'); assert.equal(kw1.promo_status,'testing'); assert.equal(kw1.target_natural_rank,10);
+    p05res=await postP05({action:'keyword_add',keywords:'Wireless Earbuds'}); assert.equal(p05res.status,303);
+    assert.match(p05Loc(p05res).searchParams.get('error')||'',/已存在/);
+    p05res=await postP05({action:'keyword_add',keywords:'sport headphones',value:'normal',promo_status:'not_promoted',source:'manual',relevance:'3',target_natural_rank:'15'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'keywords_added');
+    const kw2=db.prepare("SELECT * FROM kw_keywords WHERE owner_id=1 AND normalized_key='sport headphones' AND archived=0").get();
+    assert.ok(kw2);
+    p05res=await postP05({action:'keyword_update',id:kw1.id,keyword:'Wireless Earbuds',value:'core',relevance:'4',tags:'核心词,音频,主推',promo_status:'testing',source:'manual',reason:'人工核实调整分类'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'keyword_updated');
+    assert.equal(db.prepare('SELECT value FROM kw_keywords WHERE id=?').get(kw1.id).value,'core');
+    p05res=await postP05({action:'keyword_update',id:kw1.id,keyword:'Wireless Earbuds',target_natural_rank:'5',target_ad_rank:'3',cost_budget_limit:'80',budget_currency:'USD',reason:'收紧目标'}); if(p05res.status!==303) console.log('P05_ERR1',p05res.status,await p05res.text()); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'target_candidate');
+    const candPlanId=p05Loc(p05res).searchParams.get('pid'); assert.ok(candPlanId);
+    assert.equal(db.prepare('SELECT target_natural_rank FROM kw_keywords WHERE id=?').get(kw1.id).target_natural_rank,10);
+    assert.equal(db.prepare('SELECT status FROM kw_promo_plans WHERE id=?').get(candPlanId).status,'pending_review');
+    p05res=await postP05({action:'plan_review',id:candPlanId,decision:'approve',opinion:'目标修改候选审核通过'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'plan_approved');
+    assert.equal(db.prepare('SELECT status FROM kw_promo_plans WHERE id=?').get(candPlanId).status,'active');
+    assert.equal(db.prepare('SELECT target_natural_rank FROM kw_keywords WHERE id=?').get(kw1.id).target_natural_rank,5);
+
+    // W11 批量预览与确认应用
+    p05res=await postP05({action:'keyword_bulk_preview',ids:kw1.id,bulk_action:'add_tags',bulk_val:'批量测试'}); assert.equal(p05res.status,303);
+    let p05loc=p05Loc(p05res); assert.equal(p05loc.searchParams.get('m5_panel'),'bulk'); assert.equal(p05loc.searchParams.get('preview'),'1');
+    p05html=await (await req(p05Get+'&'+p05loc.searchParams.toString(),null,cookie)).text();
+    assert.ok(p05html.includes('W11 批量管理预览')); assert.ok(p05html.includes('确认应用'));
+    p05res=await postP05({action:'keyword_bulk_apply',ids:kw1.id,bulk_action:'add_tags',bulk_val:'批量测试',reason:'批量打标'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'bulk_applied');
+    assert.match(db.prepare('SELECT tags_json FROM kw_keywords WHERE id=?').get(kw1.id).tags_json,/批量测试/);
+
+    // 广告结构：活动 / 广告组 / 关联商品 / 投放 / 报表 / 位置 / 搜索词 / 操作记录
+    p05res=await postP05({action:'campaign_save',external_id:'CAMP-001',name:'核心词精准测试活动',campaign_type:'sponsored_products',budget_amount:'30',budget_currency:'USD',budget_level:'campaign',status:'enabled',start_date:'2026-12-01',source:'manual',source_ref:'后台截图'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'campaign_saved');
+    const camp=db.prepare("SELECT * FROM kw_campaigns WHERE owner_id=1 AND external_id='CAMP-001'").get(); assert.ok(camp);
+    p05res=await postP05({action:'ad_group_save',campaign_id:camp.id,external_id:'AG-001',name:'核心词精准组',status:'enabled',default_bid:'0.8',bid_currency:'USD'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'ad_group_saved');
+    const grp=db.prepare("SELECT * FROM kw_ad_groups WHERE owner_id=1 AND external_id='AG-001'").get(); assert.ok(grp);
+    p05res=await postP05({action:'group_product_add',ad_group_id:grp.id,product_asin:'B0CHILD001',product_sku:'SKU-CHILD-BLACK'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'group_product_added');
+    p05res=await postP05({action:'target_save',ad_group_id:grp.id,external_id:'TGT-001',target_kind:'keyword',keyword_text:'wireless earbuds',keyword_id:kw1.id,match_type:'exact',bid:'0.9',bid_currency:'USD',status:'enabled'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'target_saved');
+    const tgt=db.prepare("SELECT * FROM kw_ad_targets WHERE owner_id=1 AND external_id='TGT-001'").get(); assert.ok(tgt); assert.equal(tgt.keyword_id,kw1.id);
+    p05res=await postP05({action:'rank_add',keyword_id:kw1.id,observed_date:'2026-12-15',natural_status:'ranked',natural_rank:'7',ad_status:'ranked',ad_rank:'2',campaign_id:camp.id,source:'人工核实',source_ref:'前台截图',nature:'actual',collected_count:'1',observation_condition:'美国站无痕窗口'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'rank_added');
+    const rank1=db.prepare('SELECT * FROM kw_rank_observations WHERE owner_id=1 AND keyword_id=? ORDER BY created_at DESC LIMIT 1').get(kw1.id);
+    assert.equal(rank1.natural_rank,7); assert.equal(rank1.ad_attribution,'linked_campaign');
+    p05res=await postP05({action:'rank_add',keyword_id:kw2.id,observed_date:'2026-12-15',natural_status:'not_ranked',ad_status:'ranked',ad_rank:'4',source:'人工核实',nature:'actual'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'rank_added');
+    const rank2=db.prepare('SELECT * FROM kw_rank_observations WHERE owner_id=1 AND keyword_id=? ORDER BY created_at DESC LIMIT 1').get(kw2.id);
+    assert.equal(rank2.natural_rank,null); assert.equal(rank2.ad_attribution,'unattributed');
+    p05res=await postP05({action:'bsr_add',observed_date:'2026-12-15',bsr_rank:'1200',category_id:'123456',category_name:'厨房收纳',source:'人工核实'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'bsr_added');
+    p05res=await postP05({action:'product_sales_add',stat_date:'2026-12-15',total_sales:'199.95',sales_units:'10',currency:'USD',source:'人工核实'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'product_sales_added');
+    p05res=await postP05({action:'metrics_add',granularity:'campaign',campaign_id:camp.id,stat_date:'2026-12-15',impressions:'2000',clicks:'30',cost:'18',attributed_orders:'3',ad_sales:'60',currency:'USD',maturity:'mature',source:'人工录入'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'metrics_saved');
+    p05res=await postP05({action:'metrics_add',granularity:'target',campaign_id:camp.id,ad_group_id:grp.id,target_id:tgt.id,stat_date:'2026-12-15',impressions:'1200',clicks:'10',cost:'12',attributed_orders:'2',ad_sales:'40',currency:'USD',maturity:'mature',source:'人工录入'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'metrics_saved');
+    p05res=await postP05({action:'placement_add',granularity:'target',campaign_id:camp.id,ad_group_id:grp.id,target_id:tgt.id,placement:'top_search',period_start:'2026-12-01',period_end:'2026-12-15',impressions:'500',clicks:'6',cost:'7.2',attributed_orders:'1',ad_sales:'20',currency:'USD',bid_adjustment_pct:'20',source:'人工录入'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'placement_added');
+    p05res=await postP05({action:'search_term_add',campaign_id:camp.id,ad_group_id:grp.id,target_id:tgt.id,search_term:'wireless earbuds',match_type:'exact',period_start:'2026-12-01',period_end:'2026-12-15',impressions:'600',clicks:'10',cost:'8',attributed_orders:'2',ad_sales:'39.98',currency:'USD',attribution_window:'7d',maturity:'mature',source:'人工录入'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'search_term_added');
+    const stHigh=db.prepare("SELECT * FROM kw_ad_search_terms WHERE owner_id=1 AND search_term='wireless earbuds'").get(); assert.ok(stHigh); assert.equal(stHigh.keyword_id,kw1.id);
+    p05res=await postP05({action:'search_term_add',campaign_id:camp.id,ad_group_id:grp.id,target_id:tgt.id,search_term:'earbuds case',match_type:'broad',period_start:'2026-12-01',period_end:'2026-12-15',impressions:'300',clicks:'6',cost:'4.2',attributed_orders:'0',ad_sales:'0',currency:'USD',attribution_window:'7d',maturity:'pending',source:'人工录入'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'search_term_added');
+    const stLow=db.prepare("SELECT * FROM kw_ad_search_terms WHERE owner_id=1 AND search_term='earbuds case'").get(); assert.ok(stLow);
+    p05res=await postP05({action:'operation_add',entity_type:'target',entity_label:'wireless earbuds',change_type:'bid',nature:'actual',old_value:'0.8',new_value:'0.9',observed_at:'2026-12-14',reason:'按计划调整竞价',evidence:'后台截图',source:'人工核实',keyword_id:kw1.id,campaign_id:camp.id,target_id:tgt.id}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'operation_added');
+
+    // 搜索词动作：加入词库/继续观察/否定候选
+    p05res=await postP05({action:'st_to_library',id:stHigh.id}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'st_keyword_added');
+    p05res=await postP05({action:'st_to_observe',id:stLow.id,observe_until:'2027-01-15',review_condition:'核实归因成熟度与相关性'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'st_observe_added');
+    p05res=await postP05({action:'st_negative_candidate',id:stLow.id,reason:'疑似低效流量，待人工审核'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'st_negative_candidate');
+    assert.ok(db.prepare("SELECT id FROM kw_optimization_items WHERE owner_id=1 AND item_type='low_effort_traffic'").get());
+
+    // 事项校验生成与详情/动作
+    p05res=await postP05({action:'item_scan'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'items_scanned');
+    const itemTypes=db.prepare('SELECT DISTINCT item_type FROM kw_optimization_items WHERE owner_id=1').all().map(r=>r.item_type);
+    for(const t of ['rank_deviation','high_conversion_search_term','low_effort_traffic']) assert.ok(itemTypes.includes(t),t);
+    const rankItem=db.prepare("SELECT * FROM kw_optimization_items WHERE owner_id=1 AND item_type='rank_deviation' ORDER BY created_at DESC LIMIT 1").get(); assert.ok(rankItem);
+    p05res=await postP05({action:'item_update',id:rankItem.id,update_action:'observe',observe_until:'2027-01-10',review_condition:'复核排名与目标'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'item_updated');
+    p05res=await postP05({action:'item_add',title:'人工核实项：补充广告位置报表',item_type:'manual',priority:'low',summary:'人工记录待优化项'}); assert.equal(p05res.status,303);
+    assert.equal(p05Loc(p05res).searchParams.get('saved'),'item_added');
+
+    // 页面与抽屉渲染
+    for(const [suffix,markers] of [
+      ['&m5_panel=add_kw',['W10 新增关键词']],
+      ['&m5_panel=bulk',['W11 批量管理关键词']],
+      ['&m5_panel=keyword&id='+kw1.id+'&ktab=overview',['W06','Wireless Earbuds','核心词']],
+      ['&m5_panel=keyword&id='+kw1.id+'&ktab=trend',['W07']],
+      ['&m5_panel=keyword&id='+kw1.id+'&ktab=placement',['W08']],
+      ['&m5_panel=keyword&id='+kw1.id+'&ktab=ops',['W09']],
+      ['&m5_panel=keyword&id='+kw1.id+'&ktab=edit',['W13']],
+      ['&m5_panel=ad_data',['广告数据与结构录入（人工核实）']],
+      ['&m5_panel=campaign&id='+camp.id,['W15 广告活动详情：核心词精准测试活动']],
+      ['&m5_panel=ad_group&id='+grp.id,['W16 广告组详情：核心词精准组']],
+      ['&m5_panel=target&id='+tgt.id,['W17 投放详情：wireless earbuds']],
+      ['&m5_panel=search_term&id='+stLow.id,['W19 搜索词详情：earbuds case']],
+      ['&m5_panel=items',['W21 全部待优化事项']],
+      ['&m5_panel=item&id='+rankItem.id,['W20 优化事项详情']],
+      ['&m5_panel=plans',['推广计划']]
+    ]) {
+      p05html=await (await req(p05Get+suffix,null,cookie)).text();
+      for(const marker of markers) assert.ok(p05html.includes(marker),suffix+':'+marker);
+    }
+    p05html=await (await req(p05Get+'&tab=structure',null,cookie)).text();
+    for(const marker of ['广告结构（W15–W17）','核心词精准测试活动','W15 详情']) assert.ok(p05html.includes(marker),marker);
+    p05html=await (await req(p05Get+'&tab=structure&struct=groups',null,cookie)).text();
+    assert.ok(p05html.includes('核心词精准组'));
+    p05html=await (await req(p05Get+'&tab=structure&struct=targets',null,cookie)).text();
+    assert.ok(p05html.includes('wireless earbuds'));
+    p05html=await (await req(p05Get+'&tab=terms',null,cookie)).text();
+    for(const marker of ['搜索词分析（W18–W19）','earbuds case','wireless earbuds']) assert.ok(p05html.includes(marker),marker);
+
+    // P05 AI 调用 mock（与 P04 共用已验证测试模型 ep-test-endpoint / fixture-ark-key）
+    const p05PrevFetch=globalThis.fetch;
+    let p05LastPrompt='', p05Fail=false, p05BadOutput=false;
+    const p05Reply=obj=>p05BadOutput?Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'```json\n{"unexpected":"x"}\n```'}]}]}):Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'```json\n'+JSON.stringify(obj)+'\n```'}]}]});
+    const p05Analysis={summary:'AI测试：关键词推广排名偏离目标，广告归因订单需结合搜索词核实。',overview:{conclusion:'排名与目标存在偏离，推广需结合搜索词核实',stage_goal:'重点推广',achievement:'未达标',limits:'样本有限',evidence:['wireless earbuds 自然排名 #7']},rank_diagnosis:{conclusion:'自然排名未达 Top 5',initial_vs_target_vs_actual:'目标 Top 5，实际 #7',stability:'仅一次观察',coverage:'单日观察',factors:['样本少'],evidence:['自然排名 #7']},efficiency:{conclusion:'投放级有点击有订单，需核实搜索词',cost_structure:'投放级花费 12',attribution_maturity:'标记 mature，样本小仍需核实',marginal_assumption:'利润未知',gaps:['P10 未接入'],evidence:['花费 12 / 点击 10 / 订单 2']},placements:{conclusion:'top_search 位置有点击与订单',granularity_note:'位置数据为 target 层级，不拆分到单词',evidence:['top_search 花费 7.2'],gaps:[]},recommendations:[{action_type:'verify',title:'先核实搜索词与归因',description:'人工核对搜索词报表与归因窗口',priority:'high',expected_impact:'待验证'}],data_knowledge:{sources:['排名观察','投放级报表','搜索词报表'],observed_conditions:['美国站人工核实'],attribution_window:'7d',model_note:'样本有限，不代表因果',gaps:['P10 知识库未接入']},forecasts:[{metric:'自然排名',horizon:'14天',scenario:'维持当前出价',direction:'上升',range_text:'待验证',rationale:'样本不足',confidence:'低'}]};
+    const p05Mining={summary:'AI测试：挖掘到候选关键词方向。',search_directions:['音频配件方向'],candidates:[{keyword:'earbuds case',source_kind:'ai_generated',reason:'配套需求，待核实',data_gap:'搜索量、竞争度待核实'},{keyword:'wireless earbuds',source_kind:'ai_generated',reason:'已存在词库，重复候选'}],data_gaps:['搜索量待核实']};
+    const p05Plan={summary:'AI测试：提供保守测试与增长两个候选情景。',data_assessment:'有真实排名与广告录入，但利润库存未接入',scenarios:[{key:'conservative',name:'保守测试',description:'小预算测试精准投放，先核实搜索词',cycle_days:14,budget_total:140,budget_currency:'USD',daily_budget_ref:10,bid_strategy:'保持或小幅调整出价',placement_strategy:'仅 top_search 位置观察',match_strategy:'精准匹配',expected_rank:'14天内目标 Top 8 待验证',expected_sales_profit:'待验证，不承诺利润',constraints_check:'利润库存数据缺失，待人工核实',risks:['样本小'],assumptions:['预算稳定'],tasks:[{title:'核实搜索词报表',description:'人工核对搜索词与归因',priority:'high'}],review_conditions:['第7天复核排名与花费'],forecast:{metric:'自然排名',horizon:'14天',scenario:'保守测试',direction:'上升',range_text:'待验证',rationale:'样本不足',confidence:'低'}},{key:'growth',name:'增长情景',description:'提高预算并扩展匹配',cycle_days:14,budget_total:280,budget_currency:'USD',daily_budget_ref:20,bid_strategy:'提高出价',placement_strategy:'提高搜索顶部加价',match_strategy:'词组匹配',expected_rank:'待验证',expected_sales_profit:'待验证',constraints_check:'库存未知需人工核实',risks:['预算提高'],assumptions:['转化稳定'],tasks:[{title:'扩展词组匹配',description:'人工核实后测试',priority:'medium'}],review_conditions:['第7天复核花费与订单'],forecast:{metric:'花费',horizon:'14天',scenario:'增长',direction:'上升',range_text:'待验证',rationale:'转化未知',confidence:'低'}}],recommended_key:'conservative',conflicts:[],data_gaps:['P10 知识库未接入','P06 利润未接入','P07 库存未接入']};
+    const p05ItemReport={summary:'AI测试：排名偏离可能是目标偏紧，需核实排名观察稳定性。',facts:['自然排名 #7 与目标 Top 5 存在偏离'],hypotheses:['可能因为观察样本周期短'],alternatives:['可能是搜索词匹配变化'],risks:['样本有限，不能作确定因果'],recommendations:[{action_type:'verify',title:'先核实排名观察与目标',description:'人工核对排名截图与目标合理性'}],candidate_directions:['先观察并核实搜索词','评估维持或调整目标候选'],data_gaps:['P10 未接入'],forecasts:[{metric:'自然排名',horizon:'14天',scenario:'保持现状',direction:'不确定',range_text:'待验证',rationale:'样本不足',confidence:'低'}]};
+    globalThis.fetch=async (address,opts)=>{
+      if(!String(address).startsWith('https://ark.cn-beijing.volces.com')) { if(p05PrevFetch) return p05PrevFetch(address,opts); throw Error('unexpected fetch '+address); }
+      assert.equal(address,'https://ark.cn-beijing.volces.com/api/v3/responses');
+      assert.equal(opts.headers.Authorization,'Bearer fixture-ark-key');
+      const body=JSON.parse(opts.body); assert.equal(body.stream,false);
+      const prompt=body.input?.[0]?.content?.[0]?.text||''; p05LastPrompt=prompt;
+      if(p05Fail) return Response.json({error:{message:'模拟P05模型故障'}},{status:500});
+      if(prompt.startsWith('P05_AI_ANALYSIS')) return p05Reply(p05Analysis);
+      if(prompt.startsWith('P05_AI_MINING')) return p05Reply(p05Mining);
+      if(prompt.startsWith('P05_AI_PLAN')) return p05Reply(p05Plan);
+      if(prompt.startsWith('P05_AI_ITEM')) return p05Reply(p05ItemReport);
+      throw Error('unexpected P05 prompt: '+prompt.slice(0,60));
+    };
+    try {
+      // W04/W03/W05 综合分析与报告历史、失败/无效输出审计
+      p05res=await postP05({action:'analysis_run',model:'not-a-model',question:'测试'}); assert.equal(p05res.status,303);
+      assert.match(p05Loc(p05res).searchParams.get('error')||'',/所选模型不在当前已验证模型列表/);
+      p05res=await postP05({action:'analysis_run',model:'ep-test-endpoint',question:'本周期排名与广告效率的主要矛盾？',create_task:'1'}); assert.equal(p05res.status,303);
+      p05loc=p05Loc(p05res); assert.equal(p05loc.searchParams.get('saved'),'analysis_done_task'); assert.equal(p05loc.searchParams.get('m5_panel'),'analysis');
+      const p05ReportId=p05loc.searchParams.get('aid'); assert.ok(p05ReportId);
+      assert.match(p05LastPrompt,/^P05_AI_ANALYSIS/); assert.match(p05LastPrompt,/排名与广告效率的主要矛盾/); assert.match(p05LastPrompt,/wireless earbuds/);
+      const p05ReportRow=db.prepare('SELECT * FROM kw_ai_reports WHERE id=?').get(p05ReportId);
+      assert.equal(p05ReportRow.report_type,'promotion_analysis'); assert.equal(p05ReportRow.status,'success'); assert.equal(p05ReportRow.model_id,'ep-test-endpoint'); assert.ok(p05ReportRow.task_id);
+      assert.ok(db.prepare('SELECT id FROM tasks WHERE id=?').get(p05ReportRow.task_id));
+      p05html=await (await req(p05Get+'&m5_panel=analysis&aid='+p05ReportId+'&atab=overview',null,cookie)).text();
+      for(const marker of ['W03 基础推广综合分析（六视图）','1. 推广总览与目标','2. 自然/广告排名诊断','3. 广告效率与成本约束','4. 广告位置分析','5. 优化建议（需人工确认）','排名偏离目标','先核实搜索词与归因','AI 情景预测（预测，非事实）','P10 知识库未接入']) assert.ok(p05html.includes(marker),marker);
+      p05html=await (await req(p05Get+'&m5_panel=analysis&atab=history',null,cookie)).text();
+      for(const marker of ['W05 AI 报告历史与模型审计','模型调用审计','ep-test-endpoint','成功']) assert.ok(p05html.includes(marker),marker);
+      p05res=await postP05({action:'analysis_task',id:p05ReportId}); assert.equal(p05Loc(p05res).searchParams.get('saved'),'analysis_task_exists');
+      p05Fail=true; p05res=await postP05({action:'analysis_run',model:'ep-test-endpoint',question:'失败测试'}); assert.equal(p05res.status,303);
+      assert.match(p05Loc(p05res).searchParams.get('error')||'',/模型调用失败/);
+      p05Fail=false;
+      assert.ok(db.prepare("SELECT count(*) AS n FROM kw_ai_runs WHERE owner_id=1 AND report_type='promotion_analysis' AND status='error'").get().n>=1);
+      p05BadOutput=true; p05res=await postP05({action:'analysis_run',model:'ep-test-endpoint',question:'无效输出测试'}); assert.equal(p05res.status,303);
+      assert.match(p05Loc(p05res).searchParams.get('error')||'',/缺少结构化推广分析字段/);
+      p05BadOutput=false;
+
+      // W12 挖掘、候选人工勾选加入/核实/忽略
+      p05res=await postP05({action:'mining_run',model:'ep-test-endpoint',criteria:'音频配件相关长尾词',candidate_pool:'earbuds case'}); assert.equal(p05res.status,303);
+      p05loc=p05Loc(p05res); assert.equal(p05loc.searchParams.get('saved'),'mining_done');
+      const miningId=p05loc.searchParams.get('mid'); assert.ok(miningId);
+      assert.match(p05LastPrompt,/^P05_AI_MINING/); assert.match(p05LastPrompt,/音频配件相关长尾词/);
+      const cands=db.prepare('SELECT * FROM kw_ai_candidates WHERE owner_id=1 AND report_id=? ORDER BY created_at, id').all(miningId);
+      assert.equal(cands.length,2);
+      const candNew=cands.find(c=>c.normalized_key==='earbuds case'); const candDup=cands.find(c=>c.normalized_key==='wireless earbuds');
+      assert.ok(candNew); assert.ok(candDup);
+      p05html=await (await req(p05Get+'&m5_panel=mining&mid='+miningId,null,cookie)).text();
+      for(const marker of ['W12 AI 关键词挖掘候选','报告摘要','earbuds case','AI 扩展（非真实搜索数据）']) assert.ok(p05html.includes(marker),marker);
+      p05res=await postP05({action:'mining_batch',mid:miningId,decision:'add',add_status:'not_promoted',ids:candNew.id+','+candDup.id}); assert.equal(p05res.status,303);
+      assert.equal(p05Loc(p05res).searchParams.get('saved'),'mining_added');
+      assert.ok(db.prepare("SELECT id FROM kw_keywords WHERE owner_id=1 AND normalized_key='earbuds case' AND source='ai' AND archived=0").get());
+      p05res=await postP05({action:'mining_batch',mid:miningId,decision:'verify',ids:candDup.id}); assert.equal(p05Loc(p05res).searchParams.get('saved'),'mining_verified');
+      p05res=await postP05({action:'mining_batch',mid:miningId,decision:'ignore',ids:candDup.id}); assert.equal(p05Loc(p05res).searchParams.get('saved'),'mining_ignored');
+
+      // W20 事项 AI 诊断
+      p05res=await postP05({action:'item_analyze',id:rankItem.id,model:'ep-test-endpoint'}); assert.equal(p05res.status,303);
+      assert.equal(p05Loc(p05res).searchParams.get('saved'),'item_analyzed');
+      assert.match(p05LastPrompt,/^P05_AI_ITEM/); assert.match(p05LastPrompt,/排名偏离|Wireless Earbuds|wireless earbuds/);
+      assert.match(db.prepare('SELECT ai_explanation FROM kw_optimization_items WHERE id=?').get(rankItem.id).ai_explanation,/目标偏紧/);
+      p05html=await (await req(p05Get+'&m5_panel=item&id='+rankItem.id,null,cookie)).text();
+      for(const marker of ['AI 解释 / 其他解释 / 风险','目标偏紧','先核实排名观察与目标','事项处理与操作历史']) assert.ok(p05html.includes(marker),marker);
+
+      // W22–W25 统一推广计划向导六步：新建→数据知识→AI 推演→选择→具体方案→审核生效→达标维持与效果复核
+      p05res=await postP05({action:'plan_start',name:'核心词重点推广 v2',plan_type:'new_promotion',stage_goal:'重点推广',primary_keyword_id:kw1.id,goal_natural_rank:'8',goal_ad_rank:'3',start_date:'2026-12-16',end_date:'2026-12-30',total_budget:'150',budget_currency:'USD',budget_level:'campaign',min_profit:'5',campaign_id:camp.id,inventory_constraint:'可售天数不足时先小预算测试',promo_constraint:'不参与降价促销',user_notes:'重点测试核心词精准流量'}); assert.equal(p05res.status,303);
+      p05loc=p05Loc(p05res); assert.equal(p05loc.searchParams.get('saved'),'plan_created'); assert.equal(p05loc.searchParams.get('step'),'2');
+      const p05PlanId=p05loc.searchParams.get('pid'); assert.ok(p05PlanId);
+      const planRow0=db.prepare('SELECT * FROM kw_promo_plans WHERE id=?').get(p05PlanId);
+      assert.equal(planRow0.status,'draft'); assert.equal(planRow0.version,2); assert.equal(planRow0.base_plan_id,candPlanId); assert.equal(planRow0.current_step,2);
+      p05html=await (await req(p05Get+'&m5_panel=plan&pid='+p05PlanId+'&step=2',null,cookie)).text();
+      for(const marker of ['第 2 步：数据与知识前置校验','真实数据可用性清单','数据缺口与边界','AI 多情景推演（W23）','P10 知识库未接入']) assert.ok(p05html.includes(marker),marker);
+      p05res=await postP05({action:'plan_analyze',id:p05PlanId,model:'ep-test-endpoint'}); assert.equal(p05res.status,303);
+      assert.equal(p05Loc(p05res).searchParams.get('saved'),'plan_analyzed'); assert.equal(p05Loc(p05res).searchParams.get('step'),'3');
+      assert.match(p05LastPrompt,/^P05_AI_PLAN/); assert.match(p05LastPrompt,/核心词重点推广 v2/); assert.match(p05LastPrompt,/150/); assert.match(p05LastPrompt,/重点推广/);
+      assert.ok(db.prepare("SELECT id FROM kw_ai_reports WHERE owner_id=1 AND report_type='plan_scenarios' AND status='success'").get());
+      p05html=await (await req(p05Get+'&m5_panel=plan&pid='+p05PlanId+'&step=3',null,cookie)).text();
+      for(const marker of ['保守测试','增长情景','AI 推荐','选择要进入具体方案的候选情景']) assert.ok(p05html.includes(marker),marker);
+      p05res=await postP05({action:'plan_select',id:p05PlanId,scenario_key:'conservative'}); assert.equal(p05Loc(p05res).searchParams.get('saved'),'plan_selected');
+      p05html=await (await req(p05Get+'&m5_panel=plan&pid='+p05PlanId+'&step=4',null,cookie)).text();
+      for(const marker of ['已选候选情景：保守测试','生成具体方案与审核清单']) assert.ok(p05html.includes(marker),marker);
+      p05res=await postP05({action:'plan_build_items',id:p05PlanId}); assert.equal(p05Loc(p05res).searchParams.get('saved'),'plan_items_built');
+      const planItems=db.prepare('SELECT * FROM kw_promo_plan_items WHERE plan_id=? ORDER BY sort_order').all(p05PlanId);
+      assert.ok(planItems.length>=7); assert.ok(planItems.some(i=>i.field==='target_natural_rank'&&i.old_value==='5'&&i.new_value==='8'));
+      assert.ok(planItems.some(i=>i.item_type==='campaign_budget')); assert.ok(planItems.some(i=>i.item_type==='task'));
+      p05html=await (await req(p05Get+'&m5_panel=plan&pid='+p05PlanId+'&step=5',null,cookie)).text();
+      for(const marker of ['具体方案项（旧值 → 新值','提交审核 W24','5 → 8','保持或小幅调整出价']) assert.ok(p05html.includes(marker),marker);
+      p05res=await postP05({action:'plan_submit',id:p05PlanId,opinion:'提交人工审核'}); assert.equal(p05Loc(p05res).searchParams.get('saved'),'plan_submitted');
+      assert.equal(db.prepare('SELECT status FROM kw_promo_plans WHERE id=?').get(p05PlanId).status,'pending_review');
+      assert.ok(db.prepare('SELECT id FROM kw_optimization_items WHERE owner_id=1 AND plan_id=? AND item_type=?').get(p05PlanId,'pending_review'));
+      p05html=await (await req(p05Get+'&m5_panel=plan&pid='+p05PlanId+'&step=5',null,cookie)).text();
+      for(const marker of ['W24 方案审核','审核通过并生效','驳回方案']) assert.ok(p05html.includes(marker),marker);
+      p05res=await postP05({action:'plan_review',id:p05PlanId,decision:'reject',opinion:''}); assert.equal(p05res.status,303);
+      assert.match(p05Loc(p05res).searchParams.get('error')||'',/驳回时请填写审核意见/);
+      p05res=await postP05({action:'plan_review',id:p05PlanId,decision:'approve',opinion:'审核通过并生效'}); assert.equal(p05res.status,303);
+      assert.equal(p05Loc(p05res).searchParams.get('saved'),'plan_approved'); assert.equal(p05Loc(p05res).searchParams.get('step'),'6');
+      assert.equal(db.prepare('SELECT status FROM kw_promo_plans WHERE id=?').get(p05PlanId).status,'active');
+      assert.equal(db.prepare('SELECT status FROM kw_promo_plans WHERE id=?').get(candPlanId).status,'archived');
+      assert.equal(db.prepare('SELECT status FROM kw_promo_plan_items WHERE plan_id=? AND status=?').get(candPlanId,'superseded')?'superseded':'', 'superseded');
+      const kwAfterPlan=db.prepare('SELECT * FROM kw_keywords WHERE id=?').get(kw1.id);
+      assert.equal(kwAfterPlan.target_natural_rank,8); assert.equal(kwAfterPlan.promo_status,'key_promotion');
+      const planLinks=db.prepare("SELECT * FROM kw_plan_task_links WHERE plan_id=? AND status='active'").all(p05PlanId);
+      assert.ok(planLinks.length>=7);
+      assert.ok(db.prepare("SELECT id FROM kw_optimization_items WHERE owner_id=1 AND plan_id=? AND item_type='effect_review' AND status='open'").get(p05PlanId));
+      p05res=await postP05({action:'plan_review',id:p05PlanId,decision:'approve',opinion:'重复审核'}); assert.equal(p05res.status,303);
+      assert.match(p05Loc(p05res).searchParams.get('error')||'',/当前状态不可重复审核/);
+      p05html=await (await req(p05Get+'&m5_panel=plan&pid='+p05PlanId+'&step=6',null,cookie)).text();
+      for(const marker of ['第 6 步：达标维持','已生成内部人工任务','W25 效果复核记录','基于此方案创建优化/维持候选版本']) assert.ok(p05html.includes(marker),marker);
+      p05res=await postP05({action:'review_add',plan_id:p05PlanId,keyword_id:kw1.id,title:'效果复核：核心词重点推广 v2',review_date:'2026-12-30',period_start:'2026-12-16',period_end:'2026-12-30',actual_natural_rank:'Top 9',actual_cost:'35',actual_orders:'4',actual_sales:'80',attribution_maturity:'成熟',confounds:'同期促销影响',conclusion:'排名接近目标但未完全达成，继续观察',next_candidate:'维持并小幅优化',knowledge_experience:'连续观察达标后再评估降本'}); assert.equal(p05res.status,303);
+      assert.equal(p05Loc(p05res).searchParams.get('saved'),'review_added');
+      const reviewRow=db.prepare('SELECT * FROM kw_effect_reviews WHERE owner_id=1 AND plan_id=?').get(p05PlanId); assert.ok(reviewRow); assert.equal(reviewRow.knowledge_status,'pending_kb_review');
+      p05html=await (await req(p05Get+'&m5_panel=plan&pid='+p05PlanId+'&step=6',null,cookie)).text();
+      for(const marker of ['效果复核：核心词重点推广 v2','排名接近目标但未完全达成','P10 未接入']) assert.ok(p05html.includes(marker),marker);
+      // 主页面与方案列表含生效方案与 AI 摘要
+      p05html=await (await req(p05Get+'&tab=library',null,cookie)).text();
+      for(const marker of ['Wireless Earbuds','W12 AI 关键词挖掘','earbuds case']) assert.ok(p05html.includes(marker),marker);
+      p05html=await (await req(p05Get+'&m5_panel=plans',null,cookie)).text();
+      assert.ok(p05html.includes('核心词重点推广 v2'));
+    } finally {
+      globalThis.fetch=p05PrevFetch;
+    }
 
 assert.equal((await req('/logout',{},cookie)).status,303);
 assert.equal((await req('/api/session',null,cookie)).status,401);

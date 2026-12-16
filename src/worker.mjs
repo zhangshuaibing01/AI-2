@@ -1,5 +1,6 @@
 import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Data, handleP03Action, renderP03Page} from "./plans.mjs";
 import {handleP04Action, renderMarketPage} from "./market.mjs";
+import {handleP05Action, renderKeywordsPage, KW_CSS} from "./keywords.mjs";
 const home = `<!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
@@ -209,6 +210,7 @@ const shellStyle = `
 .m4-page{display:flex;flex-direction:column;gap:12px}.m4-hero{padding:18px 20px}.m4-hero-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.m4-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.m4-period-form{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;font-size:12px}.m4-period-form label{display:flex;flex-direction:column;gap:3px;color:#52637c}.m4-period-form input,.m4-period-form select,.m4-period-form button{padding:6px 8px;border:1px solid #afbdd1;border-radius:6px;font:inherit;background:#fff}.m4-period-form button{background:#304f87;color:#fff;border-color:#304f87}.m4-metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:12px 0}.m4-metric{display:block;padding:13px 14px;border:1px solid #dfe7f2;border-radius:10px;background:#fbfdff;text-decoration:none;color:#1c293d}.m4-metric:hover{border-color:#8fa8d8;background:#f5f9ff}.m4-metric-label{display:block;font-size:12px;color:#5b6d84;margin-bottom:6px}.m4-metric strong{display:block;font-size:22px;line-height:1.35;overflow-wrap:anywhere}.m4-metric strong small{font-size:12px;font-weight:400;color:#5b6d84}.m4-metric small{display:block;font-size:12px;color:#6b7d94;margin-top:5px;line-height:1.5;overflow-wrap:anywhere}.m4-metric-more{display:inline-block;margin-top:8px;font-size:12px;color:#2458c6}.m4-missing{color:#8a5a00;background:#fff7e6;border:1px dashed #d9b35d;border-radius:4px;padding:1px 5px;font-size:12px}.m4-section{padding:16px 18px}.m4-filter-form{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:8px 0 10px;font-size:12px}.m4-filter-form label{display:flex;flex-direction:column;gap:3px;color:#52637c}.m4-filter-form select,.m4-filter-form input,.m4-filter-form button{padding:6px 8px;border:1px solid #afbdd1;border-radius:6px;font:inherit;background:#fff}.m4-filter-form button{background:#304f87;color:#fff;border-color:#304f87}.m4-table{min-width:1040px}.m4-row-actions a{display:block;margin-bottom:4px;white-space:nowrap}.m4-tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.m4-self-row{background:#f3f8ff}.m4-gaps{margin-top:8px;font-size:12px}.m4-gaps summary{cursor:pointer;color:#8a5a00}.m4-page .card{background:#fff;border:1px solid #dfe7f2;border-radius:12px}.m4-drawer{width:min(860px,calc(100vw - 24px))}.m4-drawer.m4-drawer-wide{width:min(980px,calc(100vw - 24px))}.m4-drawer.m4-drawer-xwide{width:min(1180px,calc(100vw - 24px))}.m4-drawer .m4-actions{margin:10px 0}.m4-dialog{width:min(760px,100%)}.m4-evidence{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f8fc;border:1px solid #e1e8f2;border-radius:6px;padding:8px;font-size:12px;max-height:240px;overflow:auto}.m4-compare-picker{border:1px solid #dfe7f2;border-radius:8px;padding:10px 12px;margin:8px 0;background:#f8faff}.m4-compare-picker button{margin-top:6px;padding:6px 10px;border:1px solid #3c62ad;border-radius:6px;background:#f7faff;color:#214daf}.m4-check-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px;margin:6px 0}.m4-check{display:flex;gap:6px;align-items:center;font-size:13px}.m4-compare-table{min-width:1080px}.m4-dialog form label{display:block;font-size:13px;color:#52637c;margin-bottom:8px}.m4-dialog form input,.m4-dialog form select,.m4-dialog form textarea{display:block;width:100%;margin-top:4px;padding:8px 9px;border:1px solid #afbdd1;border-radius:6px;font:inherit;background:#fff;box-sizing:border-box}.m4-ai-report{display:flex;flex-direction:column;gap:10px;margin-top:8px}.m4-ai-view{border:1px solid #dfe7f2;border-radius:9px;padding:10px 12px;background:#fbfdff}.m4-ai-view h3{margin:0 0 6px;font-size:15px}.m4-ai-view h4{margin:8px 0 4px;font-size:13px;color:#42536a}.m4-ai-item{border-left:3px solid #8fa8d8;padding:6px 10px;margin:6px 0;background:#f8faff;border-radius:0 6px 6px 0}.m4-ai-item p{margin:4px 0}.m4-ai-list{margin:4px 0;padding-left:18px}.m4-ai-list li{margin:2px 0}.m4-ai-forecast{margin-top:10px;border:1px dashed #b58b35;background:#fffaf0;border-radius:8px;padding:10px 12px}.m4-ai-forecast h4{margin:0 0 4px}.m4-forecast-card{border-top:1px solid #f0dfbd;padding:8px 0}.m4-forecast-card p{margin:4px 0;font-size:13px}.m4-ai-callout{border:1px solid #dce6f4;background:#f7faff;border-radius:8px;padding:8px 12px;font-size:13px}.m4-ai-callout ul{margin:4px 0;padding-left:18px}.m4-report-meta{margin-bottom:6px}.m4-foot{margin:4px 0 14px}@media(max-width:760px){.m4-drawer,.m4-drawer.m4-drawer-wide,.m4-drawer.m4-drawer-xwide{width:100vw;max-width:none}.m4-hero-head{flex-direction:column}.m4-metric strong{font-size:19px}.m4-table,.m4-compare-table{min-width:960px}}
 .product-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px}.product-directory{align-self:start}.product-item{display:block;padding:10px;border-bottom:1px solid #e0e6ee;overflow-wrap:anywhere}.product-item small{display:block;color:#718198}.product-main{min-width:0}@media(max-width:760px){.product-layout{grid-template-columns:minmax(0,1fr)}}
 
+${KW_CSS}
 .workspace-columns{display:grid;grid-template-columns:2fr 1fr;gap:16px}.workspace-columns section{min-width:0}@media(max-width:760px){.workspace-columns{grid-template-columns:1fr}}
 
 *{box-sizing:border-box}
@@ -2376,11 +2378,16 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   const selfUrl = url.pathname + (selected ? "?" + queryString : "");
   const planScope = selected ? {connectionName:scope.connectionName, customerId:scope.customer.id, storeId:selected.storeId, marketplaceId:"ATVPDKIKX0DER", asin:selected.asin, sku:selected.sku} : null;
   if (request.method === "POST") {
-    if (!["plan", "market"].includes(view.active[0])) return reply("请求方法不支持", 405);
+    if (!["plan", "market", "keywords-ads"].includes(view.active[0])) return reply("请求方法不支持", 405);
     if (request.headers.get("Origin") !== url.origin) return reply("请求来源无效", 403);
     if (!selected || !request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")) return reply("请求无效", 400);
     const params = new URLSearchParams(await request.text());
     const data = Object.fromEntries(params);
+    if (view.active[0] === "keywords-ads") {
+      if (!String(data.action || "").trim()) return reply("请求无效", 400);
+      const result = await handleP05Action({db, owner, scope:planScope, product:selected, customerName:scope.customer?.name || "", form:params, callModel:makeP03ModelCaller(stmt, owner, master, scope), modelRows:Array.isArray(scope.modelRows) ? scope.modelRows : []});
+      return redirect(productHref(selected, url.pathname, result.params || {}) + (result.hash || ""));
+    }
     if (view.active[0] === "market") {
       if (!String(data.action || "").trim()) return reply("请求无效", 400);
       const ownAsins = products.filter(item => item.storeId === selected.storeId).map(item => item.asin);
@@ -2490,6 +2497,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   let sections = "";
   let p03Overlays = "";
   let p04Overlays = "";
+  let p05Overlays = "";
   if (activeTab === "overview") {
     let stageHtml;
     if (selected) {
@@ -2577,6 +2585,14 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       sections = p04.sections;
       p04Overlays = p04.overlays;
     }
+  } else if (activeTab === "keywords-ads") {
+    if (!selected) {
+      sections = `<section class="product-overview card product-placeholder"><h2>关键词与广告</h2><p><span class="status-tag warn">需选择产品</span> P05 关键词库、自然/广告排名、广告结构、搜索词与推广监控按当前授权产品与美国站隔离；请从产品目录选择客户、店铺下的商品。</p><p class="field-note">未选择产品时不展示其他产品的关键词、排名、广告报表或 AI 报告，也不以示例数据填充。</p></section>`;
+    } else {
+      const p05 = await renderKeywordsPage({url, product:selected, scope:planScope, esc:escapeText, productHref, formatUtcTime, db, owner, modelRows:Array.isArray(scope.modelRows) ? scope.modelRows : []});
+      sections = p05.sections;
+      p05Overlays = p05.overlays;
+    }
   } else if (activeTab === "tasks") {
     const taskStore = selected ? {id:selected.storeId, name:selected.storeName, listing_count:products.filter(product => product.storeId === selected.storeId).length} : selectedStore;
     const queueOptions = {scope, selectedStore:taskStore, basePath:"/products/tasks"};
@@ -2641,6 +2657,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   }
   overlays += p03Overlays;
   overlays += p04Overlays;
+  overlays += p05Overlays;
   const nonce = topbar.match(/nonce="([^"]+)"/)?.[1];
   const panel = `<div data-product-workspace><div class="product-layout">${directory}<div class="product-main">${identity}<nav class="tabs" aria-label="产品运营页签">${tabs}</nav>${sections}</div></div>${overlays}${nonce ? `<script nonce="${nonce}">
   (function(){
@@ -3010,7 +3027,7 @@ async function handle(request, db, master) {
   }
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
-  if ((request.method==="POST" && ["/products/plan","/products/market","/products/profile","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/nav/toggle"].includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
+  if ((request.method==="POST" && ["/products/plan","/products/market","/products/keywords-ads","/products/profile","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/nav/toggle"].includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));

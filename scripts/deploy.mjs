@@ -10,13 +10,32 @@ const metadata = {
   compatibility_flags: ["fetch_redirect_error"],
   bindings: [{ type: "d1", name: "DB", id: "93b52431-259b-4df1-9d75-63c45e3471b8" }]
 };
+const modules = [
+  "worker.mjs",
+  "plans.mjs",
+  "p03_phase2.mjs",
+  "market.mjs",
+  "market_ai.mjs",
+  "keywords.mjs",
+  "keywords_ui.mjs",
+  "keywords_view.mjs",
+  "keywords_core.mjs",
+  "keywords_ai.mjs",
+  "keywords_plan.mjs",
+  "keywords_actions.mjs",
+  "keywords_actions_shared.mjs",
+  "keywords_actions_kw.mjs",
+  "keywords_actions_data.mjs",
+  "keywords_actions_ai.mjs",
+  "keywords_overlays_data.mjs",
+  "keywords_overlays_data2.mjs",
+  "keywords_overlays_ai.mjs"
+];
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
-form.append("worker.mjs", new Blob([await readFile("dist/worker.mjs")], { type: "application/javascript+module" }), "worker.mjs");
-form.append("plans.mjs", new Blob([await readFile("dist/plans.mjs")], { type: "application/javascript+module" }), "plans.mjs");
-form.append("p03_phase2.mjs", new Blob([await readFile("dist/p03_phase2.mjs")], { type: "application/javascript+module" }), "p03_phase2.mjs");
-form.append("market.mjs", new Blob([await readFile("dist/market.mjs")], { type: "application/javascript+module" }), "market.mjs");
-form.append("market_ai.mjs", new Blob([await readFile("dist/market_ai.mjs")], { type: "application/javascript+module" }), "market_ai.mjs");
+for (const file of modules) {
+  form.append(file, new Blob([await readFile(`dist/${file}`)], { type: "application/javascript+module" }), file);
+}
 const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account + "/workers/scripts/ai-2", {
   method: "PUT", headers: { Authorization: "Bearer " + token }, body: form
 });

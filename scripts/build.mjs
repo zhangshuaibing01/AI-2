@@ -1,7 +1,24 @@
 import { mkdir, copyFile } from "node:fs/promises";
 await mkdir("dist", { recursive: true });
-await copyFile("src/worker.mjs", "dist/worker.mjs");
-await copyFile("src/plans.mjs", "dist/plans.mjs");
-await copyFile("src/p03_phase2.mjs", "dist/p03_phase2.mjs");
-await copyFile("src/market.mjs", "dist/market.mjs");
-await copyFile("src/market_ai.mjs", "dist/market_ai.mjs");
+const modules = [
+  "worker.mjs",
+  "plans.mjs",
+  "p03_phase2.mjs",
+  "market.mjs",
+  "market_ai.mjs",
+  "keywords.mjs",
+  "keywords_ui.mjs",
+  "keywords_view.mjs",
+  "keywords_core.mjs",
+  "keywords_ai.mjs",
+  "keywords_plan.mjs",
+  "keywords_actions.mjs",
+  "keywords_actions_shared.mjs",
+  "keywords_actions_kw.mjs",
+  "keywords_actions_data.mjs",
+  "keywords_actions_ai.mjs",
+  "keywords_overlays_data.mjs",
+  "keywords_overlays_data2.mjs",
+  "keywords_overlays_ai.mjs"
+];
+for (const file of modules) await copyFile(`src/${file}`, `dist/${file}`);
