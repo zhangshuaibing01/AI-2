@@ -384,7 +384,7 @@ async function modelPanel(stmt,owner,message="", nonce="", draft={}) {
       if(button.disabled){event.preventDefault();return;}
       button.disabled=true;
       button.textContent="正在验证…";
-      statusBox.textContent="正在请求模型，请稍候（最长等待约 30 秒）。";
+      statusBox.textContent="正在请求模型，请稍候（最长等待约 45 秒）。";
     });
     window.addEventListener("pageshow",event=>{
       if(event.persisted){button.disabled=false;button.textContent="验证并连接";statusBox.textContent="";}
@@ -416,18 +416,29 @@ async function connectModel(request,stmt,owner,master) {
   if (!ark && ((!openai && !/^deepseek-[a-z0-9.-]+$/.test(model)) || model.length>100)) return fail("请输入 OpenAI 或 DeepSeek 官方文本模型 ID。");
   if (!key || key.length>4096 || /\s/.test(key)) return fail("请检查 API Key 格式。");
   const provider=ark?"火山方舟":openai?"OpenAI":"DeepSeek";
-  const address=ark?"https://ark.cn-beijing.volces.com/api/v3/chat/completions":openai?"https://api.openai.com/v1/chat/completions":"https://api.deepseek.com/chat/completions";
-  const payload={model,messages:[{role:"user",content:"Reply OK."}],[!ark && openai?"max_completion_tokens":"max_tokens"]:128};
+  const address=ark?"https://ark.cn-beijing.volces.com/api/v3/responses":openai?"https://api.openai.com/v1/chat/completions":"https://api.deepseek.com/chat/completions";
+  const payload=ark
+    ? {model,stream:false,thinking:{type:"disabled"},max_output_tokens:256,input:[{role:"user",content:[{type:"input_text",text:"Reply OK."}]}]}
+    : {model,messages:[{role:"user",content:"Reply OK."}],[openai?"max_completion_tokens":"max_tokens"]:128};
+  let res;
   try {
-    const res=await fetch(address,{method:"POST",redirect:"error",signal:AbortSignal.timeout(30000),
+    res=await fetch(address,{method:"POST",redirect:"error",signal:AbortSignal.timeout(45000),
       headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify(payload)});
-    if (!res.ok) {
-      const errors={400:"模型或请求参数不受支持",401:"API Key 无效",402:"账户余额不足",403:"模型权限不足",404:"模型不可用",429:"额度或请求频率受限"};
-      return fail(provider+" 验证失败："+(errors[res.status] || "服务暂不可用")+"（HTTP "+res.status+"）。");
-    }
-    const data=await res.json();
-    if (!data.choices?.[0]?.message?.content?.trim()) return fail("服务已响应，尚未取得有效的文本输出。");
-  } catch {return fail("模型请求超时或响应无效，请稍后重试。");}
+  } catch(error) {
+    return fail(error?.name==="TimeoutError"?"模型请求超时，请稍后重试。":"模型请求失败或响应无效，请稍后重试。");
+  }
+  if (!res.ok) {
+    let detail="";
+    try { const problem=await res.json(); if (typeof problem?.error?.message==="string" && problem.error.message) detail="："+problem.error.message.slice(0,160); } catch {}
+    const errors={400:"模型或请求参数不受支持",401:"API Key 无效",402:"账户余额不足",403:"模型权限不足",404:"模型不可用",429:"额度或请求频率受限"};
+    return fail(provider+" 验证失败："+(errors[res.status] || "服务暂不可用")+"（HTTP "+res.status+"）"+detail+"。");
+  }
+  let data;
+  try { data=await res.json(); } catch { return fail("模型服务返回了无法识别的内容，请稍后重试。"); }
+  const text=ark
+    ? (typeof data.output_text==="string" ? data.output_text : Array.isArray(data.output) ? data.output.filter(item=>item.type==="message").flatMap(item=>Array.isArray(item.content)?item.content:[]).filter(part=>part.type==="output_text").map(part=>part.text||"").join("") : "")
+    : data.choices?.[0]?.message?.content;
+  if (!(text || "").trim()) return fail("服务已响应，尚未取得有效的文本输出。");
   const encrypted=await encryptConfig(master,[owner,"model",model],{key});
   const saved=await stmt("INSERT INTO model_connections(owner_id,model,provider,encrypted_config) VALUES(?,?,?,?) ON CONFLICT(owner_id,model) DO UPDATE SET encrypted_config=excluded.encrypted_config,verified_at=unixepoch() WHERE model_connections.provider=excluded.provider",owner,model,provider,encrypted).run();
   if (!saved.meta.changes) return fail("此模型 ID 已用于其他平台，请使用独立的方舟推理接入点 ID。");

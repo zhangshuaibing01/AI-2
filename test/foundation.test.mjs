@@ -78,10 +78,15 @@ try {
   let calls=0;
   globalThis.fetch=async (address,opts)=>{
     calls++;
-    assert.equal(address,'https://ark.cn-beijing.volces.com/api/v3/chat/completions');
+    assert.equal(address,'https://ark.cn-beijing.volces.com/api/v3/responses');
     assert.equal(opts.headers.Authorization,'Bearer fixture-ark-key');
-    assert.equal(JSON.parse(opts.body).model,'ep-test-endpoint');
-    return Response.json({choices:[{message:{content:'OK'}}]});
+    const body=JSON.parse(opts.body);
+    assert.equal(body.model,'ep-test-endpoint');
+    assert.equal(body.stream,false);
+    assert.deepEqual(body.thinking,{type:'disabled'});
+    assert.equal(body.max_output_tokens,256);
+    assert.deepEqual(body.input,[{role:'user',content:[{type:'input_text',text:'Reply OK.'}]}]);
+    return Response.json({output:[{type:'reasoning',summary:[]},{type:'message',role:'assistant',content:[{type:'output_text',text:'OK'}]}]});
   };
   const fields={platform:'ark',model:'api-key-example',key:'fixture-ark-key'};
   assert.equal((await req('/ai/connections',fields,cookie)).status,400);
