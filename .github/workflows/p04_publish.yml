@@ -10,33 +10,54 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Download P04 files
         run: |
-          set -e
-          fetch() { curl -fsSL --retry 8 --retry-all-errors --retry-delay 2 -A "Mozilla/5.0" "$1" -o "$2"; }
-          mkdir -p 00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots
-          fetch 'https://aka.doubaocdn.com/s/9bZtZf3nmX' migrations/0012_p04_market_competition.sql
-          fetch 'https://aka.doubaocdn.com/s/RKWupfcRgV' src/market.mjs
-          fetch 'https://aka.doubaocdn.com/s/Q2NIYmLANA' src/worker.mjs
-          fetch 'https://aka.doubaocdn.com/s/uAQuV8PUtx' scripts/build.mjs
-          fetch 'https://aka.doubaocdn.com/s/rtp28Gkjam' scripts/deploy.mjs
-          fetch 'https://aka.doubaocdn.com/s/fJFvGA2ZHU' test/foundation.test.mjs
-          fetch 'https://aka.doubaocdn.com/s/U4K8HaKyrO' 00_PROJECT/STAGES/P04_MARKET_COMPETITION.md
-          fetch 'https://aka.doubaocdn.com/s/IUPrA4j65w' 00_PROJECT/STAGES/P04_MARKET_COMPETITION/P04_PHASE1_BUILD_AND_ACCEPTANCE.md
-          fetch 'https://aka.doubaocdn.com/s/Zzkl8r9DFC' 00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-overview-1440.png
-          fetch 'https://aka.doubaocdn.com/s/LzXdWDwJty' 00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-overview-390.png
-          fetch 'https://aka.doubaocdn.com/s/mTRgyuK1ZS' 00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w01-scope-1440.png
-          fetch 'https://aka.doubaocdn.com/s/CaIHaiKWt7' 00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w01-history-1440.png
-          fetch 'https://aka.doubaocdn.com/s/Q1bQ2e3YUa' 00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w03-demand-1440.png
-          fetch 'https://aka.doubaocdn.com/s/y5PQwQy70U' 00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w06-add-1440.png
-          fetch 'https://aka.doubaocdn.com/s/ECeeNNHvpR' 00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w09-competitor-1440.png
-          fetch 'https://aka.doubaocdn.com/s/nhbXfB5Bk8' 00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w10-compare-1440.png
-          fetch 'https://aka.doubaocdn.com/s/TeHUuR9fzh' 00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w12-observe-1440.png
-          fetch 'https://aka.doubaocdn.com/s/XKzg58tRVg' 00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w15-trend-node-1440.png
-          fetch 'https://aka.doubaocdn.com/s/QuX9NqRl5H' 00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w16-alert-1440.png
-          fetch 'https://aka.doubaocdn.com/s/B1Ln4chl63' 00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w17-alerts-1440.png
+          node <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const items = [
+            ['https://aka.doubaocdn.com/s/9bZtZf3nmX','migrations/0012_p04_market_competition.sql'],
+            ['https://aka.doubaocdn.com/s/RKWupfcRgV','src/market.mjs'],
+            ['https://aka.doubaocdn.com/s/Q2NIYmLANA','src/worker.mjs'],
+            ['https://aka.doubaocdn.com/s/uAQuV8PUtx','scripts/build.mjs'],
+            ['https://aka.doubaocdn.com/s/rtp28Gkjam','scripts/deploy.mjs'],
+            ['https://aka.doubaocdn.com/s/fJFvGA2ZHU','test/foundation.test.mjs'],
+            ['https://aka.doubaocdn.com/s/U4K8HaKyrO','00_PROJECT/STAGES/P04_MARKET_COMPETITION.md'],
+            ['https://aka.doubaocdn.com/s/IUPrA4j65w','00_PROJECT/STAGES/P04_MARKET_COMPETITION/P04_PHASE1_BUILD_AND_ACCEPTANCE.md'],
+            ['https://aka.doubaocdn.com/s/Zzkl8r9DFC','00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-overview-1440.png'],
+            ['https://aka.doubaocdn.com/s/LzXdWDwJty','00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-overview-390.png'],
+            ['https://aka.doubaocdn.com/s/mTRgyuK1ZS','00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w01-scope-1440.png'],
+            ['https://aka.doubaocdn.com/s/CaIHaiKWt7','00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w01-history-1440.png'],
+            ['https://aka.doubaocdn.com/s/Q1bQ2e3YUa','00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w03-demand-1440.png'],
+            ['https://aka.doubaocdn.com/s/y5PQwQy70U','00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w06-add-1440.png'],
+            ['https://aka.doubaocdn.com/s/ECeeNNHvpR','00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w09-competitor-1440.png'],
+            ['https://aka.doubaocdn.com/s/nhbXfB5Bk8','00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w10-compare-1440.png'],
+            ['https://aka.doubaocdn.com/s/TeHUuR9fzh','00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w12-observe-1440.png'],
+            ['https://aka.doubaocdn.com/s/XKzg58tRVg','00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w15-trend-node-1440.png'],
+            ['https://aka.doubaocdn.com/s/QuX9NqRl5H','00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w16-alert-1440.png'],
+            ['https://aka.doubaocdn.com/s/B1Ln4chl63','00_PROJECT/STAGES/P04_MARKET_COMPETITION/screenshots/p04-w17-alerts-1440.png'],
+          ];
+          async function download(url, dest) {
+            fs.mkdirSync(path.dirname(dest), { recursive: true });
+            let lastErr;
+            for (let attempt = 1; attempt <= 4; attempt++) {
+              try {
+                const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Accept': '*/*' }, signal: AbortSignal.timeout(45000) });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const buf = Buffer.from(await res.arrayBuffer());
+                if (!buf.length) throw new Error('empty body');
+                fs.writeFileSync(dest, buf);
+                console.log('ok', dest, buf.length);
+                return;
+              } catch (e) { lastErr = e; console.log('retry', attempt, dest, String(e)); await new Promise(r => setTimeout(r, 2000)); }
+            }
+            throw lastErr;
+          }
+          (async () => { for (const [url, dest] of items) await download(url, dest); console.log('all downloads ok'); })().catch(e => { console.error(e); process.exit(1); });
+          NODE
       - name: Verify downloads
         run: |
           node <<'NODE'
@@ -62,5 +83,5 @@ jobs:
           git push origin main
       - name: Dispatch P00 delivery
         run: |
-          curl -fsS -X POST -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' https://api.github.com/repos/zhangshuaibing01/AI-2/actions/workflows/p00.yml/dispatches -d '{"ref":"main"}'
+          curl -fsS --max-time 30 -X POST -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' https://api.github.com/repos/zhangshuaibing01/AI-2/actions/workflows/p00.yml/dispatches -d '{"ref":"main"}'
           echo 'P00 dispatched'
