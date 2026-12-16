@@ -16,35 +16,80 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Download P03 phase 2 files with retries
+      - name: Download P03 phase 2 files
         run: |
-          set -euo pipefail
-          mkdir -p 00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots
-          fetch_file() {
-            url="$1"; out="$2"
-            for attempt in 1 2 3 4 5 6; do
-              echo "download $out attempt $attempt"
-              if curl -4 -fsSL --connect-timeout 20 --max-time 120 --retry 2 --retry-delay 2 --retry-all-errors "$url" -o "$out"; then return 0; fi
-              sleep 8
-            done
-            echo "failed to download $out" >&2
-            return 1
+          cat > /tmp/p03-download.mjs <<'NODE'
+          import {mkdirSync, writeFileSync, appendFileSync} from 'node:fs';
+          import {dirname} from 'node:path';
+          writeFileSync('/tmp/p03-download.log', 'start\n');
+          const log = (m) => { console.log(m); appendFileSync('/tmp/p03-download.log', m + '\n'); };
+          const files = [
+            ['migrations/0011_p03_phase2.sql', 'https://aka.doubaocdn.com/s/4YaBBd4R1O', 'text'],
+            ['src/p03_phase2.mjs', 'https://aka.doubaocdn.com/s/SzU6xqUEB2', 'text'],
+            ['src/plans.mjs', 'https://aka.doubaocdn.com/s/bAIovt3HUI', 'text'],
+            ['src/worker.mjs', 'https://aka.doubaocdn.com/s/PC4qAZ1KSL', 'text'],
+            ['scripts/build.mjs', 'https://aka.doubaocdn.com/s/b1eqVi4jYn', 'text'],
+            ['scripts/deploy.mjs', 'https://aka.doubaocdn.com/s/JQRyWV5ptM', 'text'],
+            ['test/foundation.test.mjs', 'https://aka.doubaocdn.com/s/KfGK3RVYIw', 'text'],
+            ['00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots/p03-p2-overview-1440.png', 'https://aka.doubaocdn.com/s/Ue6QNDneUi', 'png'],
+            ['00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots/p03-p2-overview-390.png', 'https://aka.doubaocdn.com/s/usLLZc8Lz8', 'png'],
+            ['00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots/p03-p2-w07-1440.png', 'https://aka.doubaocdn.com/s/JsbxJw3VnD', 'png'],
+            ['00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots/p03-p2-w06-step5-1440.png', 'https://aka.doubaocdn.com/s/4Gdf7BQG0x', 'png'],
+            ['00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots/p03-p2-w06-step6-1440.png', 'https://aka.doubaocdn.com/s/SNcJp8fxgV', 'png'],
+            ['00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots/p03-p2-w09-1440.png', 'https://aka.doubaocdn.com/s/hVqbWjwUPa', 'png'],
+            ['00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots/p03-p2-w05-1440.png', 'https://aka.doubaocdn.com/s/ESwvVZZuUM', 'png'],
+            ['00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots/p03-p2-w05-suggestions-1440.png', 'https://aka.doubaocdn.com/s/CPmoA7fYDC', 'png']
+          ];
+          for (const [path, url, kind] of files) {
+            let ok = false;
+            let last = '';
+            for (let attempt = 1; attempt <= 3; attempt++) {
+              try {
+                const res = await fetch(url, {
+                  redirect: 'follow',
+                  headers: {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36', 'Accept': '*/*'},
+                  signal: AbortSignal.timeout(45000)
+                });
+                const buf = Buffer.from(await res.arrayBuffer());
+                const head = buf.subarray(0, 80).toString('utf8');
+                const validKind = kind === 'png' ? (buf.length > 5000 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) : (buf.length > 50 && !/^<!doctype|^<html/i.test(head));
+                if (!res.ok || !validKind) {
+                  last = 'HTTP ' + res.status + ' len=' + buf.length + ' final=' + res.url + ' ct=' + res.headers.get('content-type') + ' head=' + JSON.stringify(head);
+                  log('attempt ' + attempt + ' FAIL ' + path + ': ' + last);
+                  await new Promise(r => setTimeout(r, 2000));
+                  continue;
+                }
+                mkdirSync(dirname(path), {recursive: true});
+                writeFileSync(path, buf);
+                log('downloaded ' + path + ' ' + buf.length);
+                ok = true;
+                break;
+              } catch (err) {
+                last = err.name + ': ' + err.message;
+                log('attempt ' + attempt + ' ERR ' + path + ': ' + last);
+                await new Promise(r => setTimeout(r, 2000));
+              }
+            }
+            if (!ok) throw new Error('download failed ' + path + ' ' + last);
           }
-          fetch_file https://aka.doubaocdn.com/s/4YaBBd4R1O migrations/0011_p03_phase2.sql
-          fetch_file https://aka.doubaocdn.com/s/SzU6xqUEB2 src/p03_phase2.mjs
-          fetch_file https://aka.doubaocdn.com/s/bAIovt3HUI src/plans.mjs
-          fetch_file https://aka.doubaocdn.com/s/PC4qAZ1KSL src/worker.mjs
-          fetch_file https://aka.doubaocdn.com/s/b1eqVi4jYn scripts/build.mjs
-          fetch_file https://aka.doubaocdn.com/s/JQRyWV5ptM scripts/deploy.mjs
-          fetch_file https://aka.doubaocdn.com/s/KfGK3RVYIw test/foundation.test.mjs
-          fetch_file https://aka.doubaocdn.com/s/Ue6QNDneUi 00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots/p03-p2-overview-1440.png
-          fetch_file https://aka.doubaocdn.com/s/usLLZc8Lz8 00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots/p03-p2-overview-390.png
-          fetch_file https://aka.doubaocdn.com/s/JsbxJw3VnD 00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots/p03-p2-w07-1440.png
-          fetch_file https://aka.doubaocdn.com/s/4Gdf7BQG0x 00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots/p03-p2-w06-step5-1440.png
-          fetch_file https://aka.doubaocdn.com/s/SNcJp8fxgV 00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots/p03-p2-w06-step6-1440.png
-          fetch_file https://aka.doubaocdn.com/s/hVqbWjwUPa 00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots/p03-p2-w09-1440.png
-          fetch_file https://aka.doubaocdn.com/s/ESwvVZZuUM 00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots/p03-p2-w05-1440.png
-          fetch_file https://aka.doubaocdn.com/s/CPmoA7fYDC 00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots/p03-p2-w05-suggestions-1440.png
+          NODE
+          node /tmp/p03-download.mjs
+      - name: Record download failure
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          const body = readFileSync('/tmp/p03-download.log', 'utf8');
+          const res = await fetch('https://api.github.com/repos/zhangshuaibing01/AI-2/issues', {
+            method: 'POST',
+            headers: {Authorization: 'Bearer ' + process.env.GITHUB_TOKEN, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json', 'X-GitHub-Api-Version': '2022-11-28'},
+            body: JSON.stringify({title: 'P03 phase2 download failure ' + Date.now(), body: body.slice(0, 60000)}),
+            signal: AbortSignal.timeout(30000)
+          });
+          console.log('issue status', res.status, (await res.text()).slice(0, 300));
+          NODE
       - name: Verify code tests and build
         run: |
           set -euo pipefail
@@ -87,7 +132,6 @@ jobs:
           git config user.email 'actions@users.noreply.github.com'
           git add migrations/0011_p03_phase2.sql src/p03_phase2.mjs src/plans.mjs src/worker.mjs scripts/build.mjs scripts/deploy.mjs test/foundation.test.mjs 00_PROJECT/STAGES/P03_OPERATION_PLAN/screenshots/p03-p2-*.png
           git commit -m 'feat(P03): complete phase 2 AI planning and dynamic replanning'
-          git pull --rebase origin main || true
           git push origin HEAD:main
       - name: Dispatch P00 and wait for deployment
         env:
@@ -144,6 +188,5 @@ jobs:
           git add -A .github/workflows
           if ! git diff --cached --quiet; then
             git commit -m 'chore(P03): record phase 2 delivery run and clean apply workflow'
-            git pull --rebase origin main || true
             git push origin HEAD:main || true
           fi
