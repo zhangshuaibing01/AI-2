@@ -18,6 +18,8 @@ db.exec(readFileSync(new URL('../migrations/0009_p02_product_space.sql', import.
 db.exec(readFileSync(new URL('../migrations/0009_p02_product_space.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0010_p03_operation_plan.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0010_p03_operation_plan.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0011_p03_phase2.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0011_p03_phase2.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -890,7 +892,7 @@ const p02Today=new Date().toISOString().slice(0,10);
     // P03 第一次交付：目标版本、方案版本、对比、审核启用、任务同步、节奏图与近期执行
     const p03Url='/products/plan?'+childQuery;
     const p03Page0=await (await req(p03Url,null,cookie)).text();
-    for(const marker of ['当前主要目标','当前运行方案','AI 分析与判断','运营节奏图','近期执行安排','管理目标 W01','方案管理 W02','W12','W13','新建计划 W06（基础版）','统一六步流程中的真实数据读取、逆向推演、正向影响、AI 多方案生成将在第二次接入']) assert.ok(p03Page0.includes(marker),marker);
+    for(const marker of ['当前主要目标','当前运行方案','AI 分析与判断','运营节奏图','近期执行安排','管理目标 W01','方案管理 W02','W12','W13','新建计划 W06（基础版）','统一六步流程已接入']) assert.ok(p03Page0.includes(marker),marker);
     assert.match(p03Page0,/待制定/);
     assert.match(p03Page0,/尚无生效方案/);
     const noGoalPlan=await req(p03Url,{action:'plan_save',name:'缺目标方案',plan_type:'组合计划',intent:'draft'},cookie);
@@ -1086,6 +1088,223 @@ const p02Today=new Date().toISOString().slice(0,10);
     for(const marker of ['黑五增长目标 v2','方案C-新目标利润优先','运行方案','生效中','管理目标 W01','方案管理 W02','AI 分析与判断']) assert.ok(finalP03.includes(marker),marker);
     const finalP03Goal=await (await req(p03Url+'&goal_panel=1&gtab=history',null,cookie)).text();
     for(const marker of ['v3 · 黑五增长目标','草稿','v2 · 黑五增长目标 v2','已生效','v1 · 黑五增长目标','历史版本']) assert.ok(finalP03Goal.includes(marker),marker);
+
+    // P03 第二次：证据/W07、W08 逆向推演、W09 正向影响、W10 多方案与 AI、W05 五视图、动态重规划
+    const p2 = await import('../src/p03_phase2.mjs');
+    const revNoRules = p2.computeReversePlan({goal:{id:'g',version:1,name:'无规则测试',stage:'推广增长',goal_type:'销量目标',period_start:'2026-01-01',period_end:'2026-03-01',key_date:'2026-02-15',target_price:'30',currency:'USD',target_value:'900',unit:'件',constraints:{min_price:'20',max_ad_budget:'500',safety_stock:'100'},conditions:{unknown:['资格待核实']}},facts:[],rules:[]});
+    assert.ok(revNoRules.steps.length >= 3);
+    assert.ok(revNoRules.steps.some(step => step.status === 'needs_verification'));
+    assert.ok(revNoRules.gaps.some(gap => gap.includes('未配置')));
+    const impactConflict = p2.computeForwardImpact({goal:{id:'g',version:1,name:'冲突测试',stage:'推广增长',goal_type:'销量目标',period_start:'2026-01-01',period_end:'2026-03-01',key_date:'2026-02-15',target_price:'30',currency:'USD',constraints:{min_price:'20',max_ad_budget:'100'},conditions:{}},plan:{constraints:{},items:[{id:'i1',dimension:'广告推广',title:'超预算广告',start_day:'2026-01-01',end_day:'2026-02-01',budget:'150',currency:'USD',price:'',quantity:''}]},facts:[],rules:[]});
+    assert.equal(impactConflict.summary.verdict, 'blocked');
+    assert.ok(impactConflict.summary.conflicts >= 1);
+    const tplBlocked = p2.generateTemplateCandidates({goal:{id:'g',version:1,name:'底价冲突',stage:'推广增长',goal_type:'销量目标',period_start:'2026-01-01',period_end:'2026-03-01',key_date:'2026-02-15',target_price:'10',currency:'USD',constraints:{min_price:'20'},conditions:{}},facts:[],rules:[]});
+    assert.equal(tplBlocked.blocked, true);
+    assert.equal(tplBlocked.candidates.length, 0);
+
+    const phase2Main = await (await req(p03Url, null, cookie)).text();
+    for (const marker of ['计划分析、推演与动态重规划','W05 AI 计划分析','W06 六步统一新建计划','W07 数据与知识获取情况','打开六步流程','AI 模型已配置']) assert.ok(phase2Main.includes(marker), marker);
+    const w07Html = await (await req(p03Url + '&w07=1', null, cookie)).text();
+    for (const marker of ['W07 数据与知识获取情况','P04 市场与竞品数据','P05 关键词与广告数据','P10 知识库与平台规则','缺失/待配置','补充人工核实经营数据','规则注册表']) assert.ok(w07Html.includes(marker), marker);
+    const badFact = await req(p03Url, {action:'fact_add',return_to:'w07',fact_type:'current_price',value:'27.5',observed_at:'2027-01-15'}, cookie);
+    assert.equal(badFact.status, 303);
+    assert.match(decodeURIComponent(badFact.headers.get('location')), /数据来源/);
+    assert.equal((await req(p03Url, {action:'fact_add',return_to:'w07',fact_type:'current_price',value:'27.5',unit:'USD',currency:'USD',observed_at:'2027-01-15',source:'人工核对卖家后台',source_ref:'盘点截图-01',note:'同口径日常售价'}, cookie)).status, 303);
+    assert.equal((await req(p03Url, {action:'fact_add',return_to:'w07',fact_type:'inventory',value:'180',unit:'件',observed_at:'2027-01-15',source:'仓库人工盘点',note:'不含在途'}, cookie)).status, 303);
+    assert.equal((await req(p03Url, {action:'fact_add',return_to:'w07',fact_type:'daily_sales',value:'20',unit:'件/日',observed_at:'2027-01-15',source:'后台订单人工汇总',note:'近 14 日同口径'}, cookie)).status, 303);
+    const badRule = await req(p03Url, {action:'rule_add',return_to:'w07',rule_type:'reference_price_days',days:'14',source:'',version:''}, cookie);
+    assert.match(decodeURIComponent(badRule.headers.get('location')), /来源与版本/);
+    const verifiedRules = [
+      ['reference_price_days','14','参考价观察提前规则','官方帮助页人工核实','2026-11','仅测试来源'],
+      ['promo_submission_days','21','促销申报截止提前期','招商经理邮件人工核实','2026-11','美国站该品类'],
+      ['promo_cooldown_days','30','促销间隔规则','官方活动页人工核实','2026-11',''],
+      ['restock_lead_days','10','补货提前期','供应商合同人工核实','2026-11',''],
+      ['ad_test_days','7','广告测试提前期','内部人工核实SOP','2026-11','']
+    ];
+    for (const [rule_type, days, name, source, version, condition] of verifiedRules) assert.equal((await req(p03Url, {action:'rule_add',return_to:'w07',rule_type,days,name,source,version,condition,status:'verified'}, cookie)).status, 303);
+    assert.equal((await req(p03Url, {action:'rule_add',return_to:'w07',rule_type:'restock_lead_days',days:'5',name:'待核实补货规则','source':'未确认','version':'draft',status:'candidate'}, cookie)).status, 303);
+    assert.equal((await stmt("SELECT count(*) AS n FROM operation_data_facts WHERE owner_id=1").get().n), 3);
+    assert.equal((await stmt("SELECT count(*) AS n FROM operation_rules WHERE owner_id=1 AND status='verified'").get().n), 5);
+    const w07After = await (await req(p03Url + '&w07=1', null, cookie)).text();
+    for (const marker of ['27.5','仓库人工盘点','参考价观察提前规则','待核实（不采用）']) assert.ok(w07After.includes(marker), marker);
+
+    const wiz1 = await (await req(p03Url + '&wizard=1&wstep=1', null, cookie)).text();
+    for (const marker of ['W06 统一六步新建计划','统一步骤','当前生效目标','黑五增长目标 v2','下一步：数据与知识 W07','自然语言目标补充','制定新目标版本']) assert.ok(wiz1.includes(marker), marker);
+    const wizStart = await req(p03Url, {action:'wizard_next',wstep:'1',aid:''}, cookie);
+    assert.equal(wizStart.status, 303);
+    const wizStartLoc = new URL(wizStart.headers.get('location'), origin);
+    assert.equal(wizStartLoc.searchParams.get('wizard'), '1', decodeURIComponent(wizStart.headers.get('location')));
+    assert.equal(wizStartLoc.searchParams.get('wstep'), '2');
+    const aid = wizStartLoc.searchParams.get('aid');
+    assert.ok(aid);
+    const wiz2 = await (await req(p03Url + '&wizard=1&wstep=2&aid=' + encodeURIComponent(aid), null, cookie)).text();
+    for (const marker of ['步骤 2 · W07 数据与知识获取情况','27.5','参考价观察提前规则','补充人工核实经营数据','确认数据与知识，下一步：逆向推演 W08','P04 市场与竞品数据']) assert.ok(wiz2.includes(marker), marker);
+    const wizTo3 = await req(p03Url, {action:'wizard_next',wstep:'2',aid}, cookie);
+    assert.equal(wizTo3.status, 303);
+    assert.match(decodeURIComponent(wizTo3.headers.get('location')), /wstep=3/);
+    const wiz3 = await (await req(p03Url + '&wizard=1&wstep=3&aid=' + encodeURIComponent(aid), null, cookie)).text();
+    for (const marker of ['步骤 3 · W08 逆向推演','推演锚点','关键路径','参考价维护与观察','提前 14 天','补货至安全库存','缺口 120 件','待核实','P10 平台规则知识库未接入']) assert.ok(wiz3.includes(marker), marker);
+    const wizTemplate = await req(p03Url, {action:'wizard_next',wstep:'3',aid}, cookie);
+    assert.equal(wizTemplate.status, 303);
+    const wizTplLoc = new URL(wizTemplate.headers.get('location'), origin);
+    assert.equal(wizTplLoc.searchParams.get('wstep'), '4');
+    const firstCandidateId = wizTplLoc.searchParams.get('plan_id');
+    assert.ok(firstCandidateId);
+    const templatePlans = db.prepare("SELECT * FROM operation_plans WHERE source LIKE 'W10%' ORDER BY version").all();
+    assert.ok(templatePlans.length >= 2);
+    assert.ok(templatePlans.some(plan => plan.name.includes('目标价稳量方案（模板）')));
+    assert.ok(templatePlans.some(plan => plan.name.includes('预算保守方案（模板）')));
+    const wiz4 = await (await req(p03Url + '&wizard=1&wstep=4&aid=' + encodeURIComponent(aid) + '&plan_id=' + encodeURIComponent(firstCandidateId), null, cookie)).text();
+    for (const marker of ['步骤 4 · W09 正向影响分析','切换待评估候选','确定性约束','事项级影响关系','进入多方案比较 W10']) assert.ok(wiz4.includes(marker), marker);
+    const wizTo5 = await req(p03Url, {action:'wizard_next',wstep:'4',aid,plan_id:firstCandidateId}, cookie);
+    assert.equal(wizTo5.status, 303);
+    const wiz5 = await (await req(p03Url + '&wizard=1&wstep=5&aid=' + encodeURIComponent(aid), null, cookie)).text();
+    for (const marker of ['步骤 5 · W10 多方案比较','程序模板（非 AI）','目标价稳量方案（模板）','预算保守方案（模板）','利润优先方案（模板）','推荐','按约束生成示例候选（非 AI）','AI 生成多方案','编辑/详情']) assert.ok(wiz5.includes(marker), marker);
+
+    let p03MultiPrompt = "", p03AnalysisPrompt = "", failP03Analysis = false;
+    const p03PrevFetch = globalThis.fetch;
+    globalThis.fetch = async (address, opts) => {
+      if (!String(address).startsWith('https://ark.cn-beijing.volces.com')) return p03PrevFetch(address, opts);
+      assert.equal(address, 'https://ark.cn-beijing.volces.com/api/v3/responses');
+      assert.equal(opts.headers.Authorization, 'Bearer fixture-ark-key');
+      const body = JSON.parse(opts.body);
+      const prompt = body.input?.[0]?.content?.[0]?.text || '';
+      if (prompt.startsWith('P03_PHASE2_MULTI_PLAN')) {
+        p03MultiPrompt = prompt;
+        return Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:JSON.stringify({candidates:[
+          {name:'黑五AI稳价方案',plan_type:'组合计划',summary:'AI 候选：保留目标售价并控制预算',assumptions:'仅使用已核实事实；平台资格待核实',risks:'效果未评估',min_price:'24.99',max_budget:'2000',min_profit:'18',safety_stock:'300',recommendation_reason:'与目标价一致，预算在约束内，并覆盖库存缺口',tradeoffs:'广告预算 1000 需人工确认',missing_conditions:['平台活动资格待核实'],items:[
+            {dimension:'日常售价',title:'日常售价执行',detail:'保持目标售价',start_day:'2027-01-01',end_day:'2027-02-15',price:'29.99',currency:'USD',budget:'',target_value:'',unit:'',quantity:'',prerequisites:'最低售价约束 24.99',assumptions:'不预测利润',priority:1,depends_on:[],evidence_refs:['p03_goal','facts']},
+            {dimension:'广告推广',title:'广告测试控预算',detail:'按预算上限内安排测试',start_day:'2027-01-01',end_day:'2027-02-01',price:'',currency:'USD',budget:'1000',target_value:'',unit:'',quantity:'',prerequisites:'库存已核实',assumptions:'ACOS 未核实',priority:2,depends_on:[],evidence_refs:['p03_goal']},
+            {dimension:'库存与货件',title:'补货覆盖库存缺口',detail:'补货 120 件至安全库存',start_day:'2027-01-01',end_day:'2027-02-01',price:'',currency:'USD',budget:'',target_value:'',unit:'',quantity:'120',prerequisites:'补货提前期待核实',assumptions:'不含在途',priority:1,depends_on:[],evidence_refs:['facts']}
+          ]},
+          {name:'黑五AI保守方案',plan_type:'组合计划',summary:'AI 候选：较低预算和较低售价',assumptions:'保守预算示例，需人工核实',risks:'效果未评估',min_price:'24.99',max_budget:'1000',min_profit:'18',safety_stock:'300',recommendation_reason:'预算更保守',tradeoffs:'售价低于目标价',missing_conditions:['成本利润未核实'],items:[
+            {dimension:'日常售价',title:'保守售价',detail:'售价 27.5',start_day:'2027-01-01',end_day:'2027-02-15',price:'27.5',currency:'USD',budget:'',target_value:'',unit:'',quantity:'',prerequisites:'最低售价约束 24.99',assumptions:'利润未评估',priority:1,depends_on:[],evidence_refs:['facts']},
+            {dimension:'广告推广',title:'低预算测试',detail:'预算 500',start_day:'2027-01-01',end_day:'2027-02-01',price:'',currency:'USD',budget:'500',target_value:'',unit:'',quantity:'',prerequisites:'库存核实',assumptions:'流量未评估',priority:2,depends_on:[],evidence_refs:[]},
+            {dimension:'库存与货件',title:'补货',detail:'补货 120 件',start_day:'2027-01-01',end_day:'2027-02-01',price:'',currency:'USD',budget:'',target_value:'',unit:'',quantity:'120',prerequisites:'',assumptions:'不含在途',priority:1,depends_on:[],evidence_refs:['facts']}
+          ]}
+        ],summary:'AI 生成两套候选，均需审核',recommendation_reason:'稳价方案更贴合目标'})}]}]});
+      }
+      if (prompt.startsWith('P03_PHASE2_ANALYSIS')) {
+        p03AnalysisPrompt = prompt;
+        if (failP03Analysis) return Response.json({error:{message:'模拟W05上游故障'}}, {status:500});
+        return Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:JSON.stringify({
+          conclusion:'W05测试结论：当前约束无冲突，库存有覆盖，但仍需核实平台规则与利润口径。',
+          risks:[{issue:'平台活动资格待核实',severity:'中',evidence:'P10 未接入',impact:'不能保证资格'}],
+          opportunities:['补齐成本与广告数据后再调整预算'],
+          suggestions:[{strategy:'先核对实际售价与计划价差，再保持目标价',priority:'高',affected_items:['日常售价执行'],conditions:'人工核实事实有效',constraints:'不低于最低售价',expected_effect:'未评估',risk:'销量影响未评估',review:'人工复核',data_to_verify:'平台资格与利润成本'}],
+          deviations:[{metric:'当前售价',target:'29.99',actual:'27.5',note:'AI 补充说明'}],
+          impact_summary:'库存补货可覆盖安全库存，价格与广告影响未做概率预测。',
+          data_gaps:['P04–P07 未接入'],limitations:['无历史数据'],knowledge_refs:['fake-knowledge-id']
+        })}]}]});
+      }
+      throw Error('unexpected prompt');
+    };
+    const aiGen = await req(p03Url, {action:'wizard_ai_plans',aid,model:'ep-test-endpoint'}, cookie);
+    assert.equal(aiGen.status, 303);
+    const aiGenLoc = new URL(aiGen.headers.get('location'), origin);
+    assert.match(decodeURIComponent(aiGen.headers.get('location')), /p03_error=|wstep=5/);
+    assert.equal(aiGenLoc.searchParams.get('wstep'), '5');
+    assert.ok(p03MultiPrompt.includes('P04 市场与竞品数据'));
+    assert.ok(p03MultiPrompt.includes('27.5'));
+    assert.ok(p03MultiPrompt.includes('参考价观察提前规则'));
+    const aiPlans = db.prepare("SELECT * FROM operation_plans WHERE source LIKE 'W10 AI 生成%' ORDER BY version").all();
+    assert.equal(aiPlans.length, 2);
+    assert.ok(aiPlans.some(plan => plan.name === '黑五AI稳价方案'));
+    const aiRun = db.prepare("SELECT * FROM operation_ai_runs WHERE owner_id=1 AND purpose='w10_multi_plan'").get();
+    assert.equal(aiRun.status, 'success');
+    assert.equal(aiRun.model_id, 'ep-test-endpoint');
+    const wiz5Ai = await (await req(p03Url + '&wizard=1&wstep=5&aid=' + encodeURIComponent(aid), null, cookie)).text();
+    for (const marker of ['黑五AI稳价方案','黑五AI保守方案','AI 生成','推荐说明']) assert.ok(wiz5Ai.includes(marker), marker);
+    const recommendedId = new URL(aiGen.headers.get('location'), origin).searchParams.get('plan_id');
+    assert.ok(aiPlans.some(plan => plan.id === recommendedId));
+    const wizTo6 = await req(p03Url, {action:'wizard_next',wstep:'5',aid,plan_id:recommendedId}, cookie);
+    assert.equal(wizTo6.status, 303);
+    const wiz6 = await (await req(p03Url + '&wizard=1&wstep=6&aid=' + encodeURIComponent(aid) + '&plan_id=' + encodeURIComponent(recommendedId), null, cookie)).text();
+    for (const marker of ['步骤 6 · W11 方案审核','审核对象','证据与规则版本','验证结果','任务映射与授权','不授权任何外部平台写入','提交 W11 人工审核']) assert.ok(wiz6.includes(marker), marker);
+    const wizSubmit = await req(p03Url, {action:'wizard_submit_plan',aid,plan_id:recommendedId}, cookie);
+    assert.equal(wizSubmit.status, 303);
+    assert.equal(db.prepare('SELECT status FROM operation_plans WHERE id=?').get(recommendedId).status, 'pending_review');
+    const oldActiveId = db.prepare("SELECT id FROM operation_plans WHERE owner_id=1 AND status='active'").get().id;
+    const approveAiPlan = await req(p03Url, {action:'plan_review',plan_id:recommendedId,decision:'approve',opinion:'W11 审核通过'}, cookie);
+    assert.equal(approveAiPlan.status, 303);
+    assert.equal(db.prepare('SELECT status FROM operation_plans WHERE id=?').get(oldActiveId).status, 'archived');
+    assert.equal(db.prepare('SELECT status FROM operation_plans WHERE id=?').get(recommendedId).status, 'active');
+    assert.ok(db.prepare("SELECT count(*) AS n FROM operation_plan_task_links WHERE plan_id=? AND link_status='active'").get(recommendedId).n >= 3);
+
+    for (const [tab, markers] of [
+      ['summary', ['W05 AI 计划分析','综合判断','计划偏差','影响关系','调整建议','知识依据','当前目标 / 方案','重新分析 W05']],
+      ['deviation', ['目标售价 vs 人工核实当前售价','29.99','27.5','-2.49','待核实','安全库存 vs 人工核实当前库存','目标折算所需日均 vs 人工核实日均销量']],
+      ['impact', ['上游变化与触发','直接 / 间接受影响事项','确定性约束','概率预测未评估']],
+      ['suggestions', ['当前为按需巡检','执行按需巡检','生成调整草案','进入待审核方案','重新分析']],
+      ['knowledge', ['p03-engine-v2','P10 知识库','未接入','已核实人工规则','ep-test-endpoint','w10_multi_plan']]
+    ]) {
+      const html = await (await req(p03Url + '&analysis=1&atab=' + tab, null, cookie)).text();
+      for (const marker of markers) assert.ok(html.includes(marker), tab + ':' + marker);
+    }
+    const badModelAnalysis = await req(p03Url, {action:'analysis_run',return_to:'analysis',atab:'summary',model:'not-a-model'}, cookie);
+    assert.match(decodeURIComponent(badModelAnalysis.headers.get('location')), /所选模型不在当前已验证模型/);
+    failP03Analysis = true;
+    const failAnalysis = await req(p03Url, {action:'analysis_run',return_to:'analysis',atab:'summary',model:'ep-test-endpoint'}, cookie);
+    assert.equal(failAnalysis.status, 303);
+    assert.match(decodeURIComponent(failAnalysis.headers.get('location')), /模型调用失败/);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM operation_plan_analyses WHERE kind='analysis'").get().n, 0);
+    assert.ok(db.prepare("SELECT count(*) AS n FROM operation_ai_runs WHERE purpose='w05_plan_analysis' AND status='error'").get().n >= 1);
+    failP03Analysis = false;
+    const runAnalysis = await req(p03Url, {action:'analysis_run',return_to:'analysis',atab:'summary',model:'ep-test-endpoint'}, cookie);
+    assert.equal(runAnalysis.status, 303);
+    const runAnalysisLoc = new URL(runAnalysis.headers.get('location'), origin);
+    assert.equal(runAnalysisLoc.searchParams.get('atab'), 'summary');
+    assert.ok(runAnalysisLoc.searchParams.get('aid'));
+    assert.ok(p03AnalysisPrompt.includes('P03_PHASE2_ANALYSIS'));
+    assert.ok(p03AnalysisPrompt.includes('27.5'));
+    const analysisRow = db.prepare("SELECT * FROM operation_plan_analyses WHERE kind='analysis' ORDER BY created_at DESC LIMIT 1").get();
+    assert.match(analysisRow.report_json, /W05测试结论/);
+    assert.deepEqual(JSON.parse(analysisRow.report_json).knowledge_refs, []);
+    const summaryWithAi = await (await req(p03Url + '&analysis=1&atab=summary&aid=' + encodeURIComponent(analysisRow.id), null, cookie)).text();
+    for (const marker of ['W05测试结论','平台活动资格待核实','先核对实际售价与计划价差']) assert.ok(summaryWithAi.includes(marker), marker);
+    assert.ok(!summaryWithAi.includes('fake-knowledge-id'));
+    const knowledgeAfterAi = await (await req(p03Url + '&analysis=1&atab=knowledge', null, cookie)).text();
+    for (const marker of ['w05_plan_analysis','成功','ep-test-endpoint']) assert.ok(knowledgeAfterAi.includes(marker), marker);
+
+    const scanRes = await req(p03Url, {action:'replan_scan'}, cookie);
+    assert.equal(scanRes.status, 303);
+    const scanLoc = new URL(scanRes.headers.get('location'), origin);
+    assert.equal(scanLoc.searchParams.get('atab'), 'suggestions');
+    const replanId = scanLoc.searchParams.get('replan_id');
+    assert.ok(replanId);
+    const replanRow = db.prepare('SELECT * FROM operation_plan_analyses WHERE id=?').get(replanId);
+    assert.equal(replanRow.kind, 'replan');
+    const replanReport = JSON.parse(replanRow.report_json);
+    assert.ok(replanReport.findings.some(f => f.type === 'price_deviation'));
+    assert.ok(replanReport.findings.some(f => f.type === 'inventory_shortfall'));
+    const suggestionsHtml = await (await req(p03Url + '&analysis=1&atab=suggestions&replan_id=' + encodeURIComponent(replanId), null, cookie)).text();
+    for (const marker of ['核实售价与运行方案不一致','当前核实库存低于安全库存','生成调整草案']) assert.ok(suggestionsHtml.includes(marker), marker);
+    const draftRes = await req(p03Url, {action:'replan_draft'}, cookie);
+    assert.equal(draftRes.status, 303);
+    const draftLoc = new URL(draftRes.headers.get('location'), origin);
+    assert.equal(draftLoc.searchParams.get('ptab'), 'detail');
+    const replanPlanId = draftLoc.searchParams.get('plan_id');
+    assert.ok(replanPlanId);
+    const replanPlan = db.prepare('SELECT * FROM operation_plans WHERE id=?').get(replanPlanId);
+    assert.equal(replanPlan.status, 'candidate');
+    assert.equal(replanPlan.target_goal_id, db.prepare("SELECT id FROM operation_goals WHERE owner_id=1 AND status='active'").get().id);
+    assert.equal(replanPlan.base_plan_id, recommendedId);
+    assert.match(replanPlan.source, /W05 动态重规划/);
+    assert.equal(db.prepare('SELECT status FROM operation_plans WHERE id=?').get(recommendedId).status, 'active');
+    const replanItems = db.prepare('SELECT * FROM operation_plan_items WHERE plan_id=? ORDER BY sort_order').all(replanPlanId);
+    assert.ok(replanItems.length >= 3);
+    assert.ok(replanItems.some(item => item.assumptions.includes('动态重规划')));
+    const draftDetail = await (await req(p03Url + '&plan_panel=1&ptab=detail&plan_id=' + encodeURIComponent(replanPlanId), null, cookie)).text();
+    assert.match(draftDetail, /动态重规划候选/);
+    const scanHtmlAfterDraft = await (await req(p03Url + '&analysis=1&atab=suggestions&replan_id=' + encodeURIComponent(replanId), null, cookie)).text();
+    assert.match(scanHtmlAfterDraft, /W05 动态重规划|动态重规划/);
+    // 审核重规划候选版本，确认后版本切换、旧运行版本归档、历史保留
+    assert.equal((await req(p03Url, {action:'plan_submit',plan_id:replanPlanId}, cookie)).status, 303);
+    assert.equal((await req(p03Url, {action:'plan_review',plan_id:replanPlanId,decision:'approve',opinion:'重规划审核通过'}, cookie)).status, 303);
+    assert.equal(db.prepare('SELECT status FROM operation_plans WHERE id=?').get(replanPlanId).status, 'active');
+    assert.equal(db.prepare('SELECT status FROM operation_plans WHERE id=?').get(recommendedId).status, 'archived');
+    assert.ok(db.prepare("SELECT count(*) AS n FROM operation_plan_task_links WHERE plan_id=? AND link_status='active'").get(replanPlanId).n >= 3);
+    globalThis.fetch = p03PrevFetch;
   } catch (error) {
     globalThis.fetch = p02Fetch;
     throw error;

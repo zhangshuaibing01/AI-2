@@ -1,3 +1,5 @@
+import { loadP03Phase2Data, handleP03Phase2Action, renderP03Phase2 } from "./p03_phase2.mjs";
+
 const validDay = value => /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 
@@ -212,7 +214,9 @@ export async function loadP03Data(db, owner, scope) {
     const plan = planMap.get(link.plan_id);
     if (plan) plan.links.push(link);
   }
-  return {goals, plans, items, reviews, links, events};
+  let phase2 = {facts:[], rules:[], analyses:[], aiRuns:[], itemContexts:[]};
+  try { phase2 = await loadP03Phase2Data(db, owner, scope); } catch {}
+  return {goals, plans, items, reviews, links, events, ...phase2};
 }
 
 async function getGoal(db, owner, scope, id) {
@@ -275,10 +279,12 @@ function parseGoalForm(form) {
     replenishment: cleanLimit(get("replenishment"), 200, "补货能力"),
     risk_limit: cleanLimit(get("risk_limit"), 300, "风险限制")
   };
+  const naturalText = cleanLimit(get("natural_text"), 4000, "自然语言目标");
   const conditions = {
     fixed: parseLines(get("fixed_conditions"), 10, 200, "固定条件"),
     optimizable: parseLines(get("optimizable_conditions"), 10, 200, "可优化目标"),
-    unknown: parseLines(get("unknown_conditions"), 10, 200, "待核实事项")
+    unknown: parseLines(get("unknown_conditions"), 10, 200, "待核实事项"),
+    original_text: naturalText
   };
   return {name, stage, goalType, periodStart, periodEnd, keyDate, priority, targetPrice, currency, targetValue, unit, source, attainment, basis, changeReason, secondary, constraints, conditions};
 }
@@ -289,7 +295,10 @@ async function saveGoalAction(ctx, params) {
   const intent = get("intent") === "candidate" ? "candidate" : "draft";
   const parsed = parseGoalForm(params);
   const existingId = get("id");
-  const backGoal = (id, tab) => ({params:{goal_panel:1, gtab:tab, goal_id:id, saved:1}, hash:"#w01-drawer"});
+  const wizardReturn = params.get("return_to") === "wizard";
+  const backGoal = (id, tab) => wizardReturn
+    ? {params:{wizard:1, wstep:1, aid:get("aid"), goal_id:id, saved:1}, hash:"#w06-wizard"}
+    : {params:{goal_panel:1, gtab:tab, goal_id:id, saved:1}, hash:"#w01-drawer"};
   if (existingId) {
     const existing = await getGoal(db, owner, scope, existingId);
     if (!existing) throw p03Fail("目标版本不存在或不在当前授权范围。", {goal_panel:1, gtab:"main"}, "#w01-drawer");
@@ -319,10 +328,14 @@ async function reviewGoalAction(ctx, params) {
   const goal = await getGoal(db, owner, scope, id);
   if (!goal) throw p03Fail("目标版本不存在或不在当前授权范围。", {goal_panel:1, gtab:"history"}, "#w01-drawer");
   if (goal.status !== "candidate") throw p03Fail("仅待审核的目标候选可审核。", {goal_panel:1, gtab:"history"}, "#w01-drawer");
+  const wizardReturn = params.get("return_to") === "wizard";
+  const reviewBack = () => wizardReturn
+    ? {params:{wizard:1, wstep:1, aid:params.get("aid") || "", saved:1}, hash:"#w06-wizard"}
+    : {params:{goal_panel:1, gtab:"history", goal_id:goal.id, saved:1}, hash:"#w01-drawer"};
   if (decision === "reject") {
     await dbRun(db, "UPDATE operation_goals SET status='rejected',reviewed_by='管理员',reviewed_at=unixepoch(),review_opinion=?,updated_at=unixepoch() WHERE id=? AND owner_id=? AND status='candidate'", opinion || "审核驳回", goal.id, owner);
     await insertEvent(db, owner, scope, "goal", goal.id, "", "goal_rejected", opinion || "管理员驳回目标候选");
-    return {params:{goal_panel:1, gtab:"history", goal_id:goal.id, saved:1}, hash:"#w01-drawer"};
+    return reviewBack();
   }
   if (decision !== "approve") throw p03Fail("请选择有效的目标审核操作。", {goal_panel:1, gtab:"history", goal_id:goal.id}, "#w01-drawer");
   const activeGoal = await dbFirst(db, "SELECT * FROM operation_goals WHERE " + scopeClause + " AND status='active'", ...parameters(owner, scope));
@@ -343,11 +356,11 @@ async function reviewGoalAction(ctx, params) {
   } catch {}
   const actionPlan = await dbFirst(db, "SELECT id,name,version,target_goal_id FROM operation_plans WHERE " + scopeClause + " AND status='active'", ...parameters(owner, scope));
   if (actionPlan && actionPlan.target_goal_id !== goal.id) {
-    await insertEvent(db, owner, scope, "goal", goal.id, actionPlan.id, "goal_activated_plan_stale", `${opinion ? `${opinion}；` : ""}目标 v${goal.version} 已生效并同步 P02 阶段目标 v${maxStage}；运行方案 ${actionPlan.name} v${actionPlan.version} 仍基于旧目标，需在第二次动态重规划能力中评估调整，本次不自动改写方案。`);
+    await insertEvent(db, owner, scope, "goal", goal.id, actionPlan.id, "goal_activated_plan_stale", `${opinion ? `${opinion}；` : ""}目标 v${goal.version} 已生效并同步 P02 阶段目标 v${maxStage}；运行方案 ${actionPlan.name} v${actionPlan.version} 仍基于旧目标，可在 W05 动态重规划中评估调整，不自动改写方案。`);
   } else {
     await insertEvent(db, owner, scope, "goal", goal.id, "", "goal_activated", `${opinion ? `${opinion}；` : ""}管理员审核通过目标 v${goal.version}；已同步 P02 阶段目标 v${maxStage}`);
   }
-  return {params:{goal_panel:1, gtab:"history", goal_id:goal.id, saved:1}, hash:"#w01-drawer"};
+  return reviewBack();
 }
 
 async function restoreGoalAction(ctx, params) {
@@ -604,6 +617,12 @@ async function restorePlanAction(ctx, params) {
   return {params:{plan_panel:1, ptab:"detail", plan_id:id, saved:1}, hash:"#w02-drawer"};
 }
 
+const p03Phase2Helpers = {
+  dbAll, dbFirst, dbRun, qmarks, parseJson, parseNumeric, parseLines, cleanLimit, validDay, parseGoalForm, parsePlanItem,
+  insertItem, insertEvent, insertReview, getGoal, getPlan, listPlanItems, p03Fail, submitPlanAction, p03PlanStatusEditable,
+  planDimensions, p03PlanTypes, goalFormFields, planDraftFormFields, planItemFields
+};
+
 export async function handleP03Action(ctx) {
   const action = String(ctx.form.get("action") || "");
   try {
@@ -617,7 +636,7 @@ export async function handleP03Action(ctx) {
       case "plan_submit": return await submitPlanAction(ctx, ctx.form);
       case "plan_review": return await reviewPlanAction(ctx, ctx.form);
       case "plan_restore": return await restorePlanAction(ctx, ctx.form);
-      default: return {params:{p03_error:"不支持的计划操作。"} , hash:"#rhythm"};
+      default: return await handleP03Phase2Action(ctx, action, p03Phase2Helpers);
     }
   } catch (error) {
     if (error && error.p03) return {params:error.params, hash:error.hash};
@@ -1043,6 +1062,7 @@ function renderRhythm(ctx, {activeGoal, activePlan, previewPlan, data, auditMode
 export function renderP03Page(ctx) {
   const {esc, url, product, planHref, productHref, data, activeGoal, activePlan, activeTarget, latestReport, taskStates, executorLabels} = ctx;
   const selected = ctx.product;
+  const p2 = renderP03Phase2({...ctx, phase2GoalFormFields: goalFormFields}, {activeGoal, activePlan, data});
   const pendingPlans = data.plans.filter(plan => plan.status === "pending_review");
   const candidatePlans = data.plans.filter(plan => p03PlanStatusEditable(plan.status));
   const pendingGoals = data.goals.filter(goal => goal.status === "candidate");
@@ -1070,24 +1090,15 @@ export function renderP03Page(ctx) {
     : "<p>请选择商品查看当前生效方案。</p>"}</section>`;
   let aiCard;
   if (!selected) aiCard = "<p>请选择商品查看 AI 判断。</p>";
-  else if (latestReport) {
-    const parsed = ctx.normalizeProductReport(ctx.parseJsonSafe(latestReport.report_json, null));
-    aiCard = `<p class="field-note">报告 v${latestReport.version} · ${esc(latestReport.provider)} · ${esc(latestReport.model)} · ${esc(ctx.formatUtcTime(latestReport.created_at))}</p>
-      <p><strong>最新相关结论：</strong>${esc((parsed?.conclusion || "报告内容无法解析").slice(0, 240))}</p>
-      <p><strong>风险与偏差：</strong>${parsed?.risks?.length ? esc(parsed.risks[0].issue) : "模型未识别具体风险"}</p>
-      <p><strong>建议：</strong>${parsed?.suggestions?.length ? esc(parsed.suggestions[0].strategy) : "模型未提出结构化建议"}</p>
-      <p class="field-note">知识依据：P10 知识库未接入，无知识引用；P03 专项 W05 五视图与自动重规划在第二次交付接入，当前复用 P02 真实报告。</p>
-      <p class="overview-links"><a href="${esc(productHref(selected, "/products/overview", {report:latestReport.id, rtab:"summary"}) + "#w08-report")}">查看完整报告 W08</a> · <a href="${esc(productHref(selected, "/products/overview", {analyze:1}) + "#w09-dialog")}">发起真实分析 W09</a></p>`;
-  } else {
-    aiCard = `<p>尚无真实 AI 综合判断，不以固定规则冒充模型分析。</p><p class="field-note">P03 专项 AI 分析 W05 在第二次接入；当前可先在 P02 发起真实模型报告。</p><p class="overview-links"><a href="${esc(productHref(selected, "/products/overview", {analyze:1}) + "#w09-dialog")}">发起分析 W09</a></p>`;
-  }
+  else aiCard = p2.aiCard || "<p>尚无真实 AI 综合判断，不以固定规则冒充模型分析。</p>";
   const aiSummary = `<section><h2>AI 分析与判断</h2>${aiCard}</section>`;
   const formAction = selected ? productHref(selected, "/products/plan") : "/products/plan";
   const tasksLink = selected ? productHref(selected, "/products/tasks") : "/products/tasks";
   const createOpen = url.searchParams.get("create") === "1" ? " open" : "";
   const newPlanForm = !selected ? "<p>请选择商品后创建计划。</p>" : `<details class="create p03-new-plan" id="new-plan"${createOpen}><summary>新建计划 W06（基础版）</summary>
-    <p class="field-note">第一次交付支持人工填写目标约束与计划事项，保存草稿/候选、方案对比、人工审核启用、版本历史和任务同步。统一六步流程中的真实数据读取、逆向推演、正向影响、AI 多方案生成将在第二次接入；缺接口与实际规则时不伪造结果。</p>
-    <p class="field-note">新建计划草稿 W06（旧版兼容入口）保留在页面下方基础草稿区。</p>
+    <p class="field-note">统一六步流程已接入：目标输入 → 数据与知识 W07 → 逆向推演 W08 → 正向影响 W09 → 多方案比较 W10 → 方案审核 W11；缺接口与实际规则时如实标注待核实，不伪造结果。</p>
+    <p class="overview-links"><a class="button-link" href="${esc(planHref({wizard:1, wstep:1}, "#w06-wizard"))}">打开六步统一新建计划 W06</a> <a href="${esc(planHref({analysis:1, atab:"summary"}, "#w05-analysis-drawer"))}">AI 计划分析 W05</a> <a href="${esc(planHref({w07:1}, "#p2-w07-drawer"))}">数据与知识 W07</a></p>
+    <p class="field-note">下方保留基础版人工建计划入口（兼容）；新建计划草稿 W06（旧版兼容入口）保留在页面下方基础草稿区。</p>
     ${activeGoal ? `<form method="post" action="${esc(formAction)}">${planDraftFormFields(esc, activeGoal)}
       <details class="p03-form-group"><summary>首条计划事项（可选；候选方案至少需要一条）</summary>${planItemFields(esc, "item_")}</details>
       <div class="dialog-actions"><button type="submit" name="intent" value="draft">保存草稿</button><button type="submit" name="intent" value="candidate">保存为候选方案</button></div>
@@ -1114,10 +1125,12 @@ export function renderP03Page(ctx) {
   const mainClass = "p03-main";
   const sections = `<h2 class="plan-title">运营节奏与计划</h2>${alert}
     <div class="plan-summary">${goalCard}${planCard}${aiSummary}</div>
+    ${p2.inlineHtml || ""}
     <div class="p03-grid"><div class="${mainClass}">${rhythm}${newPlanForm}${legacySection}</div>${scheduleHtml}</div>`;
   const overlays = [];
   if (selected && url.searchParams.get("goal_panel") === "1") overlays.push(renderGoalDrawer(ctx, data));
   if (selected && url.searchParams.get("plan_panel") === "1") overlays.push(renderPlanDrawer(ctx, data, activeGoal, activePlan));
+  if (selected && p2.overlays) overlays.push(p2.overlays);
   const compare = url.searchParams.get("compare") || "";
   if (selected && compare) overlays.push(renderCompareDrawer(ctx, data, compare.split(",").map(item => item.trim())));
   const itemId = url.searchParams.get("item") || "", itemPlanId = url.searchParams.get("plan") || "";

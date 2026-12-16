@@ -203,6 +203,7 @@ for (const [module,title,tabs] of modules) {
 const shellStyle = `
 .plan-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px}.plan-title{font-size:24px;margin:18px 0}.plan-head,.plan-controls,.plan-controls form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.plan-head{justify-content:space-between}.plan-head nav a{display:inline-block;padding:5px 11px;text-decoration:none}.plan-head [aria-current]{background:#284e89;color:white;border-radius:5px}.plan-controls{margin:12px 0;font-size:13px}.plan-scroll{overflow-x:auto}.plan-grid{min-width:680px;border:1px solid #dbe3ef}.plan-row{display:grid;grid-template-columns:110px minmax(0,1fr);border-bottom:1px solid #e6ebf2;min-height:32px}.plan-row>strong{background:#f1f5fa;padding:6px 10px;font-size:13px}.plan-row>div{background:repeating-linear-gradient(to right,#dfe6f0 0 1px,transparent 1px calc(100% / var(--ticks)))}.plan-ticks{display:grid;grid-template-columns:repeat(var(--ticks),1fr);font-size:10px;text-align:center;align-items:center}.plan-track{padding:3px 0}.plan-bar{display:block;min-width:4px;background:#dce9ff;border:1px dashed #5077ad;border-radius:4px;overflow:hidden;white-space:nowrap;text-decoration:none;color:#173863;font-size:12px}.product-directory{max-height:80vh;overflow:auto}
 .p03-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start}.p03-main{min-width:0}.p03-side-card{padding:14px 16px}.p03-side-sub{font-size:12px;color:#6b7d94;margin:0 0 6px}.p03-mini-tabs{display:flex;gap:6px;flex-wrap:wrap;font-size:12px;margin:8px 0}.p03-mini-tabs a{padding:3px 8px;border:1px solid #d8e2f0;border-radius:999px;text-decoration:none;color:#465872}.p03-mini-tabs a[aria-current]{background:#eaf0ff;color:#214daf;border-color:#a9c0ea}.p03-schedule-list li{padding:8px 9px;border:1px solid #e2e8f1;border-radius:8px;background:#fbfcff}.p03-schedule-list a{color:#1c293d;text-decoration:none}.p03-schedule-list small{display:block;color:#6b7d94;font-size:11px;margin-top:3px;overflow-wrap:anywhere}.p03-rhythm{min-width:0}.p03-filter-row{display:flex;gap:12px;flex-wrap:wrap;margin:8px 0}.plan-filter-form{display:flex;align-items:flex-end;gap:6px;flex-wrap:wrap;font-size:12px}.plan-filter-form label{display:flex;flex-direction:column;gap:3px;color:#52637c}.plan-filter-form select{padding:5px 7px;border:1px solid #b7c4d6;border-radius:5px;font:inherit}.plan-filter-form button{padding:5px 10px;border:1px solid #3c62ad;border-radius:5px;background:#f7faff;color:#214daf;font:inherit}.plan-lane{position:relative;min-height:34px}.plan-bar{position:absolute;height:21px;line-height:21px;padding:0 6px;border-radius:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none;font-size:11px;box-sizing:border-box}.plan-bar.active{background:#2f5f9e;color:#fff;border:1px solid #1b3f6f}.plan-bar.candidate{background:#fff3d6;color:#6f4b05;border:2px dashed #b07913}.plan-bar.draft,.plan-bar[data-kind="draft"]{background:#eef2f8;color:#3a4d68;border:1px dashed #77879c}.plan-empty{position:absolute;left:8px;top:9px;color:#8a98ab;font-size:11px}.plan-marker{position:absolute;white-space:nowrap;text-decoration:none;font-size:10px;padding:1px 4px;border-radius:3px}.plan-marker.actual{bottom:1px;background:#e7f4ec;color:#1c6a41;border:1px solid #9fd0b1}.plan-marker.goal{top:7px;background:#e9efff;color:#214daf;border:1px solid #a7bff0}.p03-legend{font-size:11px;color:#5b6d84}.legend-swatch{display:inline-block;width:16px;height:8px;vertical-align:middle;margin:0 3px 0 8px}.legend-swatch.active{background:#2f5f9e}.legend-swatch.candidate{background:#fff3d6;border:1px dashed #b07913}.legend-swatch.draft{background:#eef2f8;border:1px dotted #77879c}.legend-diamond{color:#214daf;margin-left:8px}.legend-check{color:#1c6a41;margin-left:8px}.p03-form-group{border-top:1px solid #e2e8f1;margin-top:12px;padding-top:10px}.p03-form-group summary{cursor:pointer;color:#2458c6;font-size:13px;margin-bottom:8px}.p03-form label{display:block;font-size:13px;color:#52637c;margin-bottom:8px}.p03-form input,.p03-form select,.p03-form textarea,.drawer-body .p03-form input,.drawer-body .p03-form select,.drawer-body .p03-form textarea{display:block;width:100%;margin-top:4px;padding:8px 9px;border:1px solid #afbdd1;border-radius:6px;font:inherit;background:#fff;box-sizing:border-box}.p03-bullets{margin:6px 0;padding-left:20px;font-size:13px}.p03-table td small{display:block}.p03-inline-row td{border-top:0;padding-top:0}.p03-day-agenda{margin:12px 0 0;padding:14px 16px}.p03-new-plan{margin-bottom:16px}.p03-legacy{margin-top:12px}.goal-drawer{width:min(820px,calc(100vw - 24px))}.plan-drawer{width:min(860px,calc(100vw - 24px))}.item-drawer{width:min(760px,calc(100vw - 24px))}.compare-drawer{width:min(1080px,calc(100vw - 24px))}.alert.info{background:#f3f7ff;border:1px solid #b9cdf1;color:#294f92}@media(max-width:1180px){.p03-grid{grid-template-columns:minmax(0,1fr)}.p03-side-card{position:static}}@media(max-width:760px){.plan-summary{grid-template-columns:minmax(0,1fr)}}
+.p2-banner{padding:14px 16px;margin:0 0 14px}.p2-banner-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.p2-banner-head h2{margin:0}.p2-entry-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:10px 0}.p2-entry{border:1px solid #dfe7f2;border-radius:9px;padding:11px 12px;background:#fbfdff}.p2-entry p{font-size:12px;color:#52637c;margin:6px 0 8px}.drawer-panel.p2-drawer{width:min(1120px,calc(100vw - 24px))}.p2-drawer .p2-table{min-width:960px}.p2-steps{display:flex;gap:6px;flex-wrap:wrap;padding:10px 16px;background:#f8faff;border-bottom:1px solid #e2e8f1;position:sticky;top:57px;z-index:2}.p2-step{font-size:12px;color:#40536e;text-decoration:none;padding:5px 9px;border:1px solid #d6e0ee;border-radius:999px;background:#fff}.p2-step.current{background:#284e89;color:#fff;border-color:#284e89}.p2-two-col{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin:10px 0}.p2-form-box{border:1px solid #dfe7f2;border-radius:8px;padding:10px 12px;background:#fbfdff;margin:10px 0}.p2-list{margin:6px 0;padding-left:20px;font-size:13px;line-height:1.65}.p2-table td small{display:block;color:#6b7d94;margin-top:3px}.p2-impact{font-size:12px;padding:4px 0;border-bottom:1px dashed #e5ebf3}.p2-impact:last-child{border-bottom:0}.p2-action-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}.p2-inline-form{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin:10px 0}.p2-inline-form label,.p2-inline-form .field-note{font-size:12px;color:#52637c}.p2-inline-form select,.p2-select-plan select{padding:6px 8px;border:1px solid #afbdd1;border-radius:6px;font:inherit;background:#fff}.p2-select-plan{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin:12px 0;padding:10px 12px;border:1px solid #dce4ef;border-radius:8px;background:#f8faff}.p2-select-plan label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#52637c}.p2-plan-picker{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12px;margin:8px 0}.p2-plan-picker a{padding:4px 9px;border:1px solid #d6e0ee;border-radius:999px;text-decoration:none;color:#2458c6;background:#fff}.p2-plan-picker a[aria-current]{background:#284e89;color:#fff;border-color:#284e89}.p2-drawer .drawer-body h4{font-size:14px;margin:14px 0 7px}.p2-drawer .alert{margin:10px 0}.p2-drawer button,.p2-drawer .button-link{border-radius:6px}@media(max-width:760px){.drawer-panel.p2-drawer{width:100vw}.p2-steps{position:static}.p2-two-col{grid-template-columns:1fr}}
 
 .product-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px}.product-directory{align-self:start}.product-item{display:block;padding:10px;border-bottom:1px solid #e0e6ee;overflow-wrap:anywhere}.product-item small{display:block;color:#718198}.product-main{min-width:0}@media(max-width:760px){.product-layout{grid-template-columns:minmax(0,1fr)}}
 
@@ -1806,6 +1807,54 @@ async function callProductAnalysisModel(row, key, prompt) {
   if (!report) return {ok:false, error:"AI 返回内容无法解析为结构化运营报告，请重试。"};
   return {ok:true, report};
 }
+async function callP03Model(row, key, prompt, maxTokens = 2800) {
+  const limit = Math.min(6000, Math.max(800, Number(maxTokens) || 2800));
+  const ark = row.provider === "火山方舟";
+  const openai = row.provider === "OpenAI";
+  const address = ark ? "https://ark.cn-beijing.volces.com/api/v3/responses" : openai ? "https://api.openai.com/v1/chat/completions" : "https://api.deepseek.com/chat/completions";
+  const payload = ark
+    ? {model:row.model, stream:false, thinking:{type:"disabled"}, max_output_tokens:limit, input:[{role:"user", content:[{type:"input_text", text:prompt}]}]}
+    : {model:row.model, messages:[{role:"system", content:"你只输出合法 JSON，不要输出 Markdown。"}, {role:"user", content:prompt}], [openai ? "max_completion_tokens" : "max_tokens"]:limit};
+  let res;
+  try {
+    res = await fetch(address, {method:"POST", redirect:"error", signal:AbortSignal.timeout(60000), headers:{"Content-Type":"application/json", Authorization:"Bearer " + key}, body:JSON.stringify(payload)});
+  } catch (error) {
+    return {ok:false, code:"network", provider:row.provider, model:row.model, error:error?.name === "TimeoutError" ? "模型请求超时，请稍后重试。" : "模型请求失败或响应无效，请稍后重试。"};
+  }
+  if (!res.ok) {
+    let detail = "";
+    try { const problem = await res.json(); if (typeof problem?.error?.message === "string" && problem.error.message) detail = "：" + problem.error.message.slice(0, 160); } catch {}
+    const errors = {400:"模型或请求参数不受支持", 401:"API Key 无效", 402:"账户余额不足", 403:"模型权限不足", 404:"模型不可用", 429:"额度或请求频率受限"};
+    return {ok:false, code:"http_" + res.status, provider:row.provider, model:row.model, error:"模型调用失败：" + (errors[res.status] || "服务暂不可用") + "（HTTP " + res.status + "）" + detail + "。"};
+  }
+  let data;
+  try { data = await res.json(); } catch { return {ok:false, code:"bad_response", provider:row.provider, model:row.model, error:"模型服务返回了无法识别的内容，请稍后重试。"}; }
+  const text = ark
+    ? (typeof data.output_text === "string" ? data.output_text : Array.isArray(data.output) ? data.output.filter(item => item.type === "message").flatMap(item => Array.isArray(item.content) ? item.content : []).filter(part => part.type === "output_text").map(part => part.text || "").join("") : "")
+    : data.choices?.[0]?.message?.content;
+  if (!(text || "").trim()) return {ok:false, code:"empty_text", provider:row.provider, model:row.model, error:"模型已响应，但未返回有效内容，请重试。"};
+  let parsed = null;
+  const clean = String(text).trim().replace(/^```(?:json)?\s*/i, "").replace(/```$/, "").trim();
+  try { parsed = JSON.parse(clean); } catch {
+    const start = clean.indexOf("{"), end = clean.lastIndexOf("}");
+    if (start >= 0 && end > start) { try { parsed = JSON.parse(clean.slice(start, end + 1)); } catch {} }
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {ok:false, code:"bad_json", provider:row.provider, model:row.model, error:"AI 返回内容无法解析为结构化 JSON，请重试。"};
+  return {ok:true, data:parsed, provider:row.provider, model:row.model};
+}
+const makeP03ModelCaller = (stmt, owner, master, scope) => async ({prompt, model = "", maxTokens = 2800}) => {
+  const rows = Array.isArray(scope.modelRows) ? scope.modelRows : [];
+  if (!rows.length) return {ok:false, code:"no_model", error:"尚未配置已验证 AI 模型，无法执行 AI 生成/分析。"};
+  const chosen = model ? rows.find(row => row.model === model) : rows[0];
+  if (!chosen) return {ok:false, code:"no_model", error:"所选模型不在当前已验证模型列表中。"};
+  if (!master) return {ok:false, code:"no_master", provider:chosen.provider || "", model:chosen.model || "", error:"模型配置暂不可用，请稍后重试。"};
+  const row = await stmt("SELECT model,provider,encrypted_config FROM model_connections WHERE owner_id=? AND model=?", owner, chosen.model).first();
+  if (!row) return {ok:false, code:"no_model", error:"模型配置不存在，请重新连接模型。"};
+  let config;
+  try { config = await decryptConfig(master, [owner, "model", row.model], row.encrypted_config); } catch { return {ok:false, code:"decrypt", provider:row.provider, model:row.model, error:"模型配置无法读取，请重新连接模型。"}; }
+  if (!config || typeof config.key !== "string" || !config.key) return {ok:false, code:"decrypt", provider:row.provider, model:row.model, error:"模型配置无法读取，请重新连接模型。"};
+  return await callP03Model(row, config.key, prompt, maxTokens);
+};
 function buildProductProcess({histories, stageTargets, tasks, events, reports, drafts, today}) {
   const taskMap = new Map(tasks.map(task => [task.id, task]));
   const past = [];
@@ -2331,7 +2380,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     const params = new URLSearchParams(await request.text());
     const data = Object.fromEntries(params);
     if (String(data.action || "").trim()) {
-      const result = await handleP03Action({db, owner, scope:planScope, product:selected, customerName:scope.customer?.name || "", form:params});
+      const result = await handleP03Action({db, owner, scope:planScope, product:selected, customerName:scope.customer?.name || "", form:params, callModel:makeP03ModelCaller(stmt, owner, master, scope), modelRows:Array.isArray(scope.modelRows) ? scope.modelRows : []});
       return redirect(productHref(selected, url.pathname, result.params || {}) + (result.hash || ""));
     }
     try { await savePlanDraft(db, owner, planScope, data); } catch (error) { return reply(escapeText(error.message), 400); }
@@ -2502,12 +2551,12 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     sections = `<div class="overview-grid">${stageSection}${aiSection}${relatedSection}${processSection}</div>`;
   } else if (activeTab === "plan") {
     if (!selected) {
-      const emptyP03 = renderP03Page({url, product:null, esc:escapeText, productHref, planHref:()=>"/products/plan", data:{goals:[],plans:[],items:[],reviews:[],links:[],events:[]}, activeGoal:null, activePlan:null, activeTarget:null, latestReport:null, reports, related, planDrafts:[], parseDeviation, stageProgress, formatUtcTime, taskStates, executorLabels, normalizeProductReport, parseJsonSafe, productDisplayTitle, taskProductText});
+      const emptyP03 = renderP03Page({url, product:null, esc:escapeText, productHref, planHref:()=>"/products/plan", data:{goals:[],plans:[],items:[],reviews:[],links:[],events:[]}, activeGoal:null, activePlan:null, activeTarget:null, latestReport:null, reports, related, planDrafts:[], parseDeviation, stageProgress, formatUtcTime, taskStates, executorLabels, normalizeProductReport, parseJsonSafe, productDisplayTitle, taskProductText, modelRows:[]});
       sections = emptyP03.sections;
       p03Overlays = emptyP03.overlays;
     } else {
       const planHref = (extra = {}, hash = "") => productHref(selected, "/products/plan", extra) + hash;
-      const p03 = renderP03Page({url, product:selected, esc:escapeText, productHref, planHref, data:p03Data, activeGoal:p03ActiveGoal, activePlan:p03ActivePlan, activeTarget, latestReport, reports, related, planDrafts, parseDeviation, stageProgress, formatUtcTime, taskStates, executorLabels, normalizeProductReport, parseJsonSafe, productDisplayTitle, taskProductText});
+      const p03 = renderP03Page({url, product:selected, esc:escapeText, productHref, planHref, data:p03Data, activeGoal:p03ActiveGoal, activePlan:p03ActivePlan, activeTarget, latestReport, reports, related, planDrafts, parseDeviation, stageProgress, formatUtcTime, taskStates, executorLabels, normalizeProductReport, parseJsonSafe, productDisplayTitle, taskProductText, modelRows:Array.isArray(scope.modelRows) ? scope.modelRows : []});
       sections = p03.sections;
       p03Overlays = p03.overlays;
     }
