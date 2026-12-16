@@ -1,6 +1,9 @@
 name: P03 phase2 bootstrap
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/p03_phase2_bootstrap.yml']
 permissions:
   contents: write
   actions: write
