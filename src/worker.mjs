@@ -271,6 +271,53 @@ section .task:first-of-type{border-top:0}
 .kv dd{margin:0;color:#1c293d}
 .kv form{margin:0}
 .settings-grid button{background:#3563db;color:#fff;border:0;border-radius:6px;padding:7px 14px;margin-top:4px}
+.breadcrumb{display:flex;align-items:center;gap:8px;font-size:14px;white-space:nowrap}
+.breadcrumb a{color:#718198;text-decoration:none}
+.breadcrumb a:hover{color:#214daf}
+.breadcrumb [aria-current="page"]{color:#1c293d;font-weight:600}
+.topbar-tools{display:flex;align-items:center;gap:10px;margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
+.scope-menu,.status-menu{position:relative}
+.scope-menu>summary,.status-menu>summary{list-style:none;display:flex;align-items:center;gap:8px;border:1px solid #dbe3ef;background:#fff;border-radius:8px;padding:7px 11px;cursor:pointer;color:#465872;font-size:13px;white-space:nowrap}
+.scope-menu>summary::-webkit-details-marker,.status-menu>summary::-webkit-details-marker{display:none}
+.scope-menu>summary:hover,.scope-menu[open]>summary,.status-menu[open]>summary{border-color:#8aa8dc;background:#f5f8ff}
+.scope-menu>summary span{color:#718198}
+.scope-menu>summary strong{color:#1c293d;max-width:180px;overflow:hidden;text-overflow:ellipsis}
+.scope-popover,.status-popover{position:absolute;right:0;top:calc(100% + 8px);width:320px;max-width:calc(100vw - 32px);background:#fff;color:#1c293d;border:1px solid #dfe6f0;border-radius:10px;box-shadow:0 14px 34px rgba(15,28,48,.18);padding:10px;z-index:60}
+.status-popover{width:390px}
+.scope-search input{display:block;width:100%;padding:8px 10px;border:1px solid #c8d4e4;border-radius:6px;font:inherit;margin:0 0 8px}
+.scope-list{display:flex;flex-direction:column;gap:4px;max-height:280px;overflow:auto}
+.scope-list form{margin:0}
+.scope-list form[hidden]{display:none}
+.scope-option{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:left;background:#fff;border:1px solid transparent;border-radius:7px;padding:9px 10px;color:#1c293d}
+.scope-option:hover{background:#f2f6ff;border-color:#dbe6fb}
+.scope-option span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.scope-option strong{font-size:14px;overflow-wrap:anywhere}
+.scope-option small{color:#718198;font-size:12px}
+.scope-option em{font-style:normal;color:#2458c6;font-size:12px;font-weight:600;white-space:nowrap}
+.scope-empty{padding:8px;margin:0;font-size:13px}
+.scope-empty a{color:#2458c6}
+.status-pill{gap:8px!important}
+.status-dot{width:9px;height:9px;border-radius:50%;background:#b78a1f;box-shadow:0 0 0 3px rgba(183,138,31,.16)}
+.status-ok .status-dot{background:#2b8a57;box-shadow:0 0 0 3px rgba(43,138,87,.16)}
+.status-bad .status-dot{background:#c04848;box-shadow:0 0 0 3px rgba(192,72,72,.16)}
+.status-popover h3{font-size:14px;margin:2px 0 8px}
+.status-row{border-top:1px solid #e6ecf4;padding:10px 0;font-size:13px}
+.status-row:first-of-type{border-top:0;padding-top:0}
+.status-row strong{font-size:14px}
+.status-tag{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:999px;font-size:12px}
+.status-tag.ok{background:#e8f5ee;color:#226e46}
+.status-tag.warn{background:#fbf3df;color:#835f10}
+.status-tag.bad{background:#fbeaea;color:#a03333}
+.status-row p{margin:6px 0 0;font-size:12px}
+.status-meta{display:grid;grid-template-columns:78px minmax(0,1fr);gap:4px 8px;margin:8px 0 0;font-size:12px}
+.status-meta dt{color:#718198}
+.status-meta dd{margin:0;overflow-wrap:anywhere}
+.status-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid #e6ecf4;padding-top:10px;margin-top:4px}
+.status-actions form{margin:0}
+.status-actions button,.status-actions a{display:inline-block;padding:7px 10px;border-radius:6px;border:1px solid #cfd9e8;background:#fff;color:#2458c6;text-decoration:none;font-size:13px}
+.status-actions button{background:#2f5da8;color:#fff;border-color:#2f5da8}
+.scope-note{background:#fff;border:1px solid #e0e6ee;border-left:4px solid #3563db;border-radius:8px;padding:11px 14px;margin:0 0 16px;font-size:13px;color:#354963}
+.scope-note a{color:#2458c6}
 .nav-drawer-state,.nav-scrim,.nav-drawer-button{display:none}
 @media(max-width:720px){
  .app,body.nav-collapsed .app{display:block}
@@ -290,7 +337,11 @@ section .task:first-of-type{border-top:0}
  .sidebar.is-collapsed .account-menu>summary{justify-content:flex-start;padding:8px 10px}
  .sidebar.is-collapsed .account-popover{position:static;width:auto;margin-top:6px;box-shadow:none}
  .nav-collapse{display:none}
- .topbar{padding:14px 16px}
+ .topbar{padding:12px 14px;flex-wrap:wrap;gap:8px}
+ .breadcrumb{order:1}
+ .topbar-tools{order:3;width:100%;margin-left:0;justify-content:flex-start;gap:8px}
+ .scope-menu>summary strong{max-width:120px}
+ .scope-popover,.status-popover{left:0;right:auto}
  .nav-drawer-button{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;border:1px solid #e0e6ee;border-radius:8px;color:#1c293d;background:#fff;cursor:pointer;font-size:19px;line-height:1}
  article{padding:16px}
  h1{font-size:26px}
@@ -393,7 +444,7 @@ async function toggleNav(request, url) {
   return redirect(target, {"Set-Cookie":"ai2_nav="+(collapsed?"":"collapsed")+"; Path=/; Secure; SameSite=Lax; Max-Age="+(collapsed?0:31536000)});
 }
 
-function application(view, panel="", navCollapsed=false, currentPath="") {
+function application(view, panel="", navCollapsed=false, currentPath="", topbar="") {
   const {module, title, tabs, active} = view;
   const section = active?.[1] || title;
   const path = currentPath || ("/"+module+(active && tabs.length?"/"+active[0]:""));
@@ -403,6 +454,7 @@ function application(view, panel="", navCollapsed=false, currentPath="") {
   const products = module==="products";
   const content = `<section><h2>${section}</h2><p>${products?"尚未接入产品。":"此项业务功能待建设。"}${products && active[0]==="tasks"?' <a href="/tasks">打开任务与巡检中心</a>':""}</p></section>`;
   const settingsCurrent = module==="settings" || path.startsWith("/settings");
+  const defaultTopbar = `<label class="nav-drawer-button" for="nav-drawer-toggle" title="打开导航" aria-label="打开导航">☰</label><span class="topbar-title">${title}${tabs.length?"　/　"+section:""}</span>`;
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeText(section)} · AI-2</title><style>${shellStyle}</style></head>
   <body class="${navCollapsed?"nav-collapsed":""}">
   <input type="checkbox" id="nav-drawer-toggle" class="nav-drawer-state" aria-label="切换导航抽屉">
@@ -427,7 +479,7 @@ function application(view, panel="", navCollapsed=false, currentPath="") {
       </footer>
     </aside>
     <main class="workspace">
-      <header class="topbar"><label class="nav-drawer-button" for="nav-drawer-toggle" title="打开导航" aria-label="打开导航">☰</label><span class="topbar-title">${title}${tabs.length?"　/　"+section:""}</span></header>
+      <header class="topbar">${topbar || defaultTopbar}</header>
       <article><h1>${title}</h1>
       ${products?'<details class="card" open><summary>产品目录</summary><p>尚未选择客户、店铺或产品。</p></details>':""}${tabBar}${panel || (tabs.length?content:'<section><h2>工作台状态</h2><p>已登录为管理员。运营业务模块待建设。</p></section>')}</article>
     </main>
@@ -521,6 +573,237 @@ async function encryptConfig(master,context,value) {
   return base64(iv)+"."+base64(encrypted);
 }
 
+const scopeCache = new Map();
+const readCookie = (request, name) => {
+  for (const part of (request.headers.get("Cookie") || "").split(";")) {
+    const index = part.indexOf("=");
+    if (index > 0 && part.slice(0, index).trim() === name) {
+      try { return decodeURIComponent(part.slice(index + 1).trim()); } catch { return ""; }
+    }
+  }
+  return "";
+};
+const safeNextPath = value => /^\/(?!\/)/.test(value || "") && !/[\r\n\\]/.test(value || "") ? value : "/workspace";
+const scopeErrorText = code => ({
+  auth: "认证失败，请检查密钥及账号权限",
+  http: "接口服务暂不可用",
+  timeout: "请求超时",
+  network: "网络请求失败",
+  protocol: "响应协议异常",
+  size: "响应内容过大",
+  rpc: "接口响应异常",
+  tool: "数据能力调用失败",
+  config: "连接配置无法读取",
+  empty: "未查询到负责人张帅兵的美国站链接"
+}[code] || "数据能力同步失败");
+const formatUtcTime = seconds => {
+  const date = new Date(Number(seconds) * 1000);
+  return Number.isFinite(date.getTime()) ? date.toISOString().slice(0,16).replace("T"," ") + " UTC" : "—";
+};
+
+async function decryptConfig(master, context, sealed) {
+  const [ivPart, dataPart] = String(sealed || "").split(".");
+  if (!ivPart || !dataPart) throw Error("config");
+  const decode64 = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("raw", decode64(master), "AES-GCM", false, ["decrypt"]);
+  const plain = await crypto.subtle.decrypt({name:"AES-GCM", iv:decode64(ivPart), additionalData:encode.encode(JSON.stringify(context))}, key, decode64(dataPart));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+async function callMcpTool(address, key, name, args) {
+  const headers = {"Accept":"application/json, text/event-stream","Content-Type":"application/json","X-Mcp-Key":key};
+  const signal = AbortSignal.timeout(18000);
+  async function send(message) {
+    let res;
+    try {
+      res = await fetch(address, {method:"POST", redirect:"manual", signal, headers, body:JSON.stringify({jsonrpc:"2.0", ...message})});
+    } catch (error) {
+      throw Error(error?.name === "TimeoutError" || error?.name === "AbortError" ? "timeout" : "network");
+    }
+    if (!res.ok) throw Error([401,403].includes(res.status) ? "auth" : "http");
+    return res;
+  }
+  const first = await send({id:1, method:"initialize", params:{protocolVersion:"2025-03-26", capabilities:{}, clientInfo:{name:"AI-2", version:"1"}}});
+  const init = await readRpc(first, 1);
+  if (!["2024-11-05","2025-03-26","2025-06-18","2025-11-25"].includes(init.protocolVersion) || !init.capabilities?.tools) throw Error("protocol");
+  headers["MCP-Protocol-Version"] = init.protocolVersion;
+  const session = first.headers.get("Mcp-Session-Id");
+  if (session) headers["Mcp-Session-Id"] = session;
+  const notified = await send({method:"notifications/initialized"});
+  await notified.body?.cancel();
+  const result = await readRpc(await send({id:2, method:"tools/call", params:{name, arguments:args}}), 2);
+  if (result.isError) throw Error("tool");
+  const text = (Array.isArray(result.content) ? result.content : []).filter(part => part?.type === "text" && typeof part.text === "string").map(part => part.text).join("");
+  if (!text) throw Error("tool");
+  let payload;
+  try { payload = JSON.parse(text); } catch { throw Error("tool"); }
+  if (payload && typeof payload === "object" && (payload.success === false || (payload.code !== undefined && payload.code !== 1 && payload.success !== true))) throw Error("tool");
+  return payload;
+}
+
+async function fetchLingxingScope(address, key) {
+  const rows = [];
+  let total = 0;
+  for (let offset = 0; offset < 600; offset += 200) {
+    const payload = await callMcpTool(address, key, "action", {toolId:"erp_listing", params:{offset, length:200, pvi_ids:"", principal_uids:"10875965", mids:"1"}});
+    const page = payload?.data?.data || payload?.data || {};
+    const list = Array.isArray(page.list) ? page.list : [];
+    total = Number(page.total ?? payload?.total ?? list.length) || list.length;
+    rows.push(...list);
+    if (!list.length || rows.length >= total) break;
+  }
+  const stores = new Map();
+  let matched = 0;
+  for (const row of rows) {
+    const principalOk = String(row?.principal_realname || "").split(/[,，]/).some(value => value.trim() === "张帅兵") ||
+      String(row?.principal_uids || "").split(/[,，]/).some(value => value.trim() === "10875965");
+    const marketOk = (!row?.marketplace_id || row.marketplace_id === "ATVPDKIKX0DER") && (row?.mid == null || String(row.mid) === "1");
+    if (!principalOk || !marketOk) continue;
+    const id = String(row?.store_id ?? row?.sid ?? "").trim();
+    if (!id) continue;
+    const name = String(row?.seller_name || row?.shop || `店铺 ${id}`).trim();
+    const existing = stores.get(id);
+    if (existing) existing.listing_count++;
+    else stores.set(id, {id, name, listing_count:1});
+    matched++;
+  }
+  const storeList = Array.from(stores.values()).sort((a, b) => b.listing_count - a.listing_count || a.name.localeCompare(b.name, "zh-CN"));
+  return {customer:{id:"10875965", name:"张帅兵"}, stores:storeList, totalListings:matched};
+}
+
+async function loadWorkspaceScope(stmt, owner, master, force = false) {
+  if (force) scopeCache.delete(owner);
+  const cached = scopeCache.get(owner);
+  if (!force && cached && Date.now() - cached.at < 300000) return cached.data;
+  const mcpRows = (await stmt("SELECT name,tool_count,verified_at,encrypted_config FROM mcp_connections WHERE owner_id=? ORDER BY verified_at DESC,name", owner).all()).results;
+  const modelRows = (await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC", owner).all()).results;
+  const publicMcp = mcpRows.map(({encrypted_config, ...row}) => row);
+  const checkedAt = Math.floor(Date.now() / 1000);
+  const base = {connected:false, customer:null, stores:[], totalListings:0, connectionName:"", verifiedAt:null, toolCount:0, checkedAt, mcpRows:publicMcp, modelRows, error:null};
+  if (!mcpRows.length) return base;
+  if (!master) return {...base, connected:true, error:"config"};
+  const ordered = [...mcpRows].sort((a, b) => (Number(/领星|lingxing|erp/i.test(b.name)) - Number(/领星|lingxing|erp/i.test(a.name))) || b.verified_at - a.verified_at);
+  let chosen = null;
+  let config = null;
+  for (const row of ordered) {
+    try {
+      const value = await decryptConfig(master, [owner, row.name], row.encrypted_config);
+      if (value && typeof value.address === "string" && typeof value.key === "string" && /(^|\.)lingxing\.com$/.test(new URL(value.address).hostname)) {
+        chosen = row;
+        config = value;
+        break;
+      }
+    } catch {}
+  }
+  if (!config) return {...base, connected:true, error:"config"};
+  const info = {...base, connected:true, connectionName:chosen.name, verifiedAt:chosen.verified_at, toolCount:chosen.tool_count};
+  try {
+    const scope = await fetchLingxingScope(config.address, config.key);
+    const data = {...info, customer:scope.customer, stores:scope.stores, totalListings:scope.totalListings, error:scope.stores.length ? null : "empty"};
+    if (!data.error) scopeCache.set(owner, {at:Date.now(), data});
+    return data;
+  } catch (error) {
+    scopeCache.delete(owner);
+    const code = ["auth","http","timeout","network","protocol","size","rpc","tool"].includes(error?.message) ? error.message : "tool";
+    return {...info, error:code};
+  }
+}
+
+function interfaceStatusMenu(data) {
+  const hasMcp = data.mcpRows.length > 0;
+  const hasModel = data.modelRows.length > 0;
+  let label = "未配置";
+  let cls = "warn";
+  if (hasMcp && data.error) { label = "部分异常"; cls = "bad"; }
+  else if (!hasMcp && !hasModel) { label = "未配置"; cls = "warn"; }
+  else if (data.connected && data.customer && !data.error && hasModel) { label = "正常"; cls = "ok"; }
+  else { label = "未配置或待验证"; cls = "warn"; }
+  const mcpHtml = data.mcpRows.length ? data.mcpRows.map(row => {
+    const chosen = row.name === data.connectionName;
+    const failed = chosen && data.error;
+    let capability = "工具发现已验证；数据能力未验证";
+    if (chosen) {
+      capability = data.error ? `店铺范围同步失败：${scopeErrorText(data.error)}` : data.customer ? `美国站店铺 ${data.stores.length} 个 / 链接 ${data.totalListings} 条（负责人：张帅兵）` : "数据能力未验证";
+    }
+    return `<div class="status-row"><strong>${escapeText(row.name)}</strong><span class="status-tag ${failed?"bad":"ok"}">${failed?"部分异常":"已验证"}</span><dl class="status-meta"><dt>工具数</dt><dd>${Number(row.tool_count) || 0} 个</dd><dt>最近验证</dt><dd>${formatUtcTime(row.verified_at)}</dd><dt>最近检测</dt><dd>${formatUtcTime(data.checkedAt)}</dd><dt>数据能力</dt><dd>${escapeText(capability)}</dd>${failed?`<dt>错误原因</dt><dd>${escapeText(scopeErrorText(data.error))}</dd>`:""}</dl></div>`;
+  }).join("") : `<div class="status-row"><strong>领星 ERP</strong><span class="status-tag warn">未配置</span><p>尚未连接领星 MCP。</p></div>`;
+  const sifHtml = `<div class="status-row"><strong>SIF</strong><span class="status-tag warn">未接入</span><p>当前没有 SIF 数据接口配置。</p></div>`;
+  const modelHtml = data.modelRows.length ? data.modelRows.map(row => `<div class="status-row"><strong>${escapeText(row.model)}</strong><span class="status-tag ok">已验证</span><dl class="status-meta"><dt>服务商</dt><dd>${escapeText(row.provider)}</dd><dt>数据能力</dt><dd>文本调用已验证</dd><dt>最近验证</dt><dd>${formatUtcTime(row.verified_at)}</dd></dl></div>`).join("") : `<div class="status-row"><strong>AI 模型服务</strong><span class="status-tag warn">未配置</span><p>尚未连接模型服务。</p></div>`;
+  return `<details class="status-menu"><summary class="status-pill status-${cls}" title="查看接口连接状态"><span class="status-dot" aria-hidden="true"></span>接口状态：${label}</summary><div class="status-popover"><h3>接口连接状态</h3>${mcpHtml}${sifHtml}${modelHtml}<p>连接成功不等于数据能力可用，以上状态依据实际验证结果。</p><div class="status-actions"><form method="post" action="/workspace/scope/sync"><input type="hidden" name="next" value="/workspace"><button type="submit">重新检测</button></form><a href="/integrations/connections">软件对接中心</a><a href="/ai/connections">AI 接入管理</a></div></div></details>`;
+}
+
+function workspaceToolbar(data, selectedStore, currentPath, nonce) {
+  const connected = !!data.customer;
+  const customerTitle = connected ? data.customer.name : "未连接领星";
+  const storeTitle = connected ? (selectedStore ? selectedStore.name : "全部美国站店铺") : "待连接";
+  const customerPopover = connected
+    ? `<label class="scope-search"><input type="search" placeholder="搜索客户" data-target="customer-options" aria-label="搜索客户"></label><div id="customer-options" class="scope-list"><form method="post" action="/workspace/scope"><input type="hidden" name="next" value="${escapeText(currentPath)}"><input type="hidden" name="customer" value="${escapeText(data.customer.id)}"><input type="hidden" name="store" value="all"><button class="scope-option" type="submit" data-search="${escapeText(data.customer.name)} 张帅兵 负责人"><span><strong>${escapeText(data.customer.name)}</strong><small>领星负责人 · 美国站 · ${data.stores.length} 个店铺 / ${data.totalListings} 条链接</small></span><em>当前</em></button></form></div>`
+    : `<p class="scope-empty">尚未连接领星 MCP。<a href="/integrations/connections">前往软件对接中心</a></p>`;
+  let storePopover;
+  if (!connected) storePopover = `<p class="scope-empty">连接领星 MCP 后可选择店铺。</p>`;
+  else if (!data.stores.length) storePopover = `<p class="scope-empty">未查询到负责人张帅兵的美国站店铺。${data.error ? escapeText(scopeErrorText(data.error)) : ""}</p>`;
+  else {
+    const allOption = `<form method="post" action="/workspace/scope"><input type="hidden" name="next" value="${escapeText(currentPath)}"><input type="hidden" name="customer" value="${escapeText(data.customer.id)}"><input type="hidden" name="store" value="all"><button class="scope-option" type="submit" data-search="全部 美国站 全部店铺"><span><strong>全部美国站店铺</strong><small>${data.stores.length} 个店铺 / ${data.totalListings} 条链接</small></span>${!selectedStore?"<em>当前</em>":""}</button></form>`;
+    const storeOptions = data.stores.map(store => `<form method="post" action="/workspace/scope"><input type="hidden" name="next" value="${escapeText(currentPath)}"><input type="hidden" name="customer" value="${escapeText(data.customer.id)}"><input type="hidden" name="store" value="${escapeText(store.id)}"><button class="scope-option" type="submit" data-search="${escapeText(store.name)} ${escapeText(store.id)}"><span><strong>${escapeText(store.name)}</strong><small>店铺 ${escapeText(store.id)} · ${store.listing_count} 条链接</small></span>${selectedStore?.id === store.id ? "<em>当前</em>" : ""}</button></form>`).join("");
+    storePopover = `<label class="scope-search"><input type="search" placeholder="搜索店铺" data-target="store-options" aria-label="搜索店铺"></label><div id="store-options" class="scope-list">${allOption}${storeOptions}</div>`;
+  }
+  return `<label class="nav-drawer-button" for="nav-drawer-toggle" title="打开导航" aria-label="打开导航">☰</label>
+  <nav class="breadcrumb" aria-label="面包屑"><a href="/workspace">运营工作台</a><span aria-hidden="true">/</span><span aria-current="page">首页</span></nav>
+  <div class="topbar-tools">
+    <details class="scope-menu"><summary title="选择客户"><span>客户</span><strong>${escapeText(customerTitle)}</strong></summary><div class="scope-popover" aria-label="客户选择">${customerPopover}</div></details>
+    <details class="scope-menu"><summary title="选择店铺"><span>店铺</span><strong>${escapeText(storeTitle)}</strong></summary><div class="scope-popover" aria-label="店铺选择">${storePopover}</div></details>
+    ${interfaceStatusMenu(data)}
+  </div>
+  <script nonce="${nonce}">
+  document.querySelectorAll(".scope-menu input[type=search]").forEach(function(input){
+    var list=document.getElementById(input.dataset.target);
+    if(!list)return;
+    input.addEventListener("input",function(){
+      var q=input.value.trim().toLowerCase();
+      list.querySelectorAll("form").forEach(function(form){
+        var btn=form.querySelector(".scope-option");
+        form.hidden=!!(q&&btn&&(btn.dataset.search||"").toLowerCase().indexOf(q)<0);
+      });
+    });
+  });
+  </script>`;
+}
+
+function scopeNotice(data, selectedStore) {
+  if (!data.customer) {
+    const reason = data.connected && data.error ? scopeErrorText(data.error) : "尚未连接领星 MCP";
+    return `<p class="scope-note">当前查看范围未建立：${escapeText(reason)}。<a href="/integrations/connections">前往软件对接中心</a></p>`;
+  }
+  const range = selectedStore ? selectedStore.name : `全部美国站店铺（${data.stores.length} 个）`;
+  const warning = data.error ? `（${scopeErrorText(data.error)}）` : "";
+  return `<p class="scope-note">当前查看范围：${escapeText(data.customer.name)} · ${escapeText(range)}，共 ${data.totalListings} 条美国站链接${escapeText(warning)}。管理员个人任务不随查看范围变化，其余首页板块接入后将按此范围加载。</p>`;
+}
+
+async function saveWorkspaceScope(request, stmt, owner, master, url) {
+  if (request.headers.get("Origin") !== url.origin) return reply("请求来源无效",403);
+  if (!request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")) return reply("表单格式无效",415);
+  const form = new URLSearchParams(await request.text());
+  const next = safeNextPath(form.get("next"));
+  const data = await loadWorkspaceScope(stmt, owner, master);
+  if (!data.customer || !data.stores.length) return reply("当前没有有效的领星客户与店铺授权，请先检查连接与数据能力。",403);
+  if ((form.get("customer") || "") !== data.customer.id) return reply("所选客户不在当前授权范围。",403);
+  const storeId = form.get("store") || "all";
+  if (storeId !== "all" && !data.stores.some(store => store.id === storeId)) return reply("所选店铺不在当前授权范围。",403);
+  const response = redirect(next);
+  response.headers.append("Set-Cookie", `ai2_customer=${encodeURIComponent(data.customer.id)}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=31536000`);
+  response.headers.append("Set-Cookie", `ai2_store=${encodeURIComponent(storeId)}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=31536000`);
+  response.headers.append("Set-Cookie", "ai2_product=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0");
+  return response;
+}
+
+async function syncWorkspaceScope(request, stmt, owner, master, url) {
+  if (request.headers.get("Origin") !== url.origin) return reply("请求来源无效",403);
+  if (!request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")) return reply("表单格式无效",415);
+  const form = new URLSearchParams(await request.text());
+  await loadWorkspaceScope(stmt, owner, master, true);
+  return redirect(safeNextPath(form.get("next")));
+}
+
 async function modelPanel(stmt,owner,message="", nonce="", draft={}) {
   const rows=(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC",owner).all()).results;
   const list=rows.map(row=>`<div class="task"><strong>${escapeText(row.model)}</strong><span>${escapeText(row.provider)} · 已通过文本调用验证</span></div>`).join("");
@@ -599,6 +882,7 @@ async function connectModel(request,stmt,owner,master) {
   const encrypted=await encryptConfig(master,[owner,"model",model],{key});
   const saved=await stmt("INSERT INTO model_connections(owner_id,model,provider,encrypted_config) VALUES(?,?,?,?) ON CONFLICT(owner_id,model) DO UPDATE SET encrypted_config=excluded.encrypted_config,verified_at=unixepoch() WHERE model_connections.provider=excluded.provider",owner,model,provider,encrypted).run();
   if (!saved.meta.changes) return fail("此模型 ID 已用于其他平台，请使用独立的方舟推理接入点 ID。");
+  scopeCache.delete(owner);
   return redirect("/ai/connections");
 }
 
@@ -618,6 +902,7 @@ async function connectSource(request,stmt,owner,master) {
   catch(error) { return fail(error.message==="auth"?"认证失败，请检查密钥及账号权限。":"未能完成 MCP 握手或工具发现，请核对服务器地址和协议。"); }
   const sealed=await encryptConfig(master,[owner,name],{address:address.href,key});
   await stmt("INSERT INTO mcp_connections(owner_id,name,encrypted_config,tool_count) VALUES(?,?,?,?) ON CONFLICT(owner_id,name) DO UPDATE SET encrypted_config=excluded.encrypted_config,tool_count=excluded.tool_count,verified_at=unixepoch()",owner,name,sealed,count).run();
+  scopeCache.delete(owner);
   return redirect("/integrations/connections");
 }
 
@@ -627,7 +912,7 @@ async function handle(request, db, master) {
   const get = request.method==="GET" || request.method==="HEAD";
   const navCollapsed = isNavCollapsed(request);
   if (get && path==="/") return reply(home);
-  if (path!=="/workspace/tasks" && !views.has(path) && !["/login","/activate","/workspace","/api/session","/logout","/settings","/nav/toggle"].includes(path)) return reply("页面不存在",404);
+  if (path!=="/workspace/tasks" && !views.has(path) && !["/login","/activate","/workspace","/api/session","/logout","/settings","/nav/toggle","/workspace/scope","/workspace/scope/sync"].includes(path)) return reply("页面不存在",404);
   const stmt = (sql,...args) => db.prepare(sql).bind(...args);
   if (get && ["/login","/activate"].includes(path)) {
     const activate = path==="/activate";
@@ -637,7 +922,7 @@ async function handle(request, db, master) {
   }
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
-  if ((request.method==="POST" && ["/workspace/tasks","/integrations/connections","/ai/connections","/nav/toggle"].includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
+  if ((request.method==="POST" && ["/workspace/tasks","/workspace/scope","/workspace/scope/sync","/integrations/connections","/ai/connections","/nav/toggle"].includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));
@@ -647,6 +932,19 @@ async function handle(request, db, master) {
     if (get && ["/ai","/ai/connections"].includes(path)) return modelPage(stmt,session.admin_id,"",{},200,navCollapsed,path);
     if (request.method==="POST" && path==="/integrations/connections") return connectSource(request,stmt,session.admin_id,master);
     if (get && ["/integrations","/integrations/connections"].includes(path)) return reply(application(views.get(path),connectionPanel(await listConnections(stmt,session.admin_id)),navCollapsed,path));
+    if (request.method==="POST" && path==="/workspace/scope") return saveWorkspaceScope(request,stmt,session.admin_id,master,url);
+    if (request.method==="POST" && path==="/workspace/scope/sync") return syncWorkspaceScope(request,stmt,session.admin_id,master,url);
+    if (get && path==="/workspace") {
+      const scope = await loadWorkspaceScope(stmt, session.admin_id, master);
+      const selectedStore = scope.customer ? (scope.stores.find(store => store.id === readCookie(request, "ai2_store")) || null) : null;
+      const nonce = crypto.randomUUID();
+      const topbar = workspaceToolbar(scope, selectedStore, path, nonce);
+      const panel = scopeNotice(scope, selectedStore) + await taskPanel(stmt, session.admin_id, url, true);
+      const response = reply(application(views.get(path), panel, navCollapsed, path, topbar));
+      const policy = response.headers.get("Content-Security-Policy");
+      response.headers.set("Content-Security-Policy", policy + "; script-src 'nonce-"+nonce+"'");
+      return response;
+    }
     if (path==="/workspace/tasks") return saveTask(request,stmt,session.admin_id);
     const showTasks = ["/workspace","/tasks","/tasks/queue"].includes(path);
     const panel = showTasks ? await taskPanel(stmt,session.admin_id,url,path==="/workspace") : "";

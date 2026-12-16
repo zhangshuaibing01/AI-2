@@ -41,6 +41,9 @@ assert.match(workspaceHtml,/href="\/settings"/);
 assert.match(workspaceHtml,/id="nav-drawer-toggle"/);
 assert.match(workspaceHtml,/class="account-menu"/);
 assert.match(workspaceHtml,/action="\/nav\/toggle"/);
+assert.match(workspaceHtml,/接口状态：未配置/);
+assert.match(workspaceHtml,/当前查看范围未建立/);
+assert.match(workspaceHtml,/class="scope-menu"/);
 const settingsRes=await req('/settings',null,cookie);
 assert.equal(settingsRes.status,200);
 const settingsHtml=await settingsRes.text();
@@ -85,6 +88,60 @@ try {
   assert.equal(saved.tool_count,1);
   assert.ok(!saved.encrypted_config.includes(fields.key));
   assert.match(await (await req('/integrations',null,cookie)).text(),/接口测试/);
+  {
+    const scopeFetch=globalThis.fetch;
+    let calls=0;
+    globalThis.fetch=async(address,opts)=>{
+      calls++;
+      assert.equal(address,'https://mcp.lingxing.com/test');
+      const rpc=JSON.parse(opts.body);
+      if(!rpc.id) return new Response(null,{status:202});
+      if(rpc.method==='initialize') return Response.json({jsonrpc:'2.0',id:rpc.id,result:{protocolVersion:'2025-03-26',capabilities:{tools:{}}}});
+      if(rpc.method==='tools/call'){
+        assert.equal(rpc.params.name,'action');
+        assert.equal(rpc.params.arguments.toolId,'erp_listing');
+        assert.equal(rpc.params.arguments.params.principal_uids,'10875965');
+        assert.equal(rpc.params.arguments.params.mids,'1');
+        const payload={code:1,success:true,data:{data:{total:4,list:[
+          {store_id:6366,seller_name:'张鹏北美-US',marketplace_id:'ATVPDKIKX0DER',mid:1,principal_realname:'张帅兵',principal_uids:'10875965'},
+          {store_id:6366,seller_name:'张鹏北美-US',marketplace_id:'ATVPDKIKX0DER',mid:1,principal_realname:'杨钊,张帅兵',principal_uids:'10875965,123'},
+          {store_id:11846,seller_name:'香港北美-US',marketplace_id:'ATVPDKIKX0DER',mid:1,principal_realname:'张帅兵,杨钊',principal_uids:'10875965,123'},
+          {store_id:9999,seller_name:'非美国站',marketplace_id:'ATVPDKIKX0DER',mid:2,principal_realname:'张帅兵',principal_uids:'10875965'}
+        ]}}};
+        return Response.json({jsonrpc:'2.0',id:rpc.id,result:{content:[{type:'text',text:JSON.stringify(payload)}]}});
+      }
+      throw Error('unexpected method');
+    };
+    try {
+      const chrome=await (await req('/workspace',null,cookie)).text();
+      assert.match(chrome,/全部美国站店铺/);
+      assert.match(chrome,/张鹏北美-US/);
+      assert.match(chrome,/香港北美-US/);
+      assert.match(chrome,/2 条链接/);
+      assert.match(chrome,/接口状态：未配置或待验证/);
+      assert.match(chrome,/美国站店铺 2 个 \/ 链接 3 条/);
+      assert.match(chrome,/data-target="customer-options"/);
+      assert.match(chrome,/data-target="store-options"/);
+      assert.match(chrome,/type="search"/);
+      const pick=await req('/workspace/scope',{next:'/workspace',customer:'10875965',store:'11846'},cookie);
+      assert.equal(pick.status,303);
+      const cookies=pick.headers.getSetCookie().join('; ');
+      assert.match(cookies,/ai2_customer=10875965/);
+      assert.match(cookies,/ai2_store=11846/);
+      const scopedCookie=cookie+'; ai2_customer=10875965; ai2_store=11846';
+      const scopedHtml=await (await req('/workspace',null,scopedCookie)).text();
+      assert.match(scopedHtml,/当前查看范围：张帅兵 · 香港北美-US/);
+      assert.equal((await req('/workspace/scope',{next:'/workspace',customer:'10875965',store:'9999'},cookie)).status,403);
+      const badNext=await req('/workspace/scope',{next:'//evil.example',customer:'10875965',store:'all'},cookie);
+      assert.equal(badNext.status,303);
+      assert.equal(new URL(badNext.headers.get('location'),origin).pathname,'/workspace');
+      const before=calls;
+      assert.equal((await req('/workspace/scope/sync',{next:'/workspace'},cookie)).status,303);
+      assert.ok(calls>before);
+      const wsRes=await req('/workspace',null,cookie);
+      assert.match(wsRes.headers.get('Content-Security-Policy'),/script-src 'nonce-[0-9a-f-]+'/);
+    } finally { globalThis.fetch=scopeFetch; }
+  }
   globalThis.fetch=async()=>new Response(null,{status:401});
   assert.equal((await req('/integrations/connections',fields,cookie)).status,400);
   assert.equal(db.prepare('SELECT encrypted_config FROM mcp_connections').get().encrypted_config,saved.encrypted_config);
