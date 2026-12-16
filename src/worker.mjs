@@ -526,8 +526,12 @@ async function taskPanel(stmt, owner, url, workspace, options = {}) {
     ? `<input type="hidden" name="customer_id" value="${escapeText(scope.customer.id)}"><label>店铺<select name="store_id"><option value="all">全部美国站店铺</option>${scope.stores.map(store => `<option value="${escapeText(store.id)}"${selectedStoreId === store.id ? " selected" : ""}>${escapeText(store.name)}（${store.listing_count} 条链接）</option>`).join("")}</select></label><p class="field-note">客户：${escapeText(scope.customer.name)}（领星负责人）。美国站授权范围：${scope.stores.length} 个店铺 / ${scope.totalListings} 条链接。</p>`
     : `<input type="hidden" name="customer_id" value=""><input type="hidden" name="store_id" value="all"><p class="field-note">尚未连接领星 MCP，无有效客户/店铺授权；当前保存为管理员个人任务，不关联客户与店铺。<a href="/integrations/connections">前往软件对接中心</a></p>`;
   const hasModel = Array.isArray(scope.modelRows) && scope.modelRows.length > 0;
+  const activeModel = hasModel ? scope.modelRows[0] : null;
+  const dataSummary = scope.connected && scope.customer
+    ? `领星美国站 Listing（负责人${escapeText(scope.customer.name)}，${scope.stores.length} 个店铺 / ${scope.totalListings} 条链接）`
+    : "尚未建立领星授权范围";
   const aiSection = hasModel
-    ? `<p>使用已连接的模型按需解析分析目标、任务拆解、数据需求及可用性、适用知识、执行条件、预期输出、缺口与风险。解析不会执行任何实际经营变更。</p><button type="button" id="analyze-task">解析当前任务</button><div id="analyze-status" class="field-note" aria-live="polite"></div><div id="analysis-result"></div>`
+    ? `<p class="field-note">已连接模型：<strong>${escapeText(activeModel.provider)} · ${escapeText(activeModel.model)}</strong>（已验证可用）。当前可核对数据：${dataSummary}；产品运营中心、运营知识库、任务执行与外部写入权限尚未接入。</p><p>按需解析分析目标、任务拆解、数据需求及可用性、适用知识、执行条件、预期输出、缺口与风险。解析结果仅作为创建参考，不会执行任何实际经营变更。</p><button type="button" id="analyze-task">解析当前任务</button><div id="analyze-status" class="field-note" aria-live="polite"></div><div id="analysis-result"></div>`
     : `<p class="field-note">尚未连接可用 AI 模型，AI 辅助解析未接入；基础创建不受影响。<a href="/ai/connections">前往 AI 接入管理</a> 连接模型后可按需解析。</p>`;
   const draftList = (await stmt("SELECT id,title,updated_at FROM task_drafts WHERE owner_id=? ORDER BY updated_at DESC LIMIT 5", owner).all()).results;
   const draftSection = draftList.length ? `<section class="drafts"><h2>任务草稿</h2>${draftList.map(draft => `<div class="task"><div><strong>${escapeText(draft.title || "未命名草稿")}</strong><small>草稿 · 更新于 ${formatUtcTime(draft.updated_at)}</small></div><div><a href="/workspace?draft=${encodeURIComponent(draft.id)}">继续编辑</a><form method="post" action="/workspace/tasks"><input type="hidden" name="id" value="${escapeText(draft.id)}"><input type="hidden" name="action" value="delete_draft"><button type="submit">删除</button></form></div></div>`).join("")}</section>` : "";
@@ -547,7 +551,7 @@ async function taskPanel(stmt, owner, url, workspace, options = {}) {
         <label>执行主体<select name="executor">${Object.entries(executorLabels).map(([value,labelText]) => `<option value="${value}"${(form.executor || "human") === value ? " selected" : ""}>${labelText}</option>`).join("")}</select></label>
       </div>
       <fieldset class="scope-field"><legend>关联客户 / 店铺</legend>${scopeFields}<p class="field-note">关联产品：产品运营中心尚未接入，当前不限定单个产品；执行范围以上述客户/店铺授权范围为准。</p><input type="hidden" name="product_ref" value=""></fieldset>
-      <details class="ai-parse"${form.analysis ? " open" : ""}><summary>AI 辅助解析（W06）</summary>${aiSection}</details>
+      <details class="ai-parse"${form.analysis ? " open" : ""}><summary>AI 辅助解析（W06）${hasModel ? ` <span class="status-tag ok">已接入 · ${escapeText(activeModel.provider)}</span>` : ' <span class="status-tag warn">未接入</span>'}</summary>${aiSection}</details>
       <input type="hidden" name="analysis" id="analysis-json" value="${escapeText(form.analysis || "")}">
       <div class="dialog-actions"><button type="button" data-close-task>取消</button><button type="submit" name="action" value="create" class="primary" id="submit-task">确认创建</button><button type="submit" name="action" value="save_draft" formnovalidate>保存草稿</button></div>
     </form>

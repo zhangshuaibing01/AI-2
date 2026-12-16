@@ -51,6 +51,7 @@ assert.match(workspaceHtml,/data-open-task/);
 assert.match(workspaceHtml,/保存草稿/);
 assert.match(workspaceHtml,/AI 辅助解析（W06）/);
 assert.match(workspaceHtml,/尚未连接可用 AI 模型/);
+assert.match(workspaceHtml,/未接入/);
 const noModelAnalysis=await jsonReq('/workspace/tasks/analyze',{title:'测试任务',instructions:'核对库存'},cookie);
 assert.equal(noModelAnalysis.status,200);
 assert.equal((await noModelAnalysis.json()).ok,false);
