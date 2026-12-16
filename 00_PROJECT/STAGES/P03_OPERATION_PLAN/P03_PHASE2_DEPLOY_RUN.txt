@@ -1,0 +1,15 @@
+p03_phase2_apply_run_id=49815271548
+p03_phase2_apply_run_url=https://github.com/zhangshuaibing01/AI-2/actions/runs/49815271548
+p03_phase2_apply_steps=download:success, verify_tests_build_smoke:success, d1_migration_0011:success, commit_source_screenshots:success
+p03_phase2_commit=c72a82ca (feat(P03): complete phase 2 AI planning and dynamic replanning)
+p00_run_id=49816933588
+p00_run_url=https://github.com/zhangshuaibing01/AI-2/actions/runs/49816933588
+p00_status=completed
+p00_conclusion=success
+p00_head_sha=c72a82ca
+p00_verify_job=success (npm ci, npm test, npm run build, npm run smoke)
+p00_deploy_job=success (npm run build, npm run deploy, npm run smoke)
+p00_completed_at=2026-12-16T14:14:39Z
+d1_tables_verified=operation_data_facts,operation_rules,operation_plan_analyses,operation_ai_runs,operation_plan_item_context
+cleanup_commit=2ca57bdf (chore(P03): record phase 2 delivery run and clean apply workflow)
+recorded_at=2026-12-16T14:15:00Z
