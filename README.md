@@ -26,6 +26,8 @@ AI-2 是独立的新线上软件项目，以本仓十二页设计作为开发基
 
 P01 阶段入口：[运营工作台详细建设规划](00_PROJECT/STAGES/P01_WORKSPACE.md)，完整详细规范保存在 [第01页 home-spec.md](01_DASHBOARD/design/01_运营工作台/home-spec.md)。
 
+P02 阶段入口：[运营总览详细建设规划](00_PROJECT/STAGES/P02_PRODUCT_OVERVIEW.md)，完整详细规范保存在 [第02页 product-spec.md](01_DASHBOARD/design/02_产品运营中心/product-spec.md)。
+
 ## 设计及读取位置
 
 - `01_DASHBOARD/design/`：十二页原始 Markdown 设计规范、HTML 交互参考及 SVG 视觉参考，按原目录保存。
