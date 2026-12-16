@@ -15,67 +15,7 @@ jobs:
         with:
           node-version: '24'
       - name: Download P05 files
-        run: |
-          node --input-type=module <<'NODE'
-          import { mkdir, writeFile } from 'node:fs/promises';
-          import { dirname } from 'node:path';
-          const files = {
-            'migrations/0014_p05_keyword_ads.sql': 'vkVfHk4hnP',
-            'src/worker.mjs': '4x6buEXXfV',
-            'scripts/build.mjs': 'G1SUDHyYSG',
-            'scripts/deploy.mjs': 'mlqW5ZyAct',
-            'test/foundation.test.mjs': 'uDkQYBpq11',
-            'src/keywords.mjs': 'xdHZqBFiee',
-            'src/keywords_ui.mjs': '2wi4iFzXTE',
-            'src/keywords_view.mjs': 'mVNFOE9tkh',
-            'src/keywords_core.mjs': 'UiOKl0sXG4',
-            'src/keywords_ai.mjs': '19gG2QHAQi',
-            'src/keywords_plan.mjs': 'nCpZqS4Tiq',
-            'src/keywords_actions.mjs': 'LtHH61mc5r',
-            'src/keywords_actions_shared.mjs': 'CG12JRGVRq',
-            'src/keywords_actions_kw.mjs': 'NGW7ugBzaa',
-            'src/keywords_actions_data.mjs': 'phYX53FQiW',
-            'src/keywords_actions_ai.mjs': 'wKJBnmhIyC',
-            'src/keywords_overlays_data.mjs': 'zKmPU2JLvZ',
-            'src/keywords_overlays_data2.mjs': 'ETT4xrWsD1',
-            'src/keywords_overlays_ai.mjs': 'bfT0jC7mRp',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/P05_BUILD_AND_ACCEPTANCE.md': 'ubK3KAhewS',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-ad-data.png': 'WBHgiCZXes',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-library-workspace.png': '5elYLipkzj',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-monitor.png': '4a2NfbEboB',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-overview-1440.png': 'Ret0vk7qkl',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-overview-390.png': 'QGBSTtVVTJ',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-structure-groups.png': 'WUIZuFOhgx',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-structure.png': 'us7ncvXRfp',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-terms.png': 'rkMz2WJc0x',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-w03-analysis.png': 'S8m7LUyTWL',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-w05-history.png': 'jXh4Co0CLB',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-w06-keyword.png': 'rasoOg1uqY',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-w12-mining.png': 'G3OL8dzLPz',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-w19-search-term.png': 'dZUVALrlZE',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-w20-item.png': '3o8KauIgwI',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-w21-items.png': 'vu3XVDDcsD',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-w22-plan-step3.png': 'W5DUn4S9Fa',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-w22-plan-step5.png': 'lVNlcPtYZs',
-            '00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots/p05-w22-plan-step6.png': 'UmmEVbQg8D'
-          };
-          let n = 0;
-          for (const [path, token] of Object.entries(files)) {
-            const res = await fetch('https://aka.doubaocdn.com/s/' + token, { signal: AbortSignal.timeout(60000) });
-            if (!res.ok) throw new Error('Download failed ' + path + ': HTTP ' + res.status);
-            const buf = Buffer.from(await res.arrayBuffer());
-            if (path.endsWith('.png')) {
-              if (buf.length < 1000 || buf.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw new Error('Bad PNG ' + path);
-            } else {
-              const text = buf.toString('utf8');
-              if (!text.trim() || text.includes('<html') || text.includes('<!DOCTYPE html')) throw new Error('Unexpected text payload ' + path);
-            }
-            await mkdir(dirname(path), { recursive: true });
-            await writeFile(path, buf);
-            n++;
-          }
-          console.log('Downloaded P05 files:', n);
-          NODE
+        run: node .github/p05_download.mjs
       - name: Verify tests and build
         run: |
           node --check src/worker.mjs
@@ -120,9 +60,10 @@ jobs:
           npm run smoke
       - name: Commit P05 source migration docs and screenshots
         run: |
+          rm -f .github/p05_files.json .github/p05_download.mjs .github/workflows/p05_probe.yml p05_probe.txt
           git config user.name "AI-2 Delivery"
           git config user.email "actions@users.noreply.github.com"
-          git add migrations/0014_p05_keyword_ads.sql src/worker.mjs src/keywords*.mjs scripts/build.mjs scripts/deploy.mjs test/foundation.test.mjs 00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/P05_BUILD_AND_ACCEPTANCE.md 00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/screenshots
+          git add -A
           git status --short
           git commit -m "feat(P05): complete keyword and advertising stage"
           git push origin main
