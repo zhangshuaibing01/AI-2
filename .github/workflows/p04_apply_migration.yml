@@ -1,0 +1,31 @@
+name: P04 migrate 0012
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download migration
+        run: curl -fsSL --retry 5 -A "Mozilla/5.0" "https://aka.doubaocdn.com/s/DVFBJvf05X" -o migration.sql && wc -c migration.sql
+      - name: Apply D1 migration 0012
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const sql = fs.readFileSync('migration.sql','utf8');
+          const stmts = sql.split(';').map(s => s.replace(/^\s*--.*$/gm,'').trim()).filter(Boolean);
+          const url = 'https://api.cloudflare.com/client/v4/accounts/bc7efad100a5eb6c7bf5c5b4363dce37/d1/database/93b52431-259b-4df1-9d75-63c45e3471b8/query';
+          async function q(statement) { const r = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ sql: statement }) }); const j = await r.json(); if (!r.ok || !j.success) throw new Error('D1 failed: ' + JSON.stringify(j).slice(0, 800)); return j; }
+          (async () => {
+            for (const [i, s] of stmts.entries()) { await q(s); console.log('ok statement', i + 1); }
+            const j = await q("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'market_%' ORDER BY name");
+            const names = (j.result?.[0]?.results || []).map(x => x.name);
+            console.log('tables', JSON.stringify(names));
+            const expect = ['market_scopes','market_competitors','market_metric_observations','market_observations','market_competitor_history','market_alerts','market_alert_events'];
+            if (expect.some(x => !names.includes(x))) { console.error('missing table'); process.exit(1); }
+            console.log('P04 migration verified');
+          })().catch(e => { console.error(e); process.exit(1); });
+          NODE
