@@ -10,6 +10,7 @@ db.exec(readFileSync(new URL('../migrations/0002_tasks.sql', import.meta.url),'u
 db.exec(readFileSync(new URL('../migrations/0003_connections.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0004_models.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0005_task_fields.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0006_plan_drafts.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -211,6 +212,15 @@ try {
       assert.match(productPage,/店铺乙商品/);
       assert.doesNotMatch(productPage,/店铺甲商品/);
       assert.equal((await req('/products/overview?store=6366&asin=B012345678&sku=sku-a',null,scopedCookie)).status,403);
+      const planUrl='/products/plan?store=11846&asin=B012345678&sku=sku-b';
+      const draft={id:crypto.randomUUID(),title:'运营计划',goal:'提升转化',start_day:'2026-01-01',end_day:'2026-03-01',assumptions:'库存待核实'};
+      assert.equal((await req(planUrl,draft,scopedCookie)).status,303);
+      assert.equal((await req(planUrl,draft,scopedCookie)).status,303);
+      assert.equal(db.prepare('SELECT count(*) AS n FROM plan_drafts').get().n,1);
+      assert.equal((await req('/products/plan?store=6366&asin=B012345678&sku=sku-a',draft,scopedCookie)).status,403);
+      const savedPlan=await (await req(planUrl,null,scopedCookie)).text();
+      assert.match(savedPlan,/提升转化/);
+      assert.match(savedPlan,/库存待核实/);
       const productPlan=await (await req('/products/plan?store=11846&asin=B012345678&sku=sku-b',null,scopedCookie)).text();
       assert.match(productPlan,/店铺乙商品/);
       assert.match(productPlan,/sku=sku-b/);

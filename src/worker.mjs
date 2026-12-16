@@ -1,3 +1,4 @@
+import {listPlanDrafts, savePlanDraft} from "./plans.mjs";
 const home = `<!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
@@ -1256,7 +1257,7 @@ function scopeNotice(data, selectedStore) {
 }
 
 
-async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed) {
+async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,db) {
   const scope=await loadWorkspaceScope(stmt,owner,master,true);
   const selectedStore=scope.customer ? scope.stores.find(store=>store.id===readCookie(request,"ai2_store")) || null : null;
   const topbar=workspaceToolbar(scope,selectedStore,url.pathname,crypto.randomUUID());
@@ -1270,7 +1271,21 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed)
   const links=products.map(p=>`<a class="product-item" href="${escapeText(url.pathname)}?${escapeText(query(p))}">${escapeText(p.title || p.sku)}<small>${escapeText(p.asin)} · ${escapeText(p.sku)}</small></a>`).join("");
   const tabs=view.tabs.map(([id,label])=>`<a ${id===view.active[0]?'aria-current="page"':""} href="/products/${id}${selected?"?"+escapeText(query(selected)):""}">${label}</a>`).join("");
   const identity=selected ? `<section><h2>${escapeText(selected.title || selected.sku)}</h2><p>店铺 ${escapeText(selected.storeName)} · 美国站</p><p>ASIN ${escapeText(selected.asin)} · SKU ${escapeText(selected.sku)} · FNSKU ${escapeText(selected.fnsku || "待核实")}</p><p>父 ASIN ${escapeText(selected.parentAsin || "待识别")}</p></section>` : '<section><h2>选择产品</h2><p>请从产品目录选择商品。</p></section>';
-  const sections=view.active[0]==="overview" ? '<section><h2>当前运营阶段与目标</h2><p>尚未接入已生效计划。</p></section><section><h2>AI 运营判断</h2><p>尚无该产品的有效分析结果。</p></section><section><h2>关联待办</h2><p>产品级任务身份尚未接入。</p></section><section><h2>运营进程</h2><p>计划与运营记录尚未接入。</p></section>' : `<section><h2>${escapeText(view.active[1])}</h2><p>此功能待建设。</p></section>`;
+  const planScope=selected ? {connectionName:scope.connectionName,customerId:scope.customer.id,storeId:selected.storeId,marketplaceId:"ATVPDKIKX0DER",asin:selected.asin,sku:selected.sku} : null;
+  if (request.method==="POST") {
+    if (request.headers.get("Origin")!==url.origin) return reply("请求来源无效",403);
+    if (!selected || !request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")) return reply("请求无效",400);
+    const data=Object.fromEntries(new URLSearchParams(await request.text()));
+    try {await savePlanDraft(db,owner,planScope,data);} catch (error) {return reply(escapeText(error.message),400);}
+    return redirect(url.pathname+"?"+query(selected));
+  }
+  let planSection="";
+  if (selected && view.active[0]==="plan") {
+    const drafts=await listPlanDrafts(db,owner,planScope);
+    const entries=drafts.map(p=>`<div class="task"><div><strong>${escapeText(p.title)}</strong><small>草稿 · ${escapeText(p.start_day)} 至 ${escapeText(p.end_day)}</small><p>${escapeText(p.goal)}</p><p>假设与数据缺口：${escapeText(p.assumptions || "未填写")}</p></div></div>`).join("");
+    planSection=`<section><h2>当前主要目标</h2><p>尚无已生效目标。</p></section><section><h2>当前运行方案</h2><p>尚无已生效方案。</p></section><section><h2>AI 分析与判断</h2><p>分析尚未接入。</p></section><section class="create"><h2>运营节奏与计划草稿</h2><p>草稿不会自动启用或创建任务。</p><details><summary>新建计划草稿</summary><form method="post" action="/products/plan?${escapeText(query(selected))}"><input type="hidden" name="id" value="${crypto.randomUUID()}"><label>计划名称<input name="title" required maxlength="120"></label><label>运营目标<textarea name="goal" required maxlength="2000"></textarea></label><label>开始日期<input type="date" name="start_day" required></label><label>结束日期<input type="date" name="end_day" required></label><label>假设与数据缺口<textarea name="assumptions" maxlength="2000"></textarea></label><button>保存草稿</button></form></details>${entries || "<p>暂无计划草稿。</p>"}</section><section><h2>近期执行安排</h2><p>生效计划与任务同步尚未接入。</p></section>`;
+  }
+  const sections=view.active[0]==="overview" ? '<section><h2>当前运营阶段与目标</h2><p>尚未接入已生效计划。</p></section><section><h2>AI 运营判断</h2><p>尚无该产品的有效分析结果。</p></section><section><h2>关联待办</h2><p>产品级任务身份尚未接入。</p></section><section><h2>运营进程</h2><p>计划与运营记录尚未接入。</p></section>' : planSection || `<section><h2>${escapeText(view.active[1])}</h2><p>此功能待建设。</p></section>`;
   const empty=!scope.customer ? "无法获取有效授权范围，请检查领星连接。" : !selectedStore ? "请在顶部选择具体店铺。" : "该店铺暂无已核实 ASIN 与 SKU 的商品。";
   const panel=`<div data-product-workspace><div class="product-layout"><details class="card product-directory" open><summary>产品目录</summary><p>${selectedStore?escapeText(selectedStore.name):"选择店铺后查看"}</p>${links || '<p>'+escapeText(empty)+'</p>'}${scope.productsIncomplete?"<p>商品目录仅显示已读取部分，后续商品待接入。</p>":""}</details><div class="product-main">${identity}<nav class="tabs" aria-label="产品运营页签">${tabs}</nav>${selected?sections:""}</div></div></div>`;
   const nonce=topbar.match(/nonce="([^"]+)"/)?.[1];
@@ -1422,7 +1437,7 @@ async function handle(request, db, master) {
   }
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
-  if ((request.method==="POST" && ["/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/integrations/connections","/ai/connections","/nav/toggle"].includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
+  if ((request.method==="POST" && ["/products/plan","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/integrations/connections","/ai/connections","/nav/toggle"].includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));
@@ -1434,7 +1449,7 @@ async function handle(request, db, master) {
     if (get && ["/integrations","/integrations/connections"].includes(path)) return reply(application(views.get(path),connectionPanel(await listConnections(stmt,session.admin_id)),navCollapsed,path));
     if (request.method==="POST" && path==="/workspace/scope") return saveWorkspaceScope(request,stmt,session.admin_id,master,url);
     if (request.method==="POST" && path==="/workspace/scope/sync") return syncWorkspaceScope(request,stmt,session.admin_id,master,url);
-    if (get && views.get(path)?.module==="products") return productWorkspace(request,stmt,session.admin_id,master,url,views.get(path),navCollapsed);
+    if ((get || request.method==="POST") && views.get(path)?.module==="products") return productWorkspace(request,stmt,session.admin_id,master,url,views.get(path),navCollapsed,db);
     if (get && path==="/workspace") return renderWorkspace(request, stmt, session.admin_id, master, url);
     if (request.method==="POST" && path==="/workspace/tasks/analyze") return analyzeTask(request, stmt, session.admin_id, master, url);
     if (path==="/workspace/tasks") return saveTask(request, stmt, session.admin_id, master, url);

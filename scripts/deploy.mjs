@@ -13,6 +13,7 @@ const metadata = {
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 form.append("worker.mjs", new Blob([await readFile("dist/worker.mjs")], { type: "application/javascript+module" }), "worker.mjs");
+form.append("plans.mjs", new Blob([await readFile("dist/plans.mjs")], { type: "application/javascript+module" }), "plans.mjs");
 const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account + "/workers/scripts/ai-2", {
   method: "PUT", headers: { Authorization: "Bearer " + token }, body: form
 });
