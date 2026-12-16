@@ -10,6 +10,13 @@
 
 P12已确认：[P12软件对接中心V1.1](P12_INTEGRATION_CENTER/integration-center-spec.md)，P10规范第24节补充真实研究工具、指标语义及规则验证联动，原52窗口及30项验收不变。
 
+## 首批执行与验收
+
+将 P08 复盘作为经验候选，补充来源与适用范围，完成审核和首次引用。
+
+- 数据与依赖：P09 保存实际引用版本，P11 仅加载适用且生效的知识。
+- 复验步骤：使用相互冲突的规则验证审核流程，撤回一个版本后复查新任务引用与旧任务快照。跨客户查询不得显示其他客户的私有经验。
+
 ## 阶段资料归档位置
 
 完整业务规范：[ knowledge-spec.md ](P10_KNOWLEDGE_BASE/knowledge-spec.md)（唯一有效正文，原版本及业务内容不变）。原视觉与交互参考：[knowledge-reference.html](../../01_DASHBOARD/design/04_运营知识库/knowledge-reference.html)、[knowledge-reference.svg](../../01_DASHBOARD/design/04_运营知识库/knowledge-reference.svg)；`public/studio/` 对应预览保持原位。后续具体任务、实施记录、测试和验收按本阶段归档至 `00_PROJECT/STAGES/P10_KNOWLEDGE_BASE/`，不在旧设计目录重复维护规范。
