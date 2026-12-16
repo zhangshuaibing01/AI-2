@@ -51,8 +51,14 @@
 
 ### 当前实现差异
 
-[核对版本中的工作台代码](https://github.com/zhangshuaibing01/AI-2/blob/da18f4e29e423aa27c4f6aee2565ed4b7bdce462/src/worker.mjs) 的 `human_pending` 只统计未完成的人工任务，`taskPanel` 列表读取所有未完成任务，查看更多进入全部任务。优先核对这三处。AI 执行中当前显示未接入，接入真实执行实例后再验证数量。
+[核对版本中的工作台代码](https://github.com/zhangshuaibing01/AI-2/blob/da18f4e29e423aa27c4f6aee2565ed4b7bdce462/src/worker.mjs) 的 `human_pending` 只统计未完成的人工任务，`taskPanel` 列表读取所有未完成任务，查看更多进入全部任务。已将首页列表及查看更多统一到人工待办筛选，见下方交付记录。AI 执行中当前显示未接入，接入真实执行实例后再验证数量。
 
 ## 阶段资料归档位置
 
 完整业务规范：[ home-spec.md ](P01_WORKSPACE/home-spec.md)（唯一有效正文，原版本及业务内容不变）。原视觉与交互参考：[home-reference.html](../../01_DASHBOARD/design/01_运营工作台/home-reference.html)；`public/studio/` 对应预览保持原位。后续具体任务、实施记录、测试和验收按本阶段归档至 `00_PROJECT/STAGES/P01_WORKSPACE/`，不在旧设计目录重复维护规范。
+
+## 板块04统计及人工待办一致性
+
+- 首页「需要你处理」复用待人工处理统计和任务队列的筛选条件。超过六条时进入同范围人工待办列表。
+- 隔离数据库回归覆盖七条人工任务及一条程序任务，检查计数、列表及查看更多。现有测试覆盖统计卡、任务范围及状态流转。
+- AI执行中仍显示未接入。人工介入的程序或AI异常需待P09建立明确事项模型后接入，业务日期当前采用UTC。

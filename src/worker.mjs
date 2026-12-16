@@ -647,7 +647,7 @@ async function taskPanel(stmt, owner, url, workspace, options = {}) {
   const clause = taskScopeClause(owner, ctx);
   const stats = await loadTaskStats(stmt, owner, ctx, today);
   const size = 6;
-  const rows = (await stmt("SELECT * FROM tasks WHERE " + clause.where + " AND status!='done' ORDER BY priority DESC,planned_day,created_at,id LIMIT ?", ...clause.args, size + 1).all()).results;
+  const rows = (await stmt("SELECT * FROM tasks WHERE " + clause.where + " AND " + taskFilterDefs.human_pending.condition + " ORDER BY priority DESC,planned_day,created_at,id LIMIT ?", ...clause.args, size + 1).all()).results;
   const list = rows.slice(0, size).map(row => {
     const next = row.status === "pending" ? "开始处理" : "标记完成";
     const action = `<form method="post" action="/workspace/tasks"><input type="hidden" name="action" value="advance"><input type="hidden" name="id" value="${escapeText(row.id)}"><input type="hidden" name="from" value="${row.status}"><button>${next}</button></form>`;
@@ -655,7 +655,7 @@ async function taskPanel(stmt, owner, url, workspace, options = {}) {
     const executorText = executorLabels[row.executor] || "人工";
     return `<div class="task"><div><strong>${escapeText(row.title || "未命名任务")}</strong><small>${["","普通","重要","紧急"][row.priority]} · ${taskStates[row.status]} · ${escapeText(row.planned_day || "未排期")} · ${escapeText(executorText)} · ${escapeText(scopeText)}</small><p>${escapeText(row.instructions || "")}</p></div>${action}</div>`;
   }).join("");
-  const more = rows.length > size ? `<a href="${escapeText(taskQueueUrl("all", ctx, today))}">查看更多任务</a>` : "";
+  const more = rows.length > size ? `<a href="${escapeText(taskQueueUrl("human_pending", ctx, today))}">查看更多任务</a>` : "";
   const section = `<section><h2>需要你处理</h2>${list || "<p>当前没有符合条件的任务。</p>"}${more}</section>`;
   const cards = `<a class="metric-card" href="${escapeText(taskQueueUrl("human_pending", ctx, today))}"><span>待人工处理</span><b>${stats.human_pending}</b><small>人工执行且尚未完成</small></a>
     <a class="metric-card" href="${escapeText(taskQueueUrl("due_today", ctx, today))}"><span>今日待执行</span><b>${stats.due_today}</b><small>计划今日且尚未开始</small></a>
