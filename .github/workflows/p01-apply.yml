@@ -1,0 +1,32 @@
+name: P01 Seq04 Apply
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/p01-apply.yml'
+permissions:
+  contents: write
+  actions: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply files
+        run: |
+          set -e
+          curl -fsSL 'https://aka.doubaocdn.com/s/wwbPRIxPHr' -o src/worker.mjs
+          curl -fsSL 'https://aka.doubaocdn.com/s/w7uWwLdY9m' -o test/foundation.test.mjs
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git rm .github/workflows/p01-apply.yml
+          git add src/worker.mjs test/foundation.test.mjs
+          git commit -m 'P01 seq04: task stats cards and W07 queue'
+          git push origin HEAD:main
+      - name: Dispatch deployment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh api -X POST repos/zhangshuaibing01/AI-2/actions/workflows/p00.yml/dispatches -f ref=main
