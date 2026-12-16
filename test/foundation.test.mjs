@@ -14,6 +14,8 @@ db.exec(readFileSync(new URL('../migrations/0006_plan_drafts.sql', import.meta.u
 db.exec(readFileSync(new URL('../migrations/0007_plan_dimension.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0008_p01_home.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0008_p01_home.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0009_p02_product_space.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0009_p02_product_space.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -479,6 +481,415 @@ try {
     assert.match(await (await req('/workspace?todo='+otherTaskId,null,cookie)).text(),/该事项不存在、已处理或不在当前授权范围/);
   } finally { globalThis.fetch=syncFetch; }
 }
+// P02_MAIN_TEST_BLOCK
+{
+  const p02Fetch = globalThis.fetch;
+  let modelCalls = 0;
+  let failNextModel = false;
+  let lastPrompt = "";
+  const listing = {code:1, success:true, data:{data:{total:6, list:[
+    {id:201,store_id:6366,asin:'B0PARENT01',msku:'SKU-PARENT',local_name:'父体系列主体',small_image_url:'https://img.example/parent.jpg',status:1,status_text:'在售',fnsku:'FNSKU-PARENT',parent_asin:'B0PARENT01',marketplace_id:'ATVPDKIKX0DER',mid:1,principal_realname:'张帅兵',principal_uids:[10875965]},
+    {id:202,store_id:6366,asin:'B0CHILD001',msku:'SKU-CHILD-BLACK',local_name:'子体黑色',small_image_url:'https://img.example/child.jpg',status:1,status_text:'在售',fnsku:'FNSKU-CHILD-BLACK',parent_asin:'B0PARENT01',marketplace_id:'ATVPDKIKX0DER',mid:1,principal_realname:'张帅兵',principal_uids:[10875965]},
+    {id:203,store_id:6366,asin:'B0CHILD002',msku:'SKU-CHILD-WHITE',local_name:'子体白色',status:1,status_text:'在售',fnsku:'FNSKU-CHILD-WHITE',parent_asin:'B0PARENT01',marketplace_id:'ATVPDKIKX0DER',mid:1,principal_realname:'张帅兵',principal_uids:[10875965]},
+    {id:204,store_id:11846,asin:'B0CHILD001',msku:'SKU-CHILD-HK',local_name:'香港店同ASIN子体',status:1,status_text:'在售',fnsku:'FNSKU-HK',parent_asin:'B0PARENT01',marketplace_id:'ATVPDKIKX0DER',mid:1,principal_realname:'张帅兵',principal_uids:'10875965,123'},
+    {id:205,store_id:6366,asin:'B0NOPARENT',msku:'SKU-NOPARENT',local_name:'缺失父体产品',status:1,status_text:'在售',marketplace_id:'ATVPDKIKX0DER',mid:1,principal_realname:'张帅兵',principal_uids:[10875965]},
+    {id:206,store_id:6366,asin:'B0TESTARR1',msku:'SKU-ARR',local_name:'同ASIN异SKU',status:1,status_text:'在售',marketplace_id:'ATVPDKIKX0DER',mid:1,principal_realname:'张帅兵',principal_uids:[10875965]}
+  ]}}};
+  const reportPayload = (conclusion) => JSON.stringify({
+    conclusion,
+    risks:[{issue:'经营数据缺失导致无法验证目标偏差',impact:'阶段目标依据不足',hypothesis:'未接入经营数据接口',evidence:'已验证来源仅包含 Listing 身份',counter_evidence:'无',severity:'中',consequence:'决策依赖人工核实',uncertainty:'高'}],
+    opportunities:['可先完善产品档案与阶段目标，再核实经营数据'],
+    suggestions:[{strategy:'先补齐产品档案和阶段目标，再核实经营数据',priority:'中',conditions:'仅使用当前可用数据',constraints:'不得编造经营数据',expected_effect:'未评估',risk:'数据不足',review:'人工复核'}],
+    data_gaps:['销量、流量、广告、库存未接入'],
+    limitations:['仅基于 Listing 与内部记录'],
+    knowledge_refs:[]
+  });
+  globalThis.fetch = async (address, opts) => {
+    if (String(address).includes('mcp.lingxing.com/test')) {
+      const rpc = JSON.parse(opts.body);
+      if (!rpc.id) return new Response(null,{status:202});
+      if (rpc.method === 'initialize') return Response.json({jsonrpc:'2.0',id:rpc.id,result:{protocolVersion:'2025-03-26',capabilities:{tools:{}}}});
+      if (rpc.method === 'tools/call') return Response.json({jsonrpc:'2.0',id:rpc.id,result:{content:[{type:'text',text:JSON.stringify(listing)}]}});
+      throw Error('unexpected mcp method');
+    }
+    if (address === 'https://ark.cn-beijing.volces.com/api/v3/responses') {
+      modelCalls++;
+      const body = JSON.parse(opts.body);
+      lastPrompt = body.input[0].content[0].text;
+      assert.equal(opts.headers.Authorization,'Bearer fixture-ark-key');
+      assert.ok(!JSON.stringify(body).includes('fixture-ark-key'));
+      if (failNextModel) { failNextModel = false; return Response.json({error:{message:'模拟上游故障'}},{status:500}); }
+      const conclusion = modelCalls === 1 ? '基于当前可用数据：缺少销量、流量、广告与库存数据，无法验证经营目标偏差。' : `第二版报告：${modelCalls}；仍需先核实经营数据。`;
+      return Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:reportPayload(conclusion)}]}]});
+    }
+    throw Error('unexpected fetch ' + address);
+  };
+  try {
+    const stmt = (sql, ...args) => ({first:() => db.prepare(sql).get(...args), all:() => ({results: db.prepare(sql).all(...args)}), run:() => db.prepare(sql).run(...args)});
+    const childQuery='store=6366&asin=B0CHILD001&sku=SKU-CHILD-BLACK';
+    const childUrl='/products/overview?'+childQuery;
+    const childRef='6366|B0CHILD001|SKU-CHILD-BLACK';
+    const parentQuery='store=6366&asin=B0PARENT01&sku=SKU-PARENT';
+    const parentRef='6366|B0PARENT01|SKU-PARENT';
+    const storeHK='11846|B0CHILD001|SKU-CHILD-HK';
+    const hkCookie=cookie+'; ai2_customer=10875965; ai2_store=11846';
+    assert.equal((await req('/workspace/scope/sync',{next:'/products/overview'},cookie)).status,303);
+    const directoryHtml=await (await req('/products/overview',null,cookie)).text();
+    for(const marker of ['产品目录 W04','产品标签筛选（W03）','父 ASIN B0PARENT01','父子关系待识别','父体系列主体','子体黑色','子体白色','香港店同ASIN子体','缺失父体产品','同ASIN异SKU']) assert.ok(directoryHtml.includes(marker),marker);
+    assert.match(directoryHtml,/搜索名称 \/ ASIN \/ SKU \/ FNSKU/);
+    assert.match(directoryHtml,/父 ASIN B0PARENT01/);
+    assert.match(directoryHtml,/父子关系待识别/);
+    const searchChild=await (await req('/products/overview?q='+encodeURIComponent('子体黑色'),null,cookie)).text();
+    assert.match(searchChild,/父 ASIN B0PARENT01/);
+    assert.match(searchChild,/子体黑色/);
+    assert.doesNotMatch(searchChild,/香港店同ASIN子体/);
+    const searchFnsku=await (await req('/products/overview?q=FNSKU-CHILD-BLACK',null,cookie)).text();
+    assert.match(searchFnsku,/子体黑色/);
+    const searchAsin=await (await req('/products/overview?q=B0CHILD001',null,cookie)).text();
+    assert.match(searchAsin,/SKU-CHILD-BLACK/);
+    assert.match(searchAsin,/SKU-CHILD-HK/);
+    const childOverview=await (await req(childUrl,null,cookie)).text();
+    for(const marker of ['产品运营中心 · 当前产品','子体黑色','类型：子体','ASIN B0CHILD001','SKU SKU-CHILD-BLACK','FNSKU FNSKU-CHILD-BLACK','Parent ASIN B0PARENT01','产品档案 W05','新建计划 W06','运营总览','运营节奏与计划','市场与竞品','关键词与广告','价格与利润','库存与货件','运营记录','关联任务','当前运营阶段与目标','待制定','AI 运营判断','尚未生成真实 AI 综合判断','关联待办','运营进程','过去 · 实际运营','现在 · 生效与正在执行','未来 · 计划与候选']) assert.ok(childOverview.includes(marker),marker);
+    assert.match(childOverview,new RegExp('href="/products/plan\\?'+childQuery.replace(/&/g,'&amp;')));
+    assert.match(childOverview,/\/products\/overview\?store=6366&amp;asin=B0CHILD001&amp;sku=SKU-CHILD-BLACK&amp;archive=1&amp;tab=basic#w05-drawer/);
+    const marketChild=await (await req('/products/market?'+childQuery,null,cookie)).text();
+    for(const marker of ['市场与竞品','专项页签待深化','P04 市场与竞品','子体黑色','ASIN B0CHILD001','产品档案 W05']) assert.ok(marketChild.includes(marker),marker);
+    assert.match(marketChild,/href="\/products\/market\?store=6366&amp;asin=B0CHILD002&amp;sku=SKU-CHILD-WHITE"/);
+    for(const [tab,label] of [['keywords-ads','关键词与广告'],['price-profit','价格与利润'],['inventory','库存与货件']]) {
+      const html=await (await req('/products/'+tab+'?'+childQuery,null,cookie)).text();
+      assert.ok(html.includes(label),label);
+      assert.ok(html.includes('专项页签待深化'),tab);
+      assert.ok(html.includes('子体黑色'),tab);
+    }
+    const hkPage=await (await req('/products/overview?store=11846&asin=B0CHILD001&sku=SKU-CHILD-HK',null,hkCookie)).text();
+    assert.match(hkPage,/香港店同ASIN子体/);
+    assert.match(hkPage,/FNSKU FNSKU-HK/);
+    const hkDirStart=hkPage.indexOf('产品目录 W04');
+    const hkDirectory=hkPage.slice(hkDirStart,hkPage.indexOf('</aside>',hkDirStart));
+    assert.match(hkDirectory,/SKU-CHILD-HK/);
+    assert.doesNotMatch(hkDirectory,/SKU-CHILD-BLACK/);
+    assert.equal((await req(childUrl,null,hkCookie)).status,403);
+const basicDrawer=await (await req(childUrl+'&archive=1&tab=basic',null,cookie)).text();
+    for(const marker of ['W05 产品档案','基础资料','运营属性','身份映射','变更记录','内部产品 ID','6366|B0CHILD001|SKU-CHILD-BLACK','外部商品名称','子体黑色','SKU 列表','Parent ASIN','领星 MCP','erp_listing','查看外部商品图片']) assert.ok(basicDrawer.includes(marker),marker);
+    const mappingDrawer=await (await req(childUrl+'&archive=1&tab=mapping',null,cookie)).text();
+    for(const marker of ['冲突状态','跨来源身份冲突核验','同 ASIN 授权 SKU 数量：1','/integrations/connections','Parent ASIN：B0PARENT01','领星 MCP']) assert.ok(mappingDrawer.includes(marker),marker);
+    const saveProfile=await req('/products/profile?'+childQuery,{manual_name:'人工重点黑色',tags:'重点，新品, 主推',owner_name:'张帅兵',positioning:'重点跟进转化',reason:'P02 测试维护',return_path:'/products/overview'},cookie);
+    assert.equal(saveProfile.status,303);
+    assert.match(saveProfile.headers.get('location'),/\/products\/overview\?store=6366&asin=B0CHILD001&sku=SKU-CHILD-BLACK&archive=1&tab=ops&saved=1#w05-drawer/);
+    const savedOps=await (await req(childUrl+'&archive=1&tab=ops&saved=1',null,cookie)).text();
+    for(const marker of ['产品档案人工属性已保存','人工重点黑色','重点，新品，主推','张帅兵','重点跟进转化','人工名称（最多 120 字）','保存运营属性']) assert.ok(savedOps.includes(marker),marker);
+    const profileRow=await stmt('SELECT * FROM product_profiles WHERE owner_id=? AND customer_id=? AND product_key=?',1,'10875965',childRef).first();
+    assert.equal(profileRow.manual_name,'人工重点黑色');
+    assert.deepEqual(JSON.parse(profileRow.tags),['重点','新品','主推']);
+    assert.equal(profileRow.owner_name,'张帅兵');
+    const profileHistory=(await stmt('SELECT * FROM product_profile_history WHERE owner_id=? AND customer_id=? AND product_key=? ORDER BY id',1,'10875965',childRef).all()).results;
+    assert.equal(profileHistory.length,4);
+    assert.ok(profileHistory.every(item=>item.source==='W05 产品档案'&&item.reason==='P02 测试维护'));
+    const historyDrawer=await (await req(childUrl+'&archive=1&tab=history',null,cookie)).text();
+    for(const marker of ['人工名称','未设置','P02 测试维护','W05 产品档案','本地审计记录（审核流与版本快照未接入）']) assert.ok(historyDrawer.includes(marker),marker);
+    assert.equal((await req('/workspace/scope/sync',{next:'/products/overview'},cookie)).status,303);
+    const refreshed=await (await req(childUrl,null,cookie)).text();
+    assert.match(refreshed,/人工重点黑色/);
+    assert.match(refreshed,/重点/);
+    const profileAfterRefresh=await stmt('SELECT manual_name,tags FROM product_profiles WHERE owner_id=? AND customer_id=? AND product_key=?',1,'10875965',childRef).first();
+    assert.equal(profileAfterRefresh.manual_name,'人工重点黑色');
+    assert.deepEqual(JSON.parse(profileAfterRefresh.tags),['重点','新品','主推']);
+    const searchManual=await (await req('/products/overview?q='+encodeURIComponent('人工重点黑色'),null,cookie)).text();
+    assert.match(searchManual,/人工重点黑色/);
+    assert.doesNotMatch(searchManual,/香港店同ASIN子体/);
+    const tagSearch=await (await req('/products/overview?tag='+encodeURIComponent('重点'),null,cookie)).text();
+    assert.match(tagSearch,/人工重点黑色/);
+    assert.doesNotMatch(tagSearch,/香港店同ASIN子体/);
+    assert.match(tagSearch,/<option value="重点" selected>重点<\/option>/);
+    const missingTag=await (await req('/products/overview?tag='+encodeURIComponent('不存在'),null,cookie)).text();
+    assert.match(missingTag,/未找到匹配/);
+    const badProfile=await req('/products/profile?'+childQuery,{manual_name:'超长名称',tags:Array.from({length:13},(_, i)=>'T'+i).join(','),return_path:'/products/overview'},cookie);
+    assert.equal(badProfile.status,303);
+    assert.match(decodeURIComponent(badProfile.headers.get('location')),/error=/);
+    assert.equal((await stmt('SELECT manual_name FROM product_profiles WHERE owner_id=? AND customer_id=? AND product_key=?',1,'10875965',childRef).first()).manual_name,'人工重点黑色');
+    assert.equal((await req('/products/profile?'+childQuery,{manual_name:'越权',return_path:'/products/overview'},hkCookie)).status,403);
+    assert.match(refreshed,/create=1#new-plan/);
+    const planCreate=await (await req('/products/plan?'+childQuery+'&create=1',null,cookie)).text();
+    assert.match(planCreate,/id="new-plan" open/);
+    assert.match(planCreate,/新建计划草稿 W06/);
+
+    const stageInitial=await (await req(childUrl+'&stage_panel=1&tab=target',null,cookie)).text();
+    for(const marker of ['W07 阶段目标与依据','阶段目标','判断依据','进入退出条件','历史版本','当前生效阶段目标','待制定','新建阶段目标候选','保存为候选版本','不覆盖当前生效目标']) assert.ok(stageInitial.includes(marker),marker);
+    const candidateSave=await req('/products/stage-target?'+childQuery,{action:'candidate',stage:'新品测试',period_start:'2026-12-01',period_end:'2027-01-31',primary_goal:'提升转化',primary_actual:'22',primary_target:'30',primary_unit:'件/日',secondary_goal:'积累评价',constraints:'保持合规',basis:'依据当前 Listing 与人工判断，经营数据尚未接入',entry_conditions:'完成上架检查',exit_conditions:'连续四周达标',return_path:'/products/overview'},cookie);
+    assert.equal(candidateSave.status,303);
+    assert.match(candidateSave.headers.get('location'),/stage_panel=1&tab=history&saved=1#w07-drawer/);
+    const stageRows1=(await stmt('SELECT * FROM product_stage_targets WHERE owner_id=? AND customer_id=? AND store_id=? AND asin=? AND sku=? ORDER BY version',1,'10875965','6366','B0CHILD001','SKU-CHILD-BLACK').all()).results;
+    assert.equal(stageRows1.length,1);
+    assert.equal(stageRows1[0].status,'candidate');
+    assert.equal(stageRows1[0].version,1);
+    const overviewCandidate=await (await req(childUrl,null,cookie)).text();
+    assert.match(overviewCandidate,/待制定/);
+    assert.match(overviewCandidate,/候选/);
+    assert.match(overviewCandidate,/候选未覆盖当前生效目标/);
+    const w07History=await (await req(childUrl+'&stage_panel=1&tab=history',null,cookie)).text();
+    assert.match(w07History,/候选/);
+    assert.match(w07History,/启用候选/);
+    assert.match(w07History,/v1/);
+    const activate1=await req('/products/stage-target?'+childQuery,{action:'activate',id:stageRows1[0].id,return_path:'/products/overview'},cookie);
+    assert.equal(activate1.status,303);
+    assert.match(activate1.headers.get('location'),/stage_panel=1&tab=target&saved=1#w07-drawer/);
+    const stageActive=await stmt('SELECT * FROM product_stage_targets WHERE id=?',stageRows1[0].id).first();
+    assert.equal(stageActive.status,'active');
+    assert.ok(stageActive.activated_at);
+    const overviewActive=await (await req(childUrl,null,cookie)).text();
+    for(const marker of ['新品测试','目标版本 v1','已生效','主要目标：提升转化','目标 30 件/日','实际 22','实际 22 − 目标 30 = -8 （-26.7%）']) assert.ok(overviewActive.includes(marker),marker);
+    const stageBasis=await (await req(childUrl+'&stage_panel=1&tab=basis',null,cookie)).text();
+    for(const marker of ['已核实数据与来源','领星 MCP erp_listing','最近检测','销量、订单、流量、转化、广告、市场竞品、价格利润、库存货件数据能力尚未接入','10 运营知识库尚未接入','尚未生成真实 AI 分析']) assert.ok(stageBasis.includes(marker),marker);
+    const stageConditions=await (await req(childUrl+'&stage_panel=1&tab=conditions',null,cookie)).text();
+    for(const marker of ['完成上架检查','连续四周达标','保持合规','未知（规则自动判定未接入；需人工核对）']) assert.ok(stageConditions.includes(marker),marker);
+    const stageHistory1=await (await req(childUrl+'&stage_panel=1&tab=history',null,cookie)).text();
+    assert.match(stageHistory1,/当前生效/);
+    const candidate2=await req('/products/stage-target?'+childQuery,{action:'candidate',stage:'推广增长',period_start:'2027-02-01',period_end:'2027-03-31',primary_goal:'扩大销量',primary_actual:'40',primary_target:'35',primary_unit:'件/日',basis:'第二版依据',entry_conditions:'库存稳定',exit_conditions:'连续两月达标',return_path:'/products/overview'},cookie);
+    assert.equal(candidate2.status,303);
+    const rows2=(await stmt('SELECT * FROM product_stage_targets WHERE owner_id=? AND customer_id=? AND store_id=? AND asin=? AND sku=? ORDER BY version',1,'10875965','6366','B0CHILD001','SKU-CHILD-BLACK').all()).results;
+    assert.equal(rows2.length,2);
+    assert.equal(rows2.filter(row=>row.status==='active').length,1);
+    assert.equal(rows2.find(row=>row.status==='active').version,1);
+    assert.equal(rows2.find(row=>row.status==='candidate').version,2);
+    const overviewStillV1=await (await req(childUrl,null,cookie)).text();
+    assert.match(overviewStillV1,/目标版本 v1/);
+    assert.doesNotMatch(overviewStillV1,/目标版本 v2/);
+    const activate2=await req('/products/stage-target?'+childQuery,{action:'activate',id:rows2.find(row=>row.version===2).id,return_path:'/products/overview'},cookie);
+    assert.equal(activate2.status,303);
+    const rows3=(await stmt('SELECT * FROM product_stage_targets WHERE owner_id=? AND customer_id=? AND store_id=? AND asin=? AND sku=? ORDER BY version',1,'10875965','6366','B0CHILD001','SKU-CHILD-BLACK').all()).results;
+    assert.equal(rows3.filter(row=>row.status==='active').length,1);
+    assert.equal(rows3.find(row=>row.status==='active').version,2);
+    assert.equal(rows3.find(row=>row.version===1).status,'archived');
+    assert.ok(rows3.find(row=>row.version===1).archived_at);
+    const overviewV2=await (await req(childUrl,null,cookie)).text();
+    for(const marker of ['推广增长','目标版本 v2','主要目标：扩大销量','目标 35 件/日','实际 40','实际 40 − 目标 35 = +5 （14.3%）']) assert.ok(overviewV2.includes(marker),marker);
+    const badStage=await req('/products/stage-target?'+childQuery,{action:'candidate',stage:'新品测试',period_start:'2027-02-01',period_end:'2027-01-01',primary_goal:'错误周期',return_path:'/products/overview'},cookie);
+    assert.equal(badStage.status,303);
+    assert.match(decodeURIComponent(badStage.headers.get('location')),/error=/);
+    assert.equal((await req('/products/stage-target?'+childQuery,{action:'candidate',stage:'越权',period_start:'2027-01-01',period_end:'2027-02-01',primary_goal:'越权',return_path:'/products/overview'},hkCookie)).status,403);
+    const badActivate=await req('/products/stage-target?'+childQuery,{action:'activate',id:'missing-id',return_path:'/products/overview'},cookie);
+    assert.equal(badActivate.status,303);
+    assert.match(decodeURIComponent(badActivate.headers.get('location')),/error=/);
+    assert.equal((await stmt('SELECT COUNT(*) AS n FROM product_stage_targets WHERE owner_id=? AND customer_id=? AND store_id=? AND asin=? AND sku=?',1,'10875965','6366','B0CHILD001','SKU-CHILD-BLACK').first()).n,2);
+const p02Today=new Date().toISOString().slice(0,10);
+    const p02Tomorrow=new Date(Date.parse(p02Today+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+    const siblingRef='6366|B0CHILD002|SKU-CHILD-WHITE';
+    const mkTask=async(id,title,instructions,storeId,productRef,day)=>{
+      const res=await req('/workspace/tasks',{id,action:'create',title,instructions,priority:'2',day,customer_id:'10875965',store_id:storeId,product_ref:productRef,executor:'human'},cookie);
+      assert.equal(res.status,303,title);
+      return id;
+    };
+    const taskChildBlackId=await mkTask(crypto.randomUUID(),'黑色子体任务','核对黑色子体转化', '6366',childRef,p02Today);
+    const taskParentId=await mkTask(crypto.randomUUID(),'父体任务','核对父体主图', '6366',parentRef,p02Today);
+    const taskSiblingId=await mkTask(crypto.randomUUID(),'白色兄弟任务','核对白色子体库存', '6366',siblingRef,p02Tomorrow);
+    const taskHKId=await mkTask(crypto.randomUUID(),'香港店任务','核对香港店铺', '11846',storeHK,p02Today);
+    const taskProcessId=await mkTask(crypto.randomUUID(),'黑色子体已执行操作','已完成的历史操作', '6366',childRef,p02Today);
+    const taskFutureId=await mkTask(crypto.randomUUID(),'黑色子体明日待执行','明日执行安排', '6366',childRef,p02Tomorrow);
+    for(const from of ['pending','active']) assert.equal((await req('/workspace/tasks',{action:'advance',id:taskProcessId,from,note:from==='pending'?'开始处理历史任务':'完成历史任务',next:'/workspace'},cookie)).status,303);
+    const childTasksPage=await (await req('/products/tasks?'+childQuery,null,cookie)).text();
+    for(const marker of ['复用 09 任务队列','黑色子体任务','黑色子体已执行操作','黑色子体明日待执行','asin=B0CHILD001','sku=SKU-CHILD-BLACK']) assert.ok(childTasksPage.includes(marker),marker);
+    assert.doesNotMatch(childTasksPage,/父体任务/);
+    assert.doesNotMatch(childTasksPage,/白色兄弟任务/);
+    assert.doesNotMatch(childTasksPage,/香港店任务/);
+    const childOverviewTasks=await (await req(childUrl,null,cookie)).text();
+    assert.match(childOverviewTasks,/黑色子体任务/);
+    assert.match(childOverviewTasks,/黑色子体已执行操作/);
+    assert.doesNotMatch(childOverviewTasks,/父体任务/);
+    assert.doesNotMatch(childOverviewTasks,/白色兄弟任务/);
+    assert.match(childOverviewTasks,/task=/);
+    const parentTasksPage=await (await req('/products/tasks?'+parentQuery,null,cookie)).text();
+    for(const marker of ['父体任务','黑色子体任务','白色兄弟任务','父体系列']) assert.ok(parentTasksPage.includes(marker),marker);
+    assert.doesNotMatch(parentTasksPage,/香港店任务/);
+    const parentOverviewTasks=await (await req('/products/overview?'+parentQuery,null,cookie)).text();
+    for(const marker of ['父体系列（含授权子体，3 个产品）','父体任务','黑色子体任务','白色兄弟任务']) assert.ok(parentOverviewTasks.includes(marker),marker);
+    assert.doesNotMatch(parentOverviewTasks,/香港店任务/);
+    assert.equal((await req('/products/tasks?'+childQuery,null,hkCookie)).status,403);
+    assert.equal((await req('/products/tasks?store=6366&asin=B0CHILD001&sku=SKU-CHILD-WHITE',null,hkCookie)).status,403);
+    const todoChild=await (await req('/workspace?todo='+taskChildBlackId,null,cookie)).text();
+    for(const marker of ['W08 待办处理','黑色子体任务','人工重点黑色','核对黑色子体转化']) assert.ok(todoChild.includes(marker),marker);
+    const parentQueueFilter=await req('/products/tasks?'+parentQuery+'&status=pending&filter=human_pending',null,cookie);
+    assert.equal(parentQueueFilter.status,200);
+    const parentFilterHtml=await parentQueueFilter.text();
+    assert.match(parentFilterHtml,/父体任务/);
+
+    const planDraftId=crypto.randomUUID();
+    const planSave=await req('/products/plan?'+childQuery,{id:planDraftId,title:'黑色子体计划草稿',goal:'先补齐档案再核实经营数据',dimension:'广告推广',start_day:p02Today,end_day:p02Tomorrow,assumptions:'经营数据未接入'},cookie);
+    assert.equal(planSave.status,303);
+    const planHtml=await (await req('/products/plan?'+childQuery,null,cookie)).text();
+    for(const marker of ['运营节奏与计划','黑色子体计划草稿','当前主要目标','当前运行方案','AI 分析与判断','推广增长（v2）','已生效阶段目标','偏差：实际 40 − 目标 35 = +5 （14.3%）','计划草稿均为候选']) assert.ok(planHtml.includes(marker),marker);
+    assert.match(planHtml,/id="draft-/);
+    assert.match(planHtml,/href="\/products\/tasks\?store=6366&amp;asin=B0CHILD001&amp;sku=SKU-CHILD-BLACK"/);
+    const recordsHtml=await (await req('/products/records?'+childQuery,null,cookie)).text();
+    for(const marker of ['运营记录','P08','人工名称','阶段目标生效','黑色子体已执行操作','完成历史任务']) assert.ok(recordsHtml.includes(marker),marker);
+
+    const dialog=await (await req(childUrl+'&analyze=1',null,cookie)).text();
+    for(const marker of ['W09 发起专项分析','分析类型','关注周期','希望重点回答的问题','数据能力与缺口','未接入：销量/订单/流量/转化/广告/市场竞品/价格利润/库存货件等经营数据','火山方舟 · ep-test-endpoint','确认发起分析','10 运营知识库尚未接入']) assert.ok(dialog.includes(marker),marker);
+    const badModel=await req('/products/analyze?'+childQuery,{analysis_type:'comprehensive',period:'30',question:'测试无效模型',model:'ep-not-allowed',return_path:'/products/overview'},cookie);
+    assert.equal(badModel.status,303);
+    assert.match(decodeURIComponent(badModel.headers.get('location')),/analyze_error=/);
+    assert.equal((await stmt('SELECT COUNT(*) AS n FROM product_ai_reports WHERE owner_id=? AND customer_id=? AND store_id=? AND asin=? AND sku=?',1,'10875965','6366','B0CHILD001','SKU-CHILD-BLACK').first()).n,0);
+    const analyze1=await req('/products/analyze?'+childQuery,{analysis_type:'comprehensive',period:'30',question:'当前最需要核实的问题？',model:'ep-test-endpoint',return_path:'/products/overview'},cookie);
+    assert.equal(analyze1.status,303);
+    const loc1=new URL(analyze1.headers.get('location'),origin);
+    assert.equal(loc1.pathname,'/products/overview');
+    assert.equal(loc1.searchParams.get('store'),'6366');
+    assert.equal(loc1.searchParams.get('asin'),'B0CHILD001');
+    assert.equal(loc1.searchParams.get('sku'),'SKU-CHILD-BLACK');
+    assert.ok(loc1.searchParams.get('report'));
+    assert.equal(loc1.searchParams.get('rtab'),'summary');
+    assert.equal(loc1.hash,'#w08-report');
+    const reportId1=loc1.searchParams.get('report');
+    assert.equal(modelCalls,1);
+    for(const marker of ['人工重点黑色','重点','新品','主推','推广增长','扩大销量','专项经营数据（04–07）','销量','订单','流量','广告','库存','候选草稿','黑色子体计划草稿','不得编造']) assert.ok(lastPrompt.includes(marker),marker);
+    assert.ok(!lastPrompt.includes('fixture-ark-key'));
+    const reportRow1=await stmt('SELECT * FROM product_ai_reports WHERE id=?',reportId1).first();
+    assert.equal(reportRow1.version,1);
+    assert.equal(reportRow1.model,'ep-test-endpoint');
+    assert.equal(reportRow1.provider,'火山方舟');
+    assert.equal(reportRow1.analysis_type,'comprehensive');
+    assert.equal(reportRow1.question,'当前最需要核实的问题？');
+    const parsedReport1=JSON.parse(reportRow1.report_json);
+    assert.match(parsedReport1.conclusion,/缺少销量、流量、广告与库存数据/);
+    assert.deepEqual(parsedReport1.knowledge_refs,[]);
+    const basis1=JSON.parse(reportRow1.data_basis_json);
+    assert.ok(basis1.some(item=>!item.missing&&item.source.includes('领星')));
+    assert.ok(basis1.some(item=>item.missing&&item.source.includes('专项经营数据')&&item.fields.includes('销量')));
+    assert.ok(basis1.some(item=>item.missing&&item.source.includes('运营知识库 P10')));
+    const aiTask1=await stmt('SELECT * FROM tasks WHERE id=?',reportRow1.task_id).first();
+    assert.equal(aiTask1.status,'done');
+    assert.equal(aiTask1.executor,'ai');
+    assert.equal(aiTask1.product_ref,childRef);
+    assert.match(aiTask1.title,/AI专项分析/);
+    const events1=(await stmt('SELECT event_type,note FROM task_events WHERE task_id=? ORDER BY id',aiTask1.id).all()).results;
+    assert.ok(events1.some(e=>e.event_type==='created'));
+    assert.ok(events1.some(e=>e.event_type==='started'));
+    assert.ok(events1.some(e=>e.event_type==='completed'&&e.note.includes('v1')));
+    const overviewReport1=await (await req(childUrl,null,cookie)).text();
+    for(const marker of ['报告 v1','火山方舟 · ep-test-endpoint','简明结论：','主要问题与风险：','经营数据缺失导致无法验证目标偏差','下一步建议：','先补齐产品档案和阶段目标，再核实经营数据','数据覆盖：','缺口：','知识版本：未接入 10 知识库','完整报告 W08','发起专项分析 W09']) assert.ok(overviewReport1.includes(marker),marker);
+    const w08Summary=await (await req(childUrl+'&report='+reportId1+'&rtab=summary',null,cookie)).text();
+    for(const marker of ['W08 AI 完整运营报告 · v1','综合结论','数据依据','问题与风险','运营建议','知识引用','历史报告','展开为全宽详情','模型 / 服务商','火山方舟 · ep-test-endpoint','分析类型 / 周期','综合 · 近 30 天（关注周期；当前无经营时间序列数据）','当前阶段 / 目标','推广增长（v2）· 扩大销量','数据覆盖','未接入 / 缺失','结构化字段校验通过','知识版本','未接入 10 运营知识库','缺少销量、流量、广告与库存数据']) assert.ok(w08Summary.includes(marker),marker);
+    const w08Data=await (await req(childUrl+'&report='+reportId1+'&rtab=data',null,cookie)).text();
+    for(const marker of ['实际数据依据（程序记录）','领星 ERP MCP','本次可用','未接入/缺失','查询时间','对象粒度','模型明确指出的数据缺口','销量、流量、广告、库存未接入']) assert.ok(w08Data.includes(marker),marker);
+    const w08Risks=await (await req(childUrl+'&report='+reportId1+'&rtab=risks',null,cookie)).text();
+    for(const marker of ['问题与风险','风险 1 · 中','经营数据缺失导致无法验证目标偏差','支持证据','反证','不确定性','高','模型基于当前可用数据提出的风险假设']) assert.ok(w08Risks.includes(marker),marker);
+    const w08Suggestions=await (await req(childUrl+'&report='+reportId1+'&rtab=suggestions',null,cookie)).text();
+    for(const marker of ['运营建议（候选策略）','建议 1 · 优先级：中','先补齐产品档案和阶段目标，再核实经营数据','转为关联人工待办','生成计划调整草案']) assert.ok(w08Suggestions.includes(marker),marker);
+    const w08Knowledge=await (await req(childUrl+'&report='+reportId1+'&rtab=knowledge',null,cookie)).text();
+    for(const marker of ['运营知识库尚未接入（P10）','不伪造知识 ID、名称、来源或版本','方法性表述']) assert.ok(w08Knowledge.includes(marker),marker);
+    const w08History=await (await req(childUrl+'&report='+reportId1+'&rtab=history',null,cookie)).text();
+    for(const marker of ['历史报告','v1','采纳情况','未记录（无采纳跟踪）','后续效果','未记录（P08 复盘未接入）','查看该报告']) assert.ok(w08History.includes(marker),marker);
+    const w08Full=await (await req(childUrl+'&report='+reportId1+'&rtab=summary&full=1',null,cookie)).text();
+    assert.match(w08Full,/report-full/);
+    assert.match(w08Full,/恢复侧栏宽度/);
+    const otherReport=await (await req('/products/overview?'+parentQuery+'&report='+reportId1+'&rtab=summary',null,cookie)).text();
+    assert.match(otherReport,/报告不存在或不在当前产品授权范围/);
+    assert.equal((await req('/products/analyze?'+childQuery,{analysis_type:'comprehensive',period:'30',question:'越权分析',model:'ep-test-endpoint',return_path:'/products/overview'},hkCookie)).status,403);
+    assert.equal((await req('/products/report-task?'+childQuery,{report_id:reportId1,index:0,planned_day:p02Today},hkCookie)).status,403);
+    assert.equal((await req('/products/report-task?'+parentQuery,{report_id:reportId1,index:0,planned_day:p02Today},cookie)).status,403);
+    const taskCountBeforeConvert=(await stmt('SELECT COUNT(*) AS n FROM tasks WHERE owner_id=?', 1).first()).n;
+    const convert=await req('/products/report-task?'+childQuery,{report_id:reportId1,index:0,planned_day:p02Today},cookie);
+    assert.equal(convert.status,303);
+    const convertLoc=new URL(convert.headers.get('location'),origin);
+    assert.equal(convertLoc.pathname,'/workspace');
+    assert.ok(convertLoc.searchParams.get('task'));
+    assert.equal(convertLoc.hash,'#w09-drawer');
+    const convertedId=convertLoc.searchParams.get('task');
+    const convertedTask=await stmt('SELECT * FROM tasks WHERE id=?',convertedId).first();
+    assert.equal(convertedTask.executor,'human');
+    assert.equal(convertedTask.status,'pending');
+    assert.equal(convertedTask.product_ref,childRef);
+    assert.equal(convertedTask.title,'先补齐产品档案和阶段目标，再核实经营数据');
+    assert.match(convertedTask.instructions,/AI 运营报告 v1/);
+    assert.match(convertedTask.instructions,/需人工复核后执行/);
+    assert.equal((await stmt('SELECT COUNT(*) AS n FROM tasks WHERE owner_id=?', 1).first()).n,taskCountBeforeConvert+1);
+    assert.ok((await stmt('SELECT note FROM task_events WHERE task_id=? AND event_type=?',convertedId,'created').first()).note.includes('AI 运营报告 v1'));
+    const convertedDrawer=await (await req('/workspace?task='+convertedId,null,cookie)).text();
+    for(const marker of ['W09 任务详情','先补齐产品档案和阶段目标，再核实经营数据','AI 运营报告 v1']) assert.ok(convertedDrawer.includes(marker),marker);
+
+    failNextModel=true;
+    const taskCountBeforeFail=(await stmt('SELECT COUNT(*) AS n FROM tasks WHERE owner_id=?', 1).first()).n;
+    const analyzeFail=await req('/products/analyze?'+childQuery,{analysis_type:'stage',period:'7',question:'模拟失败',model:'ep-test-endpoint',return_path:'/products/overview'},cookie);
+    assert.equal(analyzeFail.status,303);
+    assert.match(decodeURIComponent(analyzeFail.headers.get('location')),/analyze_error=/);
+    assert.equal((await stmt('SELECT COUNT(*) AS n FROM product_ai_reports WHERE owner_id=? AND customer_id=? AND store_id=? AND asin=? AND sku=?',1,'10875965','6366','B0CHILD001','SKU-CHILD-BLACK').first()).n,1);
+    assert.equal((await stmt('SELECT COUNT(*) AS n FROM tasks WHERE owner_id=?', 1).first()).n,taskCountBeforeFail+1);
+    const failedAiTask=await stmt("SELECT * FROM tasks WHERE owner_id=? AND executor='ai' AND customer_id=? AND product_ref=? AND title LIKE '%阶段目标%' ORDER BY created_at DESC, id DESC LIMIT 1",1,'10875965',childRef).first();
+    assert.ok(failedAiTask);
+    assert.equal(failedAiTask.status,'pending');
+    const failedEvents=(await stmt('SELECT event_type,note FROM task_events WHERE task_id=? ORDER BY id',failedAiTask.id).all()).results;
+    assert.ok(failedEvents.some(e=>e.event_type==='note'&&e.note.includes('模型调用失败')));
+    assert.ok(!(await stmt('SELECT 1 AS x FROM product_ai_reports WHERE task_id=?',failedAiTask.id).first()));
+
+    const analyze2=await req('/products/analyze?'+childQuery,{analysis_type:'comprehensive',period:'30',question:'生成第二版报告',model:'ep-test-endpoint',return_path:'/products/overview'},cookie);
+    assert.equal(analyze2.status,303);
+    const loc2=new URL(analyze2.headers.get('location'),origin);
+    const reportId2=loc2.searchParams.get('report');
+    assert.ok(reportId2&&reportId2!==reportId1);
+    const reportRows=(await stmt('SELECT * FROM product_ai_reports WHERE owner_id=? AND customer_id=? AND store_id=? AND asin=? AND sku=? ORDER BY version',1,'10875965','6366','B0CHILD001','SKU-CHILD-BLACK').all()).results;
+    assert.equal(reportRows.length,2);
+    assert.deepEqual(reportRows.map(r=>r.version),[1,2]);
+    assert.equal(reportRows[1].id,reportId2);
+    assert.match(JSON.parse(reportRows[1].report_json).conclusion,/第二版报告/);
+    const overviewV2Report=await (await req(childUrl,null,cookie)).text();
+    assert.match(overviewV2Report,/报告 v2/);
+    assert.match(overviewV2Report,/第二版报告/);
+    const w08History2=await (await req(childUrl+'&report='+reportId2+'&rtab=history',null,cookie)).text();
+    assert.match(w08History2,/v2/);
+    assert.match(w08History2,/v1/);
+    const oldReport=await (await req(childUrl+'&report='+reportId1+'&rtab=summary',null,cookie)).text();
+    assert.match(oldReport,/W08 AI 完整运营报告 · v1/);
+    assert.match(oldReport,/缺少销量、流量、广告与库存数据/);
+
+    const profileHistoryId=(await stmt('SELECT id FROM product_profile_history WHERE owner_id=? AND customer_id=? AND product_key=? ORDER BY id LIMIT 1',1,'10875965',childRef).first()).id;
+    const stageV2=(await stmt('SELECT * FROM product_stage_targets WHERE owner_id=? AND customer_id=? AND store_id=? AND asin=? AND sku=? AND version=2',1,'10875965','6366','B0CHILD001','SKU-CHILD-BLACK').first());
+    const completedEvent=(await stmt('SELECT id FROM task_events WHERE task_id=? AND event_type=?',taskProcessId,'completed').first()).id;
+    const w12History=await (await req(childUrl+'&past=history:'+profileHistoryId,null,cookie)).text();
+    for(const marker of ['W12 历史运营节点','人工名称','实际操作时间','操作主体','操作内容','实际效果','未记录（P08 运营记录与复盘尚未接入）','复盘评价','10 运营知识库尚未接入，无知识引用','进入运营记录（08）']) assert.ok(w12History.includes(marker),marker);
+    const w12Task=await (await req(childUrl+'&past=task:'+completedEvent,null,cookie)).text();
+    for(const marker of ['W12 历史运营节点 · 黑色子体已执行操作','实际操作时间','操作内容','标记完成','完成历史任务','实际效果','任务已标记完成；结构化效果尚未验证','10 运营知识库尚未接入','打开统一任务详情（W09）']) assert.ok(w12Task.includes(marker),marker);
+    const w12Stage=await (await req(childUrl+'&past=stage:'+stageV2.id,null,cookie)).text();
+    for(const marker of ['W12 历史运营节点 · 阶段目标 v2','阶段 / 版本','推广增长 · v2 · 已生效','实际变更时间','实际效果 / 复盘','未记录（经营效果与复盘 P08 尚未接入）','查看阶段历史（W07）']) assert.ok(w12Stage.includes(marker),marker);
+    const w13Stage=await (await req(childUrl+'&now=stage',null,cookie)).text();
+    for(const marker of ['W13 当前运营节点 · 生效阶段目标 v2','生效方案 / 版本','关联任务及主体','实际状态','已验证偏差','实际 40 − 目标 35 = +5 （14.3%）','风险与 AI 建议','最近报告 v2']){assert.ok(w13Stage.includes(marker),marker);}
+    assert.equal((await req('/workspace/tasks',{action:'advance',id:taskChildBlackId,from:'pending',note:'开始核对黑色子体转化',next:'/workspace'},cookie)).status,303);
+    const w13Task=await (await req(childUrl+'&now=task:'+taskChildBlackId,null,cookie)).text();
+    for(const marker of ['W13 当前运营节点 · 黑色子体任务','当前工作','实际关联对象','人工 · 处理中','实际步骤','开始核对黑色子体转化','打开统一任务详情（W09）']) assert.ok(w13Task.includes(marker),marker);
+    const w13Report=await (await req(childUrl+'&now=report:'+reportId2,null,cookie)).text();
+    for(const marker of ['W13 当前运营节点 · AI 运营报告 v2','报告','模型','结论摘要','第二版报告','打开 W08 完整报告']) assert.ok(w13Report.includes(marker),marker);
+    const w13Plan=await (await req(childUrl+'&now=plan:'+planDraftId,null,cookie)).text();
+    for(const marker of ['W13 当前运营节点 · 计划草稿','候选草稿（不生效）','黑色子体计划草稿','假设与缺口','进入运营节奏与计划（03）']) assert.ok(w13Plan.includes(marker),marker);
+    const candidate3Save=await req('/products/stage-target?'+childQuery,{action:'candidate',stage:'稳定经营',period_start:'2027-04-01',period_end:'2027-05-31',primary_goal:'稳定利润',basis:'候选依据',entry_conditions:'进入稳定期',exit_conditions:'利润达标',return_path:'/products/overview'},cookie);
+    assert.equal(candidate3Save.status,303);
+    const candidate3=await stmt("SELECT * FROM product_stage_targets WHERE owner_id=? AND customer_id=? AND store_id=? AND asin=? AND sku=? AND status='candidate' ORDER BY version DESC LIMIT 1",1,'10875965','6366','B0CHILD001','SKU-CHILD-BLACK').first();
+    assert.equal(candidate3.version,3);
+    const w14Task=await (await req(childUrl+'&future=task:'+taskFutureId,null,cookie)).text();
+    for(const marker of ['W14 未来运营节点 · 黑色子体明日待执行','计划（待执行）','执行条件 / 知识规则与目标依据','未记录（P03 目标依据与 P10 知识库尚未接入）','预测影响 / 风险','未评估（无推演与预测记录）','复核节点','计划（待执行），尚未开始','查看统一任务详情（W09）']) assert.ok(w14Task.includes(marker),marker);
+    const w14Plan=await (await req(childUrl+'&future=plan:'+planDraftId,null,cookie)).text();
+    for(const marker of ['W14 未来运营节点 · 计划草稿','候选草稿（未生效，不混入正式执行队列）','预测影响及风险','未评估（计划推演尚未接入）','复核节点','黑色子体计划草稿']) assert.ok(w14Plan.includes(marker),marker);
+    const w14Stage=await (await req(childUrl+'&future=stage:'+candidate3.id,null,cookie)).text();
+    for(const marker of ['W14 未来运营节点 · 阶段候选 v3','候选（待确认）；候选不覆盖生效版本','稳定经营','预测影响及风险','未评估（无预测与推演记录）','复核节点','查看 W07 阶段目标与依据']) assert.ok(w14Stage.includes(marker),marker);
+    const w14Review=await (await req(childUrl+'&future=review',null,cookie)).text();
+    for(const marker of ['W14 未来运营节点 · 阶段目标复核节点','2027-03-31','按生效目标 v2 周期结束日','推广增长 · 扩大销量','复核条件','连续两月达标','复核节点（计划）；规则自动触发尚未接入','未评估（无预测记录）','查看 W07 进入退出条件']) assert.ok(w14Review.includes(marker),marker);
+    const invalidNode=await (await req(childUrl+'&future=task:'+taskHKId,null,cookie)).text();
+    assert.match(invalidNode,/节点不存在或不在当前产品授权范围/);
+    const invalidNode2=await (await req(childUrl+'&past=history:missing-id',null,cookie)).text();
+    assert.match(invalidNode2,/节点不存在或不在当前产品授权范围/);
+    assert.equal((await req(childUrl+'&past=history:'+profileHistoryId,null,hkCookie)).status,403);
+    const finalOverview=await (await req(childUrl,null,cookie)).text();
+    for(const marker of ['过去 · 实际运营','现在 · 生效与正在执行','未来 · 计划与候选','阶段候选 v3','黑色子体计划草稿','黑色子体明日待执行','阶段目标复核节点','实际完成','正在执行','候选','复核','计划']) assert.ok(finalOverview.includes(marker),marker);
+    assert.match(finalOverview,/past=/);
+    assert.match(finalOverview,/now=/);
+    assert.match(finalOverview,/future=/);
+    assert.match(finalOverview,/人工重点黑色/);
+    assert.match(finalOverview,/<span class="status-tag">重点<\/span>/);
+    assert.match(finalOverview,/<span class="status-tag">新品<\/span>/);
+    assert.match(finalOverview,/<span class="status-tag">主推<\/span>/);
+  } catch (error) {
+    globalThis.fetch = p02Fetch;
+    throw error;
+  }
+}
+
 assert.equal((await req('/logout',{},cookie)).status,303);
 assert.equal((await req('/api/session',null,cookie)).status,401);
 console.log('passed');

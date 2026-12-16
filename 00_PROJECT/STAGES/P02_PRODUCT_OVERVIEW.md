@@ -1,6 +1,6 @@
 # AI-2 P02 运营总览阶段规划入口
 
-状态：用户已确认详细业务设计，已开始产品工作空间首批建设，完整阶段验收待完成。先完成P00和P01必要基础，按界面顺序建设P02。
+状态：P02 核心产品工作空间、九个板块、八个页签及 W01–W15 交互已按规范实现并通过自动化测试，进入生产交付与只读复验阶段。未接入模块（P04–P11 专项能力等）已在页面如实标注。实施与验收记录见 [P02_BUILD_AND_ACCEPTANCE.md](P02_PRODUCT_OVERVIEW/P02_BUILD_AND_ACCEPTANCE.md)，浏览器截图见 [screenshots](P02_PRODUCT_OVERVIEW/screenshots)。
 
 唯一完整详细设计依据：[第02页 product-spec.md V1.2](P02_PRODUCT_OVERVIEW/product-spec.md)，尤其第7–11节。含九个板块的数据需求、来源、处理、业务功能、15项窗口及辅助界面、对应知识、可回答问题、跨页联动和13项最低验收。原HTML、SVG、studio保留为视觉参考；新增交互以规范为准。
 
