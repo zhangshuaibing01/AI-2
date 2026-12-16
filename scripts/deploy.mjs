@@ -7,6 +7,7 @@ const metadata = {
   keep_bindings: ["secret_text"],
   main_module: "worker.mjs",
   compatibility_date: "2025-06-01",
+  compatibility_flags: ["fetch_redirect_error"],
   bindings: [{ type: "d1", name: "DB", id: "93b52431-259b-4df1-9d75-63c45e3471b8" }]
 };
 const form = new FormData();
