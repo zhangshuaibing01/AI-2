@@ -99,7 +99,7 @@
 这些是历史设计预览，不是正式应用。预览的十二页编号选择器不作为正式一级菜单；示例数据不进入正式业务。正式界面采用 AI-2 品牌及第1步确认的共享框架，允许优化实现。
 
 ## 第4步：读取开发路线及验收要求
-返回 00_PROJECT/，完整读取 [03_IMPLEMENTATION_AND_ACCEPTANCE.md](03_IMPLEMENTATION_AND_ACCEPTANCE.md)。明确 P00–P14 总体建设顺序、技术与文件保存位置、云端运行方式、实施依赖、测试、验收与上线边界。第3节为正式建设顺序的统一依据。
+返回 00_PROJECT/，完整读取 [03_IMPLEMENTATION_AND_ACCEPTANCE.md](03_IMPLEMENTATION_AND_ACCEPTANCE.md)。明确 P00–P14 总体建设顺序、技术与文件保存位置、云端运行方式、实施依赖、测试、验收与上线边界。第3节为正式建设顺序的统一依据。随后读取当前阶段规划：P00 见 [STAGES/P00_FOUNDATION.md](STAGES/P00_FOUNDATION.md)，仅建设七项最小必要基础，按其验收标准判断阶段完成；后续阶段规划在确认后归档。
 目标是独立线上软件，不是只生成页面或交付 GitHub 代码。实际 Cloudflare 资源、域名、D1、凭证、模型和外部接口以当前 AI-2 可验证配置及用户授权为准。
 
 ## 第5步：核对实际源码和接续记录后开展工作
