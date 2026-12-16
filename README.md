@@ -38,6 +38,8 @@ P06 阶段入口：[价格与利润详细建设规划](00_PROJECT/STAGES/P06_PRI
 
 P07 阶段入口：[库存与货件详细建设规划](00_PROJECT/STAGES/P07_INVENTORY_SHIPMENT.md)，完整详细规范保存在 [第07页 inventory-shipment-spec.md](01_DASHBOARD/design/02_产品运营中心/05_库存与货件/inventory-shipment-spec.md)。
 
+P08 阶段入口：[运营记录详细建设规划](00_PROJECT/STAGES/P08_OPERATION_RECORD.md)，完整详细规范保存在 [第08页 operation-record-spec.md](01_DASHBOARD/design/02_产品运营中心/06_运营记录/operation-record-spec.md)。
+
 ## 设计及读取位置
 
 - `01_DASHBOARD/design/`：十二页原始 Markdown 设计规范、HTML 交互参考及 SVG 视觉参考，按原目录保存。

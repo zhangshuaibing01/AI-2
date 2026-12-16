@@ -63,7 +63,7 @@
 - 业务规范完整路径：`01_DASHBOARD/design/02_产品运营中心/05_库存与货件/inventory-shipment-spec.md`
 
 ### 08 运营记录
-- 业务规范：[operation-record-spec.md](../01_DASHBOARD/design/02_产品运营中心/06_运营记录/operation-record-spec.md)
+- 业务规范：[operation-record-spec.md](../01_DASHBOARD/design/02_产品运营中心/06_运营记录/operation-record-spec.md)（V1.2，第13–17节为用户确认的七个规划区域、数据及知识、运营记录/复盘/经验验证、28项窗口及22项验收规范；保留V1.1原始基线）。
 - 交互参考：[operation-record-reference.html](../01_DASHBOARD/design/02_产品运营中心/06_运营记录/operation-record-reference.html)
 - 视觉参考：[operation-record-reference.svg](../01_DASHBOARD/design/02_产品运营中心/06_运营记录/operation-record-reference.svg)
 - 业务规范完整路径：`01_DASHBOARD/design/02_产品运营中心/06_运营记录/operation-record-spec.md`
@@ -99,7 +99,7 @@
 这些是历史设计预览，不是正式应用。预览的十二页编号选择器不作为正式一级菜单；示例数据不进入正式业务。正式界面采用 AI-2 品牌及第1步确认的共享框架，允许优化实现。
 
 ## 第4步：读取开发路线及验收要求
-返回 00_PROJECT/，完整读取 [03_IMPLEMENTATION_AND_ACCEPTANCE.md](03_IMPLEMENTATION_AND_ACCEPTANCE.md)。明确 P00–P14 总体建设顺序、技术与文件保存位置、云端运行方式、实施依赖、测试、验收与上线边界。第3节为正式建设顺序的统一依据。随后读取当前阶段规划：P00 见 [STAGES/P00_FOUNDATION.md](STAGES/P00_FOUNDATION.md)，仅建设七项最小必要基础，按其验收标准判断阶段完成；P01 见 [STAGES/P01_WORKSPACE.md](STAGES/P01_WORKSPACE.md)，按入口读取第01页详细业务设计；P02 见 [STAGES/P02_PRODUCT_OVERVIEW.md](STAGES/P02_PRODUCT_OVERVIEW.md)，按入口读取第02页详细业务设计；P03 见 [STAGES/P03_OPERATION_PLAN.md](STAGES/P03_OPERATION_PLAN.md)，按入口读取第03页详细业务设计；P04 见 [STAGES/P04_MARKET_COMPETITION.md](STAGES/P04_MARKET_COMPETITION.md)，按入口读取第04页详细业务设计；P05 见 [STAGES/P05_KEYWORD_ADVERTISING.md](STAGES/P05_KEYWORD_ADVERTISING.md)，按入口读取第05页详细业务设计；P06 见 [STAGES/P06_PRICE_PROFIT.md](STAGES/P06_PRICE_PROFIT.md)，按入口读取第06页详细业务设计；P07 见 [STAGES/P07_INVENTORY_SHIPMENT.md](STAGES/P07_INVENTORY_SHIPMENT.md)，按入口读取第07页详细业务设计；后续阶段规划在确认后归档。
+返回 00_PROJECT/，完整读取 [03_IMPLEMENTATION_AND_ACCEPTANCE.md](03_IMPLEMENTATION_AND_ACCEPTANCE.md)。明确 P00–P14 总体建设顺序、技术与文件保存位置、云端运行方式、实施依赖、测试、验收与上线边界。第3节为正式建设顺序的统一依据。随后读取当前阶段规划：P00 见 [STAGES/P00_FOUNDATION.md](STAGES/P00_FOUNDATION.md)，仅建设七项最小必要基础，按其验收标准判断阶段完成；P01 见 [STAGES/P01_WORKSPACE.md](STAGES/P01_WORKSPACE.md)，按入口读取第01页详细业务设计；P02 见 [STAGES/P02_PRODUCT_OVERVIEW.md](STAGES/P02_PRODUCT_OVERVIEW.md)，按入口读取第02页详细业务设计；P03 见 [STAGES/P03_OPERATION_PLAN.md](STAGES/P03_OPERATION_PLAN.md)，按入口读取第03页详细业务设计；P04 见 [STAGES/P04_MARKET_COMPETITION.md](STAGES/P04_MARKET_COMPETITION.md)，按入口读取第04页详细业务设计；P05 见 [STAGES/P05_KEYWORD_ADVERTISING.md](STAGES/P05_KEYWORD_ADVERTISING.md)，按入口读取第05页详细业务设计；P06 见 [STAGES/P06_PRICE_PROFIT.md](STAGES/P06_PRICE_PROFIT.md)，按入口读取第06页详细业务设计；P07 见 [STAGES/P07_INVENTORY_SHIPMENT.md](STAGES/P07_INVENTORY_SHIPMENT.md)，按入口读取第07页详细业务设计；P08 见 [STAGES/P08_OPERATION_RECORD.md](STAGES/P08_OPERATION_RECORD.md)，按入口读取第08页详细业务设计；后续阶段规划在确认后归档。
 目标是独立线上软件，不是只生成页面或交付 GitHub 代码。实际 Cloudflare 资源、域名、D1、凭证、模型和外部接口以当前 AI-2 可验证配置及用户授权为准。
 
 ## 第5步：核对实际源码和接续记录后开展工作
