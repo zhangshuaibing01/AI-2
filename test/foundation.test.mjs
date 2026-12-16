@@ -1,5 +1,6 @@
 import worker from '../src/worker.mjs';
 import {normalizePeriod, computeMarketModel, computeComparableRows, buildAlertCandidates} from '../src/market.mjs';
+import {normalizeMarketReport, normalizeDiscovery, normalizeDeepReport, normalizeForecasts} from '../src/market_ai.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -23,6 +24,8 @@ db.exec(readFileSync(new URL('../migrations/0011_p03_phase2.sql', import.meta.ur
 db.exec(readFileSync(new URL('../migrations/0011_p03_phase2.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0012_p04_market_competition.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0012_p04_market_competition.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0013_p04_phase2_ai.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0013_p04_phase2_ai.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -1535,10 +1538,9 @@ const p02Today=new Date().toISOString().slice(0,10);
       html=await (await req(p04Get+'&m4_panel=competitor&id='+compC+'&ctab=profile',null,cookie)).text();
       for(const marker of ['W11 编辑竞品内部属性','W13 取消竞品关联','取消原因','竞品C']) assert.ok(html.includes(marker),marker);
       html=await (await req(p04Get+'&m4_panel=competitor&id='+compC+'&ctab=keywords',null,cookie)).text();
-      assert.match(html,/尚未接入/);
-      assert.match(html,/竞品内部广告投入、预算及策略未知/);
+      for(const marker of ['尚未验证接入','竞品内部广告投入、预算、ACOS 等未知','录入已核实关键词排名','AI 关键词深度分析']) assert.ok(html.includes(marker),marker);
       html=await (await req(p04Get+'&m4_panel=competitor&id='+compC+'&ctab=listing',null,cookie)).text();
-      assert.match(html,/不能生成痛点或差异分析/);
+      for(const marker of ['Listing 与评论深度分析','录入真实评论摘录','不生成虚构评论或痛点']) assert.ok(html.includes(marker),marker);
       html=await (await req(p04Get+'&m4_panel=competitor&id='+compC+'&ctab=performance',null,cookie)).text();
       assert.match(html,/#45/);
       assert.match(html,/4.6 星/);
@@ -1555,7 +1557,7 @@ const p02Today=new Date().toISOString().slice(0,10);
       assert.match(html,/2026-12-16/);
       const obsId=db.prepare("SELECT id FROM market_metric_observations WHERE owner_id=1 AND metric='sales' AND subject_type='competitor' AND competitor_id=? AND period_start='2026-12-01'").get(compC).id;
       html=await (await req(p04Get+'&m4_panel=trend_node&node_obs='+obsId,null,cookie)).text();
-      for(const marker of ['W15 趋势节点详情','原值 → 当前值','实际值','人工核实','AI 趋势分析在 P04 第二次接入']) assert.ok(html.includes(marker),marker);
+      for(const marker of ['W15 趋势节点详情','原值 → 当前值','实际值','人工核实','AI 趋势节点分析与预测（W15）','尚无该节点 AI 分析']) assert.ok(html.includes(marker),marker);
 
       // W11 暂停 D 使样本回到单一实际口径→自身份额、固定样本环比与市场需求变化预警；再巡检去重
       res=await postP04({action:'competitor_edit',id:compD,internal_name:'竞品D',category:'target',watch_level:'normal',monitor_status:'paused',notes:'暂停观察',change_reason:'口径调整暂停'});
@@ -1596,6 +1598,244 @@ const p02Today=new Date().toISOString().slice(0,10);
       const cross=await req(p04Url,{action:'scope_save',...p04Period,name:'越权市场'},hkCookie);
       assert.equal(cross.status,403);
       assert.equal(db.prepare("SELECT count(*) AS n FROM market_scopes WHERE name='越权市场'").get().n,0);
+
+      // ===== P04 第二次交付：AI 市场分析（W04/W05）、AI 发现竞品（W07）、竞品深度分析/预测、预警与趋势节点 AI =====
+      const normMarket = normalizeMarketReport({summary:'测试摘要', market_judgment:{conclusion:'市场判断文本', evidence:['事实1']}, competition:{conclusion:'竞争判断', competitors:[{asin:'D000000001', position:'直接'}, '文本竞品']}, risks_opportunities:[{type:'opportunity', title:'机会', fact:'真实事实', hypothesis:'待验证假设', alternatives:['其他解释'], verify_conditions:['观察价格']}, '风险文本'], own_impact:{summary:'自身影响'}, recommendations:[{action_type:'verify', title:'先核实', description:'不自动执行'}, '观察价格变化'], data_knowledge:{sources:['人工核实'], gaps:['广告花费未知'], knowledge_note:'P10 未接入'}, forecasts:['需求上升情景需验证', {metric:'sales', horizon:'4周', scenario:'价格不变', direction:'上升', range_text:'待验证', rationale:'依据真实销量', confidence:'低', alternatives:['竞品降价'], verify_conditions:['继续观察周销量']}]}, {period:unitPeriod, scopeVersion:2});
+      assert.equal(normMarket.summary,'测试摘要');
+      assert.equal(normMarket.market_judgment.conclusion,'市场判断文本');
+      assert.equal(normMarket.competition.competitors.length,2);
+      assert.equal(normMarket.risks_opportunities[0].type,'opportunity');
+      assert.equal(normMarket.risks_opportunities[1].type,'risk');
+      assert.equal(normMarket.recommendations[0].action_type,'verify');
+      assert.equal(normMarket.recommendations[1].action_type,'verify');
+      assert.equal(normMarket.data_knowledge.gaps[0],'广告花费未知');
+      assert.equal(normMarket.forecasts.length,2);
+      assert.equal(normMarket.forecasts[1].direction,'上升');
+      assert.equal(normMarket.meta.scope_version,2);
+      const normDisc = normalizeDiscovery({summary:'发现', search_directions:['厨房收纳'], candidates:[{asin:'d000000001', title:'候选一', price:'19.99', rating:'abc', reviews:'-2', recommended_category:'direct', match_reason:'同用途'}, {asin:'d000000001', title:'重复'}, {asin:'BAD', title:'无效ASIN候选'}, {asin:'D000000002', title:'候选二', recommended_category:'unknown'}]});
+      assert.equal(normDisc.candidates.length,3);
+      assert.equal(normDisc.candidates[0].asin,'D000000001');
+      assert.equal(normDisc.candidates[0].rating,'');
+      assert.equal(normDisc.candidates[0].reviews,'-2');
+      assert.equal(normDisc.candidates[1].asin,'');
+      assert.equal(normDisc.candidates[2].recommended_category,'target');
+      const normDeep = normalizeDeepReport({summary:'深度', facts:['事实'], findings:['发现'], hypotheses:['假设'], alternatives:['其他解释'], impacts:['影响'], opportunities:['机会'], pain_points:['痛点'], review_themes:['主题'], keyword_notes:['词'], timeline_interpretation:['节奏'], listing_differences:['差异'], recommendations:['建议'], data_gaps:['缺口'], evidence:['证据'], forecasts:[{metric:'price', direction:'不确定', scenario:'基准'}]}, 'competitor_keywords');
+      assert.equal(normDeep.listing_differences[0],'差异');
+      assert.equal(normDeep.hypotheses[0],'假设');
+      assert.equal(normDeep.forecasts[0].direction,'不确定');
+      assert.equal(normalizeDeepReport(null,'x').summary,'');
+      assert.equal(normalizeForecasts('bad').length,0);
+
+      // 模拟已配置并验证的火山方舟模型响应（用户真实模型为 ep-20261216113103-t8shw，测试用 ep-test-endpoint）
+      const p04PrevFetch=globalThis.fetch;
+      let p04LastPrompt='', p04Fail=false, p04BadOutput=false;
+      const p04Reply = obj => p04BadOutput ? Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'```json\n{"unexpected":"x"}\n```'}]}]}) : Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'```json\n'+JSON.stringify(obj)+'\n```'}]}]});
+      const p2MarketReport={summary:'AI测试：监控样本需求稳定，竞品C价格较低但样本小。',market_judgment:{conclusion:'需求平稳，样本覆盖有限',trend:'无足够连续节点，趋势待验证',seasonality:'季节证据不足',coverage:'仅监控样本，非全市场',uncertainty:'估算与缺口须注明',evidence:['监控样本需求为真实观察汇总']},competition:{conclusion:'竞品C为主要直接竞品',structure:'样本集中在少数ASIN',competitors:[{name:'竞品C',asin:'CCCCCCCCCC',position:'直接竞品',share:'样本内',price:'低于自身',sales:'实际值',bsr:'待核实',difference:'价格带差异'}],evidence:['竞品C销量与价格']},risks_opportunities:[{type:'risk',title:'广告成本未知',fact:'广告数据未接入',hypothesis:'可能存在广告投入',alternatives:['自然排名带来流量'],impact:'利润无法判断',priority:'高',verify_conditions:['核实广告花费']},{type:'opportunity',title:'Listing差异机会',fact:'已录入真实Listing',hypothesis:'卖点可强化',alternatives:['价格更重要'],impact:'转化可能提升',priority:'中',verify_conditions:['评论验证']}],own_impact:{summary:'价格与销量影响待观察',price:'竞品价格更低',traffic_ads:'广告数据未知',sales_rank:'样本排名待跟踪',inventory:'库存数据未在本次提供',profit:'成本数据缺失，待核实',plan:'不自动修改生效计划',evidence:['自身销量观察']},recommendations:[{action_type:'verify',title:'先核实竞品价格类型',description:'人工核对同价格类型再比较',feasibility:'可执行',constraints:'不自动调价',tradeoffs:'需人工时间',expected_impact:'未评估',review_method:'下一周期复盘'},{action_type:'observe',title:'继续跟踪固定样本',description:'观察销量与价格变化',feasibility:'可行',constraints:'样本固定',tradeoffs:'样本有限',expected_impact:'未评估',review_method:'周度检查'}],data_knowledge:{sources:['竞品观测数据','已核实规则'],gaps:['P10 知识库未接入','广告数据未接入'],knowledge_note:'未接入 P10，无知识规则引用',model_note:'样本不等于全市场'},forecasts:[{metric:'样本需求',horizon:'未来4周',scenario:'价格与样本不变',direction:'震荡',range_text:'待验证，不伪造精确数值',rationale:'仅有有限周期节点',confidence:'低',alternatives:['需求上升','需求下降'],verify_conditions:['继续录入周销量']}]};
+      const p2Discovery={summary:'发现两个候选，其中D000000001较匹配。',search_directions:['厨房收纳 透明盖 美国站','同价格带收纳盒'],candidates:[{asin:'D000000001',title:'透明盖收纳盒 10件装',brand:'TestBrand',category_name:'厨房收纳',category_id:'123456',price:'19.99',price_currency:'USD',rating:'4.6',reviews:'860',bsr:'1200',match_reason:'同用途同价格带',recommended_category:'direct',data_gap:'外部身份待核实'},{asin:'D000000001',title:'重复候选'},{asin:'BAD',title:'无有效ASIN候选',match_reason:'待人工核实',recommended_category:'potential',data_gap:'ASIN待核实'},{asin:'D000000003',title:'忽略候选',recommended_category:'target'}]};
+      const p2Keywords={summary:'AI测试：竞品C在核心词自然排名靠前。',facts:['自然排名 #3 为人工核实观察'],keyword_notes:['核心词 kitchen organizer 自然排名靠前，广告排名未观察'],findings:['长尾词覆盖未知'],hypotheses:['可能依靠自然排名获取流量'],alternatives:['广告投放未知，不能排除'],data_gaps:['广告花费、ACOS 未知'],recommendations:[{action_type:'verify',title:'核实更多关键词排名',description:'补充长尾词真实观察'}],forecasts:[{metric:'关键词自然排名',horizon:'未来4周',scenario:'Listing不变',direction:'震荡',range_text:'待验证',rationale:'仅一个观察节点',confidence:'低'}]};
+      const p2Listing={summary:'AI测试：竞品C评论提到分隔不足。',facts:['已录入真实Listing快照与评论摘录'],listing_differences:['竞品五点强调透明盖'],review_themes:['尺寸与分隔'],pain_points:['用户反馈手柄偏小'],opportunities:['可强化分隔设计'],hypotheses:['评论痛点可能影响转化'],alternatives:['价格更敏感'],data_gaps:['评论仅人工摘录，非全量评论'],recommendations:[{action_type:'observe',title:'继续摘录真实评论',description:'扩大真实评论样本'}],forecasts:[{metric:'评论痛点影响',horizon:'未来4周',scenario:'Listing不变',direction:'不确定',range_text:'待验证',rationale:'摘录样本有限',confidence:'低'}]};
+      const p2Rhythm={summary:'AI测试：竞品C可能处于促销观察期。',facts:['人工观察到促销迹象但未确认'],timeline_interpretation:['价格观察节点与促销迹象同期出现'],hypotheses:['可能存在短期促销'],alternatives:['可能为日常调价'],impacts:['若促销持续可能影响自身转化'],opportunities:['结合真实销量继续观察'],data_gaps:['活动起止日期与内部预算未知'],recommendations:[{action_type:'verify',title:'核实活动日历与价格类型',description:'人工确认促销事实'}],forecasts:[{metric:'竞品价格',horizon:'未来2周',scenario:'促销确认',direction:'下降',range_text:'待验证',rationale:'仅有促销迹象，未确认',confidence:'低',alternatives:['价格恢复'],verify_conditions:['连续价格观察']}]};
+      const p2Alert={summary:'AI测试：促销迹象与价格变化需补证核实。',facts:['预警证据来自人工观察'],findings:['促销迹象未确认'],hypotheses:['可能存在短期折扣'],alternatives:['可能是平台自动调价'],impacts:['影响自身转化需观察'],recommendations:[{action_type:'verify',title:'核对活动页面与价格类型',description:'人工核实后再决定是否调整'}],data_gaps:['广告与活动预算未知'],forecasts:[{metric:'竞品价格',horizon:'未来2周',scenario:'促销确认',direction:'下降',range_text:'待验证',rationale:'仅有迹象',confidence:'低'}]};
+      const p2Trend={summary:'AI测试：该销量节点缺少连续对照，趋势待验证。',facts:['节点为实际销量、来源人工核实'],findings:['单节点无法确认趋势'],hypotheses:['节点变化可能受活动影响'],alternatives:['可能为季节波动'],impacts:['影响需求判断需更多节点'],recommendations:[{action_type:'observe',title:'补充连续周期观察',description:'按周期录入真实节点'}],data_gaps:['连续观察周期不足'],forecasts:[{metric:'竞品销量',horizon:'下一周期',scenario:'无活动',direction:'不确定',range_text:'待验证',rationale:'仅单节点',confidence:'低'}]};
+      globalThis.fetch=async (address,opts)=>{
+        if(!String(address).startsWith('https://ark.cn-beijing.volces.com')) return p04PrevFetch(address,opts);
+        assert.equal(address,'https://ark.cn-beijing.volces.com/api/v3/responses');
+        assert.equal(opts.headers.Authorization,'Bearer fixture-ark-key');
+        const body=JSON.parse(opts.body);
+        assert.equal(body.stream,false);
+        const prompt=body.input?.[0]?.content?.[0]?.text||'';
+        p04LastPrompt=prompt;
+        if(p04Fail) return Response.json({error:{message:'模拟P04模型故障'}},{status:500});
+        if(prompt.startsWith('P04_PHASE2_MARKET')) return p04Reply(p2MarketReport);
+        if(prompt.startsWith('P04_PHASE2_DISCOVERY')) return p04Reply(p2Discovery);
+        if(prompt.startsWith('P04_PHASE2_KEYWORDS')) return p04Reply(p2Keywords);
+        if(prompt.startsWith('P04_PHASE2_LISTING')) return p04Reply(p2Listing);
+        if(prompt.startsWith('P04_PHASE2_RHYTHM')) return p04Reply(p2Rhythm);
+        if(prompt.startsWith('P04_PHASE2_ALERT')) return p04Reply(p2Alert);
+        if(prompt.startsWith('P04_PHASE2_TREND')) return p04Reply(p2Trend);
+        throw Error('unexpected P04 prompt: '+prompt.slice(0,60));
+      };
+      try {
+        // W05 模型与数据校验、失败审计不生成报告、成功后六视图与 09 任务、过期标记
+        res=await postP04({action:'analysis_run',model:'not-verified-model',question:'测试问题'}); assert.equal(res.status,303);
+        assert.match(locOf(res).searchParams.get('error')||'',/已验证模型/);
+        assert.equal(db.prepare("SELECT count(*) AS n FROM market_ai_reports WHERE owner_id=1 AND report_type='market_analysis'").get().n,0);
+        p04Fail=true;
+        res=await postP04({action:'analysis_run',model:'ep-test-endpoint',question:'当前市场是否适合调价？'}); assert.equal(res.status,303);
+        assert.match(locOf(res).searchParams.get('error')||'',/模型调用失败/);
+        assert.equal(db.prepare("SELECT count(*) AS n FROM market_ai_reports WHERE owner_id=1 AND report_type='market_analysis'").get().n,0);
+        assert.ok(db.prepare("SELECT count(*) AS n FROM market_ai_runs WHERE owner_id=1 AND report_type='market_analysis' AND status='error'").get().n>=1);
+        p04Fail=false;
+        p04BadOutput=true;
+        res=await postP04({action:'analysis_run',model:'ep-test-endpoint',question:'坏结构'}); assert.equal(res.status,303);
+        assert.match(locOf(res).searchParams.get('error')||'',/缺少结构化市场分析字段/);
+        assert.equal(db.prepare("SELECT count(*) AS n FROM market_ai_reports WHERE owner_id=1 AND report_type='market_analysis'").get().n,0);
+        p04BadOutput=false;
+        res=await postP04({action:'analysis_run',model:'ep-test-endpoint',question:'当前市场是否适合调价？',create_task:'1'}); assert.equal(res.status,303);
+        loc=locOf(res);
+        assert.equal(loc.searchParams.get('saved'),'analysis_done_task');
+        assert.equal(loc.searchParams.get('m4_panel'),'analysis');
+        const marketReportId=loc.searchParams.get('aid');
+        assert.ok(marketReportId);
+        const marketReportRow=db.prepare('SELECT * FROM market_ai_reports WHERE id=?').get(marketReportId);
+        assert.equal(marketReportRow.report_type,'market_analysis'); assert.equal(marketReportRow.status,'success');
+        assert.equal(marketReportRow.model_id,'ep-test-endpoint'); assert.equal(marketReportRow.provider,'火山方舟');
+        assert.ok(marketReportRow.task_id); assert.ok(db.prepare('SELECT id FROM tasks WHERE id=?').get(marketReportRow.task_id));
+        assert.match(p04LastPrompt,/P04_PHASE2_MARKET/); assert.match(p04LastPrompt,/"scope":/); assert.match(p04LastPrompt,/P10/); assert.match(p04LastPrompt,/广告/); assert.match(p04LastPrompt,/当前市场是否适合调价/);
+        assert.ok(db.prepare("SELECT count(*) AS n FROM market_ai_runs WHERE owner_id=1 AND report_type='market_analysis' AND status='success' AND report_id=?").get(marketReportId).n>=1);
+        html=await (await req(p04Get+'&m4_panel=analysis&aid='+marketReportId,null,cookie)).text();
+        for(const marker of ['AI 市场分析与判断 W04/W05','1. 市场判断','2. 竞争格局判断','3. 风险与机会','4. 对自身的影响','5. 运营建议','6. 数据与知识','AI 预测（情景推演，非事实）','需求平稳，样本覆盖有限','先核实竞品价格类型','未接入 P10，无知识规则引用','查看关联任务']) assert.ok(html.includes(marker),marker);
+        html=await (await req(p04Get+'&m4_panel=analysis&atab=history',null,cookie)).text();
+        for(const marker of ['报告历史','模型调用审计','ep-test-endpoint','模型调用失败','成功']) assert.ok(html.includes(marker),marker);
+        html=await (await req(p04Url+'&period_mode=custom&ps=2026-11-01&pe=2026-11-30&m4_panel=analysis&aid='+marketReportId,null,cookie)).text();
+        assert.match(html,/报告已过期/);
+        html=await (await req(p04Get+'&m4_panel=analysis&atab=config',null,cookie)).text();
+        for(const marker of ['本次分析将使用以下真实数据','P10 知识库未接入','外部接口状态','关联 09 人工分析任务','已验证模型','ep-test-endpoint']) assert.ok(html.includes(marker),marker);
+        res=await postP04({action:'analysis_task',aid:marketReportId}); assert.equal(locOf(res).searchParams.get('saved'),'task_exists');
+        html=await (await req(p04Get,null,cookie)).text();
+        for(const marker of ['02 AI 市场分析与判断（W04/W05）','打开六视图报告 W04','AI 市场分析 W04','AI 发现竞品 W07']) assert.ok(html.includes(marker),marker);
+
+        // W07 AI 发现竞品：候选先保存、未确认不改变竞品与样本版本；核实/纳入/忽略分开处理
+        const compCountBeforeDisc=db.prepare('SELECT count(*) AS n FROM market_competitors WHERE owner_id=1 AND self_asin=?').get('B0CHILD001').n;
+        const scopeVerBeforeDisc=db.prepare('SELECT max(version) AS v FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0CHILD001').v;
+        res=await postP04({action:'discovery_run',model:'ep-test-endpoint',criteria:'寻找厨房收纳同价格带直接竞品'}); assert.equal(res.status,303);
+        loc=locOf(res); assert.equal(loc.searchParams.get('saved'),'discovery_done');
+        const discReportId=loc.searchParams.get('did'); assert.ok(discReportId);
+        assert.match(p04LastPrompt,/P04_PHASE2_DISCOVERY/); assert.match(p04LastPrompt,/寻找厨房收纳同价格带直接竞品/); assert.match(p04LastPrompt,/已实时访问 Amazon/); assert.match(p04LastPrompt,/未确认候选不进入市场需求样本/);
+        let discCands=db.prepare('SELECT * FROM market_discovery_candidates WHERE owner_id=1 AND report_id=? ORDER BY created_at, id').all(discReportId);
+        assert.equal(discCands.length,3);
+        assert.equal(discCands.filter(c=>c.candidate_status==='candidate').length,3);
+        assert.equal(db.prepare('SELECT count(*) AS n FROM market_competitors WHERE owner_id=1 AND self_asin=?').get('B0CHILD001').n,compCountBeforeDisc);
+        assert.equal(db.prepare('SELECT max(version) AS v FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0CHILD001').v,scopeVerBeforeDisc);
+        assert.equal(db.prepare("SELECT count(*) AS n FROM market_ai_runs WHERE owner_id=1 AND report_type='discovery' AND status='success' AND report_id=?").get(discReportId).n,1);
+        html=await (await req(p04Get+'&m4_panel=discovery&did='+discReportId,null,cookie)).text();
+        for(const marker of ['AI 发现竞品 W07','候选竞品（本批 3 个）','外部身份与字段待核实','未确认候选不改变市场需求样本','D000000001','透明盖收纳盒 10件装','进一步核实（仍不纳入样本）','确认纳入竞品监控','忽略候选','创建候选核实任务（09）']) assert.ok(html.includes(marker),marker);
+        const candValid=discCands.find(c=>c.asin==='D000000001');
+        const candInvalid=discCands.find(c=>!c.asin);
+        const candIgnore=discCands.find(c=>c.asin==='D000000003');
+        // 进一步核实：修正无效 ASIN，不改变竞品数
+        const formVerify=new URLSearchParams({...p04Period,action:'discovery_batch',decision:'verify',note:'已核对Amazon页面',ids:candInvalid.id,['cand_asin_'+candInvalid.id]:'D000000009',['cand_title_'+candInvalid.id]:'核实后的标题'});
+        res=await req(p04Url,formVerify,cookie); assert.equal(res.status,303);
+        loc=locOf(res); assert.equal(loc.searchParams.get('saved'),'discovery_verified'); assert.equal(loc.searchParams.get('error'),null);
+        const verifiedRow=db.prepare('SELECT * FROM market_discovery_candidates WHERE id=?').get(candInvalid.id);
+        assert.equal(verifiedRow.asin,'D000000009'); assert.equal(verifiedRow.candidate_status,'verified'); assert.equal(verifiedRow.title,'核实后的标题');
+        assert.equal(db.prepare('SELECT count(*) AS n FROM market_competitors WHERE owner_id=1 AND self_asin=?').get('B0CHILD001').n,compCountBeforeDisc);
+        // 忽略：不进入样本
+        const formIgnore=new URLSearchParams({...p04Period,action:'discovery_batch',decision:'ignore',note:'不匹配',ids:candIgnore.id});
+        res=await req(p04Url,formIgnore,cookie);
+        assert.equal(locOf(res).searchParams.get('saved'),'discovery_ignored');
+        assert.equal(db.prepare('SELECT candidate_status FROM market_discovery_candidates WHERE id=?').get(candIgnore.id).candidate_status,'ignored');
+        // 自身产品 ASIN 拒绝纳入
+        const formOwn=new URLSearchParams({...p04Period,action:'discovery_batch',decision:'add',ids:candIgnore.id,['cand_asin_'+candIgnore.id]:'B0CHILD001'});
+        res=await req(p04Url,formOwn,cookie);
+        assert.match(locOf(res).searchParams.get('error')||'',/忽略候选|未处理/);
+        assert.equal(db.prepare('SELECT candidate_status FROM market_discovery_candidates WHERE id=?').get(candIgnore.id).candidate_status,'ignored');
+        // 确认纳入有效候选：写入竞品关联、来源 ai_discovery、范围版本 +1、候选 added
+        const formAdd=new URLSearchParams({...p04Period,action:'discovery_batch',decision:'add',note:'人工确认纳入',ids:candValid.id});
+        res=await req(p04Url,formAdd,cookie); assert.equal(res.status,303);
+        loc=locOf(res); assert.equal(loc.searchParams.get('saved'),'discovery_added'); assert.equal(loc.searchParams.get('error'),null);
+        const addedCand=db.prepare('SELECT * FROM market_discovery_candidates WHERE id=?').get(candValid.id);
+        assert.equal(addedCand.candidate_status,'added'); assert.ok(addedCand.competitor_id);
+        const addedComp=db.prepare('SELECT * FROM market_competitors WHERE id=?').get(addedCand.competitor_id);
+        assert.equal(addedComp.asin,'D000000001'); assert.equal(addedComp.source,'ai_discovery'); assert.equal(addedComp.monitor_status,'active'); assert.equal(addedComp.identity_verified,0);
+        assert.equal(db.prepare('SELECT max(version) AS v FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0CHILD001').v,scopeVerBeforeDisc+1);
+        assert.ok(db.prepare("SELECT count(*) AS n FROM market_competitor_history WHERE competitor_id=? AND action='add'").get(addedComp.id).n>=1);
+        // 再次纳入同候选跳过
+        res=await req(p04Url,new URLSearchParams({...p04Period,action:'discovery_batch',decision:'add',ids:candValid.id}),cookie);
+        assert.match(locOf(res).searchParams.get('error')||'',/已纳入|未处理/);
+        // 发现失败审计
+        p04Fail=true;
+        res=await postP04({action:'discovery_run',model:'ep-test-endpoint',criteria:'失败测试'}); assert.equal(res.status,303);
+        assert.match(locOf(res).searchParams.get('error')||'',/模型调用失败/);
+        assert.ok(db.prepare("SELECT count(*) AS n FROM market_ai_runs WHERE owner_id=1 AND report_type='discovery' AND status='error'").get().n>=1);
+        p04Fail=false;
+
+        // W09 竞品关键词：无真实数据阻止，校验排名，不把未知填 0；录入后 AI 深度分析
+        res=await postP04({action:'deep_analyze',analysis_type:'competitor_keywords',competitor_id:compA,model:'ep-test-endpoint'}); assert.equal(res.status,303);
+        assert.match(locOf(res).searchParams.get('error')||'',/尚无该竞品的真实关键词观察记录/);
+        res=await postP04({action:'keyword_add',competitor_id:compA,keyword:'kitchen organizer',observed_at:'2026-12-15',natural_rank:'0',ad_rank:'',nature:'actual',source:'人工核实'}); assert.equal(res.status,303);
+        assert.match(locOf(res).searchParams.get('error')||'',/自然排名必须为正整数/);
+        res=await postP04({action:'keyword_add',competitor_id:compA,keyword:'kitchen organizer',observed_at:'2026-12-15',natural_rank:'',ad_rank:'',nature:'actual',source:'人工核实'}); assert.equal(res.status,303);
+        assert.match(locOf(res).searchParams.get('error')||'',/至少填写一项/);
+        res=await postP04({action:'keyword_add',competitor_id:compC,keyword:'kitchen organizer',observed_at:'2026-12-15',natural_rank:'3',ad_rank:'',nature:'actual',source:'人工核实',source_ref:'截图快照',note:'核心词'}); assert.equal(res.status,303);
+        assert.equal(locOf(res).searchParams.get('saved'),'keyword_added');
+        // 用 compC 做成功分析
+        res=await postP04({action:'deep_analyze',analysis_type:'competitor_keywords',competitor_id:compC,model:'ep-test-endpoint'}); assert.equal(res.status,303);
+        loc=locOf(res); assert.equal(loc.searchParams.get('saved'),'deep_analysis_done'); assert.equal(loc.searchParams.get('ctab'),'keywords');
+        const kwReportId=loc.searchParams.get('aid'); assert.ok(kwReportId);
+        assert.match(p04LastPrompt,/P04_PHASE2_KEYWORDS/); assert.match(p04LastPrompt,/kitchen organizer/); assert.match(p04LastPrompt,/广告花费|advertising_spend/); assert.match(p04LastPrompt,/未提供|数据缺口|不得编造/);
+        assert.equal(db.prepare('SELECT report_type FROM market_ai_reports WHERE id=?').get(kwReportId).report_type,'competitor_keywords');
+        html=await (await req(p04Get+'&m4_panel=competitor&id='+compC+'&ctab=keywords&aid='+kwReportId,null,cookie)).text();
+        for(const marker of ['kitchen organizer','核心词','#3','未观察','AI 关键词深度分析','关键词结构 / 排名观察','自然排名靠前','广告花费、ACOS 未知','AI 预测（情景推演，非事实）','情景推演']) assert.ok(html.includes(marker),marker);
+        html=await (await req(p04Get+'&m4_panel=competitor&id='+compC+'&ctab=keywords',null,cookie)).text();
+        assert.ok(html.includes('核心词'));
+
+        // W09 Listing 与真实评论：授权未确认阻止、缺数据阻止、录入后深度分析
+        res=await postP04({action:'deep_analyze',analysis_type:'competitor_listing',competitor_id:compC,model:'ep-test-endpoint'}); assert.equal(res.status,303);
+        assert.match(locOf(res).searchParams.get('error')||'',/尚无该竞品的 Listing 快照或真实评论记录/);
+        res=await postP04({action:'listing_add',competitor_id:compC,listing_title:'',observed_at:'2026-12-15',source:'人工核实'}); assert.equal(res.status,303);
+        assert.match(locOf(res).searchParams.get('error')||'',/请填写 Listing 标题快照/);
+        res=await postP04({action:'listing_add',competitor_id:compC,listing_title:'透明盖收纳盒 10件装',observed_at:'2026-12-15',source:'人工核实',source_ref:'Amazon页面截图',bullets:'透明盖设计\n可叠放\n分隔收纳',specs:'材质 PP；颜色 透明',image_url:'https://example.com/listing.jpg',note:'人工核实快照'}); assert.equal(res.status,303);
+        assert.equal(locOf(res).searchParams.get('saved'),'listing_added');
+        res=await postP04({action:'review_add',competitor_id:compC,rating:'4',review_title:'实用但手柄偏小',review_body:'分隔很好用，但手柄偏小。',review_date:'2026-12-10',verified_purchase:'1',source:'人工核实',source_ref:'公开页面摘录'}); assert.equal(res.status,303);
+        assert.match(locOf(res).searchParams.get('error')||'',/请确认评论来自可核实的真实来源/);
+        assert.equal(db.prepare('SELECT count(*) AS n FROM market_review_records WHERE owner_id=1 AND competitor_id=?').get(compC).n,0);
+        res=await postP04({action:'review_add',competitor_id:compC,rating:'4',review_title:'实用但手柄偏小',review_body:'分隔很好用，但手柄偏小。',review_date:'2026-12-10',verified_purchase:'1',rights_confirmed:'1',source:'人工核实',source_ref:'公开页面摘录',authorization_note:'人工确认允许内部记录'}); assert.equal(res.status,303);
+        assert.equal(locOf(res).searchParams.get('saved'),'review_added');
+        assert.equal(db.prepare('SELECT count(*) AS n FROM market_listing_snapshots WHERE owner_id=1 AND competitor_id=?').get(compC).n,1);
+        assert.equal(db.prepare('SELECT count(*) AS n FROM market_review_records WHERE owner_id=1 AND competitor_id=?').get(compC).n,1);
+        res=await postP04({action:'deep_analyze',analysis_type:'competitor_listing',competitor_id:compC,model:'ep-test-endpoint'}); assert.equal(res.status,303);
+        loc=locOf(res); assert.equal(loc.searchParams.get('saved'),'deep_analysis_done'); assert.equal(loc.searchParams.get('ctab'),'listing');
+        const listReportId=loc.searchParams.get('aid'); assert.ok(listReportId);
+        assert.match(p04LastPrompt,/P04_PHASE2_LISTING/); assert.match(p04LastPrompt,/透明盖收纳盒 10件装/); assert.match(p04LastPrompt,/分隔很好用，但手柄偏小/); assert.match(p04LastPrompt,/真实评论|已确认/);
+        html=await (await req(p04Get+'&m4_panel=competitor&id='+compC+'&ctab=listing&aid='+listReportId,null,cookie)).text();
+        for(const marker of ['Listing 快照记录（1）','透明盖收纳盒 10件装','真实评论摘录（1）','实用但手柄偏小','分隔很好用，但手柄偏小。','AI Listing 与评论深度分析','Listing 差异','评论痛点','用户反馈手柄偏小','评论仅人工摘录，非全量评论','AI 预测（情景推演，非事实）']) assert.ok(html.includes(marker),marker);
+
+        // W09 运营节奏 AI 解释与预测
+        res=await postP04({action:'deep_analyze',analysis_type:'competitor_rhythm',competitor_id:compC,model:'ep-test-endpoint'}); assert.equal(res.status,303);
+        loc=locOf(res); assert.equal(loc.searchParams.get('saved'),'deep_analysis_done'); assert.equal(loc.searchParams.get('ctab'),'rhythm');
+        const rhythmReportId=loc.searchParams.get('aid'); assert.ok(rhythmReportId);
+        assert.match(p04LastPrompt,/P04_PHASE2_RHYTHM/); assert.match(p04LastPrompt,/竞品C|CCCCCCCCCC/); assert.match(p04LastPrompt,/广告|advertising_spend/);
+        html=await (await req(p04Get+'&m4_panel=competitor&id='+compC+'&ctab=rhythm&aid='+rhythmReportId,null,cookie)).text();
+        for(const marker of ['AI 运营节奏分析与预测','运营节奏解释','待验证假设','可能为日常调价','若促销持续可能影响自身转化','核实活动日历与价格类型','AI 预测（情景推演，非事实）','仅有促销迹象，未确认']) assert.ok(html.includes(marker),marker);
+
+        // W16 预警 AI 分析
+        res=await postP04({action:'alert_analyze',id:alertId,model:'ep-test-endpoint'}); assert.equal(res.status,303);
+        loc=locOf(res); assert.equal(loc.searchParams.get('saved'),'alert_analysis_done'); assert.equal(loc.searchParams.get('m4_panel'),'alert');
+        const alertReportId=loc.searchParams.get('raid'); assert.ok(alertReportId);
+        assert.equal(loc.searchParams.get('aid'),alertId);
+        assert.match(p04LastPrompt,/P04_PHASE2_ALERT/); assert.match(p04LastPrompt,/促销迹象|Coupon|promo_signal/);
+        const alertReportRow=db.prepare('SELECT * FROM market_ai_reports WHERE id=?').get(alertReportId);
+        assert.equal(alertReportRow.report_type,'alert_analysis'); assert.equal(alertReportRow.alert_id,alertId);
+        html=await (await req(p04Get+'&m4_panel=alert&aid='+alertId+'&raid='+alertReportId,null,cookie)).text();
+        for(const marker of ['AI 预警分析（W16）','促销迹象与价格变化需补证核实','已知事实','待验证假设','可能是平台自动调价','核对活动页面与价格类型','AI 预测（情景推演，非事实）','已生成 AI 预警分析']) assert.ok(html.includes(marker),marker);
+        res=await postP04({action:'alert_analyze',id:'not-exist-alert',model:'ep-test-endpoint'}); assert.equal(res.status,303);
+        assert.match(locOf(res).searchParams.get('error')||'',/市场预警不存在/);
+
+        // W15 趋势节点 AI 分析与预测（真实观察节点 + 无节点周期入口）
+        res=await postP04({action:'trend_node_analyze',node_obs:obsId,model:'ep-test-endpoint'}); assert.equal(res.status,303);
+        loc=locOf(res); assert.equal(loc.searchParams.get('saved'),'trend_analysis_done'); assert.equal(loc.searchParams.get('m4_panel'),'trend_node'); assert.equal(loc.searchParams.get('node_obs'),obsId);
+        const trendReportId=loc.searchParams.get('aid'); assert.ok(trendReportId);
+        assert.match(p04LastPrompt,/P04_PHASE2_TREND/); assert.match(p04LastPrompt,/sales|销量/); assert.match(p04LastPrompt,/人工核实/);
+        const trendReportRow=db.prepare('SELECT * FROM market_ai_reports WHERE id=?').get(trendReportId);
+        assert.equal(trendReportRow.report_type,'trend_node'); assert.equal(trendReportRow.node_obs_id,obsId);
+        html=await (await req(p04Get+'&m4_panel=trend_node&node_obs='+obsId+'&aid='+trendReportId,null,cookie)).text();
+        for(const marker of ['W15 趋势节点详情','AI 趋势节点分析与预测（W15）','重新分析该趋势节点','AI 预测（情景推演，非事实）','该销量节点缺少连续对照','补充连续周期观察','连续观察周期不足']) assert.ok(html.includes(marker),marker);
+        res=await postP04({action:'trend_node_analyze',model:'ep-test-endpoint'}); assert.equal(res.status,303);
+        const trendPeriodReportId=locOf(res).searchParams.get('aid'); assert.ok(trendPeriodReportId);
+        assert.equal(db.prepare('SELECT node_obs_id FROM market_ai_reports WHERE id=?').get(trendPeriodReportId).node_obs_id,'');
+        html=await (await req(p04Get+'&m4_panel=trend_node&ps=2026-12-01&pe=2026-12-31&aid='+trendPeriodReportId,null,cookie)).text();
+        for(const marker of ['监控样本市场需求','AI 趋势节点分析与预测（W15）','该销量节点缺少连续对照']) assert.ok(html.includes(marker),marker);
+        res=await postP04({action:'trend_node_analyze',node_obs:'not-exist-obs',model:'ep-test-endpoint'}); assert.equal(res.status,303);
+        assert.match(locOf(res).searchParams.get('error')||'',/趋势节点不存在/);
+
+        // 报告历史与模型审计完整保留；第二次各类型报告数量不为 0
+        const p2Types=db.prepare("SELECT report_type, count(*) AS n FROM market_ai_reports WHERE owner_id=1 AND status='success' GROUP BY report_type").all();
+        for(const t of ['market_analysis','discovery','competitor_keywords','competitor_listing','competitor_rhythm','alert_analysis','trend_node']) assert.ok(p2Types.some(x=>x.report_type===t && x.n>=1),t);
+        await req(p04Get+'&m4_panel=analysis&atab=history',null,cookie);
+      } finally {
+        globalThis.fetch=p04PrevFetch;
+      }
     }
     globalThis.fetch = p03PrevFetch;
   } catch (error) {

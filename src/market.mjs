@@ -1,4 +1,5 @@
-// P04 市场与竞品 第一次交付：市场范围版本、竞品关联与人工观测、确定性需求/价格带/同口径比较、基础趋势、市场预警与 P03 入口。
+// P04 市场与竞品：市场范围版本、竞品关联与人工观测、确定性需求/价格带/同口径比较、基础趋势、市场预警、AI 市场分析/发现竞品/深度分析与预测。
+import {MARKET_REPORT_TYPES, DISCOVERY_STATUS, normalizeMarketReport, normalizeDeepReport, normalizeDiscovery, buildMarketPrompt, buildDiscoveryPrompt, buildKeywordPrompt, buildListingPrompt, buildRhythmPrompt, buildAlertPrompt, buildTrendNodePrompt, renderMarketReport, renderDeepReport, renderForecasts} from "./market_ai.mjs";
 
 export const MARKET_CATEGORIES = {direct:"直接竞品", target:"目标竞品", potential:"潜在竞品"};
 export const WATCH_LEVELS = {normal:"普通监控", focus:"重点关注"};
@@ -29,7 +30,7 @@ export const ALERT_STATUS = {new:"新发现", pending_confirm:"待确认", in_pr
 export const ALERT_SEVERITY = {pending:"待确认（阈值未配置）", high:"高", medium:"中", low:"低"};
 export const FACT_STATUS = {fact:"事实", estimate:"估算", suspected:"推测/待确认", prediction:"预测"};
 
-const PHASE1_DEFERRED = "AI 市场分析（W04/W05）与 AI 发现竞品（W07）、关键词/评论深度分析属于 P04 第二次交付；当前不调用模型生成占位结论，也不把确定性统计冒充 AI 分析。";
+const PHASE1_DEFERRED = "P04 第二次交付已接入 AI 市场分析（W04/W05）与 AI 发现竞品（W07）、关键词/Listing/评论深度分析与运营节奏预测；模型仅基于已录入的真实数据、事实/估算标注与规则分析，缺失数据列入缺口，不伪造事实或外部执行。";
 
 export function marketIsValidDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -590,7 +591,7 @@ function periodQueryFromForm(form) {
 export async function loadMarketData(db, owner, scope, period) {
   const scopeWhere = "owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND asin=? AND sku=?";
   const ownerScopeWhere = "owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=?";
-  const [scopes, competitors, observations, events, alerts, competitorHistory, alertEvents, linkedTasks] = await Promise.all([
+  const [scopes, competitors, observations, events, alerts, competitorHistory, alertEvents, linkedTasks, reportTasks, aiReports, discoveryCandidates, keywordObservations, listingSnapshots, reviewRecords, aiRuns, modelRows, activeGoals, activePlans, verifiedRules] = await Promise.all([
     allRows(db, `SELECT * FROM market_scopes WHERE ${scopeWhere} ORDER BY version DESC`, ...scopeArgs(owner, scope)),
     allRows(db, `SELECT * FROM market_competitors WHERE ${ownerScopeWhere} ORDER BY CASE monitor_status WHEN 'removed' THEN 2 WHEN 'paused' THEN 1 ELSE 0 END, created_at, id`, ...selfArgs(owner, scope)),
     allRows(db, `SELECT * FROM market_metric_observations WHERE ${ownerScopeWhere} ORDER BY observed_at DESC, created_at DESC, id DESC`, ...selfArgs(owner, scope)),
@@ -598,11 +599,23 @@ export async function loadMarketData(db, owner, scope, period) {
     allRows(db, `SELECT * FROM market_alerts WHERE ${ownerScopeWhere} ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'pending_confirm' THEN 1 WHEN 'in_progress' THEN 2 WHEN 'observing' THEN 3 ELSE 4 END, observed_at DESC, created_at DESC, id DESC`, ...selfArgs(owner, scope)),
     allRows(db, `SELECT * FROM market_competitor_history WHERE owner_id=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? ORDER BY created_at DESC, id DESC LIMIT 200`, owner, scope.customerId, scope.storeId, scope.marketplaceId || "ATVPDKIKX0DER", scope.asin, scope.sku),
     allRows(db, `SELECT e.* FROM market_alert_events e JOIN market_alerts a ON a.id=e.alert_id WHERE a.owner_id=? AND a.connection_name=? AND a.customer_id=? AND a.store_id=? AND a.marketplace_id=? AND a.self_asin=? AND a.self_sku=? ORDER BY e.created_at DESC, e.id DESC`, ...selfArgs(owner, scope)),
-    allRows(db, `SELECT t.id,t.title,t.status,t.priority,t.planned_day,t.executor,t.product_ref FROM tasks t WHERE t.owner_id=? AND t.id IN (SELECT task_id FROM market_alerts WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND task_id!='')`, owner, ...selfArgs(owner, scope))
+    allRows(db, `SELECT t.id,t.title,t.status,t.priority,t.planned_day,t.executor,t.product_ref FROM tasks t WHERE t.owner_id=? AND t.id IN (SELECT task_id FROM market_alerts WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND task_id!='')`, owner, ...selfArgs(owner, scope)),
+    allRows(db, `SELECT t.id,t.title,t.status,t.priority,t.planned_day,t.executor,t.product_ref FROM tasks t WHERE t.owner_id=? AND t.id IN (SELECT task_id FROM market_ai_reports WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND task_id!='')`, owner, ...selfArgs(owner, scope)),
+    allRows(db, `SELECT * FROM market_ai_reports WHERE ${ownerScopeWhere} ORDER BY created_at DESC, id DESC LIMIT 120`, ...selfArgs(owner, scope)),
+    allRows(db, `SELECT * FROM market_discovery_candidates WHERE ${ownerScopeWhere} ORDER BY created_at DESC, id DESC LIMIT 200`, ...selfArgs(owner, scope)),
+    allRows(db, `SELECT * FROM market_keyword_observations WHERE ${ownerScopeWhere} ORDER BY observed_at DESC, created_at DESC, id DESC`, ...selfArgs(owner, scope)),
+    allRows(db, `SELECT * FROM market_listing_snapshots WHERE ${ownerScopeWhere} ORDER BY observed_at DESC, created_at DESC, id DESC`, ...selfArgs(owner, scope)),
+    allRows(db, `SELECT * FROM market_review_records WHERE ${ownerScopeWhere} ORDER BY review_date DESC, created_at DESC, id DESC`, ...selfArgs(owner, scope)),
+    allRows(db, `SELECT * FROM market_ai_runs WHERE ${ownerScopeWhere} ORDER BY created_at DESC, id DESC LIMIT 120`, ...selfArgs(owner, scope)),
+    allRows(db, "SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC", owner),
+    allRows(db, "SELECT * FROM operation_goals WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND asin=? AND sku=? AND status='active' ORDER BY version DESC LIMIT 1", ...scopeArgs(owner, scope)),
+    allRows(db, "SELECT * FROM operation_plans WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND asin=? AND sku=? AND status='active' ORDER BY version DESC LIMIT 1", ...scopeArgs(owner, scope)),
+    allRows(db, "SELECT id,name,rule_type,value_json,source,version,condition,effective_from,effective_to,status FROM operation_rules WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND asin=? AND sku=? AND status='verified' ORDER BY created_at DESC LIMIT 30", ...scopeArgs(owner, scope))
   ]);
   const model = computeMarketModel({competitors, observations, period});
-  const taskMap = Object.fromEntries(linkedTasks.map(t => [t.id, t]));
-  return {scopes, competitors, observations, events, alerts, competitorHistory, alertEvents, taskMap, model, period};
+  const allTasks = [...linkedTasks, ...reportTasks].filter((t, i, arr) => arr.findIndex(x => x.id === t.id) === i);
+  const taskMap = Object.fromEntries(allTasks.map(t => [t.id, t]));
+  return {scopes, competitors, observations, events, alerts, competitorHistory, alertEvents, taskMap, model, period, aiReports, discoveryCandidates, keywordObservations, listingSnapshots, reviewRecords, aiRuns, modelRows, activeGoals, activePlans, verifiedRules};
 }
 
 async function latestScope(db, owner, scope) {
@@ -660,7 +673,60 @@ async function syncMarketAlerts(db, owner, scope, period) {
   return created;
 }
 
-export async function handleP04Action({db, owner, scope, product, customerName = "", form, ownAsins = []}) {
+function aiPlain(value) {
+  try { return JSON.parse(JSON.stringify(value ?? {})); } catch { return {}; }
+}
+function marketModelContext(model, period) {
+  const demand = model.demand || {};
+  const groupSummary = (demand.groups || []).map(g => ({total:g.total, unit:g.unit, nature:g.nature, source:g.source, count:g.members?.length || 0, comparison_previous:g.comparison?.previous, comparison_yoy:g.comparison?.yoy}));
+  return aiPlain({
+    period:{start:period.start, end:period.end, previous_start:period.previousStart, previous_end:period.previousEnd, yoy_start:period.yoyStart, yoy_end:period.yoyEnd},
+    demand:{status:demand.status, total:demand.total ?? null, valid_count:demand.valid_count, active_count:demand.active_count, missing_count:demand.missing_count, coverage_pct:demand.coverage_pct ?? null, groups:groupSummary, gaps:demand.gaps || [], note:demand.note || ""},
+    own_share:model.ownShare || {},
+    price_band:model.priceBand || [],
+    own_metrics:Object.fromEntries(Object.entries(model.ownMetrics || {}).map(([k,v]) => [k, v ? {value:v.value, unit:v.unit, nature:v.nature, source:v.source, observed_at:v.observed_at, currency:v.currency, price_type:v.price_type, category_id:v.category_id} : null])),
+    monitored:model.monitored || {}
+  });
+}
+function buildMarketAiContext({data, product, scope, period, extra = {}}) {
+  const {model, competitors, observations, events, alerts, activeGoals, activePlans, verifiedRules, aiReports, scopes, keywordObservations, listingSnapshots, reviewRecords, discoveryCandidates} = data;
+  const activeCompetitors = competitors.filter(c => c.monitor_status !== "removed");
+  const activeIds = new Set(activeCompetitors.map(c => c.id));
+  const scopeRow = scopes[0] || null;
+  const prior = (aiReports || []).filter(r => r.status === "success").slice(0, 4).map(r => ({report_type:r.report_type, created_at:r.created_at, model:r.model_id, summary:r.report_json?.summary || "", data_gaps:r.data_gaps_json || []}));
+  return aiPlain({
+    product:{name:productLabel(product), asin:product?.asin || scope.asin, sku:product?.sku || scope.sku, store:product?.storeName || "", customer:product?.customerName || ""},
+    site:"美国站（ATVPDKIKX0DER）",
+    scope:scopeRow ? {version:scopeRow.version, name:scopeRow.name, category_name:scopeRow.category_name, category_id:scopeRow.category_id, keywords:scopeRow.keywords, product_type:scopeRow.product_type, price_min:scopeRow.price_min, price_max:scopeRow.price_max, price_currency:scopeRow.price_currency, audience:scopeRow.audience, comp_scope:scopeRow.comp_scope} : null,
+    market_model:marketModelContext(model, period),
+    competitors:activeCompetitors.map(c => ({id:c.id, asin:c.asin, parent_asin:c.parent_asin, name:c.internal_name || c.asin, category:c.category, watch_level:c.watch_level, monitor_status:c.monitor_status, brand:c.brand, title:c.title, category_name:c.category_name, category_id:c.category_id, identity_verified:!!c.identity_verified})),
+    observations:(observations || []).filter(o => o.subject_type === "self" || activeIds.has(o.competitor_id) || !o.competitor_id).slice(0, 160).map(o => ({subject:o.subject_type === "self" ? "self" : (o.subject_label || o.subject_asin), asin:o.subject_asin, metric:o.metric, value:o.value, unit:o.unit, currency:o.currency, price_type:o.price_type, category_id:o.category_id, period_start:o.period_start, period_end:o.period_end, observed_at:o.observed_at, nature:o.nature, source:o.source, source_ref:o.source_ref, uncertainty:o.uncertainty, note:o.note})),
+    events:(events || []).filter(e => activeIds.has(e.competitor_id) || e.subject_type === "self").slice(0, 120).map(e => ({competitor_id:e.competitor_id, asin:e.subject_asin, subject:e.subject_label, observed_at:e.observed_at, event_type:e.event_type, fact:e.fact_text, source:e.source, source_ref:e.source_ref, known_start:e.known_start, known_end:e.known_end, note:e.note, verify_note:e.verify_note})),
+    alerts:(alerts || []).filter(a => !a.competitor_id || activeIds.has(a.competitor_id)).slice(0, 80).map(a => ({id:a.id, alert_type:a.alert_type, severity:a.severity, status:a.status, fact_status:a.fact_status, title:a.title, summary:a.summary, observed_at:a.observed_at, period_start:a.period_start, period_end:a.period_end, metric:a.metric, old_value:a.old_value, new_value:a.new_value, change_pct:a.change_pct, unit:a.unit, rule_basis:a.rule_basis, impact:a.impact, suggestion:a.suggestion, evidence:a.evidence_json})),
+    operation_goal:activeGoals?.[0] ? aiPlain({id:activeGoals[0].id, version:activeGoals[0].version, name:activeGoals[0].name, stage:activeGoals[0].stage, goal_type:activeGoals[0].goal_type, target_price:activeGoals[0].target_price, target_value:activeGoals[0].target_value, unit:activeGoals[0].unit, period_start:activeGoals[0].period_start, period_end:activeGoals[0].period_end, attainment:activeGoals[0].attainment, priority:activeGoals[0].priority, constraints:activeGoals[0].constraints_json, conditions:activeGoals[0].conditions_json}) : null,
+    active_plan:activePlans?.[0] ? aiPlain({id:activePlans[0].id, version:activePlans[0].version, name:activePlans[0].name, plan_type:activePlans[0].plan_type, summary:activePlans[0].summary, assumptions:activePlans[0].assumptions, risks:activePlans[0].risks, constraints:activePlans[0].constraints_json}) : null,
+    verified_rules:(verifiedRules || []).map(r => ({id:r.id, name:r.name, rule_type:r.rule_type, value:r.value_json, source:r.source, version:r.version, condition:r.condition, effective_from:r.effective_from, effective_to:r.effective_to})),
+    knowledge_status:"P10 知识库未接入；仅可使用上方已核实人工规则，禁止编造知识 ID 或版本。",
+    prior_reports:prior,
+    keyword_observations:(keywordObservations || []).slice(0, 120).map(k => ({competitor_id:k.competitor_id, keyword:k.keyword, natural_rank:k.natural_rank, ad_rank:k.ad_rank, observed_at:k.observed_at, nature:k.nature, source:k.source, source_ref:k.source_ref, note:k.note})),
+    listing_snapshots:(listingSnapshots || []).slice(0, 30).map(l => ({competitor_id:l.competitor_id, title:l.title, bullets:JSON.parse(l.bullets_json || "[]"), specs:l.specs, observed_at:l.observed_at, source:l.source, source_ref:l.source_ref, note:l.note})),
+    review_records:(reviewRecords || []).slice(0, 120).map(r => ({competitor_id:r.competitor_id, review_ref:r.review_ref, rating:r.rating, title:r.review_title, body:r.review_body, review_date:r.review_date, verified_purchase:!!r.verified_purchase, source:r.source, source_ref:r.source_ref})),
+    discovery_candidates_count:(discoveryCandidates || []).length,
+    external_data_status:"外部竞品销量/价格/BSR/关键词/Listing/评论接口均未验证接入；当前仅为已录入的人工核实/估算数据，缺失不补零。",
+    ...extra
+  });
+}
+function activeModelRows(data, passedRows = []) {
+  if (Array.isArray(passedRows) && passedRows.length) return passedRows;
+  return Array.isArray(data?.modelRows) ? data.modelRows : [];
+}
+function modelNameError(rows, model) {
+  if (!rows.length) return "尚未配置已验证 AI 模型，请先在「AI 与集成」完成模型连接与验证。";
+  if (model && !rows.some(r => r.model === model)) return "所选模型不在当前已验证模型列表中。";
+  return "";
+}
+
+export async function handleP04Action({db, owner, scope, product, customerName = "", form, ownAsins = [], callModel = null, modelRows = []}) {
   const action = String(form.get("action") || "").trim();
   const period = formPeriod(form);
   const baseParams = () => periodParams(period);
@@ -920,13 +986,432 @@ export async function handleP04Action({db, owner, scope, product, customerName =
       return ok({m4_panel:"alert", aid:alert.id, saved:"task_created"}, "#m4-drawer");
     }
   }
+  const recordAiRun = async ({reportType, reportId = "", provider = "", modelId = "", status, error = "", promptSummary = "", input = {}, output = {}, latency = 0}) => {
+    await runDb(db, `INSERT INTO market_ai_runs(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,report_type,report_id,provider,model_id,status,error,prompt_summary,input_json,output_json,latency_ms,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,unixepoch())`,
+      crypto.randomUUID(), ...selfArgs(owner, scope), reportType, reportId, String(provider || "").slice(0, 80), String(modelId || "").slice(0, 120), status,
+      String(error || "").slice(0, 800), String(promptSummary || "").slice(0, 300), JSON.stringify(input ?? {}).slice(0, 12000), JSON.stringify(output ?? {}).slice(0, 16000), Math.max(0, Math.round(latency)));
+  };
+  const insertReport = async ({reportType, reportJson, evidence = [], gaps = [], knowledge = [], competitorId = "", alertId = "", nodeObsId = "", scopeId = "", scopeVersion = 0, question = "", provider = "", modelId = "", input = {}, periodStart = period.start, periodEnd = period.end}) => {
+    const id = crypto.randomUUID();
+    await runDb(db, `INSERT INTO market_ai_reports(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,report_type,competitor_id,alert_id,node_obs_id,scope_id,scope_version,period_start,period_end,question,status,provider,model_id,model_parameter_json,input_json,report_json,evidence_json,data_gaps_json,knowledge_json,error,created_by,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'success',?,?,?,?,?,?,?,?,'','管理员',unixepoch())`,
+      id, ...selfArgs(owner, scope), reportType, competitorId, alertId, nodeObsId, scopeId, scopeVersion, periodStart, periodEnd, question,
+      provider, modelId, JSON.stringify({max_output_tokens:5000}), JSON.stringify(input ?? {}).slice(0, 16000), JSON.stringify(reportJson ?? {}).slice(0, 24000),
+      JSON.stringify(evidence ?? []).slice(0, 8000), JSON.stringify(gaps ?? []).slice(0, 4000), JSON.stringify(knowledge ?? []).slice(0, 4000));
+    return id;
+  };
+  const createTaskForReport = async report => {
+    const body = (() => { try { return JSON.parse(report.report_json || "{}"); } catch { return {}; } })();
+    const label = MARKET_REPORT_TYPES[report.report_type] || report.report_type || "AI 分析";
+    const recs = Array.isArray(body.recommendations) ? body.recommendations.slice(0, 6).map(item => `- ${item.title || item}${item.description ? "：" + item.description : ""}`).join("\n") : "";
+    const instructions = [
+      `来源：P04 ${label}（报告 ${report.id}）；对象：${productLabel(product)}；美国站 ASIN ${scope.asin} / SKU ${scope.sku}。`,
+      `统计周期：${report.period_start || "未记录"} 至 ${report.period_end || "未记录"}；市场范围版本 v${report.scope_version || 0}；模型：${report.provider || "未记录"} / ${report.model_id || "未记录"}。`,
+      `报告摘要：${body.summary || "见 P04 报告详情"}`,
+      recs ? `建议（需人工确认，不自动执行）：\n${recs}` : "建议：人工复核报告与数据缺口，确认是否进一步验证或调整。",
+      "执行提示：此任务为 P04 AI 分析联动的人工任务，仅用于内部核实与处理；不代表已执行外部调价、广告、活动或修改生效方案。"
+    ].filter(Boolean).join("\n").slice(0, 2000);
+    const taskId = crypto.randomUUID();
+    const title = `[04 ${label}] ${body.summary || `${productLabel(product)} ${scope.asin}`}`.slice(0, 200);
+    await runDb(db, `INSERT INTO tasks(id,owner_id,title,instructions,priority,planned_day,status,customer_id,customer_name,store_id,store_name,product_ref,executor,analysis_json)
+      VALUES(?,?,?,?,2,?,'pending',?,?,?,?,?,'human','')`,
+      taskId, owner, title, instructions, new Date().toISOString().slice(0, 10), scope.customerId, customerName || "", scope.storeId, product?.storeName || "", `${scope.storeId}|${scope.asin}|${scope.sku}`);
+    await runDb(db, "INSERT INTO task_events(id,owner_id,task_id,event_type,actor,note) VALUES(?,?,?,?,?,?)", crypto.randomUUID(), owner, taskId, "created", "P04 AI 分析", `由 P04 ${label}报告 ${report.id} 创建人工处理任务。`);
+    return taskId;
+  };
+  const scopedReport = async id => oneRow(db, `SELECT * FROM market_ai_reports WHERE id=? AND owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=?`, id, ...selfArgs(owner, scope));
+  const currentData = async () => loadMarketData(db, owner, scope, period);
+
+  if (action === "analysis_run") {
+    const model = trimField(form, "model", 120);
+    const question = trimField(form, "question", 800);
+    const data = await currentData();
+    const rows = activeModelRows(data, modelRows);
+    const scopeRow = data.scopes[0];
+    if (!scopeRow) return fail("请先建立市场范围 W01，再发起 AI 市场分析。", {m4_panel:"analysis", atab:"config"});
+    const activeCompetitors = data.competitors.filter(c => c.monitor_status !== "removed");
+    const activeIds = new Set(activeCompetitors.map(c => c.id));
+    const hasData = activeCompetitors.length && (data.observations.some(o => o.subject_type === "self" || activeIds.has(o.competitor_id) || !o.competitor_id) || data.events.some(e => activeIds.has(e.competitor_id) || e.subject_type === "self") || data.alerts.length);
+    if (!hasData) return fail("当前产品尚无已录入的竞品与观测数据，无法生成有依据的 AI 市场分析；请先完成 W06 添加竞品及 W03 观测数据录入。", {m4_panel:"analysis", atab:"config"});
+    const modelError = modelNameError(rows, model);
+    if (modelError) return fail(modelError, {m4_panel:"analysis", atab:"config"});
+    const chosenModel = model || rows[0].model;
+    const context = buildMarketAiContext({data, product, scope, period, extra:{user_question:question}});
+    const prompt = buildMarketPrompt({context, question});
+    const started = Date.now();
+    let result;
+    try { result = await callModel({prompt, model:chosenModel, maxTokens:5000}); } catch (error) { result = {ok:false, error:error?.message || "模型调用异常。"}; }
+    const latency = Date.now() - started;
+    if (!result || !result.ok) {
+      const message = result?.error || "模型调用失败，请稍后重试。";
+      await recordAiRun({reportType:"market_analysis", provider:result?.provider || "", modelId:result?.model || chosenModel, status:"error", error:message, promptSummary:`P04 市场分析：${scope.asin} ${period.start}~${period.end}`, input:{question, scope_version:scopeRow.version, period_start:period.start, period_end:period.end}, latency});
+      return fail(`模型调用失败：${message}`, {m4_panel:"analysis", atab:"config"});
+    }
+    const normalized = normalizeMarketReport(result.data, {period, scopeVersion:scopeRow.version});
+    const hasMeaning = normalized.summary || normalized.market_judgment.conclusion || normalized.recommendations.length || normalized.risks_opportunities.length;
+    if (!hasMeaning) {
+      const message = "AI 返回内容缺少结构化市场分析字段，请重试。";
+      await recordAiRun({reportType:"market_analysis", provider:result.provider || "", modelId:result.model || chosenModel, status:"error", error:message, promptSummary:`P04 市场分析结构校验失败`, input:{question}, output:aiPlain(result.data), latency});
+      return fail(message, {m4_panel:"analysis", atab:"config"});
+    }
+    const evidence = [...(normalized.market_judgment.evidence || []), ...(normalized.competition.evidence || []), ...(normalized.own_impact.evidence || [])];
+    const reportId = await insertReport({reportType:"market_analysis", reportJson:normalized, evidence, gaps:normalized.data_knowledge.gaps, knowledge:normalized.data_knowledge.knowledge_note ? [normalized.data_knowledge.knowledge_note] : [], scopeId:scopeRow.id, scopeVersion:scopeRow.version, question, provider:result.provider || "", modelId:result.model || chosenModel, input:{question, scope_version:scopeRow.version, period_start:period.start, period_end:period.end}});
+    let taskId = "";
+    if (form.get("create_task") === "1") {
+      const reportRow = await scopedReport(reportId);
+      taskId = await createTaskForReport(reportRow);
+      await runDb(db, "UPDATE market_ai_reports SET task_id=? WHERE id=? AND owner_id=?", taskId, reportId, owner);
+    }
+    await recordAiRun({reportType:"market_analysis", reportId, provider:result.provider || "", modelId:result.model || chosenModel, status:"success", promptSummary:`P04 市场分析：${scope.asin} ${period.start}~${period.end}`, input:{question, scope_version:scopeRow.version, period_start:period.start, period_end:period.end}, output:normalized, latency});
+    return ok({m4_panel:"analysis", aid:reportId, atab:"summary", saved:taskId ? "analysis_done_task" : "analysis_done"}, "#m4-drawer");
+  }
+
+  if (action === "analysis_task") {
+    const id = trimField(form, "aid", 80) || trimField(form, "id", 80);
+    const report = await scopedReport(id);
+    if (!report) return fail("AI 报告不存在或不在当前产品授权范围。", {m4_panel:"analysis"});
+    if (report.task_id) {
+      const existing = await oneRow(db, "SELECT id FROM tasks WHERE id=? AND owner_id=?", report.task_id, owner);
+      if (existing) return ok({m4_panel:"analysis", aid:report.id, atab:"summary", saved:"task_exists"}, "#m4-drawer");
+    }
+    const taskId = await createTaskForReport(report);
+    await runDb(db, "UPDATE market_ai_reports SET task_id=? WHERE id=? AND owner_id=?", taskId, report.id, owner);
+    const extra = {saved:"task_created"};
+    if (report.report_type === "alert_analysis" && report.alert_id) return ok({...extra, m4_panel:"alert", aid:report.alert_id}, "#m4-drawer");
+    if (["competitor_keywords", "competitor_listing", "competitor_rhythm"].includes(report.report_type) && report.competitor_id) {
+      const ctab = report.report_type === "competitor_keywords" ? "keywords" : report.report_type === "competitor_listing" ? "listing" : "rhythm";
+      return ok({...extra, m4_panel:"competitor", id:report.competitor_id, ctab}, "#m4-drawer");
+    }
+    if (report.report_type === "trend_node") return ok({...extra, m4_panel:"trend_node", node_obs:report.node_obs_id || ""}, "#m4-drawer");
+    return ok({...extra, m4_panel:"analysis", aid:report.id, atab:"summary"}, "#m4-drawer");
+  }
+
+  if (action === "discovery_run") {
+    const model = trimField(form, "model", 120);
+    const criteria = trimField(form, "criteria", 1200);
+    const candidatePool = trimField(form, "candidate_pool", 4000);
+    const data = await currentData();
+    const rows = activeModelRows(data, modelRows);
+    const scopeRow = data.scopes[0];
+    if (!scopeRow) return fail("请先设置市场范围 W01（类目、关键词、价格带等），再发起 AI 发现竞品 W07。", {m4_panel:"discovery"});
+    const modelError = modelNameError(rows, model);
+    if (modelError) return fail(modelError, {m4_panel:"discovery"});
+    if (!criteria && !scopeRow.keywords && !scopeRow.category_name) return fail("请先填写市场范围关键词/类目，或在 W07 补充发现条件。", {m4_panel:"discovery"});
+    const chosenModel = model || rows[0].model;
+    const context = buildMarketAiContext({data, product, scope, period, extra:{discovery_criteria:criteria}});
+    const prompt = buildDiscoveryPrompt({context, criteria, candidatePool});
+    const started = Date.now();
+    let result;
+    try { result = await callModel({prompt, model:chosenModel, maxTokens:4500}); } catch (error) { result = {ok:false, error:error?.message || "模型调用异常。"}; }
+    const latency = Date.now() - started;
+    if (!result || !result.ok) {
+      const message = result?.error || "模型调用失败，请稍后重试。";
+      await recordAiRun({reportType:"discovery", provider:result?.provider || "", modelId:result?.model || chosenModel, status:"error", error:message, promptSummary:`P04 AI 发现竞品：${scope.asin}`, input:{criteria, candidate_pool_length:candidatePool.length}, latency});
+      return fail(`模型调用失败：${message}`, {m4_panel:"discovery"});
+    }
+    const normalized = normalizeDiscovery(result.data);
+    if (!normalized.summary && !normalized.search_directions.length && !normalized.candidates.length) {
+      const message = "AI 返回内容缺少发现方向或候选，请重试。";
+      await recordAiRun({reportType:"discovery", provider:result.provider || "", modelId:result.model || chosenModel, status:"error", error:message, promptSummary:"P04 AI 发现竞品结构校验失败", input:{criteria}, output:aiPlain(result.data), latency});
+      return fail(message, {m4_panel:"discovery"});
+    }
+    const gaps = normalized.candidates.map(c => c.data_gap).filter(Boolean);
+    const reportId = await insertReport({reportType:"discovery", reportJson:{summary:normalized.summary, search_directions:normalized.search_directions, candidate_count:normalized.candidates.length}, evidence:["AI 候选均需人工核实；未确认候选不进入市场需求样本"], gaps, knowledge:[], scopeId:scopeRow.id, scopeVersion:scopeRow.version, question:criteria, provider:result.provider || "", modelId:result.model || chosenModel, input:{criteria, candidate_pool_length:candidatePool.length}});
+    for (const c of normalized.candidates) {
+      await runDb(db, `INSERT INTO market_discovery_candidates(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,report_id,asin,title,brand,image_url,category_name,category_id,price,price_currency,rating,reviews,bsr,match_reason,recommended_category,data_gap,source,candidate_status,note,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'candidate','',unixepoch(),unixepoch())`,
+        crypto.randomUUID(), ...selfArgs(owner, scope), reportId, c.asin, c.title, c.brand, c.image_url, c.category_name, c.category_id, c.price, c.price_currency || "USD", c.rating, c.reviews, c.bsr, c.match_reason, c.recommended_category, c.data_gap, c.source);
+    }
+    await recordAiRun({reportType:"discovery", reportId, provider:result.provider || "", modelId:result.model || chosenModel, status:"success", promptSummary:`P04 AI 发现竞品：${scope.asin}`, input:{criteria, candidate_pool_length:candidatePool.length}, output:normalized, latency});
+    return ok({m4_panel:"discovery", did:reportId, saved:"discovery_done"}, "#m4-drawer");
+  }
+
+  if (action === "discovery_batch") {
+    const decision = String(form.get("decision") || "");
+    const ids = (form.getAll("ids") || []).map(x => String(x)).filter(Boolean).slice(0, 50);
+    if (!["add", "ignore", "verify"].includes(decision)) return fail("请选择候选处理方式：确认纳入、忽略或进一步核实。", {m4_panel:"discovery"});
+    if (!ids.length) return fail("请先勾选要处理的候选竞品。", {m4_panel:"discovery"});
+    const data = await currentData();
+    const ownSet = new Set([product?.asin, product?.parentAsin, ...(ownAsins || [])].filter(Boolean).map(normalizeAsin));
+    let done = 0, skipped = 0, firstReportId = "";
+    const problems = [];
+    for (const cid of ids) {
+      const cand = await oneRow(db, "SELECT * FROM market_discovery_candidates WHERE id=? AND owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=?", cid, ...selfArgs(owner, scope));
+      if (!cand) { skipped++; continue; }
+      if (!firstReportId) firstReportId = cand.report_id;
+      if (cand.candidate_status === "added") { skipped++; problems.push(`${cand.asin || "候选"}: 已纳入`); continue; }
+      const note = trimField(form, "note", 500);
+      if (decision === "ignore") {
+        await runDb(db, "UPDATE market_discovery_candidates SET candidate_status='ignored', note=?, updated_at=unixepoch() WHERE id=? AND owner_id=?", note || cand.note, cand.id, owner);
+        done++; continue;
+      }
+      const inputAsinRaw = trimField(form, `cand_asin_${cand.id}`, 20);
+      const inputTitleRaw = trimField(form, `cand_title_${cand.id}`, 240);
+      let asin = cand.asin;
+      if (inputAsinRaw) {
+        const parsed = normalizeAsin(inputAsinRaw);
+        if (!/^[A-Z0-9]{10}$/.test(parsed)) { skipped++; problems.push(`${cand.asin || "候选"}: ASIN 必须为 10 位字母或数字`); continue; }
+        asin = parsed;
+      }
+      if (!/^[A-Z0-9]{10}$/.test(asin)) { skipped++; problems.push(`${cand.title || "候选"}: 缺少有效 10 位 ASIN，无法${decision === "verify" ? "核实" : "纳入"}`); continue; }
+      if (ownSet.has(asin)) { skipped++; problems.push(`${asin}: 属于自身产品，不能作为竞品`); continue; }
+      if (decision === "verify") {
+        await runDb(db, "UPDATE market_discovery_candidates SET asin=?, title=CASE WHEN ?!='' THEN ? ELSE title END, candidate_status='verified', note=?, updated_at=unixepoch() WHERE id=? AND owner_id=?", asin, inputTitleRaw, inputTitleRaw, note || "已进一步核实 ASIN/标题，待确认纳入", cand.id, owner);
+        done++; continue;
+      }
+      const duplicate = await oneRow(db, "SELECT id,internal_name FROM market_competitors WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND asin=? AND monitor_status!='removed'", ...selfArgs(owner, scope), asin);
+      if (duplicate) { skipped++; problems.push(`${asin}: 已存在有效竞品关联`); continue; }
+      await ensureScope(db, owner, scope, product);
+      const compId = crypto.randomUUID();
+      const name = (cand.title || inputTitleRaw || `候选 ${asin}`).slice(0, 120);
+      const extraNotes = [`来源：AI 发现候选（人工确认纳入，外部身份与字段仍需核实）`, cand.match_reason ? `AI 匹配理由：${cand.match_reason}` : "", cand.data_gap ? `数据缺口：${cand.data_gap}` : "", cand.price || cand.rating || cand.reviews || cand.bsr ? `AI候选字段（未核实）价格 ${cand.price || "—"} ${cand.price_currency || "USD"} / 评分 ${cand.rating || "—"} / 评论 ${cand.reviews || "—"} / BSR ${cand.bsr || "—"}` : ""].filter(Boolean).join("；").slice(0, 500);
+      await runDb(db, `INSERT INTO market_competitors(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,asin,parent_asin,brand,category_name,category_id,title,image_url,internal_name,category,watch_level,monitor_status,identity_verified,added_reason,notes,source,created_by,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active',0,?,?,'ai_discovery','管理员',unixepoch(),unixepoch())`,
+        compId, ...selfArgs(owner, scope), asin, "", cand.brand, cand.category_name, cand.category_id, inputTitleRaw || cand.title, cand.image_url, name, cand.recommended_category || "target", "normal", `AI 发现候选经人工确认纳入：${cand.match_reason || "无理由"}`, extraNotes);
+      await insertCompetitorHistory(db, owner, scope, compId, "add", "relation", "", `ASIN ${asin} / ${name}（AI 发现候选）`, "人工确认 AI 候选纳入监控");
+      await appendScopeVersion(db, owner, scope, product, "competitor_added", `AI 发现候选纳入 ${asin}（${name}）`, "人工确认 AI 候选纳入监控");
+      await runDb(db, "UPDATE market_discovery_candidates SET competitor_id=?, candidate_status='added', note=?, updated_at=unixepoch() WHERE id=? AND owner_id=?", compId, note || "已确认纳入竞品监控（外部字段待核实）", cand.id, owner);
+      done++;
+    }
+    if (done) await syncMarketAlerts(db, owner, scope, period);
+    const saved = decision === "add" ? "discovery_added" : decision === "ignore" ? "discovery_ignored" : "discovery_verified";
+    const extraParams = {m4_panel:"discovery", saved, ...(firstReportId ? {did:firstReportId} : {})};
+    if (problems.length) extraParams.error = `${skipped} 个候选未处理：${problems.slice(0, 4).join("；")}`.slice(0, 240);
+    return {params:{...baseParams(), ...extraParams}, hash:"#m4-drawer"};
+  }
+
+  if (action === "keyword_add") {
+    const competitorId = trimField(form, "competitor_id", 80);
+    const comp = await scopedCompetitor(competitorId);
+    if (!comp || comp.monitor_status === "removed") return fail("竞品不存在或已取消关联。", {m4_panel:"competitor", id:competitorId, ctab:"keywords"});
+    const keyword = trimField(form, "keyword", 160);
+    const observedAt = trimField(form, "observed_at", 10);
+    const nature = String(form.get("nature") || "actual");
+    const source = trimField(form, "source", 120);
+    if (!keyword) return fail("请填写关键词。", {m4_panel:"competitor", id:comp.id, ctab:"keywords"});
+    if (!marketIsValidDate(observedAt)) return fail("观察日期必须为 YYYY-MM-DD。", {m4_panel:"competitor", id:comp.id, ctab:"keywords"});
+    if (!Object.hasOwn(NATURES, nature)) return fail("数据性质必须为实际值或估算值。", {m4_panel:"competitor", id:comp.id, ctab:"keywords"});
+    if (!source) return fail("请填写关键词来源（不能伪造排名数据）。", {m4_panel:"competitor", id:comp.id, ctab:"keywords"});
+    const nrRaw = String(form.get("natural_rank") || "").trim();
+    const arRaw = String(form.get("ad_rank") || "").trim();
+    if (nrRaw && (!/^\d+$/.test(nrRaw) || Number(nrRaw) < 1 || Number(nrRaw) > 9999)) return fail("自然排名必须为正整数（或留空表示未观察）。", {m4_panel:"competitor", id:comp.id, ctab:"keywords"});
+    if (arRaw && (!/^\d+$/.test(arRaw) || Number(arRaw) < 1 || Number(arRaw) > 9999)) return fail("广告排名必须为正整数（或留空表示未观察）。", {m4_panel:"competitor", id:comp.id, ctab:"keywords"});
+    if (!nrRaw && !arRaw) return fail("自然排名与广告排名至少填写一项；未知请留空，不要填 0 假装无排名。", {m4_panel:"competitor", id:comp.id, ctab:"keywords"});
+    await runDb(db, `INSERT INTO market_keyword_observations(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,competitor_id,keyword,natural_rank,ad_rank,observed_at,nature,source,source_ref,note,created_by,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'管理员',unixepoch())`,
+      crypto.randomUUID(), ...selfArgs(owner, scope), comp.id, keyword, nrRaw ? Number(nrRaw) : null, arRaw ? Number(arRaw) : null, observedAt, nature, source, trimField(form, "source_ref", 500), trimField(form, "note", 500));
+    return ok({m4_panel:"competitor", id:comp.id, ctab:"keywords", saved:"keyword_added"}, "#m4-drawer");
+  }
+
+  if (action === "listing_add") {
+    const competitorId = trimField(form, "competitor_id", 80);
+    const comp = await scopedCompetitor(competitorId);
+    if (!comp || comp.monitor_status === "removed") return fail("竞品不存在或已取消关联。", {m4_panel:"competitor", id:competitorId, ctab:"listing"});
+    const title = trimField(form, "listing_title", 300);
+    const observedAt = trimField(form, "observed_at", 10);
+    const source = trimField(form, "source", 120);
+    if (!title) return fail("请填写 Listing 标题快照。", {m4_panel:"competitor", id:comp.id, ctab:"listing"});
+    if (!marketIsValidDate(observedAt)) return fail("观察日期必须为 YYYY-MM-DD。", {m4_panel:"competitor", id:comp.id, ctab:"listing"});
+    if (!source) return fail("请填写 Listing 来源。", {m4_panel:"competitor", id:comp.id, ctab:"listing"});
+    const bullets = String(form.get("bullets") || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 10).map(s => s.slice(0, 500));
+    const imageUrl = trimField(form, "image_url", 500);
+    if (imageUrl && !/^https?:\/\//i.test(imageUrl)) return fail("主图链接需为 http(s) 地址或留空。", {m4_panel:"competitor", id:comp.id, ctab:"listing"});
+    await runDb(db, `INSERT INTO market_listing_snapshots(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,competitor_id,title,bullets_json,specs,image_url,observed_at,source,source_ref,note,created_by,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'管理员',unixepoch())`,
+      crypto.randomUUID(), ...selfArgs(owner, scope), comp.id, title, JSON.stringify(bullets), trimField(form, "specs", 2000), imageUrl, observedAt, source, trimField(form, "source_ref", 500), trimField(form, "note", 500));
+    return ok({m4_panel:"competitor", id:comp.id, ctab:"listing", saved:"listing_added"}, "#m4-drawer");
+  }
+
+  if (action === "review_add") {
+    const competitorId = trimField(form, "competitor_id", 80);
+    const comp = await scopedCompetitor(competitorId);
+    if (!comp || comp.monitor_status === "removed") return fail("竞品不存在或已取消关联。", {m4_panel:"competitor", id:competitorId, ctab:"listing"});
+    const ratingRaw = String(form.get("rating") || "").trim();
+    if (!/^[1-5]$/.test(ratingRaw)) return fail("评论评分必须为 1 至 5 星整数。", {m4_panel:"competitor", id:comp.id, ctab:"listing"});
+    const bodyText = trimField(form, "review_body", 2000);
+    const source = trimField(form, "source", 120);
+    const reviewDate = trimField(form, "review_date", 10);
+    if (!bodyText) return fail("请填写真实评论正文摘录。", {m4_panel:"competitor", id:comp.id, ctab:"listing"});
+    if (!source) return fail("请填写评论来源。", {m4_panel:"competitor", id:comp.id, ctab:"listing"});
+    if (reviewDate && !marketIsValidDate(reviewDate)) return fail("评论日期格式必须为 YYYY-MM-DD。", {m4_panel:"competitor", id:comp.id, ctab:"listing"});
+    if (form.get("rights_confirmed") !== "1") return fail("请确认评论来自可核实的真实来源且已获授权/允许记录，不录入虚构评论。", {m4_panel:"competitor", id:comp.id, ctab:"listing"});
+    await runDb(db, `INSERT INTO market_review_records(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,competitor_id,review_ref,rating,review_title,review_body,review_date,verified_purchase,source,source_ref,authorization_note,created_by,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, '管理员', unixepoch())`,
+      crypto.randomUUID(), ...selfArgs(owner, scope), comp.id, trimField(form, "review_ref", 120), Number(ratingRaw), trimField(form, "review_title", 200), bodyText, reviewDate, form.get("verified_purchase") === "1" ? 1 : 0, source, trimField(form, "source_ref", 500), trimField(form, "authorization_note", 300) || "已确认可核实真实来源");
+    return ok({m4_panel:"competitor", id:comp.id, ctab:"listing", saved:"review_added"}, "#m4-drawer");
+  }
+
+  if (action === "deep_analyze") {
+    const analysisType = String(form.get("analysis_type") || "");
+    const competitorId = trimField(form, "competitor_id", 80);
+    const model = trimField(form, "model", 120);
+    if (!["competitor_keywords", "competitor_listing", "competitor_rhythm"].includes(analysisType)) return fail("竞品深度分析类型无效。", {m4_panel:"competitor", id:competitorId});
+    const comp = await scopedCompetitor(competitorId);
+    if (!comp || comp.monitor_status === "removed") return fail("竞品不存在或已取消关联。", {m4_panel:"competitor", id:competitorId});
+    const ctab = analysisType === "competitor_keywords" ? "keywords" : analysisType === "competitor_listing" ? "listing" : "rhythm";
+    const data = await currentData();
+    const rows = activeModelRows(data, modelRows);
+    const compKey = data.keywordObservations.filter(k => k.competitor_id === comp.id);
+    const compListings = data.listingSnapshots.filter(l => l.competitor_id === comp.id);
+    const compReviews = data.reviewRecords.filter(r => r.competitor_id === comp.id);
+    const compObservations = data.observations.filter(o => o.competitor_id === comp.id);
+    const compEvents = data.events.filter(e => e.competitor_id === comp.id);
+    if (analysisType === "competitor_keywords" && !compKey.length) return fail("尚无该竞品的真实关键词观察记录，无法做关键词深度分析；请先录入已核实关键词排名。", {m4_panel:"competitor", id:comp.id, ctab});
+    if (analysisType === "competitor_listing" && !compListings.length && !compReviews.length) return fail("尚无该竞品的 Listing 快照或真实评论记录，无法做 Listing/评论深度分析；请先人工核实录入。", {m4_panel:"competitor", id:comp.id, ctab});
+    if (analysisType === "competitor_rhythm" && !compObservations.length && !compEvents.length) return fail("尚无该竞品的观测或人工观察记录，无法做运营节奏分析与预测；请先录入真实观察。", {m4_panel:"competitor", id:comp.id, ctab});
+    const modelError = modelNameError(rows, model);
+    if (modelError) return fail(modelError, {m4_panel:"competitor", id:comp.id, ctab});
+    const chosenModel = model || rows[0].model;
+    const compAlerts = data.alerts.filter(a => a.competitor_id === comp.id);
+    const context = buildMarketAiContext({data, product, scope, period, extra:{
+      competitor:{id:comp.id, asin:comp.asin, parent_asin:comp.parent_asin, name:comp.internal_name || comp.asin, brand:comp.brand, title:comp.title, category:comp.category, watch_level:comp.watch_level, monitor_status:comp.monitor_status, category_name:comp.category_name, category_id:comp.category_id, identity_verified:!!comp.identity_verified},
+      competitor_metrics:compObservations.map(o => ({metric:o.metric, value:o.value, unit:o.unit, currency:o.currency, price_type:o.price_type, category_id:o.category_id, period_start:o.period_start, period_end:o.period_end, observed_at:o.observed_at, nature:o.nature, source:o.source, source_ref:o.source_ref, uncertainty:o.uncertainty, note:o.note})),
+      competitor_events:compEvents.map(e => ({observed_at:e.observed_at, event_type:e.event_type, fact:e.fact_text, source:e.source, source_ref:e.source_ref, known_start:e.known_start, known_end:e.known_end, note:e.note, verify_note:e.verify_note})),
+      competitor_alerts:compAlerts.map(a => ({id:a.id, alert_type:a.alert_type, status:a.status, fact_status:a.fact_status, title:a.title, summary:a.summary, observed_at:a.observed_at, period_start:a.period_start, period_end:a.period_end})),
+      competitor_keywords:compKey.map(k => ({keyword:k.keyword, natural_rank:k.natural_rank, ad_rank:k.ad_rank, observed_at:k.observed_at, nature:k.nature, source:k.source, source_ref:k.source_ref, note:k.note})),
+      competitor_listing_snapshots:compListings.map(l => ({title:l.title, bullets:JSON.parse(l.bullets_json || "[]"), specs:l.specs, image_url:l.image_url, observed_at:l.observed_at, source:l.source, source_ref:l.source_ref, note:l.note})),
+      competitor_reviews:compReviews.map(r => ({review_ref:r.review_ref, rating:r.rating, title:r.review_title, body:r.review_body, review_date:r.review_date, verified_purchase:!!r.verified_purchase, source:r.source, source_ref:r.source_ref})),
+      advertising_spend_and_conversion:"未提供，必须列为数据缺口，不得编造"
+    }});
+    const prompt = analysisType === "competitor_keywords" ? buildKeywordPrompt({context}) : analysisType === "competitor_listing" ? buildListingPrompt({context}) : buildRhythmPrompt({context});
+    const started = Date.now();
+    let result;
+    try { result = await callModel({prompt, model:chosenModel, maxTokens:4800}); } catch (error) { result = {ok:false, error:error?.message || "模型调用异常。"}; }
+    const latency = Date.now() - started;
+    if (!result || !result.ok) {
+      const message = result?.error || "模型调用失败，请稍后重试。";
+      await recordAiRun({reportType:analysisType, provider:result?.provider || "", modelId:result?.model || chosenModel, status:"error", error:message, promptSummary:`P04 ${MARKET_REPORT_TYPES[analysisType]}：${comp.internal_name || comp.asin}`, input:{competitor_id:comp.id, period_start:period.start, period_end:period.end}, latency});
+      return fail(`模型调用失败：${message}`, {m4_panel:"competitor", id:comp.id, ctab});
+    }
+    const normalized = normalizeDeepReport(result.data, analysisType);
+    if (!normalized.summary && !normalized.findings.length && !normalized.hypotheses.length && !normalized.recommendations.length && !normalized.forecasts.length && !normalized.listing_differences.length && !normalized.keyword_notes.length && !normalized.timeline_interpretation.length) {
+      const message = "AI 返回内容缺少结构化深度分析字段，请重试。";
+      await recordAiRun({reportType:analysisType, provider:result.provider || "", modelId:result.model || chosenModel, status:"error", error:message, promptSummary:`P04 ${MARKET_REPORT_TYPES[analysisType]}结构校验失败`, input:{competitor_id:comp.id}, output:aiPlain(result.data), latency});
+      return fail(message, {m4_panel:"competitor", id:comp.id, ctab});
+    }
+    const reportId = await insertReport({reportType:analysisType, reportJson:normalized, evidence:normalized.evidence, gaps:normalized.data_gaps, knowledge:[], competitorId:comp.id, scopeId:data.scopes[0]?.id || "", scopeVersion:data.scopes[0]?.version || 0, provider:result.provider || "", modelId:result.model || chosenModel, input:{competitor_id:comp.id, competitor_asin:comp.asin, keyword_count:compKey.length, listing_count:compListings.length, review_count:compReviews.length, observation_count:compObservations.length, event_count:compEvents.length}});
+    await recordAiRun({reportType:analysisType, reportId, provider:result.provider || "", modelId:result.model || chosenModel, status:"success", promptSummary:`P04 ${MARKET_REPORT_TYPES[analysisType]}：${comp.internal_name || comp.asin}`, input:{competitor_id:comp.id}, output:normalized, latency});
+    return ok({m4_panel:"competitor", id:comp.id, ctab, aid:reportId, saved:"deep_analysis_done"}, "#m4-drawer");
+  }
+
+  if (action === "alert_analyze") {
+    const alertId = trimField(form, "id", 80) || trimField(form, "alert_id", 80);
+    const model = trimField(form, "model", 120);
+    const alert = await oneRow(db, "SELECT * FROM market_alerts WHERE id=? AND owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=?", alertId, ...selfArgs(owner, scope));
+    if (!alert) return fail("市场预警不存在或不在当前产品授权范围。", {m4_panel:"alert", aid:alertId});
+    const data = await currentData();
+    const rows = activeModelRows(data, modelRows);
+    const modelError = modelNameError(rows, model);
+    if (modelError) return fail(modelError, {m4_panel:"alert", aid:alert.id});
+    const chosenModel = model || rows[0].model;
+    const comp = alert.competitor_id ? data.competitors.find(c => c.id === alert.competitor_id) || null : null;
+    let evidenceParsed = {};
+    try { evidenceParsed = JSON.parse(alert.evidence_json || "{}"); } catch { evidenceParsed = {}; }
+    const context = buildMarketAiContext({data, product, scope, period, extra:{
+      alert:{id:alert.id, alert_type:alert.alert_type, severity:alert.severity, status:alert.status, fact_status:alert.fact_status, title:alert.title, summary:alert.summary, observed_at:alert.observed_at, period_start:alert.period_start, period_end:alert.period_end, metric:alert.metric, old_value:alert.old_value, new_value:alert.new_value, change_abs:alert.change_abs, change_pct:alert.change_pct, unit:alert.unit, rule_basis:alert.rule_basis, impact:alert.impact, suggestion:alert.suggestion, evidence:evidenceParsed, subject:alert.subject_label || alert.subject_asin},
+      alert_competitor:comp ? {asin:comp.asin, name:comp.internal_name || comp.asin, brand:comp.brand, title:comp.title} : null
+    }});
+    const prompt = buildAlertPrompt({context});
+    const started = Date.now();
+    let result;
+    try { result = await callModel({prompt, model:chosenModel, maxTokens:4200}); } catch (error) { result = {ok:false, error:error?.message || "模型调用异常。"}; }
+    const latency = Date.now() - started;
+    if (!result || !result.ok) {
+      const message = result?.error || "模型调用失败，请稍后重试。";
+      await recordAiRun({reportType:"alert_analysis", provider:result?.provider || "", modelId:result?.model || chosenModel, status:"error", error:message, promptSummary:`P04 预警分析：${alert.title}`, input:{alert_id:alert.id}, latency});
+      return fail(`模型调用失败：${message}`, {m4_panel:"alert", aid:alert.id});
+    }
+    const normalized = normalizeDeepReport(result.data, "alert_analysis");
+    if (!normalized.summary && !normalized.facts.length && !normalized.findings.length && !normalized.recommendations.length && !normalized.impacts.length) {
+      const message = "AI 返回内容缺少结构化预警分析字段，请重试。";
+      await recordAiRun({reportType:"alert_analysis", provider:result.provider || "", modelId:result.model || chosenModel, status:"error", error:message, promptSummary:"P04 预警分析结构校验失败", input:{alert_id:alert.id}, output:aiPlain(result.data), latency});
+      return fail(message, {m4_panel:"alert", aid:alert.id});
+    }
+    const reportId = await insertReport({reportType:"alert_analysis", reportJson:normalized, evidence:normalized.evidence, gaps:normalized.data_gaps, knowledge:[], alertId:alert.id, competitorId:alert.competitor_id || "", scopeId:data.scopes[0]?.id || "", scopeVersion:data.scopes[0]?.version || 0, provider:result.provider || "", modelId:result.model || chosenModel, input:{alert_id:alert.id, alert_type:alert.alert_type, evidence:evidenceParsed}});
+    await recordAiRun({reportType:"alert_analysis", reportId, provider:result.provider || "", modelId:result.model || chosenModel, status:"success", promptSummary:`P04 预警分析：${alert.title}`, input:{alert_id:alert.id}, output:normalized, latency});
+    return ok({m4_panel:"alert", aid:alert.id, raid:reportId, saved:"alert_analysis_done"}, "#m4-drawer");
+  }
+
+  if (action === "trend_node_analyze") {
+    const model = trimField(form, "model", 120);
+    const obsId = trimField(form, "node_obs", 80);
+    const data = await currentData();
+    const rows = activeModelRows(data, modelRows);
+    const modelError = modelNameError(rows, model);
+    if (modelError) return fail(modelError, {m4_panel:"trend_node", ...(obsId ? {node_obs:obsId} : {})});
+    let nodeObs = null;
+    if (obsId) nodeObs = data.observations.find(o => o.id === obsId) || null;
+    if (obsId && !nodeObs) return fail("趋势节点不存在或不在当前产品授权范围。", {m4_panel:"trend_node"});
+    const hasTrendData = data.observations.length || data.events.length;
+    if (!hasTrendData) return fail("尚无真实观察节点数据，无法进行趋势节点 AI 分析；请先录入观测数据。", {m4_panel:"trend_node"});
+    const chosenModel = model || rows[0].model;
+    const nodeSeries = nodeObs ? data.observations.filter(o => o.metric === nodeObs.metric && o.subject_type === nodeObs.subject_type && (nodeObs.subject_type === "self" || o.competitor_id === nodeObs.competitor_id)).slice().sort((a,b) => String(a.observed_at).localeCompare(String(b.observed_at))) : [];
+    const nearbyEvents = nodeObs ? data.events.filter(e => (nodeObs.subject_type === "self" ? e.subject_type === "self" : e.competitor_id === nodeObs.competitor_id) && String(e.observed_at || "").slice(0,10) >= addDays(String(nodeObs.observed_at).slice(0,10), -7) && String(e.observed_at || "").slice(0,10) <= addDays(String(nodeObs.observed_at).slice(0,10), 7)) : [];
+    const relatedAlerts = nodeObs ? data.alerts.filter(a => a.subject_asin === nodeObs.subject_asin && (a.period_start === nodeObs.period_start || a.observed_at === nodeObs.observed_at)) : [];
+    const context = buildMarketAiContext({data, product, scope, period, extra:{
+      trend_node:nodeObs ? {
+        observation_id:nodeObs.id, metric:nodeObs.metric, subject_type:nodeObs.subject_type, subject_asin:nodeObs.subject_asin, subject_label:nodeObs.subject_label, value:nodeObs.value, unit:nodeObs.unit, currency:nodeObs.currency, price_type:nodeObs.price_type, category_id:nodeObs.category_id, period_start:nodeObs.period_start, period_end:nodeObs.period_end, observed_at:nodeObs.observed_at, nature:nodeObs.nature, source:nodeObs.source, source_ref:nodeObs.source_ref, uncertainty:nodeObs.uncertainty, note:nodeObs.note,
+        series:nodeSeries.map(o => ({observed_at:o.observed_at, period_start:o.period_start, period_end:o.period_end, value:o.value, unit:o.unit, nature:o.nature, source:o.source, note:o.note})),
+        nearby_events:nearbyEvents.map(e => ({observed_at:e.observed_at, event_type:e.event_type, fact:e.fact_text, known_start:e.known_start, known_end:e.known_end, source:e.source, verify_note:e.verify_note})),
+        related_alerts:relatedAlerts.map(a => ({id:a.id, title:a.title, alert_type:a.alert_type, summary:a.summary, status:a.status}))
+      } : {mode:"market_demand_period", period_start:period.start, period_end:period.end}
+    }});
+    const prompt = buildTrendNodePrompt({context});
+    const started = Date.now();
+    let result;
+    try { result = await callModel({prompt, model:chosenModel, maxTokens:4200}); } catch (error) { result = {ok:false, error:error?.message || "模型调用异常。"}; }
+    const latency = Date.now() - started;
+    if (!result || !result.ok) {
+      const message = result?.error || "模型调用失败，请稍后重试。";
+      await recordAiRun({reportType:"trend_node", provider:result?.provider || "", modelId:result?.model || chosenModel, status:"error", error:message, promptSummary:`P04 趋势节点分析：${obsId || period.start}`, input:{node_obs_id:obsId, period_start:period.start, period_end:period.end}, latency});
+      return fail(`模型调用失败：${message}`, {m4_panel:"trend_node", ...(obsId ? {node_obs:obsId} : {})});
+    }
+    const normalized = normalizeDeepReport(result.data, "trend_node");
+    if (!normalized.summary && !normalized.findings.length && !normalized.hypotheses.length && !normalized.recommendations.length && !normalized.forecasts.length) {
+      const message = "AI 返回内容缺少结构化趋势分析字段，请重试。";
+      await recordAiRun({reportType:"trend_node", provider:result.provider || "", modelId:result.model || chosenModel, status:"error", error:message, promptSummary:"P04 趋势节点分析结构校验失败", input:{node_obs_id:obsId}, output:aiPlain(result.data), latency});
+      return fail(message, {m4_panel:"trend_node", ...(obsId ? {node_obs:obsId} : {})});
+    }
+    const reportId = await insertReport({reportType:"trend_node", reportJson:normalized, evidence:normalized.evidence, gaps:normalized.data_gaps, knowledge:[], nodeObsId:obsId, competitorId:nodeObs?.competitor_id || "", scopeId:data.scopes[0]?.id || "", scopeVersion:data.scopes[0]?.version || 0, provider:result.provider || "", modelId:result.model || chosenModel, input:{node_obs_id:obsId, metric:nodeObs?.metric || "", subject_asin:nodeObs?.subject_asin || "", period_start:nodeObs?.period_start || period.start, period_end:nodeObs?.period_end || period.end, nearby_events:nearbyEvents.length, related_alerts:relatedAlerts.length}});
+    await recordAiRun({reportType:"trend_node", reportId, provider:result.provider || "", modelId:result.model || chosenModel, status:"success", promptSummary:`P04 趋势节点分析：${nodeObs ? nodeObs.metric + " " + nodeObs.subject_asin : period.start + "~" + period.end}`, input:{node_obs_id:obsId}, output:normalized, latency});
+    return ok({m4_panel:"trend_node", ...(obsId ? {node_obs:obsId} : {}), aid:reportId, saved:"trend_analysis_done"}, "#m4-drawer");
+  }
+
+  if (action === "report_task") {
+    const id = trimField(form, "id", 80) || trimField(form, "aid", 80);
+    const report = await scopedReport(id);
+    if (!report) return fail("AI 报告不存在或不在当前产品授权范围。");
+    if (report.task_id) {
+      const existing = await oneRow(db, "SELECT id FROM tasks WHERE id=? AND owner_id=?", report.task_id, owner);
+      if (existing) return ok({saved:"task_exists", m4_panel:"analysis", aid:report.id}, "#m4-drawer");
+    }
+    const taskId = await createTaskForReport(report);
+    await runDb(db, "UPDATE market_ai_reports SET task_id=? WHERE id=? AND owner_id=?", taskId, report.id, owner);
+    if (report.report_type === "alert_analysis" && report.alert_id) return ok({m4_panel:"alert", aid:report.alert_id, saved:"task_created"}, "#m4-drawer");
+    if (["competitor_keywords", "competitor_listing", "competitor_rhythm"].includes(report.report_type) && report.competitor_id) {
+      const ctab = report.report_type === "competitor_keywords" ? "keywords" : report.report_type === "competitor_listing" ? "listing" : "rhythm";
+      return ok({m4_panel:"competitor", id:report.competitor_id, ctab, saved:"task_created"}, "#m4-drawer");
+    }
+    if (report.report_type === "trend_node") return ok({m4_panel:"trend_node", ...(report.node_obs_id ? {node_obs:report.node_obs_id} : {}), aid:report.id, saved:"task_created"}, "#m4-drawer");
+    return ok({m4_panel:"analysis", aid:report.id, atab:"summary", saved:"task_created"}, "#m4-drawer");
+  }
+
   return fail("未知操作。");
 }
 
-export async function renderMarketPage({url, product, scope, esc, productHref, formatUtcTime, db, owner}) {
+export async function renderMarketPage({url, product, scope, esc, productHref, formatUtcTime, db, owner, modelRows = []}) {
   const period = normalizePeriod(url.searchParams);
   const data = await loadMarketData(db, owner, scope, period);
   const {model, competitors, observations, events, alerts} = data;
+  const aiReports = data.aiReports || [];
+  const successReports = aiReports.filter(r => r.status === "success");
+  const discoveryCandidates = data.discoveryCandidates || [];
+  const keywordObservations = data.keywordObservations || [];
+  const listingSnapshots = data.listingSnapshots || [];
+  const reviewRecords = data.reviewRecords || [];
+  const aiRuns = data.aiRuns || [];
+  const availableModels = activeModelRows(data, modelRows);
   const activeCompetitors = competitors.filter(c => c.monitor_status !== "removed");
   const activeMap = Object.fromEntries(activeCompetitors.map(c => [c.id, c]));
   const currentScope = data.scopes[0] || null;
@@ -939,8 +1424,34 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     observation_added:"人工观察已保存。", scan_created:"巡检完成，发现并记录新的市场变化/数据异常。",
     scan_no_new:"巡检完成；没有新的未记录变化（已有预警保持去重）。", alert_observing:"已设为继续观察并记录复核条件。",
     alert_in_progress:"已开始处理并记录历史。", alert_resolved:"已标记处理并记录结果说明（不代表风险已实际解决）。",
-    task_created:"已创建统一人工任务并关联本预警。", task_exists:"该预警已有关联任务，未重复创建。"
+    task_created:"已创建统一人工任务并关联报告。", task_exists:"该对象已有关联任务，未重复创建。",
+    analysis_done:"AI 市场分析已完成并保存结构化报告（六视图与预测已分层）。", analysis_done_task:"AI 市场分析已完成，并已创建 09 人工分析任务。",
+    discovery_done:"AI 发现竞品已完成：候选已保存，未确认候选不进入市场需求样本。", discovery_added:"所选候选已由人工确认纳入竞品监控并生成范围版本。",
+    discovery_ignored:"所选候选已标记忽略，不影响当前样本。", discovery_verified:"所选候选已更新核实信息；仍为未纳入状态，需人工确认后才进入样本。",
+    keyword_added:"关键词观察记录已保存。", listing_added:"Listing 快照已保存。", review_added:"真实评论摘录已保存。",
+    deep_analysis_done:"竞品深度分析已完成并保存报告（事实与假设/预测分层）。", alert_analysis_done:"预警 AI 分析已完成并保存。",
+    trend_analysis_done:"趋势节点 AI 分析已完成并保存（历史事实与预测分层）。"
   }[saved] || "";
+  const modelOptions = selected => availableModels.length
+    ? availableModels.map(row => `<option value="${esc(row.model)}"${row.model === selected ? " selected" : ""}>${esc(row.provider || "模型")} · ${esc(row.model)}</option>`).join("")
+    : `<option value="">尚未配置已验证模型</option>`;
+  const modelFormNote = availableModels.length ? "" : `<p class="alert error">尚未配置已验证 AI 模型。请先前往 <a href="/ai">AI 与集成</a> 完成模型连接与验证；当前不会伪造分析结果。</p>`;
+  const reportStale = report => {
+    if (!report) return "";
+    const reasons = [];
+    if (Number(report.scope_version || 0) !== Number(currentScope?.version || 0)) reasons.push(`市场范围版本已变化（报告 v${report.scope_version || 0} → 当前 v${currentScope?.version || 0}）`);
+    if (report.report_type === "market_analysis" && (report.period_start !== period.start || report.period_end !== period.end)) reasons.push(`统计周期已变化（报告 ${report.period_start}~${report.period_end} → 当前 ${period.start}~${period.end}）`);
+    return reasons.length ? reasons.join("；") + "，请重新分析。" : "";
+  };
+  const staleTag = report => { const reason = reportStale(report); return reason ? `<span class="status-tag warn small">报告已过期：${esc(reason)}</span>` : `<span class="status-tag ok small">与当前范围/周期一致</span>`; };
+  const reportMeta = report => `<div class="m4-report-meta"><p class="field-note">模型：${esc(report.provider || "未记录")} / ${esc(report.model_id || "未记录")} · 生成时间 ${esc(String(formatUtcTime(report.created_at) || ""))} · 报告周期 ${esc(report.period_start || "未记录")} 至 ${esc(report.period_end || "未记录")} · 范围 v${esc(report.scope_version || 0)} · ${staleTag(report)}</p>
+    ${report.question ? `<p class="field-note">用户问题：${esc(report.question)}</p>` : ""}
+    <div class="m4-actions">${report.task_id ? `<span class="status-tag ok">已关联任务</span><a href="/workspace?task=${encodeURIComponent(report.task_id)}#w09-drawer">查看统一任务</a>` : `<form class="inline-form" method="post" action="/products/market">${periodHidden()}<input type="hidden" name="action" value="report_task"><input type="hidden" name="id" value="${esc(report.id)}"><button type="submit">创建 09 人工处理任务</button></form>`}${report.report_type === "market_analysis" ? `<a class="button-link" href="${esc(productHref(product, "/products/plan", {...queryBase, analysis:1, atab:"suggestions"}) + "#w05-analysis-drawer")}">生成计划调整建议 W18（进入 P03）</a>` : ""}</div></div>`;
+  const reportJsonOf = report => { try { return JSON.parse(report.report_json || "{}"); } catch { return {}; } };
+  const latestMarketReport = successReports.find(r => r.report_type === "market_analysis") || null;
+  const displayMarketReport = url.searchParams.get("aid") ? successReports.find(r => r.id === url.searchParams.get("aid") && r.report_type === "market_analysis") || latestMarketReport : latestMarketReport;
+  const latestDiscoveryReport = successReports.find(r => r.report_type === "discovery") || null;
+  const displayDiscoveryReport = url.searchParams.get("did") ? successReports.find(r => r.id === url.searchParams.get("did") && r.report_type === "discovery") || latestDiscoveryReport : latestDiscoveryReport;
   const categoryFilter = url.searchParams.get("mcat") || "";
   const watchFilter = url.searchParams.get("mwatch") || "";
   const href = (extra = {}, hash = "") => {
@@ -998,8 +1509,8 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
   const overviewSection = `<div class="m4-page">
     <section class="m4-hero card">
       <div class="m4-hero-head">
-        <div><p class="eyebrow">P04 市场与竞品 · 第一次交付（核心闭环）</p><h2>当前市场概况</h2><p class="field-note">统计周期 ${esc(period.start)} 至 ${esc(period.end)}（UTC）· 上期 ${esc(period.previousLabel)} · ${esc(scopeChip)} · 查询时间 ${esc(fmtTime(Math.floor(Date.now()/1000)))}</p></div>
-        <div class="m4-actions"><a class="button-link" href="${esc(href({m4_panel:"scope", stab:"definition"}, "#m4-drawer"))}">设置市场范围 W01</a><a class="button-link" href="${esc(href({m4_panel:"data"}, "#m4-drawer"))}">录入观测数据</a><a class="button-link" href="${esc(href({m4_panel:"add"}, "#m4-drawer"))}">添加竞品 W06</a></div>
+        <div><p class="eyebrow">P04 市场与竞品 · 第二次交付（AI 市场分析/发现竞品/深度分析与预测）</p><h2>当前市场概况</h2><p class="field-note">统计周期 ${esc(period.start)} 至 ${esc(period.end)}（UTC）· 上期 ${esc(period.previousLabel)} · ${esc(scopeChip)} · 查询时间 ${esc(fmtTime(Math.floor(Date.now()/1000)))}</p></div>
+        <div class="m4-actions"><a class="button-link" href="${esc(href({m4_panel:"scope", stab:"definition"}, "#m4-drawer"))}">设置市场范围 W01</a><a class="button-link" href="${esc(href({m4_panel:"data"}, "#m4-drawer"))}">录入观测数据</a><a class="button-link" href="${esc(href({m4_panel:"add"}, "#m4-drawer"))}">添加竞品 W06</a><a class="button-link" href="${esc(href({m4_panel:"analysis"}, "#m4-drawer"))}">AI 市场分析 W04</a><a class="button-link" href="${esc(href({m4_panel:"discovery"}, "#m4-drawer"))}">AI 发现竞品 W07</a></div>
       </div>
       <div class="m4-period-row">${periodForm}</div>
       ${error ? `<p class="alert error" role="alert">${esc(error)}</p>` : ""}
@@ -1015,9 +1526,9 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     </section>
 
     <section class="m4-section card" id="market-ai">
-      <div class="section-head"><h2>02 AI 市场分析与判断（第二次交付）</h2><span class="status-tag warn">待第二次接入</span></div>
-      <p>${esc(PHASE1_DEFERRED)}</p>
-      <p class="field-note">当前市场概况所有数值均由程序按已录入观测数据确定性计算；未接入外部竞品数据接口时，页面明确标注数据来自人工核实/录入，模型不会估算缺失事实。</p>
+      <div class="section-head"><h2>02 AI 市场分析与判断（W04/W05）</h2><div class="m4-actions"><a href="${esc(href({m4_panel:"analysis"}, "#m4-drawer"))}">查看六视图 W04</a><a href="${esc(href({m4_panel:"analysis", atab:"config"}, "#m4-drawer"))}">发起/重新分析 W05</a><a href="${esc(href({m4_panel:"discovery"}, "#m4-drawer"))}">AI 发现竞品 W07</a></div></div>
+      ${latestMarketReport ? `<p class="field-note">${staleTag(latestMarketReport)} 模型 ${esc(latestMarketReport.provider || "未记录")} / ${esc(latestMarketReport.model_id || "未记录")} · 生成于 ${esc(fmtTime(latestMarketReport.created_at))}</p><p><strong>${esc(reportJsonOf(latestMarketReport).summary || reportJsonOf(latestMarketReport).market_judgment?.conclusion || "已生成结构化报告")}</strong></p><div class="m4-actions"><a class="button-link" href="${esc(href({m4_panel:"analysis", aid:latestMarketReport.id, atab:"summary"}, "#m4-drawer"))}">打开六视图报告 W04</a>${latestMarketReport.task_id ? `<a href="/workspace?task=${encodeURIComponent(latestMarketReport.task_id)}#w09-drawer">查看关联任务</a>` : ""}</div>` : `<p class="empty-state">尚未生成 AI 市场分析。完成市场范围、竞品与观测数据录入后，通过 W05 选择已验证模型发起分析；缺失数据会列入缺口，不会伪造。</p><div class="m4-actions"><a class="button-link" href="${esc(href({m4_panel:"analysis", atab:"config"}, "#m4-drawer"))}">前往 W05 发起市场分析</a><a class="button-link" href="${esc(href({m4_panel:"discovery"}, "#m4-drawer"))}">前往 W07 AI 发现竞品</a></div>`}
+      <p class="field-note">${esc(PHASE1_DEFERRED)}</p>
     </section>
 
     <section class="m4-section card" id="market-competitors">
@@ -1098,7 +1609,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     <td>${esc(p.date)}${p.periodStart ? `<small>周期 ${esc(p.periodStart)}~${esc(p.periodEnd)}</small>` : ""}</td><td>${esc(p.label)}</td><td><strong>${esc(p.text)}</strong><small>${esc(p.source)}${p.note ? " · " + esc(p.note) : ""}</small></td><td>${esc(p.coverage || "—")}${p.nature ? `<small>${esc(NATURES[p.nature] || p.nature)}</small>` : ""}</td>
     <td><a href="${esc(href(p.observationId ? {m4_panel:"trend_node", node_obs:p.observationId} : {m4_panel:"trend_node", metric:"sales", ps:p.periodStart, pe:p.periodEnd}, "#m4-drawer"))}">节点详情 W15</a></td></tr>`).join("");
   const trendSection = `<section class="m4-section card" id="market-trends">
-    <div class="section-head"><h2>04 市场需求与竞品趋势（W14 真实历史节点）</h2></div>
+    <div class="section-head"><h2>04 市场需求与竞品趋势（W14 真实历史节点 + 预测分层）</h2><div class="m4-actions"><a class="button-link" href="${esc(href({m4_panel:"trend_node", metric:"sales", ps:period.start, pe:period.end}, "#m4-drawer"))}">AI 趋势分析 W15</a></div></div>
     <form class="m4-filter-form" method="get" action="/products/market">
       <input type="hidden" name="store" value="${esc(product.storeId)}"><input type="hidden" name="asin" value="${esc(product.asin)}"><input type="hidden" name="sku" value="${esc(product.sku)}">
       ${Object.entries(queryBase).map(([k,v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("")}
@@ -1107,8 +1618,13 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
       <label>开始<input type="date" name="trend_from" value="${esc(trendFrom)}"></label><label>结束<input type="date" name="trend_to" value="${esc(trendTo)}"></label>
       <button type="submit">应用趋势筛选</button>
     </form>
-    <p class="field-note">只展示真实录入的观察节点与周期，不补造连续曲线；预测分层、活动节奏AI解释与竞品关键词/评论深度趋势在第二次或后续阶段接入。活动观察与推测分开列示。</p>
+    <p class="field-note">只展示真实录入的观察节点与周期，不补造连续曲线；AI 运营节奏解释与未来预测在下方及竞品详情中分层展示，预测非事实；活动观察与推测分开列示。</p>
     <div class="table-scroll"><table class="product-table"><thead><tr><th>真实观察日期 / 周期</th><th>对象</th><th>指标值 / 来源</th><th>覆盖 / 性质</th><th>详情</th></tr></thead><tbody>${trendPointRows || `<tr><td colspan="5">暂无所选范围的历史观察，待获取；不补造趋势线。</td></tr>`}</tbody></table></div>
+    ${(() => {
+      const trendReports = successReports.filter(r => r.report_type === "trend_node" || r.report_type === "competitor_rhythm").slice(0, 3);
+      if (!trendReports.length) return `<details class="m4-gaps"><summary>AI 趋势解读与预测（暂无）</summary><p class="field-note">在 W15 节点详情或竞品详情“运营节奏”中基于真实观察生成，不补造趋势线。</p></details>`;
+      return `<details class="m4-gaps" open><summary>AI 趋势解读与预测（${trendReports.length} 条，历史事实与预测分层）</summary>${trendReports.map(report => { const rj = reportJsonOf(report); return `<div class="m4-ai-item"><strong>${esc(MARKET_REPORT_TYPES[report.report_type] || report.report_type)}</strong> <small>${esc(fmtTime(report.created_at))} · ${esc(report.model_id || "")}</small><p>${esc(rj.summary || "")}</p>${renderForecasts(rj.forecasts || [], esc)}</div>`; }).join("")}</details>`;
+    })()}
   </section>`;
 
   // Market alerts summary
@@ -1126,7 +1642,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     ${openAlerts.length ? `<div class="table-scroll"><table class="product-table"><thead><tr><th>优先级 / 状态</th><th>事件 / 对象</th><th>真实观察时间</th><th>摘要</th><th>处理</th></tr></thead><tbody>${openAlerts.slice(0, 8).map(a => alertRowHtml(a, false)).join("")}</tbody></table></div>` : `<p class="empty-state">当前没有未处理市场预警。录入竞品观测数据后点击“立即巡检”，或等待 P09 自动巡检接入。</p>`}
     <p class="overview-links"><a href="${esc(href({m4_panel:"data"}, "#m4-drawer"))}">录入观测数据</a> · <a href="${esc(productHref(product, "/products/plan", {...queryBase, analysis:1, atab:"suggestions"}) + "#w05-analysis-drawer")}">运营计划调整 W18（复用 P03 候选重规划入口）</a></p>
   </section>
-  <p class="field-note m4-foot">P04 第二次将接入：AI 市场分析六视图（W04/W05）、AI 发现竞品（W07）、竞品详情关键词/Listing/评论深度分析与预测；不会自动修改生效方案或执行外部平台调价/活动。外部竞品销量、价格、BSR 等数据源尚未验证接入，当前数据须通过人工核实录入并标明来源与性质。</p>
+  <p class="field-note m4-foot">P04 第二次已接入：AI 市场分析六视图（W04/W05）、AI 发现竞品（W07）、竞品关键词/Listing/评论深度分析与运营节奏/趋势预测；AI 仅基于已录入且有来源的数据分析，缺失或外部未接入项明确列为缺口，不伪造事实。任何建议均需人工确认，不自动修改生效方案或执行外部平台调价/活动。</p>
   </div>`;
 
   function periodHidden() {
@@ -1315,6 +1831,95 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     </form>`);
   }
 
+  if (panel === "analysis") {
+    const atab = ["summary", "history", "config"].includes(url.searchParams.get("atab") || "") ? url.searchParams.get("atab") : "summary";
+    const tabs = `<nav class="drawer-tabs" aria-label="AI 市场分析视图">${[["summary","1 六视图 W04"],["history","2 报告历史"],["config","3 发起/重新分析 W05"]].map(([k,v]) => `<a href="${esc(href({m4_panel:"analysis", atab:k, ...(displayMarketReport && k !== "config" ? {aid:displayMarketReport.id} : {})}, "#m4-drawer"))}"${atab===k?' aria-current="page"':""}>${esc(v)}</a>`).join("")}</nav>`;
+    let body = "";
+    if (atab === "summary") {
+      if (!displayMarketReport) {
+        body = `<div class="empty-state"><strong>尚无 AI 市场分析报告</strong><p>请在“发起/重新分析 W05”选择已验证模型并发起分析；系统只向模型提供已录入的市场范围、竞品、观测、预警、目标/方案与已核实规则，缺失项会列入数据缺口，不伪造结论。</p><a class="button-link" href="${esc(href({m4_panel:"analysis", atab:"config"}, "#m4-drawer"))}">前往 W05 发起分析</a></div>`;
+      } else {
+        const rj = reportJsonOf(displayMarketReport);
+        body = `${reportMeta(displayMarketReport)}${renderMarketReport(rj, esc)}`;
+      }
+    } else if (atab === "history") {
+      const marketReports = aiReports.filter(r => r.report_type === "market_analysis");
+      const marketRuns = aiRuns.filter(r => r.report_type === "market_analysis");
+      body = `<p class="field-note">保留每次成功报告与失败调用记录；模型调用失败不会生成占位报告。范围版本或统计周期变化后旧报告标记为已过期，可重新分析保留历史。</p>
+        <h3>市场分析报告（${marketReports.length}）</h3>
+        ${marketReports.length ? `<div class="table-scroll"><table class="product-table"><thead><tr><th>生成时间 / 模型</th><th>周期 / 范围版本</th><th>状态</th><th>摘要</th><th>操作</th></tr></thead><tbody>${marketReports.map(r => { const rj = reportJsonOf(r); return `<tr><td>${esc(fmtTime(r.created_at))}<small>${esc(r.provider || "")} / ${esc(r.model_id || "")}</small></td><td>${esc(r.period_start)}~${esc(r.period_end)}<small>范围 v${esc(r.scope_version || 0)}</small></td><td>${r.status === "success" ? staleTag(r) : `<span class="status-tag warn small">失败</span>`}</td><td>${esc(rj.summary || r.error || "—")}</td><td><a href="${esc(href({m4_panel:"analysis", aid:r.id, atab:"summary"}, "#m4-drawer"))}">查看六视图 W04</a></td></tr>`; }).join("")}</tbody></table></div>` : `<p class="muted">暂无市场分析报告。</p>`}
+        <h3>模型调用审计（最近 ${marketRuns.length} 次）</h3>
+        ${marketRuns.length ? `<div class="table-scroll"><table class="product-table"><thead><tr><th>时间 / 模型</th><th>状态</th><th>说明</th><th>耗时</th></tr></thead><tbody>${marketRuns.slice(0, 20).map(run => `<tr><td>${esc(fmtTime(run.created_at))}<small>${esc(run.provider || "")} / ${esc(run.model_id || "")}</small></td><td><span class="status-tag ${run.status === "success" ? "ok" : "warn"} small">${run.status === "success" ? "成功" : "失败"}</span></td><td>${esc(run.error || run.prompt_summary || "—")}</td><td>${esc(run.latency_ms || 0)} ms</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">暂无市场分析调用记录。</p>`}`;
+    } else {
+      const activeIds = new Set(activeCompetitors.map(c => c.id));
+      const hasData = activeCompetitors.length && (observations.some(o => o.subject_type === "self" || activeIds.has(o.competitor_id) || !o.competitor_id) || events.some(e => activeIds.has(e.competitor_id) || e.subject_type === "self") || alerts.length);
+      body = `<form class="p03-form" method="post" action="/products/market">
+        ${hiddenPeriod}<input type="hidden" name="action" value="analysis_run">
+        ${modelFormNote}
+        <div class="m4-ai-callout"><strong>本次分析将使用以下真实数据：</strong><ul>
+          <li>市场范围：${currentScope ? `v${currentScope.version} ${esc(currentScope.name)}（类目 ${esc(currentScope.category_name || "未填")}，关键词 ${esc(currentScope.keywords || "未填")}，参考价 ${esc(currentScope.price_currency || "USD")} ${esc(currentScope.price_min ?? "—")}–${esc(currentScope.price_max ?? "—")}）` : "尚未建立 W01 市场范围"}</li>
+          <li>竞品样本：${activeCompetitors.length ? `${activeCompetitors.length} 个（${activeCompetitors.map(c => esc(c.internal_name || c.asin)).join("、")}）` : "暂无有效竞品"}</li>
+          <li>观测数据：${observations.length} 条数值观测（${observations.filter(o => o.nature === "estimated").length} 条估算）· ${events.length} 条人工观察 · ${alerts.length} 条市场预警</li>
+          <li>目标与方案：${data.activeGoals?.[0] ? `生效目标 v${data.activeGoals[0].version} ${esc(data.activeGoals[0].name)}` : "无生效目标"} · ${data.activePlans?.[0] ? `生效方案 v${data.activePlans[0].version} ${esc(data.activePlans[0].name)}` : "无生效方案"}</li>
+          <li>已核实人工规则：${data.verifiedRules?.length || 0} 条；P10 知识库未接入，不会引用或编造知识 ID。</li>
+          <li>外部接口状态：${esc("销量/价格/BSR/关键词/Listing/评论外部接口均未验证接入，仅使用已录入且有来源的数据。")}</li>
+        </ul></div>
+        ${!hasData ? `<p class="alert error">当前尚无有效的竞品观测/事件数据，无法发起有依据的市场分析；请先完成 W06 与 W03 数据录入。</p>` : ""}
+        <div class="form-grid">
+          <label>已验证模型<select name="model"${availableModels.length ? "" : " disabled"}>${modelOptions("")}</select></label>
+          <label>关联 09 人工分析任务<select name="create_task"><option value="0">仅生成报告</option><option value="1" selected>同时创建 09 人工分析任务</option></select></label>
+        </div>
+        <label>本次分析重点 / 问题（可选，最多 800 字）<textarea name="question" rows="3" maxlength="800" placeholder="例如：重点判断竞品降价是否带来销量转移、对自身价格与库存的影响，以及需要核实的条件"></textarea></label>
+        <p class="field-note">模型调用将记录到市场 AI 调用审计；若失败会记录错误且不生成占位结论。分析输出六视图（市场判断、竞争格局、风险机会、对自身影响、运营建议、数据与知识）与情景预测；建议不会自动执行。</p>
+        <button type="submit"${availableModels.length ? "" : " disabled"}>${latestMarketReport ? "重新分析并生成新报告 W05" : "确认发起 AI 市场分析 W05"}</button>
+        ${availableModels.length ? "" : `<a href="/ai">前往 AI 与集成配置模型</a>`}
+      </form>`;
+    }
+    overlays += drawerOpen("AI 市场分析与判断 W04/W05", body, tabs, "m4-drawer-wide");
+  }
+
+  if (panel === "discovery") {
+    const discoveryReports = aiReports.filter(r => r.report_type === "discovery");
+    const selectedReport = displayDiscoveryReport;
+    const batchCandidates = selectedReport ? discoveryCandidates.filter(c => c.report_id === selectedReport.id) : [];
+    const directions = selectedReport ? reportJsonOf(selectedReport).search_directions || [] : [];
+    const historyLinks = discoveryReports.length ? `<p class="field-note">历史批次：${discoveryReports.slice(0, 8).map(r => `<a href="${esc(href({m4_panel:"discovery", did:r.id}, "#m4-drawer"))}">${esc(fmtTime(r.created_at))}（${esc(r.model_id || "模型")}）</a>`).join(" · ")}</p>` : "";
+    const candidateRows = batchCandidates.map(c => {
+      const statusText = DISCOVERY_STATUS[c.candidate_status] || c.candidate_status;
+      const disabled = c.candidate_status === "added" || c.candidate_status === "ignored";
+      return `<tr>
+        <td><input type="checkbox" name="ids" value="${esc(c.id)}"${disabled ? " disabled" : ""} aria-label="选择候选 ${esc(c.asin || c.title || c.id)}"></td>
+        <td>${c.asin ? `<input name="cand_asin_${esc(c.id)}" value="${esc(c.asin)}" maxlength="10" size="12" aria-label="候选 ASIN">` : `<input name="cand_asin_${esc(c.id)}" value="" maxlength="10" size="12" placeholder="待核实10位ASIN" aria-label="候选 ASIN">`}${c.title ? `<small>${esc(c.title)}</small>` : `<input name="cand_title_${esc(c.id)}" value="" maxlength="240" placeholder="可补充核实标题" aria-label="候选标题">`}</td>
+        <td>${esc(c.brand || "—")}<small>${esc(c.category_name || "类目待核实")}${c.category_id ? " · " + esc(c.category_id) : ""}</small></td>
+        <td>${esc(c.price || "—")} ${esc(c.price_currency || "USD")}<small>评分 ${esc(c.rating || "—")} · 评论 ${esc(c.reviews || "—")} · BSR ${esc(c.bsr || "—")}</small></td>
+        <td>${esc(MARKET_CATEGORIES[c.recommended_category] || c.recommended_category)}<small>${esc(c.match_reason || "未提供理由")}</small></td>
+        <td>${esc(c.data_gap || "未列缺口")}<small>${esc(c.source || "AI 候选（外部身份与字段待核实）")}</small></td>
+        <td><span class="status-tag ${c.candidate_status === "added" ? "ok" : c.candidate_status === "ignored" ? "" : "warn"} small">${esc(statusText)}</span>${c.note ? `<small>${esc(c.note)}</small>` : ""}${c.competitor_id ? `<small>已关联竞品 ${esc(c.competitor_id.slice(0, 8))}</small>` : ""}</td>
+      </tr>`;
+    }).join("");
+    const candidateForm = selectedReport ? `<h3>候选竞品（本批 ${batchCandidates.length} 个）</h3>
+      <p class="field-note">AI 候选均为“外部身份与字段待核实”。勾选后可：① 进一步核实（可修正 ASIN/标题，仅标记已核实，不进入样本）；② 确认纳入（写入竞品关联并生成范围版本，外部字段仍需核实）；③ 忽略（不进入样本）。未确认候选不改变市场需求样本，不会伪造字段。</p>
+      ${batchCandidates.length ? `<form method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="discovery_batch">
+        <div class="table-scroll"><table class="product-table"><thead><tr><th>选择</th><th>ASIN / 标题</th><th>品牌 / 类目</th><th>候选字段（未核实）</th><th>推荐分类 / 匹配理由</th><th>数据缺口 / 来源</th><th>状态</th></tr></thead><tbody>${candidateRows}</tbody></table></div>
+        <div class="form-grid"><label>处理方式<select name="decision"><option value="verify">进一步核实（仍不纳入样本）</option><option value="add">确认纳入竞品监控</option><option value="ignore">忽略候选</option></select></label><label>核实 / 处理备注（可选）<input name="note" maxlength="500" placeholder="例如：已核对 Amazon 美国站页面，标题/品牌已核实"></label></div>
+        <button type="submit">对所选候选执行</button>
+      </form>` : `<p class="empty-state">本批次模型未返回候选；请参考上方搜索方向，通过 W06 人工添加竞品，或补充条件重新发起 W07。</p>`}` : "";
+    const body = `<form class="p03-form" method="post" action="/products/market">
+        ${hiddenPeriod}<input type="hidden" name="action" value="discovery_run">
+        ${modelFormNote}
+        <p class="field-note">W07 依据市场范围（类目、关键词、价格带、产品属性）与补充条件生成候选竞品与检索方向；模型不会声称已实时访问 Amazon，候选字段默认未核实。可粘贴已核实的候选池供模型筛选排序，未确认候选不进入市场需求样本。</p>
+        ${currentScope ? `<p class="field-note">当前市场范围：v${currentScope.version} ${esc(currentScope.name)} · 类目 ${esc(currentScope.category_name || "未填")} · 关键词 ${esc(currentScope.keywords || "未填")} · 参考价 ${esc(currentScope.price_currency || "USD")} ${esc(currentScope.price_min ?? "—")}–${esc(currentScope.price_max ?? "—")}</p>` : `<p class="alert error">尚未建立市场范围 W01；请先设置类目、关键词与价格带。</p>`}
+        <label>补充发现条件（可选，最多 1200 字）<textarea name="criteria" rows="2" maxlength="1200" placeholder="例如：寻找同用途、厨房收纳类、$15–$35、带透明盖、至少 500 条评论的美国站直接竞品"></textarea></label>
+        <label>已核实候选池（可选，每行一个；格式：ASIN | 标题 | 品牌 | 类目 | 价格 | 评分 | 评论数 | BSR）<textarea name="candidate_pool" rows="3" maxlength="4000" placeholder="若提供候选池，模型只从候选池筛选排序；未核实字段请留空，不伪造。"></textarea></label>
+        <div class="form-grid"><label>已验证模型<select name="model"${availableModels.length ? "" : " disabled"}>${modelOptions("")}</select></label></div>
+        <button type="submit"${availableModels.length && currentScope ? "" : " disabled"}>${latestDiscoveryReport ? "重新发起 AI 发现竞品 W07" : "发起 AI 发现竞品 W07"}</button>
+        ${availableModels.length ? "" : `<a href="/ai">前往 AI 与集成配置模型</a>`}
+      </form>
+      ${selectedReport ? `<div class="m4-ai-item"><strong>最近批次结果 · ${esc(fmtTime(selectedReport.created_at))} · ${esc(selectedReport.provider || "")} / ${esc(selectedReport.model_id || "")}</strong>${reportStale(selectedReport) ? `<p class="alert info">${esc(reportStale(selectedReport))}</p>` : ""}<p>${esc(reportJsonOf(selectedReport).summary || "模型未返回摘要")}</p>${directions.length ? `<p>检索方向：${directions.map(d => esc(d)).join("；")}</p>` : ""}<p class="field-note">输入条件：${esc(selectedReport.question || "未填")}</p>${selectedReport.task_id ? `<a href="/workspace?task=${encodeURIComponent(selectedReport.task_id)}#w09-drawer">查看关联任务</a>` : `<form class="inline-form" method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="report_task"><input type="hidden" name="id" value="${esc(selectedReport.id)}"><button type="submit">创建候选核实任务（09）</button></form>`}</div>` : ""}
+      ${candidateForm}${historyLinks}`;
+    overlays += drawerOpen("AI 发现竞品 W07", body, "", "m4-drawer-xwide");
+  }
+
   if (panel === "competitor") {
     const comp = competitors.find(c => c.id === url.searchParams.get("id"));
     if (!comp) overlays += drawerOpen("W09 竞品详情", `<p>竞品不存在或不在当前产品授权范围。</p>`);
@@ -1325,6 +1930,16 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
       const compEvents = events.filter(e => e.competitor_id === comp.id);
       const compAlerts = alerts.filter(a => a.competitor_id === comp.id);
       const compHistory = data.competitorHistory.filter(h => h.competitor_id === comp.id);
+      const compReports = successReports.filter(r => r.competitor_id === comp.id);
+      const compKeywords = keywordObservations.filter(k => k.competitor_id === comp.id);
+      const compListings = listingSnapshots.filter(l => l.competitor_id === comp.id);
+      const compReviews = reviewRecords.filter(r => r.competitor_id === comp.id);
+      const compDeepReports = type => compReports.filter(r => r.report_type === type);
+      const selectedDeepType = ctab === "keywords" ? "competitor_keywords" : ctab === "listing" ? "competitor_listing" : ctab === "rhythm" ? "competitor_rhythm" : "";
+      const selectedDeepReport = selectedDeepType ? (successReports.find(r => r.id === url.searchParams.get("aid") && r.report_type === selectedDeepType && r.competitor_id === comp.id) || compDeepReports(selectedDeepType)[0] || null) : null;
+      const deepForm = (type, label) => `<form class="drawer-action" method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="deep_analyze"><input type="hidden" name="analysis_type" value="${esc(type)}"><input type="hidden" name="competitor_id" value="${esc(comp.id)}">
+        ${modelFormNote}<label>已验证模型<select name="model"${availableModels.length ? "" : " disabled"}>${modelOptions("")}</select></label><button type="submit"${availableModels.length ? "" : " disabled"}>${esc(label)}</button>${availableModels.length ? "" : `<a href="/ai">前往配置模型</a>`}</form>`;
+      const deepReportBlock = report => report ? `<div class="m4-ai-item">${reportMeta(report)}${renderDeepReport(reportJsonOf(report), esc, report.report_type)}</div>` : `<p class="muted">暂无该类型 AI 报告。</p>`;
       let body = "";
       if (ctab === "profile") {
         body = `<dl class="kv drawer-kv">
@@ -1361,18 +1976,47 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
           ...compEvents.map(e => ({date:String(e.observed_at).slice(0,10), kind:"人工观察", title:`${EVENT_TYPES[e.event_type] || "观察"}：${e.fact_text}`, detail:`${e.source}${e.source_ref ? " · " + e.source_ref : ""}${e.known_start || e.known_end ? ` · 已知日期 ${e.known_start || "未知"}~${e.known_end || "未知"}` : " · 活动起止未知"}${e.verify_note ? " · 待核实：" + e.verify_note : ""}`, tag:e.event_type === "promo_confirmed" ? "ok" : e.event_type === "promo_signal" ? "warn" : ""})),
           ...compObs.map(o => ({date:String(o.observed_at).slice(0,10), kind:"数值观测", title:`${METRICS[o.metric]} ${formatMetric(o.metric, o)}`, detail:`${NATURES[o.nature] || o.nature} · ${o.source} · 周期 ${o.period_start}~${o.period_end}${o.price_type ? " · " + (PRICE_TYPES[o.price_type] || o.price_type) : ""}${o.category_id ? " · 类目 " + o.category_id : ""}`, tag:o.nature === "estimated" ? "warn" : ""}))
         ].sort((a, b) => b.date.localeCompare(a.date));
-        body = `<p class="field-note">按真实观察日期展示价格、促销观察、排名、销量等节点；确认活动与未知/推测分开。P04 第一次不输出策略因果结论或 AI 推测；第二次再接入 AI 运营节奏分析。</p>
-          ${timelineRows.length ? `<ul class="timeline">${timelineRows.map(r => `<li><span class="status-tag ${r.tag} small">${esc(r.kind)}</span> <strong>${esc(r.date)} · ${esc(r.title)}</strong><small>${esc(r.detail)}</small></li>`).join("")}</ul>` : `<p>暂无运营节奏观察记录。</p>`}`;
+        body = `<p class="field-note">按真实观察日期展示价格、促销观察、排名、销量等节点；确认活动与未知/推测分开。AI 运营节奏分析仅基于以下事实与已录入数据，假设/其他解释/预测分层展示；内部广告投入与预算未知，不编造。</p>
+          ${timelineRows.length ? `<ul class="timeline">${timelineRows.map(r => `<li><span class="status-tag ${r.tag} small">${esc(r.kind)}</span> <strong>${esc(r.date)} · ${esc(r.title)}</strong><small>${esc(r.detail)}</small></li>`).join("")}</ul>` : `<p>暂无运营节奏观察记录。</p>`}
+          <h3>AI 运营节奏分析与预测</h3>${deepForm("competitor_rhythm", "生成/重新分析运营节奏与预测")}
+          ${deepReportBlock(selectedDeepReport)}
+          ${compDeepReports("competitor_rhythm").length > 1 ? `<p class="field-note">历史报告：${compDeepReports("competitor_rhythm").slice(0, 8).map(r => `<a href="${esc(href({m4_panel:"competitor", id:comp.id, ctab:"rhythm", aid:r.id}, "#m4-drawer"))}">${esc(fmtTime(r.created_at))}</a>`).join(" · ")}</p>` : ""}`;
       } else if (ctab === "keywords") {
-        body = `<div class="unavailable-box"><strong>关键词与排名数据尚未接入</strong><p>P05 关键词与广告、SIF 等专项接口尚未验证接入，当前没有经验证的自然/广告排名与关键词数据。竞品内部广告投入、预算及策略未知，不伪造数据或结论。</p></div><p class="field-note">该标签属于 P04 第二次/后续阶段深化范围；当前可返回“运营节奏”查看人工观察与价格/销量节点。</p>`;
+        body = `<p class="field-note">P05 关键词/广告/SIF 外部接口尚未验证接入；可录入已核实的自然排名与广告排名（未知排名留空，不填 0 假装无排名）。竞品内部广告投入、预算、ACOS 等未知，必须列为缺口，不伪造数据或结论。</p>
+          <details class="m4-gaps" open><summary>录入已核实关键词排名（${compKeywords.length} 条）</summary><form class="p03-form" method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="keyword_add"><input type="hidden" name="competitor_id" value="${esc(comp.id)}">
+            <div class="form-grid"><label>关键词（必填）<input name="keyword" maxlength="160" required placeholder="例如：kitchen organizer"></label><label>观察日期<input type="date" name="observed_at" required value="${esc(new Date().toISOString().slice(0,10))}"></label><label>自然排名（正整数，可留空）<input name="natural_rank" inputmode="numeric" placeholder="未观察留空"></label><label>广告排名（正整数，可留空）<input name="ad_rank" inputmode="numeric" placeholder="未观察留空"></label><label>数据性质<select name="nature"><option value="actual">实际值</option><option value="estimated">估算值</option></select></label><label>来源（必填）<input name="source" maxlength="120" required value="人工核实"></label><label>来源引用<input name="source_ref" maxlength="500" placeholder="截图/报告/工具导出"></label><label>备注<input name="note" maxlength="500"></label></div>
+            <button type="submit">保存关键词观察</button></form></details>
+          ${compKeywords.length ? `<div class="table-scroll"><table class="product-table"><thead><tr><th>关键词</th><th>自然排名</th><th>广告排名</th><th>观察日 / 性质</th><th>来源 / 备注</th></tr></thead><tbody>${compKeywords.slice(0, 60).map(k => `<tr><td><strong>${esc(k.keyword)}</strong></td><td>${k.natural_rank ? "#" + esc(k.natural_rank) : `<span class="m4-missing">未观察</span>`}</td><td>${k.ad_rank ? "#" + esc(k.ad_rank) : `<span class="m4-missing">未观察</span>`}</td><td>${esc(k.observed_at)}<small>${esc(NATURES[k.nature] || k.nature)}</small></td><td>${esc(k.source)}${k.source_ref ? `<small>${esc(k.source_ref)}</small>` : ""}${k.note ? `<small>${esc(k.note)}</small>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="empty-state">暂无该竞品关键词观察记录。未接入外部接口前不生成关键词假数据。</p>`}
+          <h3>AI 关键词深度分析</h3>${deepForm("competitor_keywords", "生成/重新分析关键词深度分析")}
+          ${deepReportBlock(selectedDeepReport)}
+          ${compDeepReports("competitor_keywords").length > 1 ? `<p class="field-note">历史报告：${compDeepReports("competitor_keywords").slice(0, 8).map(r => `<a href="${esc(href({m4_panel:"competitor", id:comp.id, ctab:"keywords", aid:r.id}, "#m4-drawer"))}">${esc(fmtTime(r.created_at))}</a>`).join(" · ")}</p>` : ""}`;
       } else if (ctab === "listing") {
-        body = `<dl class="kv drawer-kv"><dt>人工录入基础标识</dt><dd>标题：${esc(comp.title || "未录入")} · 品牌：${esc(comp.brand || "未录入")} · 类目：${esc(comp.category_name || "未录入")}${comp.category_id ? "（" + esc(comp.category_id) + "）" : ""}</dd><dt>Listing 历史与评论内容</dt><dd>Amazon/第三方 Listing 与评论内容接口尚未验证接入，缺少有授权的真实评论内容与 Listing 历史，不能生成痛点或差异分析。</dd></dl><p class="field-note">仅保留人工观察“Listing 变化观察”记录：${compEvents.filter(e => e.event_type === "listing_change").length} 条；深度分析属于 P04 第二次/后续阶段。</p>`;
+        body = `<dl class="kv drawer-kv"><dt>基础标识（人工录入）</dt><dd>标题：${esc(comp.title || "未录入")} · 品牌：${esc(comp.brand || "未录入")} · 类目：${esc(comp.category_name || "未录入")}${comp.category_id ? "（" + esc(comp.category_id) + "）" : ""}</dd></dl>
+          <p class="field-note">Amazon/第三方 Listing 与评论内容接口尚未验证接入；可人工录入已核实授权/允许记录的 Listing 快照与真实评论摘录，缺少真实数据时 AI 深度分析会被阻止，不生成虚构评论或痛点。人工 Listing 变化观察记录：${compEvents.filter(e => e.event_type === "listing_change").length} 条。</p>
+          <details class="m4-gaps"><summary>录入 Listing 快照（${compListings.length} 条）</summary><form class="p03-form" method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="listing_add"><input type="hidden" name="competitor_id" value="${esc(comp.id)}">
+            <div class="form-grid"><label>Listing 标题（必填）<input name="listing_title" maxlength="300" required value="${esc(comp.title || "")}"></label><label>观察日期<input type="date" name="observed_at" required value="${esc(new Date().toISOString().slice(0,10))}"></label><label>来源（必填）<input name="source" maxlength="120" required value="人工核实"></label><label>来源引用<input name="source_ref" maxlength="500"></label><label>主图链接（可选）<input name="image_url" maxlength="500" placeholder="https://..."></label></div>
+            <label>五点描述（每行一条，最多 10 条）<textarea name="bullets" rows="3" maxlength="3000"></textarea></label>
+            <label>规格 / 属性 / 变体（可选，最多 2000 字）<textarea name="specs" rows="2" maxlength="2000"></textarea></label>
+            <label>备注<input name="note" maxlength="500"></label>
+            <button type="submit">保存 Listing 快照</button></form></details>
+          <details class="m4-gaps"><summary>录入真实评论摘录（${compReviews.length} 条，需授权/允许记录确认）</summary><form class="p03-form" method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="review_add"><input type="hidden" name="competitor_id" value="${esc(comp.id)}">
+            <div class="form-grid"><label>评论标识 / 引用 ID（可选）<input name="review_ref" maxlength="120"></label><label>评分（1–5，必填）<select name="rating" required><option value="5">5 星</option><option value="4">4 星</option><option value="3">3 星</option><option value="2">2 星</option><option value="1">1 星</option></select></label><label>评论标题（可选）<input name="review_title" maxlength="200"></label><label>评论日期（可选）<input type="date" name="review_date"></label><label>来源（必填）<input name="source" maxlength="120" required value="人工核实"></label><label>来源引用<input name="source_ref" maxlength="500"></label><label>授权 / 允许记录说明<input name="authorization_note" maxlength="300" placeholder="例如：公开页面人工摘录，已确认允许内部记录"></label></div>
+            <label>评论正文摘录（必填，最多 2000 字）<textarea name="review_body" rows="3" maxlength="2000" required></textarea></label>
+            <label class="m4-check"><input type="checkbox" name="verified_purchase" value="1"> 已验证购买（Verified Purchase）</label>
+            <label class="m4-check"><input type="checkbox" name="rights_confirmed" value="1" required> 我确认该评论来自可核实的真实来源且已获授权/允许记录，不录入虚构评论</label>
+            <button type="submit">保存真实评论摘录</button></form></details>
+          ${compListings.length ? `<h3>Listing 快照记录（${compListings.length}）</h3><div class="table-scroll"><table class="product-table"><thead><tr><th>观察日 / 来源</th><th>标题 / 五点 / 规格</th><th>主图</th></tr></thead><tbody>${compListings.slice(0, 20).map(l => { let bullets = []; try { bullets = JSON.parse(l.bullets_json || "[]"); } catch {} return `<tr><td>${esc(l.observed_at)}<small>${esc(l.source)}${l.source_ref ? " · " + esc(l.source_ref) : ""}</small></td><td><strong>${esc(l.title)}</strong>${bullets.length ? `<ul class="m4-ai-list">${bullets.map(b => `<li>${esc(b)}</li>`).join("")}</ul>` : ""}${l.specs ? `<small>${esc(l.specs)}</small>` : ""}${l.note ? `<small>${esc(l.note)}</small>` : ""}</td><td>${l.image_url ? `<a href="${esc(l.image_url)}" target="_blank" rel="noopener">查看主图</a>` : "未录入"}</td></tr>`; }).join("")}</tbody></table></div>` : `<p class="muted">暂无 Listing 快照。</p>`}
+          ${compReviews.length ? `<h3>真实评论摘录（${compReviews.length}）</h3><div class="table-scroll"><table class="product-table"><thead><tr><th>评分 / 日期</th><th>标题 / 正文</th><th>来源 / 授权</th></tr></thead><tbody>${compReviews.slice(0, 60).map(r => `<tr><td><strong>${esc(r.rating)} 星</strong><small>${esc(r.review_date || "日期未记录")}${r.verified_purchase ? " · 已验证购买" : ""}</small></td><td><strong>${esc(r.review_title || "无标题")}</strong><small>${esc(r.review_body)}</small></td><td>${esc(r.source)}${r.source_ref ? `<small>${esc(r.source_ref)}</small>` : ""}<small>${esc(r.authorization_note || "")}</small></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">暂无真实评论摘录。</p>`}
+          <h3>AI Listing 与评论深度分析</h3>${deepForm("competitor_listing", "生成/重新分析 Listing 与评论深度分析")}
+          ${deepReportBlock(selectedDeepReport)}
+          ${compDeepReports("competitor_listing").length > 1 ? `<p class="field-note">历史报告：${compDeepReports("competitor_listing").slice(0, 8).map(r => `<a href="${esc(href({m4_panel:"competitor", id:comp.id, ctab:"listing", aid:r.id}, "#m4-drawer"))}">${esc(fmtTime(r.created_at))}</a>`).join(" · ")}</p>` : ""}`;
       } else {
         const targetAlerts = compAlerts.filter(a => a.status !== "resolved");
+        const ctabForType = type => type === "competitor_keywords" ? "keywords" : type === "competitor_listing" ? "listing" : "rhythm";
         body = `<div class="m4-actions"><a class="button-link" href="${esc(href({m4_panel:"observe", id:comp.id}, "#m4-drawer"))}">新增人工观察 W12</a></div>
           <h3>当前预警（${targetAlerts.length}）</h3>${targetAlerts.length ? `<div class="table-scroll"><table class="product-table"><thead><tr><th>优先级 / 状态</th><th>预警</th><th>观察时间</th><th>操作</th></tr></thead><tbody>${targetAlerts.map(a => `<tr><td>${esc(ALERT_STATUS[a.status] || a.status)}</td><td>${esc(a.title)}<small>${esc(ALERT_TYPES[a.alert_type] || a.alert_type)}</small></td><td>${esc(String(a.observed_at).slice(0,10))}</td><td><a href="${esc(href({m4_panel:"alert", aid:a.id}, "#m4-drawer"))}">处理 W16</a></td></tr>`).join("")}</tbody></table></div>` : `<p>当前无未处理预警。</p>`}
           <h3>人工观察记录（${compEvents.length}）</h3>${compEvents.length ? `<ul class="timeline">${compEvents.map(e => `<li><strong>${esc(String(e.observed_at).slice(0,10))} · ${esc(EVENT_TYPES[e.event_type] || e.event_type)}</strong><small>${esc(e.fact_text)} · 来源 ${esc(e.source)}${e.source_ref ? " · " + esc(e.source_ref) : ""}${e.known_start || e.known_end ? " · 已知日期 " + esc(e.known_start || "未知") + "~" + esc(e.known_end || "未知") : " · 活动起止未知"}${e.verify_note ? " · 待核实：" + esc(e.verify_note) : ""}</small></li>`).join("")}</ul>` : `<p>暂无人工观察记录。</p>`}
-          <h3>AI 报告</h3><p class="field-note">P04 第二次接入 AI 市场分析后将在此关联本竞品报告；当前不展示模拟 AI 结论。</p>`;
+          <h3>AI 报告（${compReports.length}）</h3>${compReports.length ? `<div class="table-scroll"><table class="product-table"><thead><tr><th>类型 / 时间</th><th>模型</th><th>摘要</th><th>查看</th></tr></thead><tbody>${compReports.map(r => `<tr><td>${esc(MARKET_REPORT_TYPES[r.report_type] || r.report_type)}<small>${esc(fmtTime(r.created_at))}</small></td><td>${esc(r.model_id || "—")}</td><td>${esc(reportJsonOf(r).summary || "—")}</td><td><a href="${esc(href({m4_panel:"competitor", id:comp.id, ctab:ctabForType(r.report_type), aid:r.id}, "#m4-drawer"))}">查看报告</a></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">尚无该竞品 AI 报告。可在“关键词”“Listing及评价”“运营节奏”中发起深度分析。</p>`}`;
       }
       overlays += drawerOpen(`W09 竞品详情 · ${comp.internal_name || comp.asin}`, body, tabs, "m4-drawer-wide");
     }
@@ -1434,6 +2078,10 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
       const statusText = alert.status === "resolved"
         ? `${esc(alert.resolution || "已标记处理")} · 标记时间 ${esc(fmtTime(alert.resolved_at))}（标记已处理不代表实际风险已解决，复核独立记录）`
         : [observeNote, alert.resolution ? `处理说明：${esc(alert.resolution)}` : ""].filter(Boolean).join("；") || "尚未记录";
+      const alertReports = successReports.filter(r => r.report_type === "alert_analysis" && r.alert_id === alert.id);
+      const selectedAlertReport = successReports.find(r => r.id === (url.searchParams.get("raid") || "") && r.report_type === "alert_analysis" && r.alert_id === alert.id) || alertReports[0] || null;
+      const alertReportBody = selectedAlertReport ? reportJsonOf(selectedAlertReport) : null;
+      const alertForecastText = alertReportBody?.forecasts?.length ? "见下方 AI 分析中的情景预测（非事实，需验证）" : "尚未生成 AI 预测；不伪造预测";
       const body = `<dl class="kv drawer-kv">
         <dt>标题 / 对象</dt><dd><strong>${esc(alert.title)}</strong><br>${subjectLink} · 美国站（${esc(scope.marketplaceId || "ATVPDKIKX0DER")}）</dd>
         <dt>类型 / 优先级 / 状态</dt><dd>${esc(ALERT_TYPES[alert.alert_type] || alert.alert_type)} · ${esc(ALERT_SEVERITY[alert.severity] || alert.severity)} · ${esc(ALERT_STATUS[alert.status] || alert.status)}</dd>
@@ -1441,13 +2089,18 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
         <dt>触发规则 / 阈值</dt><dd>${esc(alert.rule_basis || "基础变化识别")}；P10 有效知识规则与 P09 巡检阈值尚未接入，不固定虚构阈值或冷却策略。</dd>
         <dt>原值 → 实际值 / 幅度</dt><dd>${alert.old_value === null && alert.new_value === null ? "数据质量事件 / 无数值变化" : `${alert.old_value ?? "—"} → ${alert.new_value ?? "—"} ${esc(alert.unit || "")}${alert.change_pct !== null && alert.change_pct !== undefined ? `（${Number(alert.change_pct) >= 0 ? "+" : ""}${Number(alert.change_pct).toFixed(2)}%）` : "（无可用幅度）"}`}</dd>
         <dt>数据来源与质量</dt><dd>${esc(FACT_STATUS[alert.fact_status] || alert.fact_status)} · ${esc(alert.summary || "")}</dd>
-        <dt>事实 / 推测 / 预测</dt><dd>${esc(FACT_STATUS[alert.fact_status] || alert.fact_status)}；未核实处不当作确定事实；预测未接入。</dd>
+        <dt>事实 / 推测 / 预测</dt><dd>${esc(FACT_STATUS[alert.fact_status] || alert.fact_status)}；未核实处不当作确定事实；${esc(alertForecastText)}。</dd>
         <dt>可能影响</dt><dd>${esc(alert.impact || "待结合自身经营数据评估。")}</dd>
-        <dt>AI 分析 / 知识规则引用</dt><dd>P04 第二次接入 AI 市场分析；P10 知识库尚未接入，无知识规则引用，不伪造知识 ID 或版本。</dd>
+        <dt>AI 分析 / 知识规则引用</dt><dd>${selectedAlertReport ? `已生成 AI 预警分析：${esc(alertReportBody?.summary || "见下方")}` : "尚未生成 AI 预警分析；点击下方“生成 AI 预警分析”。"}；P10 知识库尚未接入，无知识规则引用，不伪造知识 ID 或版本。</dd>
         <dt>处理建议</dt><dd>${esc(alert.suggestion || "人工核实并记录处理结果。")}</dd>
         <dt>关联任务</dt><dd>${task ? `<a href="/workspace?task=${encodeURIComponent(task.id)}#w09-drawer">${esc(task.title)}（${esc(task.status)} · 计划 ${esc(task.planned_day || "未排期")}）</a>` : alert.task_id ? `任务 ${esc(alert.task_id)}（待核实是否仍在权限范围）` : "尚未创建关联任务"}</dd>
         <dt>继续观察 / 处理结果</dt><dd>${statusText}</dd>
         <dt>证据引用</dt><dd><pre class="m4-evidence">${esc(evidenceText.slice(0, 3000))}</pre></dd></dl>
+        <h3>AI 预警分析（W16）</h3>
+        <form class="drawer-action" method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="alert_analyze"><input type="hidden" name="id" value="${esc(alert.id)}">
+          ${modelFormNote}<label>已验证模型<select name="model"${availableModels.length ? "" : " disabled"}>${modelOptions("")}</select></label><button type="submit"${availableModels.length ? "" : " disabled"}>${selectedAlertReport ? "重新生成 AI 预警分析" : "生成 AI 预警分析"}</button>${availableModels.length ? "" : `<a href="/ai">前往配置模型</a>`}
+        </form>
+        ${selectedAlertReport ? `<div class="m4-ai-item">${reportMeta(selectedAlertReport)}${renderDeepReport(alertReportBody || {}, esc, "alert_analysis")}</div>${alertReports.length > 1 ? `<p class="field-note">历史报告：${alertReports.slice(0, 8).map(r => `<a href="${esc(href({m4_panel:"alert", aid:alert.id, raid:r.id}, "#m4-drawer"))}">${esc(fmtTime(r.created_at))}</a>`).join(" · ")}</p>` : ""}` : `<p class="muted">尚无预警 AI 分析。将在模型调用审计中记录真实调用；缺少数据时要求模型列为缺口，预测只作为情景推演。</p>`}
         <h3>处理操作</h3>
         <div class="p2-two-col">
           <form class="drawer-action" method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="alert_observe"><input type="hidden" name="id" value="${esc(alert.id)}"><label>继续观察期限（必填）<input type="date" name="observe_until" required value="${esc(alert.observe_until || addDays(new Date().toISOString().slice(0,10), 7))}"></label><label>复核条件<input name="review_condition" maxlength="500" value="${esc(alert.review_condition || "")}" placeholder="例如：核实是否持续 7 天及价格类型"></label><button type="submit">设为继续观察</button></form>
@@ -1465,6 +2118,12 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
 
   if (panel === "trend_node") {
     const obsId = url.searchParams.get("node_obs") || "";
+    const psParam = url.searchParams.get("ps") || period.start, peParam = url.searchParams.get("pe") || period.end;
+    const trendReports = successReports.filter(r => r.report_type === "trend_node");
+    const selectedTrendReport = trendReports.find(r => r.id === (url.searchParams.get("aid") || "")) || trendReports.find(r => obsId ? r.node_obs_id === obsId : (!r.node_obs_id && r.period_start === psParam && r.period_end === peParam)) || null;
+    const trendAnalyzeForm = `<h3>AI 趋势节点分析与预测（W15）</h3><form class="drawer-action" method="post" action="/products/market">${hiddenPeriod}${!obsId ? `<input type="hidden" name="ps" value="${esc(psParam)}"><input type="hidden" name="pe" value="${esc(peParam)}">` : ""}<input type="hidden" name="action" value="trend_node_analyze">${obsId ? `<input type="hidden" name="node_obs" value="${esc(obsId)}">` : ""}
+      ${modelFormNote}<label>已验证模型<select name="model"${availableModels.length ? "" : " disabled"}>${modelOptions("")}</select></label><button type="submit"${availableModels.length ? "" : " disabled"}>${selectedTrendReport ? "重新分析该趋势节点" : "AI 分析该趋势节点"}</button>${availableModels.length ? "" : `<a href="/ai">前往配置模型</a>`}</form>
+      ${selectedTrendReport ? `<div class="m4-ai-item">${reportMeta(selectedTrendReport)}${renderDeepReport(reportJsonOf(selectedTrendReport), esc, "trend_node")}</div>${trendReports.length > 1 ? `<p class="field-note">历史趋势报告：${trendReports.slice(0, 8).map(r => `<a href="${esc(href({m4_panel:"trend_node", ...(obsId ? {node_obs:obsId} : {ps:r.period_start, pe:r.period_end}), aid:r.id}, "#m4-drawer"))}">${esc(fmtTime(r.created_at))}</a>`).join(" · ")}</p>` : ""}` : `<p class="muted">尚无该节点 AI 分析。仅基于真实观察节点、同期指标与活动事实/迹象生成；预测与历史事实分层，不补造趋势线。</p>`}`;
     let body = "", title = "W15 趋势节点详情";
     if (obsId) {
       const obs = observations.find(o => o.id === obsId);
@@ -1477,7 +2136,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
         const prev = idx > 0 ? sameSeries[idx - 1] : null;
         const change = prev ? (Number(obs.value) - Number(prev.value)) : null;
         const pct = prev && Number(prev.value) !== 0 ? change / Number(prev.value) * 100 : null;
-        const otherMetrics = observations.filter(o => o.subject_type === obs.subject_type && (isSelf ? true : o.competitor_id === obs.competitor_id) && o.metric !== obs.metric && String(o.observed_at || "").slice(0,10) >= addDays(String(obs.observed_at).slice(0,10), -7) && String(o.observed_at || "").slice(0,10) <= addDays(String(obs.observed_at).slice(0,10), 7));
+        const otherMetrics = observations.filter(o => o.subject_type === obs.subject_type && (isSelf ? true : o.competitor_id === obs.competitor_id) && o.metric !== obs.metric && String(o.observed_at || "").slice(0,10) >= addDays(String(obs.observed_at).slice(0,10), -7) && String(obs.observed_at || "").slice(0,10) <= addDays(String(obs.observed_at).slice(0,10), 7));
         const nearbyEvents = events.filter(e => (isSelf ? e.subject_type === "self" : e.competitor_id === obs.competitor_id) && String(e.observed_at || "").slice(0,10) >= addDays(String(obs.observed_at).slice(0,10), -7) && String(e.observed_at || "").slice(0,10) <= addDays(String(obs.observed_at).slice(0,10), 7));
         const relatedAlerts = alerts.filter(a => a.subject_asin === obs.subject_asin && (a.period_start === obs.period_start || a.observed_at === obs.observed_at));
         body = `<dl class="kv drawer-kv">
@@ -1488,10 +2147,10 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
           <dt>来源 / 质量</dt><dd>${esc(obs.source)} · ${esc(NATURES[obs.nature] || obs.nature)}${obs.source_ref ? " · " + esc(obs.source_ref) : ""}${obs.uncertainty ? " · " + esc(obs.uncertainty) : ""}</dd>
           <dt>同期其他指标（±7 天）</dt><dd>${otherMetrics.length ? otherMetrics.map(o => `${esc(METRICS[o.metric])} ${esc(formatMetric(o.metric, o))}（${esc(String(o.observed_at).slice(0,10))}，${esc(o.source)}）`).join("<br>") : "同期无其他已录入指标"}</dd>
           <dt>活动事实 / 迹象</dt><dd>${nearbyEvents.length ? nearbyEvents.map(e => `${esc(String(e.observed_at).slice(0,10))} · ${esc(EVENT_TYPES[e.event_type] || e.event_type)}：${esc(e.fact_text)}${e.event_type === "promo_signal" ? "（推测/待核实）" : ""}${e.known_start || e.known_end ? ` · 已知日期 ${esc(e.known_start || "未知")}~${esc(e.known_end || "未知")}` : ""}`).join("<br>") : "同期无人工观察；不把降价自动推断为官方活动"}</dd>
-          <dt>关联观察 / 预警 / AI 分析</dt><dd>${relatedAlerts.length ? relatedAlerts.map(a => `<a href="${esc(href({m4_panel:"alert", aid:a.id}, "#m4-drawer"))}">${esc(a.title)}</a>`).join("<br>") : "暂无关联预警"}；AI 趋势分析在 P04 第二次接入。${comp ? `<br><a href="${esc(href({m4_panel:"competitor", id:comp.id, ctab:"rhythm"}, "#m4-drawer"))}">打开竞品详情 W09</a>` : ""}</dd></dl>`;
+          <dt>关联观察 / 预警 / AI 分析</dt><dd>${relatedAlerts.length ? relatedAlerts.map(a => `<a href="${esc(href({m4_panel:"alert", aid:a.id}, "#m4-drawer"))}">${esc(a.title)}</a>`).join("<br>") : "暂无关联预警"}；AI 趋势分析与预测见下方（历史事实与预测分层）。${comp ? `<br><a href="${esc(href({m4_panel:"competitor", id:comp.id, ctab:"rhythm"}, "#m4-drawer"))}">打开竞品详情 W09</a>` : ""}</dd></dl>${trendAnalyzeForm}`;
       }
     } else {
-      const ps = url.searchParams.get("ps") || period.start, pe = url.searchParams.get("pe") || period.end;
+      const ps = psParam, pe = peParam;
       const nodePeriod = normalizePeriod(new URLSearchParams({period_mode:"custom", ps, pe}));
       const nodeModel = computeMarketModel({competitors, observations, period:nodePeriod});
       const d = nodeModel.demand;
@@ -1502,7 +2161,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
         <dt>固定样本对比</dt><dd>${d.status === "ok" ? esc(growthHtml(d.groups[0].comparison.previous, "环比")) + "；" + esc(growthHtml(d.groups[0].comparison.yoy, "同比")) : "无可比口径"}</dd>
         <dt>样本成员</dt><dd>${d.status === "ok" ? d.groups[0].members.map(m => `${esc(m.label)} ${esc(formatNumber(m.value))} ${esc(m.unit)}`).join("；") : "无有效销量样本"}</dd>
         <dt>缺口 / 口径</dt><dd>${d.gaps.length ? d.gaps.map(g => esc(g.label + "：" + g.reason)).join("<br>") : "无缺口"}；样本变化与同样本趋势分开记录，范围版本 ${currentScope ? "v" + currentScope.version : "未建立"}。</dd>
-        <dt>关联预警</dt><dd>${alerts.filter(a => a.alert_type === "market_demand_change" && a.period_start === ps && a.period_end === pe).map(a => `<a href="${esc(href({m4_panel:"alert", aid:a.id}, "#m4-drawer"))}">${esc(a.title)}</a>`).join("<br>") || "暂无对应预警"}；预测与 AI 分析待第二次接入。</dd></dl>`;
+        <dt>关联预警</dt><dd>${alerts.filter(a => a.alert_type === "market_demand_change" && a.period_start === ps && a.period_end === pe).map(a => `<a href="${esc(href({m4_panel:"alert", aid:a.id}, "#m4-drawer"))}">${esc(a.title)}</a>`).join("<br>") || "暂无对应预警"}；预测与 AI 分析见下方（情景推演，非事实）。</dd></dl>${trendAnalyzeForm}`;
     }
     overlays += drawerOpen(title, body, "", "m4-drawer-wide");
   }
