@@ -181,9 +181,9 @@ try {
         assert.equal(rpc.params.arguments.params.principal_uids,'10875965');
         assert.equal(rpc.params.arguments.params.mids,'1');
         const payload={code:1,success:true,data:{data:{total:4,list:[
-          {store_id:6366,seller_name:'张鹏北美-US',marketplace_id:'ATVPDKIKX0DER',mid:1,principal_realname:'张帅兵',principal_uids:'10875965'},
+          {store_id:6366,asin:'B012345678',seller_sku:'sku-a',product_name:'店铺甲商品',seller_name:'张鹏北美-US',marketplace_id:'ATVPDKIKX0DER',mid:1,principal_realname:'张帅兵',principal_uids:'10875965'},
           {store_id:6366,seller_name:'张鹏北美-US',marketplace_id:'ATVPDKIKX0DER',mid:1,principal_realname:'杨钊,张帅兵',principal_uids:'10875965,123'},
-          {store_id:11846,seller_name:'香港北美-US',marketplace_id:'ATVPDKIKX0DER',mid:1,principal_realname:'张帅兵,杨钊',principal_uids:'10875965,123'},
+          {store_id:11846,asin:'B012345678',seller_sku:'sku-b',product_name:'店铺乙商品',seller_name:'香港北美-US',marketplace_id:'ATVPDKIKX0DER',mid:1,principal_realname:'张帅兵,杨钊',principal_uids:'10875965,123'},
           {store_id:9999,seller_name:'非美国站',marketplace_id:'ATVPDKIKX0DER',mid:2,principal_realname:'张帅兵',principal_uids:'10875965'}
         ]}}};
         return Response.json({jsonrpc:'2.0',id:rpc.id,result:{content:[{type:'text',text:JSON.stringify(payload)}]}});
@@ -207,6 +207,13 @@ try {
       assert.match(cookies,/ai2_customer=10875965/);
       assert.match(cookies,/ai2_store=11846/);
       const scopedCookie=cookie+'; ai2_customer=10875965; ai2_store=11846';
+      const productPage=await (await req('/products/overview?store=11846&asin=B012345678&sku=sku-b',null,scopedCookie)).text();
+      assert.match(productPage,/店铺乙商品/);
+      assert.doesNotMatch(productPage,/店铺甲商品/);
+      assert.equal((await req('/products/overview?store=6366&asin=B012345678&sku=sku-a',null,scopedCookie)).status,403);
+      const productPlan=await (await req('/products/plan?store=11846&asin=B012345678&sku=sku-b',null,scopedCookie)).text();
+      assert.match(productPlan,/店铺乙商品/);
+      assert.match(productPlan,/sku=sku-b/);
       const scopedHtml=await (await req('/workspace',null,scopedCookie)).text();
       assert.match(scopedHtml,/当前查看范围：张帅兵 · 香港北美-US/);
       assert.equal((await req('/workspace/scope',{next:'/workspace',customer:'10875965',store:'9999'},cookie)).status,403);

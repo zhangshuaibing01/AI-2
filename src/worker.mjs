@@ -200,6 +200,8 @@ for (const [module,title,tabs] of modules) {
   for (const active of tabs) views.set("/"+module+"/"+active[0],{module,title,tabs,active});
 }
 const shellStyle = `
+.product-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px}.product-directory{align-self:start}.product-item{display:block;padding:10px;border-bottom:1px solid #e0e6ee;overflow-wrap:anywhere}.product-item small{display:block;color:#718198}.product-main{min-width:0}@media(max-width:760px){.product-layout{grid-template-columns:1fr}}
+
 .workspace-columns{display:grid;grid-template-columns:2fr 1fr;gap:16px}.workspace-columns section{min-width:0}@media(max-width:760px){.workspace-columns{grid-template-columns:1fr}}
 
 *{box-sizing:border-box}
@@ -915,7 +917,7 @@ function application(view, panel="", navCollapsed=false, currentPath="", topbar=
   const path = currentPath || ("/"+module+(active && tabs.length?"/"+active[0]:""));
   const link = (href,label,current) => `<a href="${href}"${current?' aria-current="page"':""}>${label}</a>`;
   const menu = modules.map(([id,label])=>navItem("/"+id,label,id,id===module)).join("");
-  const tabBar = tabs.length ? `<nav class="tabs" aria-label="${title}页签">${tabs.map(([id,label])=>link("/"+module+"/"+id,label,id===active[0])).join("")}</nav>` : "";
+  const tabBar = tabs.length && !panel?.includes('data-product-workspace') ? `<nav class="tabs" aria-label="${title}页签">${tabs.map(([id,label])=>link("/"+module+"/"+id,label,id===active[0])).join("")}</nav>` : "";
   const products = module==="products";
   const content = `<section><h2>${section}</h2><p>${products?"尚未接入产品。":"此项业务功能待建设。"}${products && active[0]==="tasks"?' <a href="/tasks">打开任务与巡检中心</a>':""}</p></section>`;
   const settingsCurrent = module==="settings" || path.startsWith("/settings");
@@ -946,7 +948,7 @@ function application(view, panel="", navCollapsed=false, currentPath="", topbar=
     <main class="workspace">
       <header class="topbar">${topbar || defaultTopbar}</header>
       <article><h1>${title}</h1>
-      ${products?'<details class="card" open><summary>产品目录</summary><p>尚未选择客户、店铺或产品。</p></details>':""}${tabBar}${panel || (tabs.length?content:'<section><h2>工作台状态</h2><p>已登录为管理员。运营业务模块待建设。</p></section>')}</article>
+      ${products && !panel?.includes('data-product-workspace')?'<details class="card" open><summary>产品目录</summary><p>尚未选择客户、店铺或产品。</p></details>':""}${tabBar}${panel || (tabs.length?content:'<section><h2>工作台状态</h2><p>已登录为管理员。运营业务模块待建设。</p></section>')}</article>
     </main>
   </div>
   </body></html>`;
@@ -1118,6 +1120,7 @@ async function fetchLingxingScope(address, key) {
     if (!list.length || rows.length >= total) break;
   }
   const stores = new Map();
+  const products = [];
   let matched = 0;
   for (const row of rows) {
     const principalOk = String(row?.principal_realname || "").split(/[,，]/).some(value => value.trim() === "张帅兵") ||
@@ -1130,10 +1133,18 @@ async function fetchLingxingScope(address, key) {
     const existing = stores.get(id);
     if (existing) existing.listing_count++;
     else stores.set(id, {id, name, listing_count:1});
+    if (row.marketplace_id === "ATVPDKIKX0DER" && String(row.mid) === "1" && String(row.principal_uids || "").split(/[,，]/).some(value=>value.trim()==="10875965")) {
+      const asin=String(row.asin || "").trim();
+      const sku=String(row.seller_sku || row.sku || "").trim();
+      if (asin && sku) products.push({storeId:id, storeName:name, asin, sku,
+        parentAsin:String(row.parent_asin || "").trim(),
+        fnsku:String(row.fnsku || "").trim(),
+        title:String(row.product_name || row.title || row.item_name || "").trim()});
+    }
     matched++;
   }
   const storeList = Array.from(stores.values()).sort((a, b) => b.listing_count - a.listing_count || a.name.localeCompare(b.name, "zh-CN"));
-  return {customer:{id:"10875965", name:"张帅兵"}, stores:storeList, totalListings:matched};
+  return {customer:{id:"10875965", name:"张帅兵"}, stores:storeList, products, totalListings:matched, productsIncomplete:rows.length < total};
 }
 
 async function loadWorkspaceScope(stmt, owner, master, force = false) {
@@ -1164,7 +1175,7 @@ async function loadWorkspaceScope(stmt, owner, master, force = false) {
   const info = {...base, connected:true, connectionName:chosen.name, verifiedAt:chosen.verified_at, toolCount:chosen.tool_count};
   try {
     const scope = await fetchLingxingScope(config.address, config.key);
-    const data = {...info, customer:scope.customer, stores:scope.stores, totalListings:scope.totalListings, error:scope.stores.length ? null : "empty"};
+    const data = {...info, customer:scope.customer, stores:scope.stores, products:scope.products, productsIncomplete:scope.productsIncomplete, totalListings:scope.totalListings, error:scope.stores.length ? null : "empty"};
     if (!data.error) scopeCache.set(owner, {at:Date.now(), data});
     return data;
   } catch (error) {
@@ -1242,6 +1253,30 @@ function scopeNotice(data, selectedStore) {
   const range = selectedStore ? selectedStore.name : `全部美国站店铺（${data.stores.length} 个）`;
   const warning = data.error ? `（${scopeErrorText(data.error)}）` : "";
   return `<p class="scope-note">当前查看范围：${escapeText(data.customer.name)} · ${escapeText(range)}，共 ${data.totalListings} 条美国站链接${escapeText(warning)}。管理员个人任务不随查看范围变化，其余首页板块接入后将按此范围加载。</p>`;
+}
+
+
+async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed) {
+  const scope=await loadWorkspaceScope(stmt,owner,master,true);
+  const selectedStore=scope.customer ? scope.stores.find(store=>store.id===readCookie(request,"ai2_store")) || null : null;
+  const topbar=workspaceToolbar(scope,selectedStore,url.pathname,crypto.randomUUID());
+  const products=selectedStore ? (scope.products || []).filter(p=>p.storeId===selectedStore.id) : [];
+  const store=url.searchParams.get("store"), asin=url.searchParams.get("asin"), sku=url.searchParams.get("sku");
+  const hasSelection=store!==null || asin!==null || sku!==null;
+  const selected=hasSelection && selectedStore && store===selectedStore.id
+    ? products.find(p=>p.asin===asin && p.sku===sku) : null;
+  if (hasSelection && !selected) return reply("商品不在当前有效授权范围或身份待核实。",403);
+  const query=(p)=>new URLSearchParams({store:p.storeId,asin:p.asin,sku:p.sku}).toString();
+  const links=products.map(p=>`<a class="product-item" href="${escapeText(url.pathname)}?${escapeText(query(p))}">${escapeText(p.title || p.sku)}<small>${escapeText(p.asin)} · ${escapeText(p.sku)}</small></a>`).join("");
+  const tabs=view.tabs.map(([id,label])=>`<a ${id===view.active[0]?'aria-current="page"':""} href="/products/${id}${selected?"?"+escapeText(query(selected)):""}">${label}</a>`).join("");
+  const identity=selected ? `<section><h2>${escapeText(selected.title || selected.sku)}</h2><p>店铺 ${escapeText(selected.storeName)} · 美国站</p><p>ASIN ${escapeText(selected.asin)} · SKU ${escapeText(selected.sku)} · FNSKU ${escapeText(selected.fnsku || "待核实")}</p><p>父 ASIN ${escapeText(selected.parentAsin || "待识别")}</p></section>` : '<section><h2>选择产品</h2><p>请从产品目录选择商品。</p></section>';
+  const sections=view.active[0]==="overview" ? '<section><h2>当前运营阶段与目标</h2><p>尚未接入已生效计划。</p></section><section><h2>AI 运营判断</h2><p>尚无该产品的有效分析结果。</p></section><section><h2>关联待办</h2><p>产品级任务身份尚未接入。</p></section><section><h2>运营进程</h2><p>计划与运营记录尚未接入。</p></section>' : `<section><h2>${escapeText(view.active[1])}</h2><p>此功能待建设。</p></section>`;
+  const empty=!scope.customer ? "无法获取有效授权范围，请检查领星连接。" : !selectedStore ? "请在顶部选择具体店铺。" : "该店铺暂无已核实 ASIN 与 SKU 的商品。";
+  const panel=`<div data-product-workspace><div class="product-layout"><details class="card product-directory" open><summary>产品目录</summary><p>${selectedStore?escapeText(selectedStore.name):"选择店铺后查看"}</p>${links || '<p>'+escapeText(empty)+'</p>'}${scope.productsIncomplete?"<p>商品目录仅显示已读取部分，后续商品待接入。</p>":""}</details><div class="product-main">${identity}<nav class="tabs" aria-label="产品运营页签">${tabs}</nav>${selected?sections:""}</div></div></div>`;
+  const nonce=topbar.match(/nonce="([^"]+)"/)?.[1];
+  const response=reply(application(view,panel,navCollapsed,url.pathname,topbar));
+  if(nonce) response.headers.set("Content-Security-Policy",response.headers.get("Content-Security-Policy")+"; script-src 'nonce-"+nonce+"'");
+  return response;
 }
 
 async function saveWorkspaceScope(request, stmt, owner, master, url) {
@@ -1399,6 +1434,7 @@ async function handle(request, db, master) {
     if (get && ["/integrations","/integrations/connections"].includes(path)) return reply(application(views.get(path),connectionPanel(await listConnections(stmt,session.admin_id)),navCollapsed,path));
     if (request.method==="POST" && path==="/workspace/scope") return saveWorkspaceScope(request,stmt,session.admin_id,master,url);
     if (request.method==="POST" && path==="/workspace/scope/sync") return syncWorkspaceScope(request,stmt,session.admin_id,master,url);
+    if (get && views.get(path)?.module==="products") return productWorkspace(request,stmt,session.admin_id,master,url,views.get(path),navCollapsed);
     if (get && path==="/workspace") return renderWorkspace(request, stmt, session.admin_id, master, url);
     if (request.method==="POST" && path==="/workspace/tasks/analyze") return analyzeTask(request, stmt, session.admin_id, master, url);
     if (path==="/workspace/tasks") return saveTask(request, stmt, session.admin_id, master, url);
