@@ -74,6 +74,23 @@ try {
   assert.equal((await req('/ai/connections',model,cookie)).status,400);
   assert.equal(db.prepare('SELECT encrypted_config FROM model_connections').get().encrypted_config,stored);
 } finally { globalThis.fetch=upstream; }
+try {
+  let calls=0;
+  globalThis.fetch=async (address,opts)=>{
+    calls++;
+    assert.equal(address,'https://ark.cn-beijing.volces.com/api/v3/chat/completions');
+    assert.equal(opts.headers.Authorization,'Bearer fixture-ark-key');
+    assert.equal(JSON.parse(opts.body).model,'ep-test-endpoint');
+    return Response.json({choices:[{message:{content:'OK'}}]});
+  };
+  const fields={platform:'ark',model:'api-key-example',key:'fixture-ark-key'};
+  assert.equal((await req('/ai/connections',fields,cookie)).status,400);
+  assert.equal(calls,0);
+  fields.model='ep-test-endpoint';
+  assert.equal((await req('/ai/connections',fields,cookie)).status,303);
+  assert.equal(calls,1);
+  assert.equal(db.prepare("SELECT provider FROM model_connections WHERE model=?").get(fields.model).provider,'火山方舟');
+} finally { globalThis.fetch=upstream; }
 assert.equal((await req('/logout',{},cookie)).status,303);
 assert.equal((await req('/api/session',null,cookie)).status,401);
 console.log('passed');

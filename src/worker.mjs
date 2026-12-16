@@ -368,9 +368,10 @@ async function modelPanel(stmt,owner,message="") {
   const rows=(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC",owner).all()).results;
   const list=rows.map(row=>`<div class="task"><strong>${escapeText(row.model)}</strong><span>${escapeText(row.provider)} · 已通过文本调用验证</span></div>`).join("");
   return `<section class="create"><h2>连接 AI 模型</h2><form method="post" action="/ai/connections">
-    <label>模型名称<input name="model" required maxlength="100" placeholder="例如 gpt-4o-mini" autocomplete="off"></label>
+    <label>服务平台<select name="platform"><option value="ark">火山方舟（北京）</option><option value="direct">OpenAI / DeepSeek 官方</option></select></label>
+    <label>模型 ID 或推理接入点 ID<input name="model" required maxlength="100" placeholder="例如 ep-… 或 doubao-…" autocomplete="off"></label>
     <label>API Key<input type="password" required name="key" maxlength="4096" autocomplete="off"></label>
-    <p>填写 OpenAI 或 DeepSeek 官方模型 ID 和对应平台的密钥。验证会发起一次短文本调用，可能产生少量费用。</p>
+    <p>方舟用户请从模型调用示例复制 model 参数，或从在线推理复制 ep- 开头的接入点 ID。密钥管理中的名称和资源 ID 仅用于管理密钥。验证会发起一次短文本调用，可能产生少量费用。</p>
     ${message?'<p role="alert">'+escapeText(message)+'</p>':""}<button>验证并连接</button></form></section>
     <section><h2>已验证模型</h2>${list || "<p>暂无已验证模型。</p>"}</section>`;
 }
@@ -383,11 +384,14 @@ async function connectModel(request,stmt,owner,master) {
   const model=(fields.get("model")||"").trim();
   const key=(fields.get("key")||"").trim();
   const openai=/^(gpt-[a-z0-9.-]+|o[134](-[a-z0-9.-]+)?)$/.test(model);
-  if ((!openai && !/^deepseek-[a-z0-9.-]+$/.test(model)) || model.length>100) return fail("请输入 OpenAI 或 DeepSeek 官方文本模型 ID。");
+  const ark=fields.get("platform")==="ark";
+  if (ark && (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,99}$/.test(model) || /^api-?key/i.test(model)))
+    return fail("请填写方舟模型 ID 或推理接入点 ID。可在方舟调用示例中复制 model 参数。");
+  if (!ark && ((!openai && !/^deepseek-[a-z0-9.-]+$/.test(model)) || model.length>100)) return fail("请输入 OpenAI 或 DeepSeek 官方文本模型 ID。");
   if (!key || key.length>4096 || /\s/.test(key)) return fail("请检查 API Key 格式。");
-  const provider=openai?"OpenAI":"DeepSeek";
-  const address=openai?"https://api.openai.com/v1/chat/completions":"https://api.deepseek.com/chat/completions";
-  const payload={model,messages:[{role:"user",content:"Reply OK."}],[openai?"max_completion_tokens":"max_tokens"]:128};
+  const provider=ark?"火山方舟":openai?"OpenAI":"DeepSeek";
+  const address=ark?"https://ark.cn-beijing.volces.com/api/v3/chat/completions":openai?"https://api.openai.com/v1/chat/completions":"https://api.deepseek.com/chat/completions";
+  const payload={model,messages:[{role:"user",content:"Reply OK."}],[!ark && openai?"max_completion_tokens":"max_tokens"]:128};
   try {
     const res=await fetch(address,{method:"POST",redirect:"error",signal:AbortSignal.timeout(30000),
       headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify(payload)});
@@ -399,7 +403,8 @@ async function connectModel(request,stmt,owner,master) {
     if (!data.choices?.[0]?.message?.content?.trim()) return fail("服务已响应，尚未取得有效的文本输出。");
   } catch {return fail("模型请求超时或响应无效，请稍后重试。");}
   const encrypted=await encryptConfig(master,[owner,"model",model],{key});
-  await stmt("INSERT INTO model_connections(owner_id,model,provider,encrypted_config) VALUES(?,?,?,?) ON CONFLICT(owner_id,model) DO UPDATE SET encrypted_config=excluded.encrypted_config,verified_at=unixepoch()",owner,model,provider,encrypted).run();
+  const saved=await stmt("INSERT INTO model_connections(owner_id,model,provider,encrypted_config) VALUES(?,?,?,?) ON CONFLICT(owner_id,model) DO UPDATE SET encrypted_config=excluded.encrypted_config,verified_at=unixepoch() WHERE model_connections.provider=excluded.provider",owner,model,provider,encrypted).run();
+  if (!saved.meta.changes) return fail("此模型 ID 已用于其他平台，请使用独立的方舟推理接入点 ID。");
   return redirect("/ai/connections");
 }
 
