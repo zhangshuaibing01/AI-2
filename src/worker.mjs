@@ -1,4 +1,4 @@
-import {listPlanDrafts, savePlanDraft} from "./plans.mjs";
+import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions} from "./plans.mjs";
 const home = `<!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
@@ -201,6 +201,8 @@ for (const [module,title,tabs] of modules) {
   for (const active of tabs) views.set("/"+module+"/"+active[0],{module,title,tabs,active});
 }
 const shellStyle = `
+.plan-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px}.plan-title{font-size:24px;margin:18px 0}.plan-head,.plan-controls,.plan-controls form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.plan-head{justify-content:space-between}.plan-head nav a{display:inline-block;padding:5px 11px;text-decoration:none}.plan-head [aria-current]{background:#284e89;color:white;border-radius:5px}.plan-controls{margin:12px 0;font-size:13px}.plan-scroll{overflow-x:auto}.plan-grid{min-width:680px;border:1px solid #dbe3ef}.plan-row{display:grid;grid-template-columns:110px minmax(0,1fr);border-bottom:1px solid #e6ebf2;min-height:32px}.plan-row>strong{background:#f1f5fa;padding:6px 10px;font-size:13px}.plan-row>div{background:repeating-linear-gradient(to right,#dfe6f0 0 1px,transparent 1px calc(100% / var(--ticks)))}.plan-ticks{display:grid;grid-template-columns:repeat(var(--ticks),1fr);font-size:10px;text-align:center;align-items:center}.plan-track{padding:3px 0}.plan-bar{display:block;min-width:4px;background:#dce9ff;border:1px dashed #5077ad;border-radius:4px;overflow:hidden;white-space:nowrap;text-decoration:none;color:#173863;font-size:12px}.product-directory{max-height:80vh;overflow:auto}
+
 .product-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px}.product-directory{align-self:start}.product-item{display:block;padding:10px;border-bottom:1px solid #e0e6ee;overflow-wrap:anywhere}.product-item small{display:block;color:#718198}.product-main{min-width:0}@media(max-width:760px){.product-layout{grid-template-columns:1fr}}
 
 .workspace-columns{display:grid;grid-template-columns:2fr 1fr;gap:16px}.workspace-columns section{min-width:0}@media(max-width:760px){.workspace-columns{grid-template-columns:1fr}}
@@ -1280,14 +1282,14 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     return redirect(url.pathname+"?"+query(selected));
   }
   let planSection="";
-  if (selected && view.active[0]==="plan") {
-    const drafts=await listPlanDrafts(db,owner,planScope);
-    const entries=drafts.map(p=>`<div class="task"><div><strong>${escapeText(p.title)}</strong><small>草稿 · ${escapeText(p.start_day)} 至 ${escapeText(p.end_day)}</small><p>${escapeText(p.goal)}</p><p>假设与数据缺口：${escapeText(p.assumptions || "未填写")}</p></div></div>`).join("");
-    planSection=`<section><h2>当前主要目标</h2><p>尚无已生效目标。</p></section><section><h2>当前运行方案</h2><p>尚无已生效方案。</p></section><section><h2>AI 分析与判断</h2><p>分析尚未接入。</p></section><section class="create"><h2>运营节奏与计划草稿</h2><p>草稿不会自动启用或创建任务。</p><details><summary>新建计划草稿</summary><form method="post" action="/products/plan?${escapeText(query(selected))}"><input type="hidden" name="id" value="${crypto.randomUUID()}"><label>计划名称<input name="title" required maxlength="120"></label><label>运营目标<textarea name="goal" required maxlength="2000"></textarea></label><label>开始日期<input type="date" name="start_day" required></label><label>结束日期<input type="date" name="end_day" required></label><label>假设与数据缺口<textarea name="assumptions" maxlength="2000"></textarea></label><button>保存草稿</button></form></details>${entries || "<p>暂无计划草稿。</p>"}</section><section><h2>近期执行安排</h2><p>生效计划与任务同步尚未接入。</p></section>`;
+  if (view.active[0]==="plan") {
+    const drafts=selected ? await listPlanDrafts(db,owner,planScope) : [];
+    const entries=drafts.map(p=>`<div class="task" id="draft-${escapeText(p.id)}"><div><strong>${escapeText(p.title)}</strong><small>草稿 · ${escapeText(p.start_day)} 至 ${escapeText(p.end_day)}</small><p>${escapeText(p.goal)}</p><p>假设与数据缺口：${escapeText(p.assumptions || "未填写")}</p></div></div>`).join("");
+    planSection=`<h2 class="plan-title">运营节奏与计划</h2><div class="plan-summary"><section><h2>当前主要目标</h2><p>尚无已生效目标。</p></section><section><h2>当前运行方案</h2><p>尚无已生效方案。</p></section><section><h2>AI 分析与判断</h2><p>分析尚未接入。</p></section></div>${calendarPanel(url,drafts,selected,escapeText)}<section class="create"><h2>运营节奏与计划草稿</h2><p>草稿不会自动启用或创建任务。</p>${selected ? `<details><summary>新建计划草稿</summary><form method="post" action="/products/plan?${escapeText(query(selected))}"><input type="hidden" name="id" value="${crypto.randomUUID()}"><label>计划名称<input name="title" required maxlength="120"></label><label>运营目标<textarea name="goal" required maxlength="2000"></textarea></label><label>运营维度<select name="dimension">${planDimensions.map(d=>`<option>${d}</option>`).join("")}</select></label><label>开始日期<input type="date" name="start_day" required></label><label>结束日期<input type="date" name="end_day" required></label><label>假设与数据缺口<textarea name="assumptions" maxlength="2000"></textarea></label><button>保存草稿</button></form></details>` : "<p>请选择商品以创建计划。</p>"}${entries || "<p>暂无计划草稿。</p>"}</section><section><h2>近期执行安排</h2><p>生效计划与任务同步尚未接入。</p></section>`;
   }
   const sections=view.active[0]==="overview" ? '<section><h2>当前运营阶段与目标</h2><p>尚未接入已生效计划。</p></section><section><h2>AI 运营判断</h2><p>尚无该产品的有效分析结果。</p></section><section><h2>关联待办</h2><p>产品级任务身份尚未接入。</p></section><section><h2>运营进程</h2><p>计划与运营记录尚未接入。</p></section>' : planSection || `<section><h2>${escapeText(view.active[1])}</h2><p>此功能待建设。</p></section>`;
   const empty=!scope.customer ? "无法获取有效授权范围，请检查领星连接。" : !selectedStore ? "请在顶部选择具体店铺。" : "该店铺暂无已核实 ASIN 与 SKU 的商品。";
-  const panel=`<div data-product-workspace><div class="product-layout"><details class="card product-directory" open><summary>产品目录</summary><p>${selectedStore?escapeText(selectedStore.name):"选择店铺后查看"}</p>${links || '<p>'+escapeText(empty)+'</p>'}${scope.productsIncomplete?"<p>商品目录仅显示已读取部分，后续商品待接入。</p>":""}</details><div class="product-main">${identity}<nav class="tabs" aria-label="产品运营页签">${tabs}</nav>${selected?sections:""}</div></div></div>`;
+  const panel=`<div data-product-workspace><div class="product-layout"><details class="card product-directory" open><summary>产品目录</summary><p>${selectedStore?escapeText(selectedStore.name):"选择店铺后查看"}</p>${links || '<p>'+escapeText(empty)+'</p>'}${scope.productsIncomplete?"<p>商品目录仅显示已读取部分，后续商品待接入。</p>":""}</details><div class="product-main">${identity}<nav class="tabs" aria-label="产品运营页签">${tabs}</nav>${selected || view.active[0]==="plan"?sections:""}</div></div></div>`;
   const nonce=topbar.match(/nonce="([^"]+)"/)?.[1];
   const response=reply(application(view,panel,navCollapsed,url.pathname,topbar));
   if(nonce) response.headers.set("Content-Security-Policy",response.headers.get("Content-Security-Policy")+"; script-src 'nonce-"+nonce+"'");

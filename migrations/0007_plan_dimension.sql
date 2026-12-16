@@ -1,0 +1,1 @@
+ALTER TABLE plan_drafts ADD COLUMN dimension TEXT NOT NULL DEFAULT '';

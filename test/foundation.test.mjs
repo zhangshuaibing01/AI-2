@@ -11,6 +11,7 @@ db.exec(readFileSync(new URL('../migrations/0003_connections.sql', import.meta.u
 db.exec(readFileSync(new URL('../migrations/0004_models.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0005_task_fields.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0006_plan_drafts.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0007_plan_dimension.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -218,6 +219,12 @@ try {
       assert.equal((await req(planUrl,draft,scopedCookie)).status,303);
       assert.equal(db.prepare('SELECT count(*) AS n FROM plan_drafts').get().n,1);
       assert.equal((await req('/products/plan?store=6366&asin=B012345678&sku=sku-a',draft,scopedCookie)).status,403);
+      const unselectedPlan=await (await req('/products/plan',null,cookie)).text();
+      assert.match(unselectedPlan,/id="rhythm"/);
+      assert.doesNotMatch(unselectedPlan,/name="start_day"/);
+      const monthPlan=await (await req(planUrl+'&scale=month&day=2026-02-01',null,scopedCookie)).text();
+      assert.match(monthPlan,/2026-02-01 — 2026-02-28/);
+      assert.match(monthPlan,/class="plan-bar"/);
       const savedPlan=await (await req(planUrl,null,scopedCookie)).text();
       assert.match(savedPlan,/提升转化/);
       assert.match(savedPlan,/库存待核实/);
