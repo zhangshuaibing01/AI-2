@@ -40,7 +40,7 @@ function page(title, body) {
 function reply(body, status=200, headers={}) {
   return new Response(body,{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store",
     "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-    "Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff",...headers}});
+    "Referrer-Policy":"same-origin","X-Content-Type-Options":"nosniff",...headers}});
 }
 const redirect = (location, headers={}) => reply(null,303,{Location:location,...headers});
 const cookie = (token,age) => cookieName+"="+token+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+age;
