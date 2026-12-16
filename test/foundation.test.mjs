@@ -12,6 +12,8 @@ db.exec(readFileSync(new URL('../migrations/0004_models.sql', import.meta.url),'
 db.exec(readFileSync(new URL('../migrations/0005_task_fields.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0006_plan_drafts.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0007_plan_dimension.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0008_p01_home.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0008_p01_home.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -291,18 +293,22 @@ try {
       assert.doesNotMatch(humanFilteredScoped,/美国站运营任务/);
       const aiRunningScoped=await (await req('/tasks/queue?filter=ai_running&customer=10875965&store=all&date='+todayDate,null,cookie)).text();
       assert.match(aiRunningScoped,/未接入/);
-      for(const from of ['pending','active']) assert.equal((await req('/workspace/tasks',{action:'advance',id:scopedTaskId,from},cookie)).status,303);
+      for(const from of ['pending','active']) assert.equal((await req('/workspace/tasks',{action:'advance',id:scopedTaskId,from},cookie)).status,403);
+      assert.equal(db.prepare('SELECT status FROM tasks WHERE id=?').get(scopedTaskId).status,'pending');
+      for(const from of ['pending','active']) assert.equal((await req('/workspace/tasks',{action:'advance',id:humanScopedId,from},cookie)).status,303);
+      assert.equal(db.prepare('SELECT status FROM tasks WHERE id=?').get(humanScopedId).status,'done');
       const statsAfterDoneAll=await (await req('/workspace',null,cookie)).text();
-      assert.equal(cardValue(statsAfterDoneAll,'待人工处理'),'1');
+      assert.equal(cardValue(statsAfterDoneAll,'待人工处理'),'0');
       assert.equal(cardValue(statsAfterDoneAll,'今日待执行'),'1');
       assert.equal(cardValue(statsAfterDoneAll,'今日已完成'),'1');
       const statsAfterDoneSelected=await (await req('/workspace',null,scopedCookie)).text();
       assert.equal(cardValue(statsAfterDoneSelected,'待人工处理'),'0');
-      assert.equal(cardValue(statsAfterDoneSelected,'今日待执行'),'0');
-      assert.equal(cardValue(statsAfterDoneSelected,'今日已完成'),'1');
-      const doneDetailScoped=await (await req('/tasks/queue?filter=done_today&customer=10875965&store=11846&date='+todayDate,null,scopedCookie)).text();
-      assert.match(doneDetailScoped,/美国站运营任务/);
-      assert.doesNotMatch(doneDetailScoped,/美国站人工核对/);
+      assert.equal(cardValue(statsAfterDoneSelected,'今日待执行'),'1');
+      assert.equal(cardValue(statsAfterDoneSelected,'今日已完成'),'0');
+      const scopedCookie6366=cookie+'; ai2_customer=10875965; ai2_store=6366';
+      const doneDetailScoped=await (await req('/tasks/queue?filter=done_today&customer=10875965&store=6366&date='+todayDate,null,scopedCookie6366)).text();
+      assert.match(doneDetailScoped,/美国站人工核对/);
+      assert.doesNotMatch(doneDetailScoped,/美国站运营任务/);
       assert.match(doneDetailScoped,/未记录验证/);
     } finally { globalThis.fetch=scopeFetch; }
   }
@@ -369,6 +375,110 @@ try {
   assert.match(analysisBody.analysis.gaps[0],/外部写入权限/);
   assert.equal(analyzeCalls,1);
 } finally { globalThis.fetch=upstream; }
+{
+  const syncFetch=globalThis.fetch;
+  globalThis.fetch=async(address,opts)=>{
+    assert.equal(address,'https://mcp.lingxing.com/test');
+    const rpc=JSON.parse(opts.body);
+    if(!rpc.id) return new Response(null,{status:202});
+    if(rpc.method==='initialize') return Response.json({jsonrpc:'2.0',id:rpc.id,result:{protocolVersion:'2025-03-26',capabilities:{tools:{}}}});
+    if(rpc.method==='tools/call'){
+      const payload={code:1,success:true,data:{data:{total:3,list:[
+        {id:11,store_id:6366,asin:'B0TESTARR1',msku:'WJ-US-Tstand-1006',local_sku:'LOCAL-1',product_name:'英文名不应优先',local_name:'中文重点产品甲',seller_name:'张鹏北美-US',small_image_url:'https://img.example/a.jpg',status:1,status_text:'在售',marketplace_id:'ATVPDKIKX0DER',mid:1,principal_realname:'张帅兵',principal_uids:[10875965]},
+        {id:12,store_id:11846,asin:'B0TESTARR1',msku:'WJ-US-Tstand-2006',local_name:'中文重点产品乙',seller_name:'香港北美-US',status:1,status_text:'在售',marketplace_id:'ATVPDKIKX0DER',mid:1,principal_realname:'张帅兵',principal_uids:[10875965,123]},
+        {id:13,store_id:9999,asin:'B0OTHER',msku:'SKU-X',local_name:'非美国站',seller_name:'非美国站',marketplace_id:'ATVPDKIKX0DER',mid:2,principal_realname:'张帅兵',principal_uids:[10875965]}
+      ]}}};
+      return Response.json({jsonrpc:'2.0',id:rpc.id,result:{content:[{type:'text',text:JSON.stringify(payload)}]}});
+    }
+    throw Error('unexpected method');
+  };
+  try {
+    assert.equal((await req('/workspace/scope/sync',{next:'/workspace'},cookie)).status,303);
+    const initialHome=await (await req('/workspace',null,cookie)).text();
+    assert.match(initialHome,/中文重点产品甲/);
+    assert.match(initialHome,/WJ-US-Tstand-1006/);
+    assert.match(initialHome,/当前没有人工重点标记的产品/);
+    assert.match(initialHome,/当前授权美国站 Listing 产品 2 个/);
+    assert.match(initialHome,/执行实例与调用记录尚未接入/);
+    const markRef='6366|B0TESTARR1|WJ-US-Tstand-1006';
+    const markRes=await req('/workspace/products/mark',{action:'mark',product_ref:markRef,reason:'重点跟进新品转化',next:'/workspace#key-products'},cookie);
+    assert.equal(markRes.status,303);
+    const savedMark=db.prepare('SELECT * FROM product_marks WHERE owner_id=1 AND customer_id=? AND product_key=?').get('10875965',markRef);
+    assert.equal(savedMark.title,'中文重点产品甲');
+    assert.equal(savedMark.store_id,'6366');
+    assert.equal(savedMark.sku,'WJ-US-Tstand-1006');
+    assert.equal(savedMark.reason,'重点跟进新品转化');
+    assert.equal((await req('/workspace/products/mark',{action:'mark',product_ref:'9999|B0OTHER|SKU-X',next:'/workspace'},cookie)).status,403);
+    const productHome=await (await req('/workspace',null,cookie)).text();
+    assert.match(productHome,/中文重点产品甲/);
+    assert.match(productHome,/人工重点标记/);
+    assert.match(productHome,/重点跟进新品转化/);
+    assert.match(productHome,/查看关联待办/);
+    assert.match(productHome,/products\/tasks\?store=6366/);
+    const linkedId=crypto.randomUUID();
+    const linkedTask={id:linkedId,action:'create',title:'产品关联人工任务',instructions:'核对重点产品标题与图片',priority:'3',day:todayDate,customer_id:'10875965',store_id:'6366',product_ref:markRef,executor:'human'};
+    assert.equal((await req('/workspace/tasks',linkedTask,cookie)).status,303);
+    const savedLinked=db.prepare('SELECT * FROM tasks WHERE id=?').get(linkedId);
+    assert.equal(savedLinked.product_ref,markRef);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM task_events WHERE task_id=? AND event_type='created'").get(linkedId).n,1);
+    const crossStoreId=crypto.randomUUID();
+    const crossStore=await req('/workspace/tasks',{...linkedTask,id:crossStoreId,title:'跨店产品任务',product_ref:'11846|B0TESTARR1|WJ-US-Tstand-2006'},cookie);
+    assert.equal(crossStore.status,400);
+    assert.match(await crossStore.text(),/所选产品不在当前授权范围或身份待核实/);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM tasks WHERE id=?').get(crossStoreId).n,0);
+    const secondId=crypto.randomUUID();
+    assert.equal((await req('/workspace/tasks',{id:secondId,action:'create',title:'产品乙任务',instructions:'核对乙链接',priority:'2',day:todayDate,customer_id:'10875965',store_id:'11846',product_ref:'11846|B0TESTARR1|WJ-US-Tstand-2006',executor:'human'},cookie)).status,303);
+    const todoRes=await req('/workspace?todo='+linkedId,null,cookie);
+    assert.equal(todoRes.status,200);
+    const todoHtml=await todoRes.text();
+    for (const marker of ['W08 待办处理','事项详情','AI分析','知识依据','处理记录','中文重点产品甲']) assert.ok(todoHtml.includes(marker),marker);
+    assert.match(todoHtml,/核对重点产品标题与图片/);
+    const knowledgeHtml=await (await req('/workspace?todo='+linkedId+'&tab=knowledge',null,cookie)).text();
+    assert.match(knowledgeHtml,/运营知识库尚未接入/);
+    assert.match(knowledgeHtml,/W08 待办处理/);
+    const historyHtml=await (await req('/workspace?todo='+linkedId+'&tab=history',null,cookie)).text();
+    assert.match(historyHtml,/处理说明/);
+    assert.match(historyHtml,/创建任务/);
+    assert.match(historyHtml,/开始处理/);
+    const taskDrawerHtml=await (await req('/workspace?task='+linkedId,null,cookie)).text();
+    for (const marker of ['W09 任务详情','前置条件 / 依赖','实际步骤与日志','创建任务','进入任务中心','中文重点产品甲']) assert.ok(taskDrawerHtml.includes(marker),marker);
+    const aiTask = db.prepare("SELECT id FROM tasks WHERE owner_id=1 AND executor='ai' AND customer_id='10875965' LIMIT 1").get();
+    assert.ok(aiTask && aiTask.id);
+    const aiDrawerHtml=await (await req('/workspace?ai_task='+aiTask.id,null,cookie)).text();
+    for (const marker of ['W10 AI 工作详情','执行实例与调用记录尚未接入','实际工具与数据获取','实际成本','未接入调用记录','模型内部思考过程','检查链接']) assert.ok(aiDrawerHtml.includes(marker),marker);
+    const advanceOne=await req('/workspace/tasks',{action:'advance',id:linkedId,from:'pending',note:'已核对标题',next:'/workspace?todo='+linkedId+'&tab=history'},cookie);
+    assert.equal(advanceOne.status,303);
+    const advanceLocation=new URL(advanceOne.headers.get('location'),origin);
+    assert.equal(advanceLocation.pathname,'/workspace');
+    assert.equal(advanceLocation.searchParams.get('todo'),linkedId);
+    assert.equal(advanceLocation.searchParams.get('tab'),'history');
+    assert.equal(db.prepare('SELECT status FROM tasks WHERE id=?').get(linkedId).status,'active');
+    assert.equal(db.prepare("SELECT note FROM task_events WHERE task_id=? AND event_type='started'").get(linkedId).note,'已核对标题');
+    assert.equal((await req('/workspace/tasks',{action:'advance',id:linkedId,from:'active',note:'完成标题核对',next:'/workspace'},cookie)).status,303);
+    assert.equal(db.prepare('SELECT status FROM tasks WHERE id=?').get(linkedId).status,'done');
+    assert.equal(db.prepare("SELECT note FROM task_events WHERE task_id=? AND event_type='completed'").get(linkedId).note,'完成标题核对');
+    const handledDrawer=await (await req('/workspace?todo='+linkedId,null,cookie)).text();
+    assert.match(handledDrawer,/该事项不存在、已处理或不在当前授权范围/);
+    const productOverview=await (await req('/products/overview?store=6366&asin=B0TESTARR1&sku=WJ-US-Tstand-1006',null,cookie)).text();
+    assert.match(productOverview,/中文重点产品甲/);
+    assert.match(productOverview,/重点运营产品/);
+    assert.match(productOverview,/重点跟进新品转化/);
+    assert.match(productOverview,/取消重点标记/);
+    assert.match(productOverview,/查看关联待办/);
+    const productTasks=await (await req('/products/tasks?store=6366&asin=B0TESTARR1&sku=WJ-US-Tstand-1006',null,cookie)).text();
+    assert.match(productTasks,/复用 09 任务队列/);
+    assert.match(productTasks,/产品关联人工任务/);
+    assert.doesNotMatch(productTasks,/产品乙任务/);
+    const store11846Cookie=cookie+'; ai2_customer=10875965; ai2_store=11846';
+    assert.equal((await req('/products/tasks?store=6366&asin=B0TESTARR1&sku=WJ-US-Tstand-1006',null,store11846Cookie)).status,403);
+    assert.equal((await req('/workspace/products/mark',{action:'unmark',product_ref:markRef,next:'/workspace'},cookie)).status,303);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM product_marks WHERE owner_id=1').get().n,0);
+    assert.match(await (await req('/workspace',null,cookie)).text(),/当前没有人工重点标记的产品/);
+    const otherTaskId=crypto.randomUUID();
+    db.prepare("INSERT INTO tasks(id,owner_id,title,instructions,priority,planned_day,status,executor,customer_id,customer_name) VALUES(?,1,?,?,1,?,'pending','human','other','其他客户')").run(otherTaskId,'越权待办','不可查看',todayDate);
+    assert.match(await (await req('/workspace?todo='+otherTaskId,null,cookie)).text(),/该事项不存在、已处理或不在当前授权范围/);
+  } finally { globalThis.fetch=syncFetch; }
+}
 assert.equal((await req('/logout',{},cookie)).status,303);
 assert.equal((await req('/api/session',null,cookie)).status,401);
 console.log('passed');
