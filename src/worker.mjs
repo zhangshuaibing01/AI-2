@@ -278,7 +278,107 @@ function application(view, panel="") {
   ${products?'<details open><summary>产品目录</summary><p>尚未选择客户、店铺或产品。</p></details>':""}${tabBar}${panel || (tabs.length?content:'<section><h2>工作台状态</h2><p>已登录为管理员。运营业务模块待建设。</p></section>')}</article></main></html>`;
 }
 
-async function handle(request, db) {
+function connectionPanel(rows, error="") {
+  const entries = rows.map(row => `<div class="task"><strong>${escapeText(row.name)}</strong><span>已验证 · ${row.tool_count} 个工具</span></div>`).join("");
+  return `<section class="create"><h2>连接领星 MCP</h2><form method="post" action="/integrations/connections">
+    <label>名称<input required maxlength="80" name="name" placeholder="例如：领星 ERP"></label>
+    <label>服务器地址<input required type="url" maxlength="2048" name="address" placeholder="https://"></label>
+    <label>密钥<input required type="password" maxlength="4096" name="key" autocomplete="off"></label>
+    <p>使用领星 HTTPS MCP 地址与 X-Mcp-Key。验证成功后保存连接。</p>
+    ${error ? '<p role="alert">'+escapeText(error)+'</p>' : ""}<button>连接并保存</button></form></section>
+    <section><h2>已验证连接</h2>${entries || "<p>暂无已验证连接。</p>"}</section>`;
+}
+
+async function listConnections(stmt, owner) {
+  return (await stmt("SELECT name,tool_count FROM mcp_connections WHERE owner_id=? ORDER BY verified_at DESC,name",owner).all()).results;
+}
+
+async function readRpc(response,id) {
+  const reader=response.body.getReader();
+  const decoder=new TextDecoder();
+  let buffer="", bytes=0;
+  function result(message) {
+    if (message.id!==id) return;
+    if (message.jsonrpc!=="2.0" || message.error || !message.result) throw Error("rpc");
+    return message.result;
+  }
+  try {
+    for (;;) {
+      const {done,value}=await reader.read();
+      bytes+=value?.length || 0;
+      if (bytes>2097152) throw Error("size");
+      buffer+=decoder.decode(value,{stream:!done});
+      if (response.headers.get("content-type")?.includes("text/event-stream")) {
+        let boundary;
+        while ((boundary=/\r?\n\r?\n/.exec(buffer))) {
+          const event=buffer.slice(0,boundary.index);
+          buffer=buffer.slice(boundary.index+boundary[0].length);
+          const data=event.split(/\r?\n/).filter(line=>line.startsWith("data:")).map(line=>line.slice(5).trimStart()).join("\n");
+          if (data) { const reply=result(JSON.parse(data)); if (reply) return reply; }
+        }
+      } else if (done) {
+        const reply=result(JSON.parse(buffer));
+        if (reply) return reply;
+      }
+      if (done) throw Error("response");
+    }
+  } finally { await reader.cancel(); }
+}
+
+async function discoverTools(address,key) {
+  const headers={"Accept":"application/json, text/event-stream","Content-Type":"application/json","X-Mcp-Key":key};
+  const signal=AbortSignal.timeout(18000);
+  async function send(message) {
+    const res=await fetch(address,{method:"POST",redirect:"manual",signal,headers,body:JSON.stringify({jsonrpc:"2.0",...message})});
+    if (!res.ok) throw Error([401,403].includes(res.status)?"auth":"http");
+    return res;
+  }
+  const first=await send({id:1,method:"initialize",params:{protocolVersion:"2025-03-26",capabilities:{},clientInfo:{name:"AI-2",version:"1"}}});
+  const init=await readRpc(first,1);
+  if (!["2024-11-05","2025-03-26","2025-06-18","2025-11-25"].includes(init.protocolVersion) || !init.capabilities?.tools) throw Error("protocol");
+  headers["MCP-Protocol-Version"]=init.protocolVersion;
+  const session=first.headers.get("Mcp-Session-Id");
+  if (session) headers["Mcp-Session-Id"]=session;
+  const notified=await send({method:"notifications/initialized"});
+  await notified.body?.cancel();
+  let cursor;
+  const names=new Set();
+  for(let id=2;id<34;id++) {
+    const list=await readRpc(await send({id,method:"tools/list",params:cursor?{cursor}:{}}),id);
+    if (!Array.isArray(list.tools)) throw Error("protocol");
+    for(const tool of list.tools) {
+      if (typeof tool?.name!=="string" || !tool.name) throw Error("protocol");
+      names.add(tool.name);
+    }
+    cursor=list.nextCursor;
+    if (!cursor) return names.size;
+  }
+  throw Error("pages");
+}
+
+async function connectSource(request,stmt,owner,master) {
+  if (request.headers.get("Origin")!==new URL(request.url).origin) return reply("请求来源无效",403);
+  const fail=async message=>reply(application(views.get("/integrations/connections"),connectionPanel(await listConnections(stmt,owner),message)),400);
+  if (!master) return reply("连接存储暂不可用",503);
+  const form=new URLSearchParams(await request.text());
+  const name=(form.get("name")||"").trim(), key=(form.get("key")||"").trim();
+  let address;
+  try { address=new URL(form.get("address")); } catch { return fail("请输入有效的 HTTPS 服务器地址。"); }
+  if (!name || name.length>80 || !key || key.length>4096 || address.href.length>2048 ||
+      address.protocol!=="https:" || !/(^|\.)lingxing\.com$/.test(address.hostname) || address.port || address.username || address.password || address.hash)
+    return fail("请核对名称、密钥和领星官方域名下的 HTTPS 地址。");
+  let count;
+  try { count=await discoverTools(address.href,key); }
+  catch(error) { return fail(error.message==="auth"?"认证失败，请检查密钥及账号权限。":"未能完成 MCP 握手或工具发现，请核对服务器地址和协议。"); }
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const aes=await crypto.subtle.importKey("raw",Uint8Array.from(atob(master),c=>c.charCodeAt(0)),"AES-GCM",false,["encrypt"]);
+  const encrypted=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:encode.encode(JSON.stringify([owner,name]))},aes,encode.encode(JSON.stringify({address:address.href,key})));
+  const base64=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  await stmt("INSERT INTO mcp_connections(owner_id,name,encrypted_config,tool_count) VALUES(?,?,?,?) ON CONFLICT(owner_id,name) DO UPDATE SET encrypted_config=excluded.encrypted_config,tool_count=excluded.tool_count,verified_at=unixepoch()",owner,name,base64(iv)+"."+base64(encrypted),count).run();
+  return redirect("/integrations/connections");
+}
+
+async function handle(request, db, master) {
   const url = new URL(request.url);
   const path = url.pathname;
   const get = request.method==="GET" || request.method==="HEAD";
@@ -293,10 +393,12 @@ async function handle(request, db) {
   }
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
-  if ((request.method==="POST" && path==="/workspace/tasks") || (get && (views.has(path) || path==="/api/session"))) {
+  if ((request.method==="POST" && ["/workspace/tasks","/integrations/connections"].includes(path)) || (get && (views.has(path) || path==="/api/session"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));
+    if (request.method==="POST" && path==="/integrations/connections") return connectSource(request,stmt,session.admin_id,master);
+    if (get && ["/integrations","/integrations/connections"].includes(path)) return reply(application(views.get(path),connectionPanel(await listConnections(stmt,session.admin_id))));
     if (path==="/workspace/tasks") return saveTask(request,stmt,session.admin_id);
     const showTasks = ["/workspace","/tasks","/tasks/queue"].includes(path);
     const panel = showTasks ? await taskPanel(stmt,session.admin_id,url,path==="/workspace") : "";
@@ -333,7 +435,7 @@ async function handle(request, db) {
 export default {
   async fetch(request,env) {
     try {
-      const response=await handle(request,env.DB);
+      const response=await handle(request,env.DB,env.CONNECTION_MASTER_KEY);
       return request.method==="HEAD" ? new Response(null,response) : response;
     } catch {
       return reply("服务暂时不可用，请稍后重试。",503);
