@@ -2,7 +2,7 @@
 
 ## 1. 当前项目状态与读取入口
 AI-2 是独立新仓库，当前继承 12 份设计规范、12 份 HTML 参考、11 份 SVG 参考及 25 个交互预览文件。来源 AI-1 main 6f609eb1f6fce446c35c8616b741eeee43deccd4，AI-2 导入提交 f5c1aa824b43975b53ee33c7bc6831ce280f29c0。已核对导入内容哈希；本阶段尚无正式后端、数据库迁移、独立 Cloudflare 部署及真实业务验收。
-先读 README.md、00_PROJECT/01_OVERVIEW.md、00_PROJECT/02_REQUIREMENTS.md、本文件、00_PROJECT/04_PAGE_STRUCTURE_AND_LAYOUT.md，然后完整读 01_DASHBOARD/design/ 的十二页 Markdown，并结合对应 HTML/SVG 及 public/studio/。旧 AI-1 规范中的实现文件、资源名、生产状态、历史接口测试、增量迁移及已部署描述是历史参考，不直接视为 AI-2 的运行现状。
+读取路线以根目录 AGENTS.md 和 00_PROJECT/00_START_HERE.md 为统一入口：README.md → 01_OVERVIEW.md → 02_REQUIREMENTS.md → 04_PAGE_STRUCTURE_AND_LAYOUT.md → 十二页 Markdown 及对应 HTML/SVG → public/studio/ → 本文件 → 最新代码、进度及交接记录。项目文件的准确路径见 00_START_HERE.md。旧 AI-1 规范中的实现文件、资源名、生产状态、历史接口测试、增量迁移及已部署描述是历史参考，不直接视为 AI-2 的运行现状。
 
 ## 2. 技术与目录建议
 采用独立云端架构，GitHub 保存代码与文档，Cloudflare 承载实际运行，Codex/GitHub Actions 作为云端开发与测试环境。Worker、D1、域名、队列/调度等按真实需求与授权选择。建议名称 ai-2、ai-2-db、ai-2-test-db，仅为命名建议，未创建或验证；域名及绑定 ID 待配置，不使用 AI-1 的 Worker、D1 ID、域名或密钥。

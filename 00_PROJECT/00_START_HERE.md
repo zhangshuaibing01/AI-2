@@ -1,0 +1,111 @@
+# AI-2 开发入口与资料读取顺序 V1.0
+
+适用对象：进入 AI-2 仓库的新 Codex 任务、开发人员及后续接续任务。
+项目唯一工作仓库：zhangshuaibing01/AI-2，https://github.com/zhangshuaibing01/AI-2.git 。本文是资料读取路线，不是新增功能或上线授权。
+
+## 第0步：确认当前工作环境
+从仓库根目录开始，先读 AGENTS.md 和 README.md。核对 git remote -v、git status、当前分支及 HEAD，核实远端 main 最新状态和已有开发成果。若已有进行中的任务、未提交改动或开发分支，先了解其范围，不直接覆盖、重置或另起重复项目。AI-1 是历史设计来源，不是 AI-2 的开发或部署目标。
+
+## 第1步：理解为什么建设及要实现什么
+进入 00_PROJECT/，按照以下顺序完整读取，不仅浏览标题：
+
+| 顺序 | 从仓库根目录起的准确文件路径 | 读取目标 |
+|---|---|---|
+| 1 | [00_PROJECT/01_OVERVIEW.md](01_OVERVIEW.md) | 项目目的、要解决的运营问题、业务价值、运营闭环与独立项目边界 |
+| 2 | [00_PROJECT/02_REQUIREMENTS.md](02_REQUIREMENTS.md) | 十二页功能范围、统一业务对象、数据、计划、任务、知识、AI 及权限 |
+| 3 | [00_PROJECT/04_PAGE_STRUCTURE_AND_LAYOUT.md](04_PAGE_STRUCTURE_AND_LAYOUT.md) | 六个一级模块、02–08产品工作空间、八个内部页签（含关联任务）、各页位置及布局、路由建议和导航验收 |
+
+先建立全局业务关系和页面树，再阅读详细页面设计。十二个编号是十二个主要业务视图，不是十二个一级菜单。第02页是产品运营中心默认页；03–08在其内部切换，共享产品上下文；关联任务复用09，不新增第13页。01、09、10、11、12为另外五个一级模块。
+
+## 第2步：逐页完整读取十二份业务设计规范
+进入 01_DASHBOARD/design/。按01–12的编号读取下面的 Markdown 文件，理解页面目标、板块、按钮、交互、数据来源、计算、后台逻辑、异常、权限及跨页联动。读取顺序用于建立完整业务理解，不等于开发顺序。
+
+### 01 运营工作台
+- 业务规范：[home-spec.md](../01_DASHBOARD/design/01_运营工作台/home-spec.md)
+- 交互参考：[home-reference.html](../01_DASHBOARD/design/01_运营工作台/home-reference.html)
+- 本页原始归档无 SVG；视觉对照使用 HTML。
+- 业务规范完整路径：`01_DASHBOARD/design/01_运营工作台/home-spec.md`
+
+### 02 运营总览
+- 业务规范：[product-spec.md](../01_DASHBOARD/design/02_产品运营中心/product-spec.md)
+- 交互参考：[product-reference.html](../01_DASHBOARD/design/02_产品运营中心/product-reference.html)
+- 视觉参考：[product-reference.svg](../01_DASHBOARD/design/02_产品运营中心/product-reference.svg)
+- 业务规范完整路径：`01_DASHBOARD/design/02_产品运营中心/product-spec.md`
+
+### 03 运营节奏与计划
+- 业务规范：[calendar-spec.md](../01_DASHBOARD/design/02_产品运营中心/01_计划与日历/calendar-spec.md)
+- 交互参考：[calendar-reference.html](../01_DASHBOARD/design/02_产品运营中心/01_计划与日历/calendar-reference.html)
+- 视觉参考：[calendar-reference.svg](../01_DASHBOARD/design/02_产品运营中心/01_计划与日历/calendar-reference.svg)
+- 业务规范完整路径：`01_DASHBOARD/design/02_产品运营中心/01_计划与日历/calendar-spec.md`
+
+### 04 市场与竞品
+- 业务规范：[market-spec.md](../01_DASHBOARD/design/02_产品运营中心/02_市场与竞品/market-spec.md)
+- 交互参考：[market-reference.html](../01_DASHBOARD/design/02_产品运营中心/02_市场与竞品/market-reference.html)
+- 视觉参考：[market-reference.svg](../01_DASHBOARD/design/02_产品运营中心/02_市场与竞品/market-reference.svg)
+- 业务规范完整路径：`01_DASHBOARD/design/02_产品运营中心/02_市场与竞品/market-spec.md`
+
+### 05 关键词与广告
+- 业务规范：[keyword-ad-spec.md](../01_DASHBOARD/design/02_产品运营中心/03_关键词与广告/keyword-ad-spec.md)
+- 交互参考：[keyword-ad-reference.html](../01_DASHBOARD/design/02_产品运营中心/03_关键词与广告/keyword-ad-reference.html)
+- 视觉参考：[keyword-ad-reference.svg](../01_DASHBOARD/design/02_产品运营中心/03_关键词与广告/keyword-ad-reference.svg)
+- 业务规范完整路径：`01_DASHBOARD/design/02_产品运营中心/03_关键词与广告/keyword-ad-spec.md`
+
+### 06 价格与利润
+- 业务规范：[price-profit-spec.md](../01_DASHBOARD/design/02_产品运营中心/04_价格与利润/price-profit-spec.md)
+- 交互参考：[price-profit-reference.html](../01_DASHBOARD/design/02_产品运营中心/04_价格与利润/price-profit-reference.html)
+- 视觉参考：[price-profit-reference.svg](../01_DASHBOARD/design/02_产品运营中心/04_价格与利润/price-profit-reference.svg)
+- 业务规范完整路径：`01_DASHBOARD/design/02_产品运营中心/04_价格与利润/price-profit-spec.md`
+
+### 07 库存与货件
+- 业务规范：[inventory-shipment-spec.md](../01_DASHBOARD/design/02_产品运营中心/05_库存与货件/inventory-shipment-spec.md)
+- 交互参考：[inventory-shipment-reference.html](../01_DASHBOARD/design/02_产品运营中心/05_库存与货件/inventory-shipment-reference.html)
+- 视觉参考：[inventory-shipment-reference.svg](../01_DASHBOARD/design/02_产品运营中心/05_库存与货件/inventory-shipment-reference.svg)
+- 业务规范完整路径：`01_DASHBOARD/design/02_产品运营中心/05_库存与货件/inventory-shipment-spec.md`
+
+### 08 运营记录
+- 业务规范：[operation-record-spec.md](../01_DASHBOARD/design/02_产品运营中心/06_运营记录/operation-record-spec.md)
+- 交互参考：[operation-record-reference.html](../01_DASHBOARD/design/02_产品运营中心/06_运营记录/operation-record-reference.html)
+- 视觉参考：[operation-record-reference.svg](../01_DASHBOARD/design/02_产品运营中心/06_运营记录/operation-record-reference.svg)
+- 业务规范完整路径：`01_DASHBOARD/design/02_产品运营中心/06_运营记录/operation-record-spec.md`
+
+### 09 任务与巡检中心
+- 业务规范：[task-inspection-spec.md](../01_DASHBOARD/design/03_任务与巡检中心/task-inspection-spec.md)
+- 交互参考：[task-inspection-reference.html](../01_DASHBOARD/design/03_任务与巡检中心/task-inspection-reference.html)
+- 视觉参考：[task-inspection-reference.svg](../01_DASHBOARD/design/03_任务与巡检中心/task-inspection-reference.svg)
+- 业务规范完整路径：`01_DASHBOARD/design/03_任务与巡检中心/task-inspection-spec.md`
+
+### 10 运营知识库
+- 业务规范：[knowledge-spec.md](../01_DASHBOARD/design/04_运营知识库/knowledge-spec.md)
+- 交互参考：[knowledge-reference.html](../01_DASHBOARD/design/04_运营知识库/knowledge-reference.html)
+- 视觉参考：[knowledge-reference.svg](../01_DASHBOARD/design/04_运营知识库/knowledge-reference.svg)
+- 业务规范完整路径：`01_DASHBOARD/design/04_运营知识库/knowledge-spec.md`
+
+### 11 AI 智能中心
+- 业务规范：[ai-center-spec.md](../01_DASHBOARD/design/05_AI智能中心/ai-center-spec.md)
+- 交互参考：[ai-center-reference.html](../01_DASHBOARD/design/05_AI智能中心/ai-center-reference.html)
+- 视觉参考：[ai-center-reference.svg](../01_DASHBOARD/design/05_AI智能中心/ai-center-reference.svg)
+- 业务规范完整路径：`01_DASHBOARD/design/05_AI智能中心/ai-center-spec.md`
+
+### 12 软件对接中心
+- 业务规范：[integration-center-spec.md](../01_DASHBOARD/design/06_软件对接中心/integration-center-spec.md)
+- 交互参考：[integration-center-reference.html](../01_DASHBOARD/design/06_软件对接中心/integration-center-reference.html)
+- 视觉参考：[integration-center-reference.svg](../01_DASHBOARD/design/06_软件对接中心/integration-center-reference.svg)
+- 业务规范完整路径：`01_DASHBOARD/design/06_软件对接中心/integration-center-spec.md`
+
+读取每页 Markdown 后，可对应查看同目录、同前缀 HTML 与 SVG，理解视觉和操作方式。原型数据、阈值、账号及历史 AI-1 实现路径仅供参考；不作为已实现的 AI-2 功能或正式运营规则。建议记录每页的业务需求、数据依赖、规则、按钮动作、AI能力、跨页引用及待确认项。
+
+## 第3步：读取整套交互原型
+进入 public/studio/，检查 1.html 至 12.html、对应 1.js 至 12.js，以及公共 review.js。编号与第2步页面一致。优先理解公共脚本、页面切换、交互方式和示例状态，必要时在云端浏览器渲染查看。
+这些是历史设计预览，不是正式应用。预览的十二页编号选择器不作为正式一级菜单；历史 AI-1 标识和示例数据不进入 AI-2 正式业务。正式界面采用 AI-2 品牌及第1步确认的共享框架，允许优化实现。
+
+## 第4步：读取开发路线及验收要求
+返回 00_PROJECT/，完整读取 [03_IMPLEMENTATION_AND_ACCEPTANCE.md](03_IMPLEMENTATION_AND_ACCEPTANCE.md)。明确建议的技术与文件保存位置、云端运行方式、实施依赖、测试、验收与上线边界。
+目标是独立线上软件，不是只生成页面或交付 GitHub 代码。实际 Cloudflare 资源、域名、D1、凭证、模型和外部接口以当前 AI-2 可验证配置及用户授权为准，不引用 AI-1 生产资源。
+
+## 第5步：核对实际源码和接续记录后开展工作
+检查当前仓库文件树，按实际存在内容读取后续新增的架构、决策、进度、任务、交接、资源登记及测试报告（00_PROJECT/），并检查实际前端、src/、05_DATA/migrations/、tests/、scripts/、.github/workflows/、构建和部署配置。初始设计基线尚无这些正式实现；不存在的文件属于待建设项，不猜测其内容。后续接续时按 GitHub 最新代码、进度报告和实际验证结果判断从哪里继续，避免重复开发。
+先形成需求/页面/数据能力/实现/测试映射，再按实际依赖实施。可优先建设公共框架及第12、11、10、09页底层能力，再联通第02–08页和第01页；具体顺序可优化。原始设计留作基线，改进记录原因及影响。不要只停在计划或原型；在当前任务及授权范围内继续实际开发和验证。
+
+## 第6步：成果保存及后续恢复
+正式前端、后端、数据库迁移、测试、CI/CD及云端配置按03文档建议的位置或实际选定目录保存。架构决策、实现矩阵、接口能力缺口、开发进度、测试证据及交接说明统一保存在 00_PROJECT/，并从本入口或 README 链接到实际新增文件。每次阶段交付注明分支、Commit、文件、功能状态、优化原因、测试结果、阻塞、下一步及需要的授权。
+新任务从根目录 AGENTS.md → README.md → 本文件重新定位，读取必要的基线及最新接续记录。既有开发成果与最新用户确认需求共同决定下一步。对于布局或技术实现可自主优化；核心业务目标、页面归属和安全边界变更按用户确认处理。
