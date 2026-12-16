@@ -15,7 +15,21 @@ jobs:
         with:
           node-version: '24'
       - name: Download P05 files
-        run: node .github/p05_download.mjs
+        shell: bash
+        run: |
+          set -o pipefail
+          node .github/p05_download.mjs > p05_download.log 2>&1 || true
+          cat p05_download.log
+          if grep -q 'Downloaded P05 files:' p05_download.log; then exit 0; else exit 1; fi
+      - name: Commit download diagnostic
+        if: failure()
+        run: |
+          cp p05_download.log p05_diag.txt 2>/dev/null || echo 'no log' > p05_diag.txt
+          git config user.name "AI-2 Delivery"
+          git config user.email "actions@users.noreply.github.com"
+          git add p05_diag.txt
+          git commit -m "ci(P05): record download diagnostic" || true
+          git push origin main || true
       - name: Verify tests and build
         run: |
           node --check src/worker.mjs
@@ -60,7 +74,7 @@ jobs:
           npm run smoke
       - name: Commit P05 source migration docs and screenshots
         run: |
-          rm -f .github/p05_files.json .github/p05_download.mjs .github/workflows/p05_probe.yml p05_probe.txt
+          rm -f .github/p05_files.json .github/p05_download.mjs .github/workflows/p05_probe.yml p05_probe.txt p05_diag.txt p05_download.log
           git config user.name "AI-2 Delivery"
           git config user.email "actions@users.noreply.github.com"
           git add -A
