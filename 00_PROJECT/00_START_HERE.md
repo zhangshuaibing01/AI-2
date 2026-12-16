@@ -21,7 +21,7 @@
 进入 01_DASHBOARD/design/。按01–12的编号读取下面的 Markdown 文件，理解页面目标、板块、按钮、交互、数据来源、计算、后台逻辑、异常、权限及跨页联动。读取顺序用于建立完整业务理解；正式页面建设同样按01–12推进，但底层依赖的建设顺序可按实际需要提前，以第4步所指总纲为准。
 
 ### 01 运营工作台
-- 业务规范：[home-spec.md](../01_DASHBOARD/design/01_运营工作台/home-spec.md)
+- 业务规范：[home-spec.md](../01_DASHBOARD/design/01_运营工作台/home-spec.md)（V1.1，第8–12节为用户确认的八个板块详细业务设计、数据来源、知识、问题及窗口规范；原型为视觉基线）。
 - 交互参考：[home-reference.html](../01_DASHBOARD/design/01_运营工作台/home-reference.html)
 - 本页原始归档无 SVG；视觉对照使用 HTML。
 - 业务规范完整路径：`01_DASHBOARD/design/01_运营工作台/home-spec.md`
@@ -99,7 +99,7 @@
 这些是历史设计预览，不是正式应用。预览的十二页编号选择器不作为正式一级菜单；示例数据不进入正式业务。正式界面采用 AI-2 品牌及第1步确认的共享框架，允许优化实现。
 
 ## 第4步：读取开发路线及验收要求
-返回 00_PROJECT/，完整读取 [03_IMPLEMENTATION_AND_ACCEPTANCE.md](03_IMPLEMENTATION_AND_ACCEPTANCE.md)。明确 P00–P14 总体建设顺序、技术与文件保存位置、云端运行方式、实施依赖、测试、验收与上线边界。第3节为正式建设顺序的统一依据。随后读取当前阶段规划：P00 见 [STAGES/P00_FOUNDATION.md](STAGES/P00_FOUNDATION.md)，仅建设七项最小必要基础，按其验收标准判断阶段完成；后续阶段规划在确认后归档。
+返回 00_PROJECT/，完整读取 [03_IMPLEMENTATION_AND_ACCEPTANCE.md](03_IMPLEMENTATION_AND_ACCEPTANCE.md)。明确 P00–P14 总体建设顺序、技术与文件保存位置、云端运行方式、实施依赖、测试、验收与上线边界。第3节为正式建设顺序的统一依据。随后读取当前阶段规划：P00 见 [STAGES/P00_FOUNDATION.md](STAGES/P00_FOUNDATION.md)，仅建设七项最小必要基础，按其验收标准判断阶段完成；P01 见 [STAGES/P01_WORKSPACE.md](STAGES/P01_WORKSPACE.md)，按入口读取第01页详细业务设计；后续阶段规划在确认后归档。
 目标是独立线上软件，不是只生成页面或交付 GitHub 代码。实际 Cloudflare 资源、域名、D1、凭证、模型和外部接口以当前 AI-2 可验证配置及用户授权为准。
 
 ## 第5步：核对实际源码和接续记录后开展工作
