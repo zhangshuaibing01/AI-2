@@ -40,7 +40,7 @@ P07 阶段入口：[库存与货件详细建设规划](00_PROJECT/STAGES/P07_INV
 
 P08 阶段入口：[运营记录详细建设规划](00_PROJECT/STAGES/P08_OPERATION_RECORD.md)，完整详细规范保存在 [第08页 operation-record-spec.md](01_DASHBOARD/design/02_产品运营中心/06_运营记录/operation-record-spec.md)。
 
-P11 阶段入口：[AI 智能中心详细建设规划](00_PROJECT/STAGES/P11_AI_CENTER.md)，完整详细规范保存在 [第11页 ai-center-spec.md](01_DASHBOARD/design/05_AI智能中心/ai-center-spec.md)。P09、P10、P12已确认，P11 V1.5第21–23节补充P09/P10/P12联动；P09 V2.6第26–27节补充P10/P12联动，P10 V1.3第24节补充P12联动；P00–P13详细规划已归档，P14待规划，正式建设顺序不变。
+P11 阶段入口：[AI 智能中心详细建设规划](00_PROJECT/STAGES/P11_AI_CENTER.md)，完整详细规范保存在 [第11页 ai-center-spec.md](01_DASHBOARD/design/05_AI智能中心/ai-center-spec.md)。P09、P10、P12已确认，P11 V1.5第21–23节补充P09/P10/P12联动；P09 V2.6第26–27节补充P10/P12联动，P10 V1.3第24节补充P12联动；P00–P14全部15个阶段总体规划已确认归档，正式建设顺序不变。总体规划完成不代表实际开发及生产验收完成。
 
 P09 阶段入口：[任务与巡检中心详细建设规划](00_PROJECT/STAGES/P09_TASK_INSPECTION.md)，完整详细规范保存在 [第09页 task-inspection-spec.md](01_DASHBOARD/design/03_任务与巡检中心/task-inspection-spec.md)。
 
@@ -49,6 +49,8 @@ P10 阶段入口：[运营知识库详细建设规划](00_PROJECT/STAGES/P10_KNO
 P12 阶段入口：[软件对接中心详细建设规划](00_PROJECT/STAGES/P12_INTEGRATION_CENTER.md)，完整详细规范保存在 [第12页 integration-center-spec.md](01_DASHBOARD/design/06_软件对接中心/integration-center-spec.md)。
 
 P13 阶段入口：[全软件联动与综合测试规划](00_PROJECT/STAGES/P13_SYSTEM_INTEGRATION.md)，包含九区域、45组测试、10条端到端场景、369项窗口追踪基线及30项综合验收。规划归档不等于实际测试完成。
+
+P14 阶段入口：[正式上线与生产验收规划](00_PROJECT/STAGES/P14_PRODUCTION_RELEASE.md)，包含九区域、45组生产事项、10项生产场景、36项最终验收及长期维护。下一步按明确授权逐阶段、逐功能拆分Codex实际执行任务，先核实已实施功能及验收证据，避免重复建设。
 
 ## 设计及读取位置
 
