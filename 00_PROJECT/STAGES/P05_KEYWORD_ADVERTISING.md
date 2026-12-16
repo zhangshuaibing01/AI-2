@@ -1,6 +1,6 @@
 # AI-2 P05 关键词与广告阶段规划入口
 
-状态：用户已确认详细业务设计，尚未实施或验收。先完成P00–P04必要基础，再按界面顺序建设P05。
+状态：**P05 已完成建设、自动化测试、截图验收并生产上线（D1 迁移 0014，24 张表；Worker 已部署）。验收见 [P05_BUILD_AND_ACCEPTANCE.md](P05_KEYWORD_ADVERTISING/P05_BUILD_AND_ACCEPTANCE.md)，部署见 [P05_DEPLOY_RUN.txt](P05_KEYWORD_ADVERTISING/P05_DEPLOY_RUN.txt)。**
 
 唯一完整详细设计依据：[第05页 keyword-ad-spec.md V2.1](P05_KEYWORD_ADVERTISING/keyword-ad-spec.md)，尤其第12–16节，同时保留V2.0原始业务基线。含八个规划区域（四个主区域、四个统一管理工作区内部页签、新建推广计划统一入口）、所需数据、来源、处理、功能、知识、问题、跨页联动、26项窗口及18项最低验收。原HTML、SVG及studio为视觉参考。
 
@@ -16,3 +16,9 @@
 ## 阶段资料归档位置
 
 完整业务规范：[ keyword-ad-spec.md ](P05_KEYWORD_ADVERTISING/keyword-ad-spec.md)（唯一有效正文，原版本及业务内容不变）。原视觉与交互参考：[keyword-ad-reference.html](../../01_DASHBOARD/design/02_产品运营中心/03_关键词与广告/keyword-ad-reference.html)、[keyword-ad-reference.svg](../../01_DASHBOARD/design/02_产品运营中心/03_关键词与广告/keyword-ad-reference.svg)；`public/studio/` 对应预览保持原位。后续具体任务、实施记录、测试和验收按本阶段归档至 `00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/`，不在旧设计目录重复维护规范。
+
+已完成归档：
+
+- [建设与验收记录](P05_KEYWORD_ADVERTISING/P05_BUILD_AND_ACCEPTANCE.md)
+- [生产部署运行记录](P05_KEYWORD_ADVERTISING/P05_DEPLOY_RUN.txt)
+- 验收截图：`P05_KEYWORD_ADVERTISING/screenshots/`（18 张 PNG）
