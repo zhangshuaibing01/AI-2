@@ -200,9 +200,71 @@ for (const [module,title,tabs] of modules) {
   for (const active of tabs) views.set("/"+module+"/"+active[0],{module,title,tabs,active});
 }
 const shellStyle = `
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin:18px 0}.metrics>*{background:white;padding:18px;border:1px solid #dae2ef;border-radius:10px;color:#354963;text-decoration:none}.metrics b{display:block;font-size:26px;color:#18385d}.task{display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid #e0e6ee;padding:14px 0;overflow-wrap:anywhere}.task small,.create label{display:block;color:#52637c}.task button,.create button{background:#304f87;color:white}.create summary{color:#214daf;font-weight:600}.create form{max-width:650px}.create input:not([type=hidden]),.create textarea,.create select{display:block;width:100%;padding:9px;border:1px solid #afbdd1;border-radius:5px;font:inherit;margin:4px 0 12px}.task p{white-space:pre-wrap}
 *{box-sizing:border-box}body{margin:0;display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh;background:#f3f5f9;color:#1c293d;font:16px/1.55 Inter,system-ui,sans-serif}aside{background:#192538;color:white;padding:28px 16px;display:flex;flex-direction:column}aside strong{font-size:28px;padding:0 14px 25px}nav a{display:block;text-decoration:none;padding:11px 14px;border-radius:6px}aside a{color:#dae3ef}aside a:hover,aside [aria-current]{background:#304a75;color:white}footer{margin-top:auto;padding:24px 14px 0;color:#ccd7e6}button{font:inherit;color:white;background:transparent;border:1px solid #718198;border-radius:6px;padding:5px 12px;margin-top:8px;cursor:pointer}main{min-width:0}header,section,details,.tabs{background:white;border:1px solid #e0e6ee}header{padding:19px 26px;color:#465872}article{padding:26px}h1{font-size:32px;margin:6px 0 24px}h2{font-size:20px;margin:0}section,details{padding:24px;border-radius:10px;margin-bottom:16px}p{color:#506178;margin-bottom:0}summary{cursor:pointer}.tabs{display:flex;overflow:auto;gap:4px;padding:6px;border-radius:9px;margin-bottom:16px}.tabs a{color:#374963;white-space:nowrap}.tabs [aria-current]{color:#214daf;background:#eaf0ff}a:focus-visible,button:focus-visible{outline:3px solid #5286dd}@media(max-width:720px){body{display:block}aside{padding:12px}aside strong{padding:0 8px 8px;font-size:20px}aside nav{display:flex;overflow:auto;white-space:nowrap}footer{display:flex;align-items:center;gap:16px;padding:10px 8px 0}button{margin:0}article,header{padding:16px}h1{font-size:26px}}
 `;
-function application(view) {
+const taskStates = {pending:"待处理", active:"处理中", done:"已完成"};
+const taskFilters = {
+  all: ["全部任务","1"],
+  pending: ["待人工处理","status!='done'"],
+  today: ["今日待执行","status='pending' AND planned_day=date('now')"],
+  done: ["今日已完成","status='done' AND date(completed_at,'unixepoch')=date('now')"]
+};
+const escapeText = value => String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+
+async function saveTask(request, stmt, owner) {
+  if (request.headers.get("Origin") !== new URL(request.url).origin) return reply("请求来源无效",403);
+  if (!request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")) return reply("表单格式无效",415);
+  const data = new URLSearchParams(await request.text());
+  const id = data.get("id") || "";
+  if (!/^[0-9a-f-]{36}$/.test(id)) return reply("任务编号无效",400);
+  if (data.get("action")==="create") {
+    const title = (data.get("title") || "").trim();
+    const instructions = (data.get("instructions") || "").trim();
+    const priority = Number(data.get("priority"));
+    const day = data.get("day") || "";
+    if (!title || title.length>120 || instructions.length>2000 || ![1,2,3].includes(priority) ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0,10)!==day)
+      return reply("请检查任务名称、要求、优先级和执行日期。",400);
+    await stmt("INSERT INTO tasks(id,owner_id,title,instructions,priority,planned_day,status) VALUES(?,?,?,?,?,?,'pending') ON CONFLICT(id) DO NOTHING",
+      id,owner,title,instructions,priority,day).run();
+  } else {
+    const current = data.get("from");
+    if (data.get("action")!=="advance" || !["pending","active"].includes(current)) return reply("操作无效",400);
+    const column = current==="pending" ? "started_at" : "completed_at";
+    await stmt("UPDATE tasks SET status=?, "+column+"=unixepoch() WHERE id=? AND owner_id=? AND status=?",
+      current==="pending"?"active":"done",id,owner,current).run();
+  }
+  return redirect("/workspace");
+}
+
+async function taskPanel(stmt,owner,url,workspace) {
+  const key = workspace ? "pending" : url.searchParams.get("filter") || "all";
+  const [label, condition] = Object.hasOwn(taskFilters,key) ? taskFilters[key] : taskFilters.all;
+  const offset = workspace ? 0 : Math.max(0,Number(url.searchParams.get("offset")) || 0);
+  const size = workspace ? 6 : 30;
+  const rows = (await stmt("SELECT * FROM tasks WHERE owner_id=? AND "+condition+" ORDER BY priority DESC,planned_day,created_at,id LIMIT ? OFFSET ?",owner,size+1,Number.isSafeInteger(offset)?offset:0).all()).results;
+  const queue = "/tasks/queue";
+  const list = rows.slice(0,size).map(row=>{
+    const next = row.status==="pending" ? "开始处理" : "标记完成";
+    const action = row.status==="done" ? "" : `<form method="post" action="/workspace/tasks"><input type="hidden" name="action" value="advance"><input type="hidden" name="id" value="${escapeText(row.id)}"><input type="hidden" name="from" value="${row.status}"><button>${next}</button></form>`;
+    return `<div class="task"><div><strong>${escapeText(row.title)}</strong><small>${["","普通","重要","紧急"][row.priority]} · ${taskStates[row.status]} · ${escapeText(row.planned_day)}</small><p>${escapeText(row.instructions)}</p></div>${action}</div>`;
+  }).join("");
+  const more = rows.length>size ? `<a href="${queue}?filter=${Object.hasOwn(taskFilters,key)?key:"all"}&amp;offset=${workspace?0:offset+size}">查看更多任务</a>` : "";
+  const section = `<section><h2>${workspace?"需要你处理":label}</h2>${list || "<p>当前没有符合条件的任务。</p>"}${more}</section>`;
+  if (!workspace) return section;
+  const counts = await stmt("SELECT COUNT(CASE WHEN status!='done' THEN 1 END) AS pending, COUNT(CASE WHEN "+taskFilters.today[1]+" THEN 1 END) AS today, COUNT(CASE WHEN "+taskFilters.done[1]+" THEN 1 END) AS done FROM tasks WHERE owner_id=?",owner).first();
+  const cards = ["pending","today","ai","done"].map(k => k==="ai" ? '<div>AI 执行中<b>未接入</b></div>' : `<a href="${queue}?filter=${k}">${taskFilters[k][0]}<b>${counts[k]}</b></a>`).join("");
+  return `<details class="create"><summary>＋ 创建任务</summary><form method="post" action="/workspace/tasks">
+  <input type="hidden" name="id" value="${crypto.randomUUID()}"><input type="hidden" name="action" value="create">
+  <label>任务名称<input name="title" required maxlength="120"></label><label>任务要求<textarea name="instructions" maxlength="2000"></textarea></label>
+  <label>优先级<select name="priority"><option value="1">普通</option><option value="2">重要</option><option value="3">紧急</option></select></label>
+  <label>计划执行日期（UTC）<input type="date" required name="day" value="${new Date().toISOString().slice(0,10)}"></label>
+  <p>执行人：当前管理员。范围：个人任务。</p><button>确认创建</button></form></details>
+  <div class="metrics">${cards}</div>${section}<a href="/tasks/queue">查看全部任务</a>`;
+}
+
+function application(view, panel="") {
   const {module, title, tabs, active} = view;
   const section = active?.[1] || title;
   const link = (href,label,current) => `<a href="${href}"${current?' aria-current="page"':""}>${label}</a>`;
@@ -213,7 +275,7 @@ function application(view) {
   return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${section} · AI-2</title><style>${shellStyle}</style>
   <aside><strong>AI-2</strong><nav aria-label="主导航">${menu}</nav><footer>管理员<form method="post" action="/logout"><button>退出登录</button></form></footer></aside>
   <main><header>${title}${tabs.length?"　/　"+section:""}</header><article><h1>${title}</h1>
-  ${products?'<details open><summary>产品目录</summary><p>尚未选择客户、店铺或产品。</p></details>':""}${tabBar}${tabs.length?content:'<section><h2>工作台状态</h2><p>已登录为管理员。运营业务模块待建设。</p></section>'}</article></main></html>`;
+  ${products?'<details open><summary>产品目录</summary><p>尚未选择客户、店铺或产品。</p></details>':""}${tabBar}${panel || (tabs.length?content:'<section><h2>工作台状态</h2><p>已登录为管理员。运营业务模块待建设。</p></section>')}</article></main></html>`;
 }
 
 async function handle(request, db) {
@@ -221,7 +283,7 @@ async function handle(request, db) {
   const path = url.pathname;
   const get = request.method==="GET" || request.method==="HEAD";
   if (get && path==="/") return reply(home);
-  if (!views.has(path) && !["/login","/activate","/workspace","/api/session","/logout"].includes(path)) return reply("页面不存在",404);
+  if (path!=="/workspace/tasks" && !views.has(path) && !["/login","/activate","/workspace","/api/session","/logout"].includes(path)) return reply("页面不存在",404);
   const stmt = (sql,...args) => db.prepare(sql).bind(...args);
   if (get && ["/login","/activate"].includes(path)) {
     const activate = path==="/activate";
@@ -231,11 +293,14 @@ async function handle(request, db) {
   }
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
-  if (get && (views.has(path) || path==="/api/session")) {
+  if ((request.method==="POST" && path==="/workspace/tasks") || (get && (views.has(path) || path==="/api/session"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));
-    return reply(application(views.get(path)));
+    if (path==="/workspace/tasks") return saveTask(request,stmt,session.admin_id);
+    const showTasks = ["/workspace","/tasks","/tasks/queue"].includes(path);
+    const panel = showTasks ? await taskPanel(stmt,session.admin_id,url,path==="/workspace") : "";
+    return reply(application(views.get(path),panel));
   }
   if (request.method!=="POST" || !["/login","/activate","/logout"].includes(path)) return reply("请求方法不支持",405);
   if (request.headers.get("Origin")!==url.origin) return reply("请求来源无效",403);

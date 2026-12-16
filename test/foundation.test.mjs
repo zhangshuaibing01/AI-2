@@ -6,7 +6,8 @@ const db = new DatabaseSync(':memory:');
 const migration = readFileSync(new URL('../migrations/0001_admin.sql', import.meta.url),'utf8');
 db.exec(migration);
 db.exec(migration);
-const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
+db.exec(readFileSync(new URL('../migrations/0002_tasks.sql', import.meta.url),'utf8'));
+const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const req=(p,body,cookie='')=>worker.fetch(new Request(origin+p,{method:body?'POST':'GET',headers:{Origin:origin,Cookie:cookie},body:body&&new URLSearchParams(body)}),{DB});
 const code='fixture';const password='fixture-password-test';const hash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(code))).toString('hex');
@@ -25,6 +26,14 @@ for (const path of ['/workspace','/products','/products/plan','/products/market'
   assert.equal(page.status,200);
   assert.match(await page.text(),/主导航/);
 }
+const id=crypto.randomUUID();
+const task={id,action:'create',title:'测试任务',instructions:'核对库存',priority:'3',day:new Date().toISOString().slice(0,10)};
+for(let i=0;i<2;i++) assert.equal((await req('/workspace/tasks',task,cookie)).status,303);
+assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n,1);
+assert.match(await (await req('/workspace',null,cookie)).text(),/核对库存/);
+for(const from of ['pending','active']) assert.equal((await req('/workspace/tasks',{action:'advance',id,from},cookie)).status,303);
+assert.match(await (await req('/tasks/queue?filter=done',null,cookie)).text(),/测试任务/);
+assert.doesNotMatch(await (await req('/workspace',null,cookie)).text(),/核对库存/);
 assert.equal((await req('/logout',{},cookie)).status,303);
 assert.equal((await req('/api/session',null,cookie)).status,401);
 console.log('passed');
