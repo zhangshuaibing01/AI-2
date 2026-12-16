@@ -24,29 +24,29 @@ AI-2 是独立的新线上软件项目，以本仓十二页设计作为开发基
 
 当前 P00 阶段规划：[软件公共基础建设（七项必建及最低验收）](00_PROJECT/STAGES/P00_FOUNDATION.md)。先让独立软件真实运行，再逐步完善各页业务功能。
 
-P01 阶段入口：[运营工作台详细建设规划](00_PROJECT/STAGES/P01_WORKSPACE.md)，完整详细规范保存在 [第01页 home-spec.md](01_DASHBOARD/design/01_运营工作台/home-spec.md)。
+P01 阶段入口：[运营工作台详细建设规划](00_PROJECT/STAGES/P01_WORKSPACE.md)，完整详细规范保存在 [第01页 home-spec.md](00_PROJECT/STAGES/P01_WORKSPACE/home-spec.md)。
 
-P02 阶段入口：[运营总览详细建设规划](00_PROJECT/STAGES/P02_PRODUCT_OVERVIEW.md)，完整详细规范保存在 [第02页 product-spec.md](01_DASHBOARD/design/02_产品运营中心/product-spec.md)。
+P02 阶段入口：[运营总览详细建设规划](00_PROJECT/STAGES/P02_PRODUCT_OVERVIEW.md)，完整详细规范保存在 [第02页 product-spec.md](00_PROJECT/STAGES/P02_PRODUCT_OVERVIEW/product-spec.md)。
 
-P03 阶段入口：[运营节奏与计划详细建设规划](00_PROJECT/STAGES/P03_OPERATION_PLAN.md)，完整详细规范保存在 [第03页 calendar-spec.md](01_DASHBOARD/design/02_产品运营中心/01_计划与日历/calendar-spec.md)。
+P03 阶段入口：[运营节奏与计划详细建设规划](00_PROJECT/STAGES/P03_OPERATION_PLAN.md)，完整详细规范保存在 [第03页 calendar-spec.md](00_PROJECT/STAGES/P03_OPERATION_PLAN/calendar-spec.md)。
 
-P04 阶段入口：[市场与竞品详细建设规划](00_PROJECT/STAGES/P04_MARKET_COMPETITION.md)，完整详细规范保存在 [第04页 market-spec.md](01_DASHBOARD/design/02_产品运营中心/02_市场与竞品/market-spec.md)。
+P04 阶段入口：[市场与竞品详细建设规划](00_PROJECT/STAGES/P04_MARKET_COMPETITION.md)，完整详细规范保存在 [第04页 market-spec.md](00_PROJECT/STAGES/P04_MARKET_COMPETITION/market-spec.md)。
 
-P05 阶段入口：[关键词与广告详细建设规划](00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING.md)，完整详细规范保存在 [第05页 keyword-ad-spec.md](01_DASHBOARD/design/02_产品运营中心/03_关键词与广告/keyword-ad-spec.md)。
+P05 阶段入口：[关键词与广告详细建设规划](00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING.md)，完整详细规范保存在 [第05页 keyword-ad-spec.md](00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING/keyword-ad-spec.md)。
 
-P06 阶段入口：[价格与利润详细建设规划](00_PROJECT/STAGES/P06_PRICE_PROFIT.md)，完整详细规范保存在 [第06页 price-profit-spec.md](01_DASHBOARD/design/02_产品运营中心/04_价格与利润/price-profit-spec.md)。
+P06 阶段入口：[价格与利润详细建设规划](00_PROJECT/STAGES/P06_PRICE_PROFIT.md)，完整详细规范保存在 [第06页 price-profit-spec.md](00_PROJECT/STAGES/P06_PRICE_PROFIT/price-profit-spec.md)。
 
-P07 阶段入口：[库存与货件详细建设规划](00_PROJECT/STAGES/P07_INVENTORY_SHIPMENT.md)，完整详细规范保存在 [第07页 inventory-shipment-spec.md](01_DASHBOARD/design/02_产品运营中心/05_库存与货件/inventory-shipment-spec.md)。
+P07 阶段入口：[库存与货件详细建设规划](00_PROJECT/STAGES/P07_INVENTORY_SHIPMENT.md)，完整详细规范保存在 [第07页 inventory-shipment-spec.md](00_PROJECT/STAGES/P07_INVENTORY_SHIPMENT/inventory-shipment-spec.md)。
 
-P08 阶段入口：[运营记录详细建设规划](00_PROJECT/STAGES/P08_OPERATION_RECORD.md)，完整详细规范保存在 [第08页 operation-record-spec.md](01_DASHBOARD/design/02_产品运营中心/06_运营记录/operation-record-spec.md)。
+P08 阶段入口：[运营记录详细建设规划](00_PROJECT/STAGES/P08_OPERATION_RECORD.md)，完整详细规范保存在 [第08页 operation-record-spec.md](00_PROJECT/STAGES/P08_OPERATION_RECORD/operation-record-spec.md)。
 
-P11 阶段入口：[AI 智能中心详细建设规划](00_PROJECT/STAGES/P11_AI_CENTER.md)，完整详细规范保存在 [第11页 ai-center-spec.md](01_DASHBOARD/design/05_AI智能中心/ai-center-spec.md)。P09、P10、P12已确认，P11 V1.5第21–23节补充P09/P10/P12联动；P09 V2.6第26–27节补充P10/P12联动，P10 V1.3第24节补充P12联动；P00–P14全部15个阶段总体规划已确认归档，正式建设顺序不变。总体规划完成不代表实际开发及生产验收完成。
+P11 阶段入口：[AI 智能中心详细建设规划](00_PROJECT/STAGES/P11_AI_CENTER.md)，完整详细规范保存在 [第11页 ai-center-spec.md](00_PROJECT/STAGES/P11_AI_CENTER/ai-center-spec.md)。P09、P10、P12已确认，P11 V1.5第21–23节补充P09/P10/P12联动；P09 V2.6第26–27节补充P10/P12联动，P10 V1.3第24节补充P12联动；P00–P14全部15个阶段总体规划已确认归档，正式建设顺序不变。总体规划完成不代表实际开发及生产验收完成。
 
-P09 阶段入口：[任务与巡检中心详细建设规划](00_PROJECT/STAGES/P09_TASK_INSPECTION.md)，完整详细规范保存在 [第09页 task-inspection-spec.md](01_DASHBOARD/design/03_任务与巡检中心/task-inspection-spec.md)。
+P09 阶段入口：[任务与巡检中心详细建设规划](00_PROJECT/STAGES/P09_TASK_INSPECTION.md)，完整详细规范保存在 [第09页 task-inspection-spec.md](00_PROJECT/STAGES/P09_TASK_INSPECTION/task-inspection-spec.md)。
 
-P10 阶段入口：[运营知识库详细建设规划](00_PROJECT/STAGES/P10_KNOWLEDGE_BASE.md)，完整详细规范保存在 [第10页 knowledge-spec.md](01_DASHBOARD/design/04_运营知识库/knowledge-spec.md)。
+P10 阶段入口：[运营知识库详细建设规划](00_PROJECT/STAGES/P10_KNOWLEDGE_BASE.md)，完整详细规范保存在 [第10页 knowledge-spec.md](00_PROJECT/STAGES/P10_KNOWLEDGE_BASE/knowledge-spec.md)。
 
-P12 阶段入口：[软件对接中心详细建设规划](00_PROJECT/STAGES/P12_INTEGRATION_CENTER.md)，完整详细规范保存在 [第12页 integration-center-spec.md](01_DASHBOARD/design/06_软件对接中心/integration-center-spec.md)。
+P12 阶段入口：[软件对接中心详细建设规划](00_PROJECT/STAGES/P12_INTEGRATION_CENTER.md)，完整详细规范保存在 [第12页 integration-center-spec.md](00_PROJECT/STAGES/P12_INTEGRATION_CENTER/integration-center-spec.md)。
 
 P13 阶段入口：[全软件联动与综合测试规划](00_PROJECT/STAGES/P13_SYSTEM_INTEGRATION.md)，包含九区域、45组测试、10条端到端场景、369项窗口追踪基线及30项综合验收。规划归档不等于实际测试完成。
 
@@ -54,7 +54,8 @@ P14 阶段入口：[正式上线与生产验收规划](00_PROJECT/STAGES/P14_PRO
 
 ## 设计及读取位置
 
-- `01_DASHBOARD/design/`：十二页原始 Markdown 设计规范、HTML 交互参考及 SVG 视觉参考，按原目录保存。
+- [`00_PROJECT/STAGES/`](00_PROJECT/STAGES/README.md)：P00–P14阶段入口、P01–P12各阶段子目录唯一完整业务规范、后续任务与验收资料。
+- `01_DASHBOARD/design/`：原HTML交互参考、SVG视觉参考及旧规范迁移指引；不保存完整业务规范副本。
 - `public/studio/`：十二页交互预览（1.html 至 12.html、对应 JS 及 review.js），用于新项目前端开发参考。原型使用虚构演示数据，不代表正式业务功能。
 
 ## 六个一级模块与十二页归属
