@@ -6,6 +6,9 @@ on:
 permissions:
   contents: write
   actions: write
+concurrency:
+  group: p05-publish
+  cancel-in-progress: true
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -19,7 +22,7 @@ jobs:
         run: |
           set -o pipefail
           node .github/p05_download.mjs > p05_download.log 2>&1 || true
-          cat p05_download.log
+          tail -n 80 p05_download.log
           if grep -q 'Downloaded P05 files:' p05_download.log; then exit 0; else exit 1; fi
       - name: Commit download diagnostic
         if: failure()
@@ -93,4 +96,4 @@ jobs:
             https://api.github.com/repos/zhangshuaibing01/AI-2/actions/workflows/p00.yml/dispatches \
             -d '{"ref":"main"}'
           echo P00_DISPATCHED
-# trigger 2026-12-16T16:33Z
+# trigger 2026-12-16T16:41Z
