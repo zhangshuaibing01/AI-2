@@ -34,6 +34,8 @@ P04 阶段入口：[市场与竞品详细建设规划](00_PROJECT/STAGES/P04_MAR
 
 P05 阶段入口：[关键词与广告详细建设规划](00_PROJECT/STAGES/P05_KEYWORD_ADVERTISING.md)，完整详细规范保存在 [第05页 keyword-ad-spec.md](01_DASHBOARD/design/02_产品运营中心/03_关键词与广告/keyword-ad-spec.md)。
 
+P06 阶段入口：[价格与利润详细建设规划](00_PROJECT/STAGES/P06_PRICE_PROFIT.md)，完整详细规范保存在 [第06页 price-profit-spec.md](01_DASHBOARD/design/02_产品运营中心/04_价格与利润/price-profit-spec.md)。
+
 ## 设计及读取位置
 
 - `01_DASHBOARD/design/`：十二页原始 Markdown 设计规范、HTML 交互参考及 SVG 视觉参考，按原目录保存。
