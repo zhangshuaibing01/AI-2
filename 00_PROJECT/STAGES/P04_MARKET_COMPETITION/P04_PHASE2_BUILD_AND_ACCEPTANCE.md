@@ -103,4 +103,8 @@
 
 ## 七、部署与线上验证
 
-（生产 D1 0013 迁移、源码/文档/截图发布、P00 delivery 与线上冒烟结果将在执行后写入本节与 `P04_PHASE2_DEPLOY_RUN.txt`。）
+- 完整运行证据见 [P04_PHASE2_DEPLOY_RUN.txt](P04_PHASE2_DEPLOY_RUN.txt)。
+- 临时发布 workflow（`.github/workflows/p04_phase2_publish.yml`，后已删除）run `49835120505`：completed / success。步骤依次成功：下载 21 个文件并校验大小与 PNG/文本内容、`node --check` + `npm ci` + `npm test` + `npm run build`（含 `dist/market_ai.mjs`）、生产 D1 应用 `0013_p04_phase2_ai.sql` 并校验 6 张新表（`market_ai_reports`、`market_ai_runs`、`market_discovery_candidates`、`market_keyword_observations`、`market_listing_snapshots`、`market_review_records`）、`npm run deploy` + `npm run smoke`、提交源码/迁移/文档/截图、删除临时 workflow 并 dispatch P00。
+- 发布提交：`a795b2795213eceb4d7ddac688d84ac4d896053f`（feat(P04): complete phase 2 AI market analysis discovery deep analysis and forecasting）；临时 workflow 清理提交：`61fe7c9ccedb8499c598a6b751619b377c1f6db2`；仓库 `.github/workflows` 仅保留 `p00.yml`。
+- P00 delivery run `49835505576`（workflow_dispatch，head `61fe7c9c...`）：completed / success；verify job success（npm ci、npm test、npm run build、npm run smoke，约 9s），deploy job success（npm run build、npm run deploy、npm run smoke，约 8s）。
+- 线上公开冒烟（2026-12-16 UTC）：`GET https://ai-2.sorilo-uk.com/` → 200；`/login` → 200；`/products/market?store=6366&asin=B0CHILD001&sku=SKU-CHILD-BLACK` → 303 `/login?next=%2Fproducts%2Fmarket`；`/products/plan?...` → 303 `/login?next=%2Fproducts%2Fplan`。生产账号内 AI 交互复验需用户本人登录态完成，未使用猜测凭据。

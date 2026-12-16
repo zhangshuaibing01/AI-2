@@ -1,0 +1,54 @@
+P04 第二次交付（AI 市场分析、AI 发现竞品、竞品深度分析与预测）部署运行记录
+日期：2026-12-16（UTC）
+生产站点：https://ai-2.sorilo-uk.com
+Cloudflare Account：bc7efad100a5eb6c7bf5c5b4363dce37
+Worker：ai-2
+D1 database：93b52431-259b-4df1-9d75-63c45e3471b8
+
+一、发布与生产 D1 迁移（临时 workflow：.github/workflows/p04_phase2_publish.yml，后已删除）
+- 触发提交：59768d372139e1fcd1ef98cbea08266475b0be53（ci(P04): temporary phase 2 migration, deploy and publish workflow）
+- workflow run：49835120505（P04 phase2 migration deploy publish；event=push；completed / success；created 2026-12-16T15:37:33Z，updated 2026-12-16T15:39:23Z）
+- 成功步骤：
+  1) Download P04 phase2 files：下载 21 个文件（3 个源码/测试/文档类文本 + 迁移与脚本共 10 个文本、11 张 PNG），校验文件字节长度、PNG 魔数（89504e470d0a1a0a）与文本非 HTML。
+  2) Verify tests and build：node --check src/worker.mjs、src/market.mjs、src/market_ai.mjs；npm ci；npm test；npm run build；确认 dist/market_ai.mjs 存在。
+  3) Apply migration 0013 to production D1 and verify tables：按语句逐条调用 D1 REST /query 应用 migrations/0013_p04_phase2_ai.sql；查询 sqlite_master 校验全部 6 张新表存在：market_ai_reports、market_ai_runs、market_discovery_candidates、market_keyword_observations、market_listing_snapshots、market_review_records；输出 P04_PHASE2_D1_OK。
+  4) Deploy Worker and smoke：npm run deploy、npm run smoke 成功。
+  5) Commit source, migration, docs and screenshots：提交并推送发布提交 a795b2795213eceb4d7ddac688d84ac4d896053f。
+  6) Remove temporary workflow and trigger P00 delivery：删除临时 workflow，提交 61fe7c9ccedb8499c598a6b751619b377c1f6db2，dispatch p00.yml。
+
+二、源码、测试、迁移、文档与截图提交
+- 发布提交：a795b2795213eceb4d7ddac688d84ac4d896053f
+  feat(P04): complete phase 2 AI market analysis discovery deep analysis and forecasting
+- 提交内容（21 个文件）：
+  - migrations/0013_p04_phase2_ai.sql
+  - src/market_ai.mjs、src/market.mjs、src/worker.mjs
+  - scripts/build.mjs、scripts/deploy.mjs
+  - test/foundation.test.mjs
+  - 00_PROJECT/STAGES/P04_MARKET_COMPETITION.md
+  - 00_PROJECT/STAGES/P04_MARKET_COMPETITION/P04_PHASE1_BUILD_AND_ACCEPTANCE.md
+  - 00_PROJECT/STAGES/P04_MARKET_COMPETITION/P04_PHASE2_BUILD_AND_ACCEPTANCE.md
+  - screenshots 下 11 张 p04-p2-*.png（overview、overview-mobile、w04-analysis、w05-history、w05-config、w07-discovery、w09-keywords、w09-listing、w09-rhythm、w15-trend-node、w16-alert）
+- 清理提交：61fe7c9ccedb8499c598a6b751619b377c1f6db2
+  chore: remove temporary P04 phase 2 deployment workflow
+
+三、P00 delivery 生产验证与部署
+- workflow run：49835505576 / P00 delivery（workflow_dispatch，head=61fe7c9ccedb8499c598a6b751619b377c1f6db2）
+- 结果：completed / success（created 2026-12-16T15:39:19Z，updated 2026-12-16T15:39:48Z）
+- verify job：success（2026-12-16T15:39:28Z → 15:39:37Z，约 9s）——npm ci、npm test（迁移 0001–0013，0011/0012/0013 双加载幂等，含 P04 第二次纯函数与 HTTP 全覆盖）、npm run build、npm run smoke。
+- deploy job：success（2026-12-16T15:39:39Z → 15:39:47Z，约 8s）——npm run build、npm run deploy（Cloudflare Worker 上传）、npm run smoke。
+
+四、仓库与临时 workflow 清理校验
+- 仓库 .github/workflows 仅保留 p00.yml（main 分支已校验）。
+- screenshots 目录包含第一次 12 张 + 第二次 11 张，共 23 张 PNG；第二次 11 张文件字节数与本地一致。
+
+五、线上公开冒烟（2026-12-16 UTC）
+- GET https://ai-2.sorilo-uk.com/ -> 200
+- GET https://ai-2.sorilo-uk.com/login -> 200
+- GET https://ai-2.sorilo-uk.com/products/market?store=6366&asin=B0CHILD001&sku=SKU-CHILD-BLACK -> 303，Location: /login?next=%2Fproducts%2Fmarket
+- GET https://ai-2.sorilo-uk.com/products/plan?store=6366&asin=B0CHILD001&sku=SKU-CHILD-BLACK -> 303，Location: /login?next=%2Fproducts%2Fplan
+- 生产账号内 AI 交互复验需用户本人登录态；未使用猜测凭据。
+
+六、边界说明
+- 外部竞品关键词/Listing/评论等数据接口尚未验证接入，第二次交付以人工核实录入并保存来源、性质、观察日期与授权/允许记录确认。
+- 模型调用复用已在“AI 与集成”验证通过的模型；用户已购火山方舟接入点 ep-20261216113103-t8shw 如已验证，会在 P04 各 AI 表单“已验证模型”下拉中显示供选择，P04 不存储 API Key。
+- 所有 AI 报告区分事实/假设/其他解释/预测，缺失数据列入缺口；建议须人工确认，不自动调价、不自动修改 P03 生效方案或执行外部写入。
