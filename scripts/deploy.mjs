@@ -15,6 +15,7 @@ form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "applicatio
 form.append("worker.mjs", new Blob([await readFile("dist/worker.mjs")], { type: "application/javascript+module" }), "worker.mjs");
 form.append("plans.mjs", new Blob([await readFile("dist/plans.mjs")], { type: "application/javascript+module" }), "plans.mjs");
 form.append("p03_phase2.mjs", new Blob([await readFile("dist/p03_phase2.mjs")], { type: "application/javascript+module" }), "p03_phase2.mjs");
+form.append("market.mjs", new Blob([await readFile("dist/market.mjs")], { type: "application/javascript+module" }), "market.mjs");
 const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account + "/workers/scripts/ai-2", {
   method: "PUT", headers: { Authorization: "Bearer " + token }, body: form
 });

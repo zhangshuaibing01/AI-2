@@ -1,0 +1,202 @@
+CREATE TABLE IF NOT EXISTS market_scopes (
+  id TEXT PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES admin(id),
+  connection_name TEXT NOT NULL,
+  customer_id TEXT NOT NULL,
+  store_id TEXT NOT NULL,
+  marketplace_id TEXT NOT NULL,
+  asin TEXT NOT NULL,
+  sku TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  category_name TEXT NOT NULL DEFAULT '',
+  category_id TEXT NOT NULL DEFAULT '',
+  keywords TEXT NOT NULL DEFAULT '',
+  product_type TEXT NOT NULL DEFAULT '',
+  price_min REAL,
+  price_max REAL,
+  price_currency TEXT NOT NULL DEFAULT 'USD',
+  audience TEXT NOT NULL DEFAULT '',
+  comp_scope TEXT NOT NULL DEFAULT '',
+  default_period_mode TEXT NOT NULL DEFAULT 'month',
+  stat_caliber_json TEXT NOT NULL DEFAULT '{}',
+  sample_snapshot_json TEXT NOT NULL DEFAULT '[]',
+  change_type TEXT NOT NULL DEFAULT 'init',
+  change_summary TEXT NOT NULL DEFAULT '',
+  change_reason TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '管理员',
+  created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE UNIQUE INDEX IF NOT EXISTS market_scopes_version_unique ON market_scopes(owner_id,customer_id,store_id,marketplace_id,asin,sku,version);
+CREATE INDEX IF NOT EXISTS market_scopes_scope ON market_scopes(owner_id,customer_id,store_id,asin,sku,version DESC);
+
+CREATE TABLE IF NOT EXISTS market_competitors (
+  id TEXT PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES admin(id),
+  connection_name TEXT NOT NULL,
+  customer_id TEXT NOT NULL,
+  store_id TEXT NOT NULL,
+  marketplace_id TEXT NOT NULL,
+  self_asin TEXT NOT NULL,
+  self_sku TEXT NOT NULL,
+  asin TEXT NOT NULL,
+  parent_asin TEXT NOT NULL DEFAULT '',
+  brand TEXT NOT NULL DEFAULT '',
+  category_name TEXT NOT NULL DEFAULT '',
+  category_id TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  image_url TEXT NOT NULL DEFAULT '',
+  internal_name TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL CHECK(category IN ('direct','target','potential')),
+  watch_level TEXT NOT NULL CHECK(watch_level IN ('normal','focus')),
+  monitor_status TEXT NOT NULL CHECK(monitor_status IN ('active','paused','removed')),
+  identity_verified INTEGER NOT NULL DEFAULT 0,
+  added_reason TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'manual',
+  created_by TEXT NOT NULL DEFAULT '管理员',
+  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  removed_at INTEGER,
+  removed_reason TEXT NOT NULL DEFAULT '',
+  removed_by TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS market_competitors_one_active_asin ON market_competitors(owner_id,customer_id,store_id,marketplace_id,self_asin,self_sku,asin) WHERE monitor_status!='removed';
+CREATE INDEX IF NOT EXISTS market_competitors_scope ON market_competitors(owner_id,customer_id,store_id,self_asin,self_sku,monitor_status,id);
+
+CREATE TABLE IF NOT EXISTS market_metric_observations (
+  id TEXT PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES admin(id),
+  connection_name TEXT NOT NULL,
+  customer_id TEXT NOT NULL,
+  store_id TEXT NOT NULL,
+  marketplace_id TEXT NOT NULL,
+  self_asin TEXT NOT NULL,
+  self_sku TEXT NOT NULL,
+  competitor_id TEXT NOT NULL DEFAULT '',
+  subject_type TEXT NOT NULL CHECK(subject_type IN ('self','competitor')),
+  subject_asin TEXT NOT NULL,
+  subject_label TEXT NOT NULL DEFAULT '',
+  metric TEXT NOT NULL CHECK(metric IN ('price','sales','bsr','rating','reviews')),
+  value REAL NOT NULL,
+  price_type TEXT NOT NULL DEFAULT '',
+  category_id TEXT NOT NULL DEFAULT '',
+  category_name TEXT NOT NULL DEFAULT '',
+  currency TEXT NOT NULL DEFAULT 'USD',
+  unit TEXT NOT NULL DEFAULT '件',
+  period_start TEXT NOT NULL,
+  period_end TEXT NOT NULL,
+  observed_at TEXT NOT NULL,
+  nature TEXT NOT NULL CHECK(nature IN ('actual','estimated')),
+  source TEXT NOT NULL,
+  source_ref TEXT NOT NULL DEFAULT '',
+  uncertainty TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  batch_id TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '管理员',
+  created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS market_metric_obs_scope ON market_metric_observations(owner_id,customer_id,store_id,self_asin,self_sku,metric,period_start,period_end,created_at DESC);
+CREATE INDEX IF NOT EXISTS market_metric_obs_competitor ON market_metric_observations(owner_id,competitor_id,metric,created_at DESC);
+
+CREATE TABLE IF NOT EXISTS market_observations (
+  id TEXT PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES admin(id),
+  connection_name TEXT NOT NULL,
+  customer_id TEXT NOT NULL,
+  store_id TEXT NOT NULL,
+  marketplace_id TEXT NOT NULL,
+  self_asin TEXT NOT NULL,
+  self_sku TEXT NOT NULL,
+  competitor_id TEXT NOT NULL DEFAULT '',
+  subject_type TEXT NOT NULL CHECK(subject_type IN ('self','competitor')),
+  subject_asin TEXT NOT NULL,
+  subject_label TEXT NOT NULL DEFAULT '',
+  observed_at TEXT NOT NULL,
+  event_type TEXT NOT NULL CHECK(event_type IN ('price_observation','promo_confirmed','promo_signal','bsr_observation','listing_change','other')),
+  fact_text TEXT NOT NULL,
+  source TEXT NOT NULL,
+  source_ref TEXT NOT NULL DEFAULT '',
+  known_start TEXT NOT NULL DEFAULT '',
+  known_end TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  verify_note TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '管理员',
+  created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS market_obs_scope ON market_observations(owner_id,customer_id,store_id,self_asin,self_sku,observed_at DESC,created_at DESC);
+CREATE INDEX IF NOT EXISTS market_obs_competitor ON market_observations(owner_id,competitor_id,observed_at DESC);
+
+CREATE TABLE IF NOT EXISTS market_competitor_history (
+  id TEXT PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES admin(id),
+  customer_id TEXT NOT NULL,
+  store_id TEXT NOT NULL,
+  marketplace_id TEXT NOT NULL,
+  self_asin TEXT NOT NULL,
+  self_sku TEXT NOT NULL,
+  competitor_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  field TEXT NOT NULL DEFAULT '',
+  old_value TEXT NOT NULL DEFAULT '',
+  new_value TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  actor TEXT NOT NULL DEFAULT '管理员',
+  created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS market_competitor_history_scope ON market_competitor_history(owner_id,customer_id,store_id,self_asin,self_sku,competitor_id,created_at DESC);
+
+CREATE TABLE IF NOT EXISTS market_alerts (
+  id TEXT PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES admin(id),
+  connection_name TEXT NOT NULL,
+  customer_id TEXT NOT NULL,
+  store_id TEXT NOT NULL,
+  marketplace_id TEXT NOT NULL,
+  self_asin TEXT NOT NULL,
+  self_sku TEXT NOT NULL,
+  competitor_id TEXT NOT NULL DEFAULT '',
+  subject_type TEXT NOT NULL CHECK(subject_type IN ('self','competitor','market')),
+  subject_asin TEXT NOT NULL DEFAULT '',
+  subject_label TEXT NOT NULL DEFAULT '',
+  alert_type TEXT NOT NULL,
+  severity TEXT NOT NULL CHECK(severity IN ('high','medium','low','pending')) DEFAULT 'pending',
+  status TEXT NOT NULL CHECK(status IN ('new','pending_confirm','in_progress','resolved','observing')) DEFAULT 'new',
+  fact_status TEXT NOT NULL CHECK(fact_status IN ('fact','estimate','suspected','prediction')) DEFAULT 'fact',
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  observed_at TEXT NOT NULL DEFAULT '',
+  period_start TEXT NOT NULL DEFAULT '',
+  period_end TEXT NOT NULL DEFAULT '',
+  metric TEXT NOT NULL DEFAULT '',
+  unit TEXT NOT NULL DEFAULT '',
+  old_value REAL,
+  new_value REAL,
+  change_abs REAL,
+  change_pct REAL,
+  impact TEXT NOT NULL DEFAULT '',
+  suggestion TEXT NOT NULL DEFAULT '',
+  rule_basis TEXT NOT NULL DEFAULT '基础变化识别（未配置知识阈值，优先级待确认）',
+  evidence_json TEXT NOT NULL DEFAULT '{}',
+  dedupe_key TEXT NOT NULL,
+  task_id TEXT NOT NULL DEFAULT '',
+  observe_until TEXT NOT NULL DEFAULT '',
+  review_condition TEXT NOT NULL DEFAULT '',
+  resolution TEXT NOT NULL DEFAULT '',
+  resolved_at INTEGER,
+  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE UNIQUE INDEX IF NOT EXISTS market_alerts_dedupe ON market_alerts(owner_id,customer_id,store_id,marketplace_id,self_asin,self_sku,dedupe_key);
+CREATE INDEX IF NOT EXISTS market_alerts_scope ON market_alerts(owner_id,customer_id,store_id,self_asin,self_sku,status,observed_at DESC,id);
+
+CREATE TABLE IF NOT EXISTS market_alert_events (
+  id TEXT PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES admin(id),
+  alert_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  actor TEXT NOT NULL DEFAULT '管理员',
+  created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS market_alert_events_alert ON market_alert_events(owner_id,alert_id,created_at DESC);

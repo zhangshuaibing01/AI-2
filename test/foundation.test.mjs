@@ -1,4 +1,5 @@
 import worker from '../src/worker.mjs';
+import {normalizePeriod, computeMarketModel, computeComparableRows, buildAlertCandidates} from '../src/market.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -20,6 +21,8 @@ db.exec(readFileSync(new URL('../migrations/0010_p03_operation_plan.sql', import
 db.exec(readFileSync(new URL('../migrations/0010_p03_operation_plan.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0011_p03_phase2.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0011_p03_phase2.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0012_p04_market_competition.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0012_p04_market_competition.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -557,7 +560,7 @@ try {
     assert.match(childOverview,new RegExp('href="/products/plan\\?'+childQuery.replace(/&/g,'&amp;')));
     assert.match(childOverview,/\/products\/overview\?store=6366&amp;asin=B0CHILD001&amp;sku=SKU-CHILD-BLACK&amp;archive=1&amp;tab=basic#w05-drawer/);
     const marketChild=await (await req('/products/market?'+childQuery,null,cookie)).text();
-    for(const marker of ['市场与竞品','专项页签待深化','P04 市场与竞品','子体黑色','ASIN B0CHILD001','产品档案 W05']) assert.ok(marketChild.includes(marker),marker);
+    for(const marker of ['P04 市场与竞品','市场需求','有效样本','子体黑色','ASIN B0CHILD001','产品档案 W05']) assert.ok(marketChild.includes(marker),marker);
     assert.match(marketChild,/href="\/products\/market\?store=6366&amp;asin=B0CHILD002&amp;sku=SKU-CHILD-WHITE"/);
     for(const [tab,label] of [['keywords-ads','关键词与广告'],['price-profit','价格与利润'],['inventory','库存与货件']]) {
       const html=await (await req('/products/'+tab+'?'+childQuery,null,cookie)).text();
@@ -1304,6 +1307,296 @@ const p02Today=new Date().toISOString().slice(0,10);
     assert.equal(db.prepare('SELECT status FROM operation_plans WHERE id=?').get(replanPlanId).status, 'active');
     assert.equal(db.prepare('SELECT status FROM operation_plans WHERE id=?').get(recommendedId).status, 'archived');
     assert.ok(db.prepare("SELECT count(*) AS n FROM operation_plan_task_links WHERE plan_id=? AND link_status='active'").get(replanPlanId).n >= 3);
+    // P04 第一次：市场与竞品核心闭环（唯一口径：需求=有效关联且监控中竞品销量之和，不含自身）
+    {
+      // 纯计算：周期、重叠/缺失/真0/分组不混算/固定样本、重复与冲突、对比不误导排序
+      const unitPeriod = normalizePeriod(new URLSearchParams({period_mode:'custom',ps:'2026-12-01',pe:'2026-12-31'}), new Date('2026-12-16T00:00:00Z'));
+      assert.equal(unitPeriod.previousStart, '2026-10-31');
+      assert.equal(unitPeriod.previousEnd, '2026-11-30');
+      assert.equal(unitPeriod.yoyStart, '2025-12-01');
+      assert.equal(unitPeriod.yoyEnd, '2025-12-31');
+      const unitCompetitors = [
+        {id:'a',asin:'AAAAAAAAAA',parent_asin:'',internal_name:'A',monitor_status:'active',category:'direct',watch_level:'normal'},
+        {id:'b',asin:'BBBBBBBBBB',parent_asin:'AAAAAAAAAA',internal_name:'B',monitor_status:'active',category:'direct',watch_level:'normal'},
+        {id:'c',asin:'CCCCCCCCCC',parent_asin:'',internal_name:'C',monitor_status:'active',category:'target',watch_level:'focus'},
+        {id:'d',asin:'DDDDDDDDDD',parent_asin:'',internal_name:'D',monitor_status:'active',category:'potential',watch_level:'normal'},
+        {id:'e',asin:'EEEEEEEEEE',parent_asin:'',internal_name:'E',monitor_status:'active',category:'direct',watch_level:'normal'},
+        {id:'f',asin:'FFFFFFFF',parent_asin:'',internal_name:'F',monitor_status:'active',category:'direct',watch_level:'normal'},
+        {id:'p',asin:'PPPPPPPPPP',parent_asin:'',internal_name:'P',monitor_status:'paused',category:'direct',watch_level:'normal'}
+      ];
+      const unitObs = [
+        {id:'o1',subject_type:'competitor',competitor_id:'c',subject_asin:'CCCCCCCCCC',metric:'sales',value:300,unit:'件',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-31'},
+        {id:'o2',subject_type:'competitor',competitor_id:'c',subject_asin:'CCCCCCCCCC',metric:'sales',value:250,unit:'件',nature:'actual',source:'人工核实',period_start:'2026-10-31',period_end:'2026-11-30',observed_at:'2026-11-30'},
+        {id:'o3',subject_type:'competitor',competitor_id:'d',subject_asin:'DDDDDDDDDD',metric:'sales',value:50,unit:'件',nature:'estimated',source:'第三方估算',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-31'},
+        {id:'o4',subject_type:'competitor',competitor_id:'d',subject_asin:'DDDDDDDDDD',metric:'sales',value:40,unit:'件',nature:'estimated',source:'第三方估算',period_start:'2026-10-31',period_end:'2026-11-30',observed_at:'2026-11-30'},
+        {id:'o5',subject_type:'competitor',competitor_id:'f',subject_asin:'FFFFFFFF',metric:'sales',value:0,unit:'件',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-31'},
+        {id:'o6',subject_type:'self',subject_asin:'B0CHILD001',metric:'sales',value:100,unit:'件',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-31'},
+        {id:'o7',subject_type:'self',subject_asin:'B0CHILD001',metric:'bsr',value:88,unit:'名',nature:'actual',source:'人工核实',category_id:'123456',observed_at:'2026-12-14'},
+        {id:'o8',subject_type:'competitor',competitor_id:'c',subject_asin:'CCCCCCCCCC',metric:'price',value:29.99,currency:'USD',price_type:'buy_box',unit:'USD',nature:'actual',source:'人工核实',observed_at:'2026-12-15'},
+        {id:'o9',subject_type:'competitor',competitor_id:'d',subject_asin:'DDDDDDDDDD',metric:'price',value:24.99,currency:'USD',price_type:'deal',unit:'USD',nature:'estimated',source:'第三方估算',observed_at:'2026-12-15'}
+      ];
+      const unitModel = computeMarketModel({competitors:unitCompetitors, observations:unitObs, period:unitPeriod});
+      assert.equal(unitModel.active.length, 6);
+      assert.equal(unitModel.paused.length, 1);
+      assert.equal(unitModel.overlaps.length, 1);
+      assert.equal(unitModel.overlaps[0].parent_asin, 'AAAAAAAAAA');
+      assert.equal(unitModel.demand.status, 'mixed');
+      assert.equal(unitModel.demand.total, null);
+      const actualGroup = unitModel.demand.groups.find(g => g.nature === 'actual');
+      const estGroup = unitModel.demand.groups.find(g => g.nature === 'estimated');
+      assert.equal(actualGroup.total, 300);
+      assert.equal(actualGroup.sample_count, 2);
+      assert.equal(actualGroup.members.some(m => m.asin === 'FFFFFFFF' && m.value === 0), true);
+      assert.equal(estGroup.total, 50);
+      assert.ok(unitModel.demand.gaps.some(g => g.type === 'overlap'));
+      assert.ok(unitModel.demand.gaps.some(g => g.type === 'missing_sales' && g.asin === 'EEEEEEEEEE'));
+      assert.equal(unitModel.ownShare.status, 'incompatible');
+      assert.equal(unitModel.ownBsr.category_id, '123456');
+      assert.equal(unitModel.priceBand.length, 2);
+      const dupModel = computeMarketModel({competitors:[...unitCompetitors,{id:'g',asin:'CCCCCCCCCC',internal_name:'C重复',monitor_status:'active'}],observations:unitObs,period:unitPeriod});
+      assert.equal(dupModel.duplicates.length, 1);
+      const conflictModel = computeMarketModel({competitors:unitCompetitors,observations:[...unitObs,{id:'o10',subject_type:'competitor',competitor_id:'c',subject_asin:'CCCCCCCCCC',metric:'sales',value:310,unit:'件',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-31'}],period:unitPeriod});
+      assert.ok(conflictModel.demand.gaps.some(g => g.type === 'duplicate_conflict' && g.asin === 'CCCCCCCCCC'));
+      const comparable = computeComparableRows({competitors:unitCompetitors,observations:unitObs,events:[],period:unitPeriod,selectedIds:['c','d']});
+      assert.equal(comparable.rows.length, 3);
+      assert.equal(comparable.rows[0].self, true);
+      assert.ok(comparable.warnings.some(w => w.includes('价格类型')));
+      assert.ok(comparable.warnings.some(w => w.includes('实际值与估算值')));
+      assert.ok(comparable.warnings.some(w => w.includes('缺失不按 0')));
+      const unitAlerts = buildAlertCandidates({competitors:unitCompetitors,observations:unitObs,events:[{id:'ev1',competitor_id:'c',subject_type:'competitor',subject_asin:'CCCCCCCCCC',event_type:'promo_signal',fact_text:'出现 Coupon 迹象',observed_at:'2026-12-16',source:'人工核实'}],period:unitPeriod,model:unitModel});
+      assert.ok(unitAlerts.some(a => a.alert_type === 'promo_signal'));
+      assert.ok(unitAlerts.some(a => a.alert_type === 'data_quality'));
+      assert.equal(new Set(unitAlerts.map(a => a.dedupe_key)).size, unitAlerts.length);
+
+      const p04Url='/products/market?'+childQuery;
+      const p04Period={period_mode:'custom',ps:'2026-12-01',pe:'2026-12-31'};
+      const p04Query=new URLSearchParams({...p04Period}).toString();
+      const p04Get=p04Url+'&'+p04Query;
+      const postP04=body=>req(p04Url,{...p04Period,...body},cookie);
+      const locOf=res=>new URL(res.headers.get('location'),origin);
+      const p04Initial=await (await req(p04Get,null,cookie)).text();
+      for(const marker of ['P04 市场与竞品','市场需求','样本份额','设置市场范围 W01','添加竞品 W06','录入观测数据','待获取','第二次交付']) assert.ok(p04Initial.includes(marker),marker);
+
+      // W01 保存范围版本、相同定义不重复版本、修改生成 v2
+      let res=await postP04({action:'scope_save',name:'黑色子体美国市场',category_name:'厨房收纳',category_id:'123456',keywords:'收纳盒',product_type:'收纳',price_min:'10',price_max:'40',price_currency:'USD',audience:'美国家庭',comp_scope:'同用途同价格带',change_reason:'初始化'});
+      assert.equal(res.status,303);
+      let loc=locOf(res);
+      assert.equal(loc.searchParams.get('saved'),'scope_saved');
+      assert.equal(loc.searchParams.get('scv'),'1');
+      let scopeRow=db.prepare('SELECT * FROM market_scopes WHERE owner_id=1 AND asin=? AND sku=? ORDER BY version').all('B0CHILD001','SKU-CHILD-BLACK');
+      assert.equal(scopeRow.length,1);
+      assert.equal(scopeRow[0].name,'黑色子体美国市场');
+      assert.equal(scopeRow[0].price_min,10);
+      res=await postP04({action:'scope_save',name:'黑色子体美国市场',category_name:'厨房收纳',category_id:'123456',keywords:'收纳盒',product_type:'收纳',price_min:'10',price_max:'40',price_currency:'USD',audience:'美国家庭',comp_scope:'同用途同价格带',change_reason:'重复保存'});
+      assert.equal(locOf(res).searchParams.get('saved'),'scope_unchanged');
+      assert.equal(db.prepare('SELECT count(*) AS n FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0CHILD001').n,1);
+      res=await postP04({action:'scope_save',name:'黑色子体美国市场-修订',category_name:'厨房收纳',category_id:'123456',keywords:'收纳盒 黑色',product_type:'收纳',price_min:'12',price_max:'40',price_currency:'USD',audience:'美国家庭',comp_scope:'同用途同价格带',change_reason:'收紧价格带'});
+      assert.equal(locOf(res).searchParams.get('scv'),'2');
+      assert.equal(db.prepare('SELECT count(*) AS n FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0CHILD001').n,2);
+      assert.match(await (await req(p04Get+'&m4_panel=scope&stab=history',null,cookie)).text(),/v2/);
+
+      // W06 添加竞品校验与重复拒绝
+      res=await postP04({action:'competitor_add',asin:'SHORT',internal_name:'错误ASIN'});
+      assert.match(locOf(res).searchParams.get('error'),/10 位/);
+      res=await postP04({action:'competitor_add',asin:'B0CHILD002',internal_name:'自身子体'});
+      assert.match(locOf(res).searchParams.get('error'),/自身/);
+      res=await postP04({action:'competitor_add',asin:'B0PARENT01',internal_name:'自身父体'});
+      assert.match(locOf(res).searchParams.get('error'),/自身/);
+      res=await postP04({action:'competitor_add',asin:'C000000001',internal_name:'竞品A',parent_asin:'',category:'direct',watch_level:'focus',added_reason:'同用途直接竞品'});
+      assert.equal(res.status,303);
+      loc=locOf(res);
+      assert.equal(loc.searchParams.get('saved'),'competitor_added');
+      const compA=loc.searchParams.get('id');
+      assert.ok(compA);
+      res=await postP04({action:'competitor_add',asin:'C000000001',internal_name:'重复竞品A'});
+      assert.match(locOf(res).searchParams.get('error'),/已存在/);
+      res=await postP04({action:'competitor_add',asin:'C000000002',internal_name:'竞品B',parent_asin:'C000000001',category:'potential',watch_level:'normal'});
+      const compB=locOf(res).searchParams.get('id');
+      res=await postP04({action:'competitor_add',asin:'C000000003',internal_name:'竞品C',category:'target',watch_level:'focus'});
+      const compC=locOf(res).searchParams.get('id');
+      res=await postP04({action:'competitor_add',asin:'C000000004',internal_name:'竞品D',category:'target',watch_level:'normal'});
+      const compD=locOf(res).searchParams.get('id');
+      assert.equal(db.prepare("SELECT count(*) AS n FROM market_competitors WHERE owner_id=1 AND self_asin=? AND monitor_status!='removed'").get('B0CHILD001').n,4);
+
+      // 指标录入校验与数据
+      res=await postP04({action:'metric_add',subject:compC,metric:'price',value:'29.99',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-15'});
+      assert.match(locOf(res).searchParams.get('error'),/价格类型/);
+      res=await postP04({action:'metric_add',subject:compC,metric:'bsr',value:'45',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-15'});
+      assert.match(locOf(res).searchParams.get('error'),/类目 ID/);
+      res=await postP04({action:'metric_add',subject:compC,metric:'rating',value:'6',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-15'});
+      assert.match(locOf(res).searchParams.get('error'),/0 至 5/);
+      res=await postP04({action:'metric_add',subject:'missing-comp',metric:'sales',value:'1',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-31'});
+      assert.match(locOf(res).searchParams.get('error'),/不存在/);
+      const addMetric=async(body)=>{const r=await postP04({action:'metric_add',...body}); assert.equal(r.status,303,locOf(r).searchParams.get('error')||'metric_add redirect'); return r;};
+      // 竞品C当前实际销量330 + 上期250（同来源口径→固定样本+32%）；竞品D估算销量50（分组不混算）
+      await addMetric({subject:compC,metric:'sales',value:'330',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-31'});
+      await addMetric({subject:compC,metric:'sales',value:'250',nature:'actual',source:'人工核实',period_start:'2026-10-31',period_end:'2026-11-30',observed_at:'2026-11-30'});
+      await addMetric({subject:compD,metric:'sales',value:'50',nature:'estimated',source:'第三方估算',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-31'});
+      // 自身销量100与自身小类目BSR
+      await addMetric({subject:'self',metric:'sales',value:'100',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-31'});
+      await addMetric({subject:'self',metric:'bsr',value:'88',nature:'actual',source:'人工核实',category_id:'123456',category_name:'厨房收纳',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-14'});
+      // 竞品C两次不同价（产生价格变化预警）、BSR、评分、评论
+      await addMetric({subject:compC,metric:'price',value:'29.99',price_type:'buy_box',currency:'USD',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-15'});
+      await addMetric({subject:compC,metric:'price',value:'27.99',price_type:'buy_box',currency:'USD',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-16'});
+      await addMetric({subject:compD,metric:'price',value:'24.99',price_type:'deal',currency:'USD',nature:'estimated',source:'第三方估算',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-16'});
+      await addMetric({subject:compC,metric:'bsr',value:'45',nature:'actual',source:'人工核实',category_id:'654321',category_name:'收纳架',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-14'});
+      await addMetric({subject:compC,metric:'rating',value:'4.6',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-14'});
+      await addMetric({subject:compC,metric:'reviews',value:'120',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-14'});
+      assert.ok(db.prepare('SELECT count(*) AS n FROM market_metric_observations WHERE owner_id=1 AND self_asin=?').get('B0CHILD001').n >= 10);
+
+      // 市场指标明细、价格带、BSR 与同口径对比（混合分组不输出合计）
+      let html=await (await req(p04Get+'&m4_panel=metric&metric=demand',null,cookie)).text();
+      for(const marker of ['分组展示，不混算合计','竞品C','估算值','实际值','固定样本','+32.0%','父子样本重叠','缺失不补零']) assert.ok(html.includes(marker),marker);
+      html=await (await req(p04Get+'&m4_panel=metric&metric=price',null,cookie)).text();
+      for(const marker of ['Buy Box 售价','活动价/Deal','29.99','27.99','24.99']) assert.ok(html.includes(marker),marker);
+      html=await (await req(p04Get+'&m4_panel=metric&metric=bsr',null,cookie)).text();
+      for(const marker of ['#88','123456','#45','654321']) assert.ok(html.includes(marker),marker);
+      html=await (await req(p04Get+'&m4_panel=metric&metric=count',null,cookie)).text();
+      assert.match(html,/父子重叠/);
+
+      // W12 人工观察校验与录入（促销迹象未确认，活动起止未知）
+      res=await postP04({action:'observation_add',competitor_id:compC,observed_at:'2026-12-16',event_type:'bad_type',fact_text:'x',source:'人工核实'});
+      assert.match(locOf(res).searchParams.get('error'),/事件类型/);
+      res=await postP04({action:'observation_add',competitor_id:compC,observed_at:'2026-12-16',event_type:'promo_signal',fact_text:'页面出现 Coupon 迹象',source:'人工核实',source_ref:'screenshot-1.png',known_start:'2026-12-20',known_end:'2026-12-10'});
+      assert.match(locOf(res).searchParams.get('error'),/不能晚于/);
+      res=await postP04({action:'observation_add',competitor_id:compC,observed_at:'2026-12-16',event_type:'promo_signal',fact_text:'页面出现 Coupon 迹象',source:'人工核实',source_ref:'screenshot-1.png',verify_note:'待核实是否官方活动'});
+      assert.equal(res.status,303);
+      assert.equal(locOf(res).searchParams.get('saved'),'observation_added');
+      assert.equal(db.prepare('SELECT count(*) AS n FROM market_observations WHERE owner_id=1 AND competitor_id=?').get(compC).n,1);
+
+      // 立即巡检、去重、预警处理闭环
+      res=await postP04({action:'market_scan'});
+      assert.equal(res.status,303);
+      const scanSaved=locOf(res).searchParams.get('saved');
+      assert.ok(['scan_created','scan_no_new'].includes(scanSaved));
+      const alertsAfterScan=db.prepare('SELECT * FROM market_alerts WHERE owner_id=1 AND self_asin=? ORDER BY created_at,id').all('B0CHILD001');
+      assert.ok(alertsAfterScan.length >= 4, 'expected alerts: '+alertsAfterScan.map(a=>a.alert_type).join(','));
+      const alertTypes=new Set(alertsAfterScan.map(a=>a.alert_type));
+      for(const t of ['price_change','sales_change','promo_signal','data_quality']) assert.ok(alertTypes.has(t),t);
+      assert.ok(alertsAfterScan.some(a=>a.title.includes('父子样本重叠')||a.summary.includes('父子关系')));
+      res=await postP04({action:'market_scan'});
+      assert.equal(locOf(res).searchParams.get('saved'),'scan_no_new');
+      assert.equal(db.prepare('SELECT count(*) AS n FROM market_alerts WHERE owner_id=1 AND self_asin=?').get('B0CHILD001').n, alertsAfterScan.length);
+      const alertId=alertsAfterScan.find(a=>a.alert_type==='promo_signal').id;
+      res=await postP04({action:'alert_observe',id:alertId,observe_until:'2027-01-15',review_condition:'核实活动资格与持续期'});
+      assert.equal(locOf(res).searchParams.get('saved'),'alert_observing');
+      assert.equal(db.prepare('SELECT status FROM market_alerts WHERE id=?').get(alertId).status,'observing');
+      res=await postP04({action:'alert_start',id:alertId,note:'开始核实'});
+      assert.equal(locOf(res).searchParams.get('saved'),'alert_in_progress');
+      res=await postP04({action:'alert_task',id:alertId});
+      assert.equal(locOf(res).searchParams.get('saved'),'task_created');
+      const taskRow=db.prepare('SELECT * FROM tasks WHERE id=(SELECT task_id FROM market_alerts WHERE id=?)').get(alertId);
+      assert.ok(taskRow);
+      assert.match(taskRow.title,/04 市场预警/);
+      assert.equal(taskRow.executor,'human');
+      assert.equal(taskRow.product_ref,'6366|B0CHILD001|SKU-CHILD-BLACK');
+      assert.ok(db.prepare('SELECT count(*) AS n FROM task_events WHERE task_id=?').get(taskRow.id).n >= 1);
+      res=await postP04({action:'alert_task',id:alertId});
+      assert.equal(locOf(res).searchParams.get('saved'),'task_exists');
+      assert.equal(db.prepare('SELECT count(*) AS n FROM tasks WHERE title LIKE ?').get('%04 市场预警%').n,1);
+      res=await postP04({action:'alert_resolve',id:alertId,resolution:'人工核实为页面标签错误，非官方活动'});
+      assert.equal(locOf(res).searchParams.get('saved'),'alert_resolved');
+      const alertRow=db.prepare('SELECT * FROM market_alerts WHERE id=?').get(alertId);
+      assert.equal(alertRow.status,'resolved');
+      assert.ok(alertRow.resolved_at);
+      assert.match(alertRow.resolution,/非官方活动/);
+      assert.ok(db.prepare('SELECT count(*) AS n FROM market_alert_events WHERE alert_id=?').get(alertId).n >= 4);
+
+      // W16 处理抽屉、W17 全部预警筛选、W18 跳 P03 入口
+      html=await (await req(p04Get+'&m4_panel=alert&aid='+alertId,null,cookie)).text();
+      for(const marker of ['W16 市场预警详情','促销迹象','推测/待确认','处理历史','已关联任务','查看统一任务','生成计划调整建议 W18','atab=suggestions','#w05-analysis-drawer','未配置知识阈值','AI 分析 / 知识规则引用']) assert.ok(html.includes(marker),marker);
+      html=await (await req(p04Get+'&m4_panel=alerts&astatus=resolved&q=促销',null,cookie)).text();
+      for(const marker of ['W17 全部市场预警','当前筛选','促销迹象','关联任务']) assert.ok(html.includes(marker),marker);
+      html=await (await req(p04Get+'&m4_panel=alerts&astatus=new&q=不存在关键词xyz',null,cookie)).text();
+      assert.match(html,/没有符合筛选条件/);
+
+      // W08 筛选、W09 详情六页签、W10 对比选择与口径提示、W03 各指标、W01 各页签、W12 录入弹窗、W15 节点
+      html=await (await req(p04Get+'&mcat=direct&mwatch=focus',null,cookie)).text();
+      assert.match(html,/竞品A/);
+      assert.doesNotMatch(html,/竞品C<\/strong><small>ASIN C000000003/);
+      html=await (await req(p04Get+'&m4_panel=scope&stab=definition',null,cookie)).text();
+      assert.match(html,/黑色子体美国市场-修订/);
+      html=await (await req(p04Get+'&m4_panel=scope&stab=caliber',null,cookie)).text();
+      assert.match(html,/不使用关键词搜索量/);
+      html=await (await req(p04Get+'&m4_panel=scope&stab=sample',null,cookie)).text();
+      assert.match(html,/当前有效关联样本/);
+      html=await (await req(p04Get+'&m4_panel=add',null,cookie)).text();
+      assert.match(html,/W06 添加竞品关联/);
+      html=await (await req(p04Get+'&m4_panel=data&object='+compC,null,cookie)).text();
+      assert.match(html,/录入市场观测数据/);
+      html=await (await req(p04Get+'&m4_panel=observe&id='+compC,null,cookie)).text();
+      for(const marker of ['W12 新增人工观察','确认活动','促销迹象（未确认）','已知实际开始日期']) assert.ok(html.includes(marker),marker);
+      for(const ctab of ['profile','performance','rhythm','keywords','listing','alerts']){
+        const r=await req(p04Get+'&m4_panel=competitor&id='+compC+'&ctab='+ctab,null,cookie);
+        assert.equal(r.status,200);
+        const body=await r.text();
+        assert.ok(body.includes('W09 竞品详情'),ctab);
+      }
+      html=await (await req(p04Get+'&m4_panel=competitor&id='+compC+'&ctab=profile',null,cookie)).text();
+      for(const marker of ['W11 编辑竞品内部属性','W13 取消竞品关联','取消原因','竞品C']) assert.ok(html.includes(marker),marker);
+      html=await (await req(p04Get+'&m4_panel=competitor&id='+compC+'&ctab=keywords',null,cookie)).text();
+      assert.match(html,/尚未接入/);
+      assert.match(html,/竞品内部广告投入、预算及策略未知/);
+      html=await (await req(p04Get+'&m4_panel=competitor&id='+compC+'&ctab=listing',null,cookie)).text();
+      assert.match(html,/不能生成痛点或差异分析/);
+      html=await (await req(p04Get+'&m4_panel=competitor&id='+compC+'&ctab=performance',null,cookie)).text();
+      assert.match(html,/#45/);
+      assert.match(html,/4.6 星/);
+      html=await (await req(p04Get+'&m4_panel=competitor&id='+compC+'&ctab=rhythm',null,cookie)).text();
+      assert.match(html,/人工观察/);
+      html=await (await req(p04Get+'&m4_panel=competitor&id='+compC+'&ctab=alerts',null,cookie)).text();
+      assert.match(html,/人工观察记录/);
+      html=await (await req(p04Get+'&m4_panel=compare&ids='+compC+','+compD,null,cookie)).text();
+      for(const marker of ['W10 自身与竞品对比','更新对比对象','价格类型不一致','销量包含实际值与估算值','缺失不按 0','自身（基准）','竞品C','竞品D']) assert.ok(html.includes(marker),marker);
+      // 趋势与节点详情（真实观察日期）
+      html=await (await req(p04Get,null,cookie)).text();
+      for(const marker of ['W14 真实历史节点','节点详情 W15','真实观察日期 / 周期','不补造连续曲线']) assert.ok(html.includes(marker),marker);
+      html=await (await req(p04Get+'&trend_metric=price&trend_from=2026-12-01&trend_to=2026-12-31',null,cookie)).text();
+      assert.match(html,/2026-12-16/);
+      const obsId=db.prepare("SELECT id FROM market_metric_observations WHERE owner_id=1 AND metric='sales' AND subject_type='competitor' AND competitor_id=? AND period_start='2026-12-01'").get(compC).id;
+      html=await (await req(p04Get+'&m4_panel=trend_node&node_obs='+obsId,null,cookie)).text();
+      for(const marker of ['W15 趋势节点详情','原值 → 当前值','实际值','人工核实','AI 趋势分析在 P04 第二次接入']) assert.ok(html.includes(marker),marker);
+
+      // W11 暂停 D 使样本回到单一实际口径→自身份额、固定样本环比与市场需求变化预警；再巡检去重
+      res=await postP04({action:'competitor_edit',id:compD,internal_name:'竞品D',category:'target',watch_level:'normal',monitor_status:'paused',notes:'暂停观察',change_reason:'口径调整暂停'});
+      assert.equal(res.status,303);
+      assert.equal(locOf(res).searchParams.get('saved'),'competitor_edited');
+      assert.equal(db.prepare('SELECT monitor_status FROM market_competitors WHERE id=?').get(compD).monitor_status,'paused');
+      html=await (await req(p04Get,null,cookie)).text();
+      for(const marker of ['330','23.26%','+32.0%','竞品C']) assert.ok(html.includes(marker),marker);
+      const demandAlert=db.prepare("SELECT * FROM market_alerts WHERE owner_id=1 AND self_asin=? AND alert_type='market_demand_change'").get('B0CHILD001');
+      assert.ok(demandAlert);
+      assert.match(demandAlert.title,/固定样本市场需求/);
+      assert.equal(demandAlert.fact_status,'fact');
+      res=await postP04({action:'market_scan'});
+      assert.equal(locOf(res).searchParams.get('saved'),'scan_no_new');
+
+      // W13 取消关联：历史与观察保留、移出有效样本、生成范围版本、自动处理未解决预警
+      const beforeCancelScopeCount=db.prepare('SELECT count(*) AS n FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0CHILD001').n;
+      const beforeCancelObsCount=db.prepare('SELECT count(*) AS n FROM market_metric_observations WHERE owner_id=1 AND competitor_id=?').get(compD).n;
+      res=await postP04({action:'competitor_cancel',id:compD,reason:'不再属于同价格带'});
+      assert.equal(res.status,303);
+      assert.equal(locOf(res).searchParams.get('saved'),'competitor_cancelled');
+      const cancelled=db.prepare('SELECT * FROM market_competitors WHERE id=?').get(compD);
+      assert.equal(cancelled.monitor_status,'removed');
+      assert.match(cancelled.removed_reason,/价格带/);
+      assert.ok(cancelled.removed_at);
+      assert.equal(db.prepare('SELECT count(*) AS n FROM market_metric_observations WHERE owner_id=1 AND competitor_id=?').get(compD).n, beforeCancelObsCount);
+      assert.ok(db.prepare("SELECT count(*) AS n FROM market_competitor_history WHERE competitor_id=? AND action='cancel'").get(compD).n >= 1);
+      assert.equal(db.prepare('SELECT count(*) AS n FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0CHILD001').n, beforeCancelScopeCount+1);
+      const dUnresolved=db.prepare("SELECT count(*) AS n FROM market_alerts WHERE owner_id=1 AND competitor_id=? AND status!='resolved'").get(compD).n;
+      assert.equal(dUnresolved,0);
+      html=await (await req(p04Get+'&m4_panel=scope&stab=sample',null,cookie)).text();
+      assert.match(html,/已取消关联（历史保留）/);
+      assert.match(html,/不再属于同价格带/);
+      // 取消后不可再录入该竞品数据/观察
+      res=await postP04({action:'metric_add',subject:compD,metric:'sales',value:'1',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-31'});
+      assert.match(locOf(res).searchParams.get('error'),/不存在或已取消/);
+      // 跨授权产品范围拒绝
+      const cross=await req(p04Url,{action:'scope_save',...p04Period,name:'越权市场'},hkCookie);
+      assert.equal(cross.status,403);
+      assert.equal(db.prepare("SELECT count(*) AS n FROM market_scopes WHERE name='越权市场'").get().n,0);
+    }
     globalThis.fetch = p03PrevFetch;
   } catch (error) {
     globalThis.fetch = p02Fetch;
@@ -1314,3 +1607,4 @@ const p02Today=new Date().toISOString().slice(0,10);
 assert.equal((await req('/logout',{},cookie)).status,303);
 assert.equal((await req('/api/session',null,cookie)).status,401);
 console.log('passed');
+
