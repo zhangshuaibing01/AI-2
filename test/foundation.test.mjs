@@ -1,0 +1,30 @@
+import worker from '../src/worker.mjs';
+import {DatabaseSync} from 'node:sqlite';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const db = new DatabaseSync(':memory:');
+const migration = readFileSync(new URL('../migrations/0001_admin.sql', import.meta.url),'utf8');
+db.exec(migration);
+db.exec(migration);
+const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
+const origin='https://ai-2.sorilo-uk.com';
+const req=(p,body,cookie='')=>worker.fetch(new Request(origin+p,{method:body?'POST':'GET',headers:{Origin:origin,Cookie:cookie},body:body&&new URLSearchParams(body)}),{DB});
+const code='fixture';const password='fixture-password-test';const hash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(code))).toString('hex');
+db.prepare('INSERT INTO admin(id,setup_hash,setup_until) VALUES(1,?,unixepoch()+300)').run(hash);
+assert.equal((await req('/api/session')).status,401);
+assert.equal((await req('/activate',{code,password})).status,303);
+assert.equal((await req('/activate',{code,password})).status,403);
+assert.equal((await req('/login',{password:'incorrect-password'})).status,401);
+const result=await req('/login',{password});assert.equal(result.status,303);
+const cookie=result.headers.get('set-cookie').split(';')[0];
+assert.equal((await req('/api/session',null,cookie)).status,200);
+assert.equal((await req('/workspace',null,cookie)).status,200);
+for (const path of ['/workspace','/products','/products/plan','/products/market','/products/keywords-ads','/products/price-profit','/products/inventory','/products/records','/products/tasks','/tasks','/knowledge','/ai','/integrations']) {
+  assert.equal((await req(path)).status,303);
+  const page = await req(path,null,cookie);
+  assert.equal(page.status,200);
+  assert.match(await page.text(),/主导航/);
+}
+assert.equal((await req('/logout',{},cookie)).status,303);
+assert.equal((await req('/api/session',null,cookie)).status,401);
+console.log('passed');
