@@ -22,8 +22,8 @@ for (const [path, url] of Object.entries(files)) {
   if (path.endsWith('.png')) {
     if (buf.length < 1000 || buf.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw new Error('Bad PNG ' + path);
   } else {
-    const text = buf.toString('utf8');
-    if (!text.trim() || text.includes('<html') || text.includes('<!DOCTYPE html')) throw new Error('Unexpected text payload ' + path);
+    const text = buf.toString('utf8').trimStart();
+    if (!text || /^<!doctype\s+html/i.test(text) || /^<html/i.test(text)) throw new Error('Unexpected text payload ' + path);
   }
   ok++;
   console.log('ok', path, buf.length);
