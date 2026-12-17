@@ -1,6 +1,6 @@
 # AI-2 P06 价格与利润阶段规划入口
 
-状态：用户已确认详细业务设计，尚未实施或验收。先完成P00–P05必要基础，再按界面顺序建设P06。
+状态：**已按详细业务规范完成 P06 代码、迁移 0015（16 张表）、自动化测试、构建、截图验收、文档归档与生产 D1 迁移/Worker 部署冒烟。** 建设与验收记录见 [P06_BUILD_AND_ACCEPTANCE.md](P06_PRICE_PROFIT/P06_BUILD_AND_ACCEPTANCE.md)，生产部署运行记录见 [P06_DEPLOY_RUN.txt](P06_PRICE_PROFIT/P06_DEPLOY_RUN.txt)。
 
 唯一完整详细设计依据：[第06页 price-profit-spec.md V1.3](P06_PRICE_PROFIT/price-profit-spec.md)，尤其第13–17节，同时保留V1.2原始业务基线。包含九个规划区域（四个主区域、五个统一工作区内部页签、新建价格计划统一入口）、所需数据、来源、处理、功能、知识、可回答问题、跨页联动、28项窗口及19项最低验收。原HTML、SVG及studio保留为视觉参考。
 

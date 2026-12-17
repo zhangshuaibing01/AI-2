@@ -29,7 +29,13 @@ const modules = [
   "keywords_actions_ai.mjs",
   "keywords_overlays_data.mjs",
   "keywords_overlays_data2.mjs",
-  "keywords_overlays_ai.mjs"
+  "keywords_overlays_ai.mjs",
+  "price.mjs",
+  "price_core.mjs",
+  "price_ai.mjs",
+  "price_actions.mjs",
+  "price_views.mjs",
+  "price_overlays.mjs"
 ];
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));

@@ -27,6 +27,8 @@ db.exec(readFileSync(new URL('../migrations/0012_p04_market_competition.sql', im
 db.exec(readFileSync(new URL('../migrations/0013_p04_phase2_ai.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0013_p04_phase2_ai.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0014_p05_keyword_ads.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0015_p06_price_profit.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0015_p06_price_profit.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0014_p05_keyword_ads.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
@@ -567,12 +569,10 @@ try {
     const marketChild=await (await req('/products/market?'+childQuery,null,cookie)).text();
     for(const marker of ['P04 市场与竞品','市场需求','有效样本','子体黑色','ASIN B0CHILD001','产品档案 W05']) assert.ok(marketChild.includes(marker),marker);
     assert.match(marketChild,/href="\/products\/market\?store=6366&amp;asin=B0CHILD002&amp;sku=SKU-CHILD-WHITE"/);
-    for(const [tab,label] of [['price-profit','价格与利润'],['inventory','库存与货件']]) {
-      const html=await (await req('/products/'+tab+'?'+childQuery,null,cookie)).text();
-      assert.ok(html.includes(label),label);
-      assert.ok(html.includes('专项页签待深化'),tab);
-      assert.ok(html.includes('子体黑色'),tab);
-    }
+    const p06Html=await (await req('/products/price-profit?'+childQuery,null,cookie)).text();
+    for(const marker of ['P06 价格与利润','价格竞争','利润分析','新建价格计划','美国站','子体黑色']) assert.ok(p06Html.includes(marker),marker);
+    const invHtml=await (await req('/products/inventory?'+childQuery,null,cookie)).text();
+    assert.ok(invHtml.includes('库存与货件')); assert.ok(invHtml.includes('专项页签待深化')); assert.ok(invHtml.includes('子体黑色'));
     const hkPage=await (await req('/products/overview?store=11846&asin=B0CHILD001&sku=SKU-CHILD-HK',null,hkCookie)).text();
     assert.match(hkPage,/香港店同ASIN子体/);
     assert.match(hkPage,/FNSKU FNSKU-HK/);
@@ -2111,6 +2111,272 @@ const p02Today=new Date().toISOString().slice(0,10);
     } finally {
       globalThis.fetch=p05PrevFetch;
     }
+
+// ===== P06 价格与利润完整流程 =====
+{
+  const p06Product='store=6366&asin=B0CHILD002&sku=SKU-CHILD-WHITE';
+  const p06Url='/products/price-profit?'+p06Product;
+  const p06Period={period_mode:'custom',ps:'2026-12-01',pe:'2026-12-31'};
+  const p06Query=new URLSearchParams(p06Period).toString();
+  const p06Get=p06Url+'&'+p06Query;
+  const postP06=body=>req(p06Url,{...p06Period,...body},cookie);
+  const p06Loc=res=>new URL(res.headers.get('location'),origin);
+  const p06row=(sql,...args)=>db.prepare(sql).get(...args);
+  const p06all=(sql,...args)=>db.prepare(sql).all(...args);
+  const p06Conn=p06row("SELECT connection_name FROM market_competitors WHERE owner_id=1 AND self_asin='B0CHILD001' LIMIT 1")?.connection_name || '';
+  const p06Scope=['1',p06Conn,'10875965','6366','ATVPDKIKX0DER','B0CHILD002','SKU-CHILD-WHITE'];
+  const getP06=async(qs='')=>await (await req(p06Get+qs,null,cookie)).text();
+
+  let html=await getP06();
+  for(const marker of ['P06 价格与利润','01 价格与利润概况','02 AI 价格竞争力与利润判断','W24 新建价格计划','美国站 ATVPDKIKX0DER','2026-12-01 至 2026-12-31','2026-10-31~2026-11-30','尚无成功的价格利润综合判断报告','P10 知识库未接入','子体白色']) assert.ok(html.includes(marker),marker);
+
+  // W15 成本版本、W11 价格类型与历史版本
+  let res=await postP06({action:'cost_save',effective_date:'2026-12-01',cogs_unit:'4',fulfillment_fee:'1.5',referral_fee_pct:'15',other_unit_cost:'0.5',fixed_cost:'20',reason:'测试成本版本 v1',activate:'1'}); assert.equal(res.status,303);
+  assert.equal(p06Loc(res).searchParams.get('saved'),'cost_activated');
+  let cv=p06row("SELECT * FROM pp_cost_versions WHERE owner_id=1 AND customer_id='10875965' AND store_id='6366' AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND version=1");
+  assert.ok(cv); assert.equal(cv.status,'active'); assert.equal(cv.referral_fee_rate,0.15); assert.equal(cv.fixed_cost,20);
+  res=await postP06({action:'cost_save',effective_date:'2026-12-01',cogs_unit:'5',reason:'测试草稿版本不生效',activate:''}); assert.equal(p06Loc(res).searchParams.get('saved'),'cost_draft_saved');
+  assert.ok(p06row("SELECT * FROM pp_cost_versions WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND version=2 AND status='draft'"));
+  assert.equal(p06row("SELECT status FROM pp_cost_versions WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND version=1").status,'active');
+
+  res=await postP06({action:'price_record_add',price_type:'actual',amount:'19.5',caliber:'sale',effective_date:'2026-12-01',source:'测试人工核实',evidence:'报价单A'}); assert.equal(p06Loc(res).searchParams.get('saved'),'price_saved');
+  res=await postP06({action:'price_record_add',price_type:'actual',amount:'20',caliber:'sale',effective_date:'2026-12-01',source:'测试人工核实',evidence:'报价单B'}); assert.equal(p06Loc(res).searchParams.get('saved'),'price_saved');
+  const actualRecs=p06all("SELECT * FROM pp_price_records WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND price_type='actual' ORDER BY created_at, id");
+  assert.equal(actualRecs.length,2); assert.equal(actualRecs.filter(r=>r.status==='active').length,1); assert.equal(actualRecs.find(r=>r.status==='active').amount,20);
+  const activeActual=actualRecs.find(r=>r.status==='active');
+  assert.ok(p06row("SELECT count(*) AS n FROM pp_price_history WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND price_type='actual'").n>=2);
+  res=await postP06({action:'price_record_add',price_type:'reference',amount:'22',caliber:'sale',effective_date:'2026-12-01',source:'运营参考价'}); assert.equal(p06Loc(res).searchParams.get('saved'),'price_saved');
+  res=await postP06({action:'price_record_add',price_type:'promo_submitted',amount:'21',caliber:'promo',effective_date:'2026-12-01',source:'活动申报'}); assert.equal(p06Loc(res).searchParams.get('saved'),'price_saved');
+  res=await postP06({action:'price_record_add',price_type:'promo_actual',amount:'20.5',caliber:'promo',effective_date:'2026-12-01',source:'活动实际'}); assert.equal(p06Loc(res).searchParams.get('saved'),'price_saved');
+  html=await getP06('&ptab=reference&p6_panel=price_types');
+  for(const marker of ['W11 价格类型管理与维护','实际售价','参考价','活动申报价','实际活动价','USD 22','归档']) assert.ok(html.includes(marker),marker);
+  const refRec=p06row("SELECT * FROM pp_price_records WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND price_type='reference' AND status='active'");
+  res=await postP06({action:'price_record_archive',id:refRec.id,reason:'测试归档'});
+  // 先保留参考价有效：归档后再补录
+  assert.equal(p06Loc(res).searchParams.get('saved'),'price_archived');
+  assert.equal(p06row("SELECT status FROM pp_price_records WHERE id=?",refRec.id).status,'archived');
+  res=await postP06({action:'price_record_add',price_type:'reference',amount:'22',caliber:'sale',effective_date:'2026-12-01',source:'运营参考价'}); assert.equal(p06Loc(res).searchParams.get('saved'),'price_saved');
+
+  // W14/W15 经营日报：收入成本广告费不重复扣，ERP 独立口径
+  const daily1={action:'daily_save',stat_date:'2026-12-15',sale_price:'20',units:'10',orders:'12',sessions:'100',ad_impressions:'1000',ad_clicks:'40',ad_spend:'50',ad_orders:'5',ad_sales:'100',refund_amount:'5',promo_discount:'5',extra_cost:'4',erp_profit:'70',rank_organic:'12',rank_ad:'5',bsr:'88',inventory:'60',operation_note:'测试节点：调价前',source:'测试人工核实'};
+  res=await postP06(daily1); assert.equal(p06Loc(res).searchParams.get('saved'),'daily_saved');
+  const daily2={action:'daily_save',stat_date:'2026-12-16',sale_price:'20',units:'8',orders:'9',sessions:'80',ad_impressions:'600',ad_clicks:'24',ad_spend:'30',ad_orders:'3',ad_sales:'60',refund_amount:'0',promo_discount:'0',erp_profit:'45',rank_organic:'11',rank_ad:'4',bsr:'86',inventory:'52',operation_note:'测试节点：观察',source:'测试人工核实'};
+  res=await postP06(daily2); assert.equal(p06Loc(res).searchParams.get('saved'),'daily_saved');
+  const d1=p06row("SELECT * FROM pp_business_daily WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND stat_date='2026-12-15'");
+  assert.equal(d1.sale_price,20); assert.equal(d1.erp_profit,70);
+  html=await getP06('&ptab=profit');
+  for(const marker of ['05 利润分析（W14）','USD 350','USD 166','USD 80','USD 184','USD 104','29.71%','USD 5.78','USD 4.95','USD 115','USD 190','USD 94','USD 4.6','单件贡献 / 每单贡献','ERP 利润（独立口径）']) assert.ok(html.includes(marker),marker);
+  html=await getP06('&ptab=profit&ftab=caliber');
+  for(const marker of ['内部贡献口径（不重复扣减）','ERP 独立口径','USD 115','USD 104','不与内部贡献相加或混用']) assert.ok(html.includes(marker),marker);
+  html=await getP06('&ptab=profit&ftab=cost');
+  for(const marker of ['v1','生效中','v2','草稿','测试成本版本 v1','W15 成本修订']) assert.ok(html.includes(marker),marker);
+  html=await getP06('&ptab=profit&p6_panel=cost');
+  for(const marker of ['W15 成本修订及版本','当前生效版本 v1','保存新成本版本']) assert.ok(html.includes(marker),marker);
+  html=await getP06('&p6_panel=day&date=2026-12-15');
+  for(const marker of ['W09 指定日期经营详情：2026-12-15','USD 190','USD 94','USD 50','USD 46','USD 4.6','USD 10','USD 3.81','USD 4.44','USD 1.25','4.00%','12.50%','USD 70','测试节点：调价前']) assert.ok(html.includes(marker),marker);
+  html=await getP06('&p6_panel=daily&date=2026-12-16');
+  for(const marker of ['录入/更新经营日报','经营日期（UTC）','库存','ERP 利润（独立口径）','字段留空表示缺失']) assert.ok(html.includes(marker),marker);
+
+  // W05/W06/W07/W08/W09 竞品同口径样本、自身不计入
+  const insComp=db.prepare("INSERT INTO market_competitors(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,asin,brand,title,category,watch_level,monitor_status,identity_verified) VALUES(?,1,?,?,?,?,?,?,?,?,?,?,?,?,1)");
+  insComp.run('pc-sale1',p06Conn,'10875965','6366','ATVPDKIKX0DER','B0CHILD002','SKU-CHILD-WHITE','PC00000001','BrandA','竞品A同口径', 'direct','focus','active');
+  insComp.run('pc-sale2',p06Conn,'10875965','6366','ATVPDKIKX0DER','B0CHILD002','SKU-CHILD-WHITE','PC00000002','BrandB','竞品B同口径','direct','normal','active');
+  insComp.run('pc-buybox',p06Conn,'10875965','6366','ATVPDKIKX0DER','B0CHILD002','SKU-CHILD-WHITE','PC00000003','BrandC','竞品C BuyBox口径','target','focus','active');
+  insComp.run('pc-none',p06Conn,'10875965','6366','ATVPDKIKX0DER','B0CHILD002','SKU-CHILD-WHITE','PC00000004','BrandD','竞品D无观察','potential','normal','active');
+  const insObs=db.prepare("INSERT INTO market_metric_observations(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,competitor_id,subject_type,subject_asin,metric,value,price_type,currency,period_start,period_end,observed_at,nature,source) VALUES(?,1,?,?,?,?,?,?,?,'competitor',?,'price',?,?,?,?,?,?,?,?)");
+  insObs.run('pc-o1',p06Conn,'10875965','6366','ATVPDKIKX0DER','B0CHILD002','SKU-CHILD-WHITE','pc-sale1','PC00000001',30,'sale','USD','2026-12-01','2026-12-31','2026-12-15','actual','测试人工核实');
+  insObs.run('pc-o2',p06Conn,'10875965','6366','ATVPDKIKX0DER','B0CHILD002','SKU-CHILD-WHITE','pc-sale2','PC00000002',26,'sale','USD','2026-12-01','2026-12-31','2026-12-14','actual','测试人工核实');
+  insObs.run('pc-o3',p06Conn,'10875965','6366','ATVPDKIKX0DER','B0CHILD002','SKU-CHILD-WHITE','pc-buybox','PC00000003',19,'buy_box','USD','2026-12-01','2026-12-31','2026-12-15','actual','测试人工核实');
+  html=await getP06();
+  for(const marker of ['USD 28','USD 26 ~ USD 30','有效 2/4','50.00%','-28.57%','1/4' ].filter(x=>x!=='1/4')) assert.ok(html.includes(marker),marker);
+  html=await getP06('&ptab=competition');
+  for(const marker of ['W07 自身与竞品价格竞争对比','PC00000001','PC00000002','USD 30','USD 26','自身不计入均价','-28.57%']) assert.ok(html.includes(marker),marker);
+  html=await getP06('&p6_panel=competitors');
+  for(const marker of ['W05 竞品筛选与样本口径','纳入有效样本','口径不同（buy_box ≠ sale）','所选周期无有效价格观察','PC00000003','PC00000004']) assert.ok(html.includes(marker),marker);
+  html=await getP06('&p6_panel=competitor&id=pc-sale1');
+  for(const marker of ['W06 竞品价格详情：PC00000001','USD 30','-33.33%','价格观察历史']) assert.ok(html.includes(marker),marker);
+  html=await getP06('&ptab=competition&p6_panel=day&date=2026-12-16');
+  assert.ok(html.includes('W09 指定日期经营详情：2026-12-16'));
+  html=await getP06('&ptab=competition');
+  for(const marker of ['W08 每日经营效果趋势（多图对齐 · 缺失断线）','W09 指定日期经营详情','W10 调价前后效果','2026-12-15','2026-12-16']) assert.ok(html.includes(marker),marker);
+
+  // W12/W13 活动资格检查与参考价维护计划
+  res=await postP06({action:'activity_save',name:'测试合规活动',activity_type:'coupon',submitted_price:'19.5',rule_min_price:'18',rule_max_price:'25',max_discount_pct:'20',min_inventory:'50',start_date:'2026-12-15',end_date:'2026-12-20',unit_ad_cost:'5',note:'规则来自活动申报页'});
+  assert.equal(p06Loc(res).searchParams.get('saved'),'activity_eligible');
+  res=await postP06({action:'activity_save',name:'测试不合规活动',activity_type:'deal',submitted_price:'11',rule_min_price:'18',rule_max_price:'25',min_inventory:'70',start_date:'2026-12-15',end_date:'2026-12-20',unit_ad_cost:'5'});
+  assert.equal(p06Loc(res).searchParams.get('saved'),'activity_ineligible');
+  const acts=p06all("SELECT * FROM pp_promo_activities WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE'");
+  assert.equal(acts.length,2);
+  const badAct=acts.find(a=>a.name==='测试不合规活动'); assert.equal(badAct.eligibility_status,'ineligible');
+  const badChecks=JSON.parse(badAct.checks_json); assert.ok(badChecks.some(c=>!c.ok && c.code==='rule_min')); assert.ok(badChecks.some(c=>!c.ok && c.code==='breakeven')); assert.ok(badChecks.some(c=>!c.ok && c.code==='inventory'));
+  html=await getP06('&ptab=reference');
+  for(const marker of ['04 参考价与活动（W11）','W11 价格类型管理/新增','价格依据','活动资格','维护计划','影响分析','USD 22']) assert.ok(html.includes(marker),marker);
+  html=await getP06('&ptab=reference&rtab=eligibility');
+  for(const marker of ['W12 新建/检查活动资格','测试合规活动','测试不合规活动','资格通过','不通过','不低于规则最低价']) assert.ok(html.includes(marker),marker);
+  html=await getP06('&p6_panel=activity&id='+badAct.id);
+  for(const marker of ['W12 活动资格检查：测试不合规活动','当前资格：不通过','不低于规则最低价','不低于盈亏平衡价','库存满足活动最低要求']) assert.ok(html.includes(marker),marker);
+  res=await postP06({action:'ref_plan_save',name:'测试参考价维护计划',reference_amount:'22',min_price:'18',max_price:'25',review_date:'2026-12-31',reason:'参考价维护测试'});
+  assert.equal(p06Loc(res).searchParams.get('saved'),'ref_plan_saved');
+  assert.equal(p06row("SELECT count(*) AS n FROM pp_ref_price_plans WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND status='active'").n,1);
+  assert.equal(p06row("SELECT amount FROM pp_price_records WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND price_type='reference' AND status='active'").amount,22);
+  html=await getP06('&ptab=reference&rtab=maintenance');
+  for(const marker of ['参考价维护计划','测试参考价维护计划','复用 P03 运营计划（只读入口）','参考价 USD 22']) assert.ok(html.includes(marker),marker);
+  html=await getP06('&ptab=reference&rtab=impact');
+  assert.ok(html.includes('确定性测算'));
+  html=await getP06('&p6_panel=ref_plan');
+  assert.ok(html.includes('W13 参考价维护计划（复用 P03）'));
+
+  // W19/W20/W21 正向、反向、情景、零分母/缺失/不可行
+  res=await postP06({action:'simulation_forward',name:'正向完整',price:'25',fee_pct:'15',unit_cost:'6',units:'20',ad_budget:'60',unit_ad_cost:'',fixed_cost:'20',target_margin_pct:'20'}); assert.equal(p06Loc(res).searchParams.get('saved'),'simulation_saved');
+  const fwdId=p06Loc(res).searchParams.get('sid'); const fwdSim=p06row("SELECT * FROM pp_price_simulations WHERE id=?",fwdId); const fwdOut=JSON.parse(fwdSim.outputs_json); const fwdIn=JSON.parse(fwdSim.inputs_json);
+  assert.equal(fwdIn.unitAdCost,null); assert.ok(Math.abs(fwdOut.unitContribution-12.25)<1e-9); assert.ok(Math.abs(fwdOut.cycleContribution-225)<1e-9); assert.ok(Math.abs(fwdOut.fixedModelCycleContribution-225)<1e-9);
+  assert.ok(Math.abs(fwdOut.breakevenPrice-(10/0.85))<1e-9); assert.ok(Math.abs(fwdOut.targetPrice-(10/0.65))<1e-9); assert.ok(Math.abs(fwdOut.maxUnitAdCost-9.25)<1e-9); assert.equal(fwdOut.feasible,true);
+  res=await postP06({action:'simulation_reverse',name:'反向可行',target_profit:'100',price:'25',base_units:'20',fee_pct:'15',unit_cost:'6',unit_ad_cost:'3',fixed_cost:'20',ad_budget:'60',target_margin_pct:'20'}); assert.equal(p06Loc(res).searchParams.get('saved'),'simulation_saved');
+  const revId=p06Loc(res).searchParams.get('sid'); const revOut=JSON.parse(p06row("SELECT outputs_json FROM pp_price_simulations WHERE id=?",revId).outputs_json);
+  assert.equal(revOut.requiredUnits,10); assert.equal(revOut.requiredUnitsFixed,12); assert.equal(revOut.deltaUnits,-10); assert.equal(revOut.increasePct,-0.5); assert.equal(revOut.feasible,true);
+  res=await postP06({action:'simulation_reverse',name:'反向不可行',target_profit:'100',price:'10',base_units:'0',fee_pct:'15',unit_cost:'6',unit_ad_cost:'5',fixed_cost:'20'}); assert.equal(p06Loc(res).searchParams.get('saved'),'simulation_saved');
+  const infId=p06Loc(res).searchParams.get('sid'); const infOut=JSON.parse(p06row("SELECT outputs_json FROM pp_price_simulations WHERE id=?",infId).outputs_json);
+  assert.equal(infOut.requiredUnits,null); assert.equal(infOut.increasePct,null); assert.equal(infOut.feasible,false); assert.ok(infOut.notes.some(n=>n.includes('不可行'))); assert.ok(infOut.notes.some(n=>n.includes('原销量为 0')));
+  res=await postP06({action:'simulation_scenario',name:'情景A',price:'21',units:'22',fee_pct:'15',unit_cost:'6',unit_ad_cost:'3',fixed_cost:'0'}); assert.equal(p06Loc(res).searchParams.get('saved'),'simulation_saved');
+  const scenOut=JSON.parse(p06row("SELECT outputs_json FROM pp_price_simulations WHERE id=?",p06Loc(res).searchParams.get('sid')).outputs_json);
+  assert.ok(Math.abs(scenOut.unitContribution-8.85)<1e-9); assert.ok(Math.abs(scenOut.cycleContribution-194.7)<1e-9);
+  html=await getP06('&p6_panel=calc_result&sid='+fwdId);
+  for(const marker of ['W19 测算结果：正向完整','单件贡献 u=P(1-f)-c-a','USD 12.25','USD 225','USD 11.76','USD 15.38','USD 9.25']) assert.ok(html.includes(marker),marker);
+  html=await getP06('&p6_panel=calc_result&sid='+infId);
+  for(const marker of ['W20 测算结果：反向不可行','不可行','不可算（原销量 0 或不可行）','原销量为 0']) assert.ok(html.includes(marker),marker);
+  html=await getP06('&ptab=calc');
+  for(const marker of ['07 定价测算（W19 / W20 / W21）','W19 正向核算','W20 反向推演','W21 多情景比较','情景A','USD 8.85','USD 194.7']) assert.ok(html.includes(marker),marker);
+  html=await getP06('&ptab=ads&marginal=1&b=13&cpc=1.2&cvr_pct=12&spend=100&steps='+encodeURIComponent('50,25,275\n100,35,355\n150,40,370'));
+  for(const marker of ['W18 测算结果（假设情景，非实际基线）','USD 10','USD 1.56','USD 3','USD 80','USD 15','追加投入与销量并非线性关系']) assert.ok(html.includes(marker),marker);
+  html=await getP06('&ptab=ads');
+  for(const marker of ['06 广告投入与收益（W16 / W17 / W18）','W16 广告收益详情','W17 广告位置及排名收益（复用 P05）','USD 10','USD 3.81','USD 4.44','USD 1.25','4.00%','12.50%','词级广告成本与产品级利润分开，不造位置级利润']) assert.ok(html.includes(marker),marker);
+
+  // W03/W04 AI 七视图、失败/无效输出审计、不生成占位报告
+  const p06PrevFetch=globalThis.fetch;
+  let p06LastPrompt='', p06Fail=false, p06BadOutput=false;
+  const p06Reply=obj=>p06BadOutput?Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'```json\n{"unexpected":"x"}\n```'}]}]}):Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'```json\n'+JSON.stringify(obj)+'\n```'}]}]});
+  const p06Analysis={summary:'AI测试：P06 自身售价低于同口径竞品均价，广告后周期贡献为正，但样本有限与 P10 规则缺失需注意。',overview:{conclusion:'价格偏低、利润为正、广告效率中等',price_position:'自身 20.00 低于均价 28.00',profit_health:'周期贡献 104.00',ad_efficiency:'CPA 10.00',limits:'仅 2 个有效竞品样本，P10 未接入',evidence:['自身实际售价 USD 20','竞品有效样本 2/4，均价 USD 28','周期贡献 USD 104']},price_competition:{conclusion:'自身价低于有效同口径均价 28.57%',average_price_note:'均价 28.00，样本 2 个',deviation_note:'偏差 -28.57%',pattern:'偏低',coverage:'2/4=50%',evidence:['PC00000001 30，PC00000002 26'],gaps:['仅两个有效样本']},profit_analysis:{conclusion:'R-C-A=104 为正',net_revenue_note:'R=190+160=350',cost_structure:'C=94+72=166，A=80',contribution_note:'贡献 104，贡献率 29.71%',erp_caliber_note:'ERP 利润 70+45=115 独立口径，不混算',evidence:['R 350，C 166，A 80，贡献 104'],gaps:['成本为人工录入版本']},ad_return:{conclusion:'CPA 10 低于广告前单件贡献 11',cpa_note:'A=80，广告订单 8，CPA=10',efficiency_note:'CPC 1.25，CTR 4%，CVR 12.5%',marginal_note:'每广告订单贡献 1；平衡 CPC 1.375',evidence:['广告花费 80，广告订单 8'],gaps:['广告归因窗口未配置']},promo_impact:{conclusion:'合规活动通过，不合规活动低于规则最低价与平衡价且库存不足',activity_checks:'测试合规活动通过；测试不合规活动不通过',impact_note:'活动价影响利润空间',evidence:['活动规则最低价 18，不合规申报 11'],gaps:['P10 活动规则库未接入']},recommendations:[{action_type:'verify',title:'先核实同口径竞品样本与成本版本',description:'人工核对 PC00000003 口径与成本 v1 来源',priority:'high',expected_impact:'减少误判',risk:'样本偏差',review_condition:'补录第三个同口径样本后复核'},{action_type:'adjust_price',title:'候选：评估小幅调价方案',description:'在 W24 中生成候选，不自动执行',priority:'medium',expected_impact:'待验证',risk:'销量变化不确定',review_condition:'计划周期结束复核'}],data_knowledge:{sources:['P06 价格记录','P04 竞品观察','经营日报','P05 广告数据'],observed_conditions:['美国站','2026-12-01 至 2026-12-31'],assumptions:['成本版本 v1 在周期内有效'],model_note:'仅依据系统提供数据，不代表因果',knowledge_rules:[],gaps:['P10 知识库未接入','P07 库存接口未接入']},forecasts:[{metric:'周期贡献',horizon:'14天',scenario:'维持当前售价与广告预算',direction:'不确定',range_text:'待验证',rationale:'样本有限且竞品可能反应',confidence:'低',verify_conditions:['补录真实广告与竞品数据']}],data_gaps:['P10 知识库未接入','竞品有效样本仅 2 个','P07 库存接口未接入']};
+  const p06Plan={summary:'AI测试：提供保守与增长候选情景，均为预测候选，不自动改价。',data_assessment:'有真实价格、竞品、日报与成本；P10/P07 未接入',scenarios:[{key:'conservative',name:'保守测试',description:'维持售价并控广告预算',price:20,units:80,cycle_days:14,ad_budget:50,unit_ad_cost:0.625,target_margin:0.2,expected_sales_profit:'预测：周期贡献待验证，不承诺',impact_note:'假设销量提升，预测非事实',constraints_check:'价格在 18~25 内',risks:['销量假设未验证'],assumptions:['成本不变'],tasks:[{title:'核实广告预算',description:'人工核对预算与归因',priority:'medium'}],review_conditions:['第7天复核'],forecast:{metric:'周期贡献',horizon:'14天',scenario:'保守测试',direction:'上升',range_text:'待验证',rationale:'预算稳定',confidence:'低'}},{key:'growth',name:'增长测试',description:'提高售价与广告投入',price:22,units:70,cycle_days:14,ad_budget:70,unit_ad_cost:1,target_margin:0.2,expected_sales_profit:'预测：待验证',impact_note:'取决于转化率',constraints_check:'价格在 18~25 内',risks:['提价可能降低转化'],assumptions:['需求稳定'],tasks:[{title:'核实提价后的转化',description:'观察 CVR 与排名',priority:'high'}],review_conditions:['第7天复核 CVR'],forecast:{metric:'销量',horizon:'14天',scenario:'增长测试',direction:'不确定',range_text:'待验证',rationale:'提价影响未知',confidence:'低'}}],recommended_key:'conservative',conflicts:[],data_gaps:['P10 知识库未接入','P07 库存接口未接入']};
+  globalThis.fetch=async (address,opts)=>{
+    if(!String(address).startsWith('https://ark.cn-beijing.volces.com')) { if(p06PrevFetch) return p06PrevFetch(address,opts); throw Error('unexpected fetch '+address); }
+    assert.equal(address,'https://ark.cn-beijing.volces.com/api/v3/responses');
+    assert.equal(opts.headers.Authorization,'Bearer fixture-ark-key');
+    const body=JSON.parse(opts.body); assert.equal(body.stream,false);
+    const prompt=body.input?.[0]?.content?.[0]?.text||''; p06LastPrompt=prompt;
+    if(p06Fail) return Response.json({error:{message:'模拟P06模型故障'}},{status:500});
+    if(prompt.startsWith('P06_AI_ANALYSIS')) return p06Reply(p06Analysis);
+    if(prompt.startsWith('P06_AI_PLAN')) return p06Reply(p06Plan);
+    throw Error('unexpected P06 prompt: '+prompt.slice(0,60));
+  };
+  try {
+    res=await postP06({action:'analysis_run',model:'not-a-model',question:'测试'}); assert.equal(res.status,303);
+    assert.match(p06Loc(res).searchParams.get('error')||'',/所选模型不在当前已验证模型列表/);
+    res=await postP06({action:'analysis_run',model:'ep-test-endpoint',question:'当前价格与利润主要矛盾？',create_task:'1'}); assert.equal(res.status,303);
+    let loc=p06Loc(res); assert.equal(loc.searchParams.get('saved'),'analysis_done_task'); assert.equal(loc.searchParams.get('p6_panel'),'analysis');
+    const reportId=loc.searchParams.get('aid'); assert.ok(reportId);
+    assert.match(p06LastPrompt,/^P06_AI_ANALYSIS/); assert.match(p06LastPrompt,/当前价格与利润主要矛盾/); assert.match(p06LastPrompt,/PC00000001/); assert.match(p06LastPrompt,/P10 知识库尚未接入/);
+    const reportRow=p06row("SELECT * FROM pp_ai_reports WHERE id=?",reportId); assert.equal(reportRow.report_type,'price_profit_analysis'); assert.equal(reportRow.status,'success'); assert.equal(reportRow.model_id,'ep-test-endpoint'); assert.ok(reportRow.task_id); assert.ok(p06row("SELECT id FROM tasks WHERE id=?",reportRow.task_id));
+    let h=await getP06('&p6_panel=analysis&aid='+reportId+'&atab=overview');
+    for(const marker of ['W03 AI 价格与利润综合判断（七视图）','1 综合判断','2 价格竞争','3 利润分析','4 广告收益','5 活动影响','6 优化建议','7 数据及知识','AI测试：P06 自身售价低于同口径竞品均价','情景预测（预测，非事实）','P10 知识库未接入']) assert.ok(h.includes(marker),marker);
+    for(const [vtab,marker] of [['competition','2 价格竞争'],['profit','3 利润分析'],['ads','4 广告收益'],['promo','5 活动影响'],['recs','6 优化建议（候选，需人工审核）'],['data','7 数据及知识']]) {
+      h=await getP06('&p6_panel=analysis&aid='+reportId+'&atab=overview&vtab='+vtab);
+      assert.ok(h.includes(marker),marker);
+    }
+    h=await getP06('&p6_panel=analysis&atab=history'); for(const marker of ['AI 调用与报告历史','AI 调用审计（pp_ai_runs）','报告历史','ep-test-endpoint','成功']) assert.ok(h.includes(marker),marker);
+    h=await getP06('&p6_panel=analysis&atab=config'); for(const marker of ['W04 AI 价格与利润综合分析','当前真实数据覆盖','发起 AI 综合分析','P10 知识库：未接入','P07 库存接口：未接入']) assert.ok(h.includes(marker),marker);
+    res=await postP06({action:'analysis_task',id:reportId}); assert.equal(p06Loc(res).searchParams.get('saved'),'analysis_task_exists');
+    p06Fail=true; res=await postP06({action:'analysis_run',model:'ep-test-endpoint',question:'失败测试'}); assert.equal(res.status,303); assert.match(p06Loc(res).searchParams.get('error')||'',/模型调用失败/);
+    p06Fail=false; assert.ok(p06row("SELECT count(*) AS n FROM pp_ai_runs WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND report_type='price_profit_analysis' AND status='error'").n>=1);
+    p06BadOutput=true; res=await postP06({action:'analysis_run',model:'ep-test-endpoint',question:'无效输出测试'}); assert.equal(res.status,303); assert.match(p06Loc(res).searchParams.get('error')||'',/缺少结构化价格与利润分析字段/);
+    p06BadOutput=false; assert.ok(p06row("SELECT count(*) AS n FROM pp_ai_runs WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND report_type='price_profit_analysis' AND status='error'").n>=2);
+    assert.equal(p06row("SELECT count(*) AS n FROM pp_ai_reports WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND report_type='price_profit_analysis'").n,1);
+
+    // W24–W27 六步向导、AI 计划失败/无效、选择、方案项、审核同步内部计划/任务、外部拒绝、版本保留
+    h=await getP06('&ptab=plans&p6_panel=plan&step=1');
+    for(const marker of ['W24 新建价格计划（六步向导）','第 1 步：目标及约束','目标利润率(%)','保存草稿并进入第 2 步']) assert.ok(h.includes(marker),marker);
+    res=await postP06({action:'plan_start',name:'测试主推款价格计划',plan_type:'optimization',objective:'在保持贡献的同时评估价格与广告预算',start_date:'2026-12-17',end_date:'2026-12-30',cycle_days:'14',target_price:'21',target_units:'70',target_profit:'100',target_margin_pct:'20',min_price:'18',max_price:'25',fee_pct:'15',unit_cost:'6',ad_budget:'60',fixed_cost:'20',unit_ad_cost:'',promo_constraint:'不参与低于底价活动',inventory_constraint:'库存低于 50 先补货',priority:'利润优先',risk_note:'样本有限',prompt_question:'请比较保守与增长'});
+    assert.equal(res.status,303); loc=p06Loc(res); assert.equal(loc.searchParams.get('saved'),'plan_created'); const plan1=loc.searchParams.get('pid'); assert.ok(plan1);
+    assert.equal(p06row("SELECT status FROM pp_price_plans WHERE id=?",plan1).status,'draft');
+    h=await getP06('&p6_panel=plan&pid='+plan1+'&step=2'); assert.ok(h.includes('第 2 步：获取数据与知识')); assert.ok(h.includes('尚未获取数据与知识快照'));
+    res=await postP06({action:'plan_fetch',id:plan1}); assert.equal(p06Loc(res).searchParams.get('saved'),'plan_fetched');
+    const snap=JSON.parse(p06row("SELECT data_snapshot_json FROM pp_price_plans WHERE id=?",plan1).data_snapshot_json);
+    assert.equal(snap.daily_rows,2); assert.equal(snap.competitors.average,28); assert.equal(snap.competitors.valid,2); assert.equal(snap.p10_connected,false); assert.equal(snap.p07_connected,false); assert.ok(snap.gaps.some(g=>g.includes('P10 知识库未接入')));
+    h=await getP06('&p6_panel=plan&pid='+plan1+'&step=3'); assert.ok(h.includes('第 3 步：正向及反向推演')); assert.ok(h.includes('发起 AI 多情景推演'));
+    p06Fail=true; res=await postP06({action:'plan_analyze',id:plan1,model:'ep-test-endpoint'}); assert.equal(res.status,303); assert.match(p06Loc(res).searchParams.get('error')||'',/模型调用失败/);
+    p06Fail=false; p06BadOutput=true; res=await postP06({action:'plan_analyze',id:plan1,model:'ep-test-endpoint'}); assert.equal(res.status,303); assert.match(p06Loc(res).searchParams.get('error')||'',/缺少结构化候选情景/);
+    p06BadOutput=false; assert.ok(p06row("SELECT count(*) AS n FROM pp_ai_runs WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND report_type='plan_scenarios' AND status='error'").n>=2);
+    res=await postP06({action:'plan_analyze',id:plan1,model:'ep-test-endpoint'}); assert.equal(p06Loc(res).searchParams.get('saved'),'plan_analyzed');
+    assert.match(p06LastPrompt,/^P06_AI_PLAN/); assert.match(p06LastPrompt,/测试主推款价格计划/); assert.match(p06LastPrompt,/保守与增长/);
+    const plan1Row=p06row("SELECT * FROM pp_price_plans WHERE id=?",plan1); const scenarios=JSON.parse(plan1Row.scenarios_json); assert.equal(scenarios.length,2); assert.equal(plan1Row.recommended_key,'conservative'); assert.ok(scenarios[0].computed.cycle_contribution>0);
+    h=await getP06('&p6_panel=plan&pid='+plan1+'&step=4'); for(const marker of ['第 4 步：W25 价格及广告影响分析 / 选择候选情景','保守测试','增长测试','AI 推荐','选定该情景并生成影响分析']) assert.ok(h.includes(marker),marker);
+    res=await postP06({action:'plan_select',id:plan1,scenario_key:'conservative'}); assert.equal(p06Loc(res).searchParams.get('saved'),'plan_selected');
+    const imp1=JSON.parse(p06row("SELECT impact_json FROM pp_price_plans WHERE id=?",plan1).impact_json); assert.equal(imp1.selected_key,'conservative'); assert.equal(imp1.selected.price,20); assert.equal(imp1.baseline.price,20); assert.ok(imp1.predictions.length>=1); assert.equal(imp1.certainty.price_floor_check,true);
+    h=await getP06('&p6_panel=plan&pid='+plan1+'&step=5'); for(const marker of ['第 5 步：多方案比较（W21 复用）','已选：保守测试','生成具体方案与审核清单']) assert.ok(h.includes(marker),marker);
+    res=await postP06({action:'plan_build_items',id:plan1}); assert.equal(p06Loc(res).searchParams.get('saved'),'plan_items_built');
+    let items=p06all("SELECT * FROM pp_price_plan_items WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND plan_id=? ORDER BY sort_order",plan1); assert.ok(items.length>=7); assert.ok(items.some(i=>i.item_type==='price_change'&&i.new_value==='20')); assert.ok(items.some(i=>i.item_type==='ad_budget'&&i.new_value==='50')); assert.ok(items.some(i=>i.item_type==='external_permission'));
+    h=await getP06('&p6_panel=plan&pid='+plan1+'&step=6'); assert.ok(h.includes('提交审核 W26'));
+    res=await postP06({action:'plan_submit',id:plan1,opinion:'提交人工审核'}); assert.equal(p06Loc(res).searchParams.get('saved'),'plan_submitted');
+    assert.equal(p06row("SELECT status FROM pp_price_plans WHERE id=?",plan1).status,'pending_review'); assert.equal(p06row("SELECT count(*) AS n FROM pp_price_plans WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND status='approved'").n,0);
+    assert.ok(p06row("SELECT id FROM pp_alerts WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND dedupe_key=?",'pending_plan:'+plan1));
+    res=await postP06({action:'plan_review',id:plan1,decision:'reject',opinion:''}); assert.equal(res.status,303); assert.match(p06Loc(res).searchParams.get('error')||'',/驳回时请填写审核意见/);
+    res=await postP06({action:'plan_review',id:plan1,decision:'reject',opinion:'先补充样本再提交'}); assert.equal(p06Loc(res).searchParams.get('saved'),'plan_rejected');
+    assert.equal(p06row("SELECT status FROM pp_price_plans WHERE id=?",plan1).status,'rejected');
+    res=await postP06({action:'plan_new_version',id:plan1}); assert.equal(p06Loc(res).searchParams.get('saved'),'plan_version_created'); const plan2=p06Loc(res).searchParams.get('pid'); assert.ok(plan2&&plan2!==plan1);
+    assert.equal(p06row("SELECT version FROM pp_price_plans WHERE id=?",plan2).version,2);
+    res=await postP06({action:'plan_fetch',id:plan2}); assert.equal(p06Loc(res).searchParams.get('saved'),'plan_fetched');
+    res=await postP06({action:'plan_analyze',id:plan2,model:'ep-test-endpoint'}); assert.equal(p06Loc(res).searchParams.get('saved'),'plan_analyzed');
+    res=await postP06({action:'plan_select',id:plan2,scenario_key:'growth'}); assert.equal(p06Loc(res).searchParams.get('saved'),'plan_selected');
+    res=await postP06({action:'plan_build_items',id:plan2}); assert.equal(p06Loc(res).searchParams.get('saved'),'plan_items_built');
+    res=await postP06({action:'plan_submit',id:plan2,opinion:'提交 v2'}); assert.equal(p06Loc(res).searchParams.get('saved'),'plan_submitted');
+    res=await postP06({action:'plan_review',id:plan2,decision:'approve',opinion:'同意 v2 内部生效'}); assert.equal(p06Loc(res).searchParams.get('saved'),'plan_approved');
+    const plan2Row=p06row("SELECT * FROM pp_price_plans WHERE id=?",plan2); assert.equal(plan2Row.status,'approved'); assert.equal(plan2Row.version,2);
+    const planned=p06row("SELECT * FROM pp_price_records WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND price_type='planned' AND status='active'"); assert.equal(planned.amount,22); assert.equal(planned.source,'P06 价格计划 v2');
+    const links2=p06all("SELECT * FROM pp_price_plan_task_links WHERE owner_id=1 AND plan_id=? AND status='active'",plan2); assert.ok(links2.length>=7);
+    for(const l of links2) { assert.ok(p06row("SELECT id FROM tasks WHERE id=?",l.task_id)); }
+    const imp2=JSON.parse(plan2Row.impact_json); assert.equal(imp2.internal_sync.external_executed,false); assert.equal(imp2.internal_sync.planned_price,22); assert.ok(imp2.internal_sync.task_count>=7);
+    res=await postP06({action:'external_execute',id:plan2}); assert.equal(res.status,303); assert.match(p06Loc(res).searchParams.get('error')||'',/未授予外部改价\/活动\/广告写入权限/);
+    // 批准 v3 后 v2 归档保留，旧任务/历史保留
+    res=await postP06({action:'plan_new_version',id:plan2}); assert.equal(p06Loc(res).searchParams.get('saved'),'plan_version_created'); const plan3=p06Loc(res).searchParams.get('pid'); assert.ok(plan3);
+    assert.equal(p06row("SELECT version FROM pp_price_plans WHERE id=?",plan3).version,3); assert.equal(p06row("SELECT status FROM pp_price_plans WHERE id=?",plan2).status,'approved');
+    await postP06({action:'plan_fetch',id:plan3}); await postP06({action:'plan_analyze',id:plan3,model:'ep-test-endpoint'}); await postP06({action:'plan_select',id:plan3,scenario_key:'conservative'}); await postP06({action:'plan_build_items',id:plan3}); await postP06({action:'plan_submit',id:plan3,opinion:'提交 v3'}); res=await postP06({action:'plan_review',id:plan3,decision:'approve',opinion:'同意 v3 内部生效'}); assert.equal(p06Loc(res).searchParams.get('saved'),'plan_approved');
+    assert.equal(p06row("SELECT status FROM pp_price_plans WHERE id=?",plan2).status,'archived'); assert.equal(p06row("SELECT status FROM pp_price_plans WHERE id=?",plan3).status,'approved');
+    assert.equal(p06all("SELECT * FROM pp_price_plan_task_links WHERE owner_id=1 AND plan_id=? AND status='active'",plan2).length,links2.length);
+    assert.equal(p06all("SELECT * FROM pp_price_records WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND price_type='planned' AND status='active'").length,1);
+    assert.equal(p06row("SELECT amount FROM pp_price_records WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND price_type='planned' AND status='active'").amount,20);
+    h=await getP06('&ptab=plans&p6_panel=plan&pid='+plan3+'&step=6'); for(const marker of ['W26 方案审核 / W27 执行及效果复核','已生效内部计划 v3','W27 价格执行及效果复核','外部执行：未执行','保存效果复核']) assert.ok(h.includes(marker),marker);
+    res=await postP06({action:'review_add',plan_id:plan3,title:'测试效果复核',review_date:'2026-12-30',period_start:'2026-12-17',period_end:'2026-12-30',actual_price:'20.5',actual_units:'79',actual_contribution:'820',actual_ad_spend:'50',actual_ad_orders:'5',actual_cpa:'10',conclusion:'价格执行接近计划，贡献达标待知识审核',confounds:'同期活动影响',next_action:'维持观察'}); assert.equal(p06Loc(res).searchParams.get('saved'),'review_added');
+    const revRow=p06row("SELECT * FROM pp_execution_reviews WHERE owner_id=1 AND plan_id=?",plan3); assert.equal(revRow.knowledge_status,'pending_kb_review'); assert.equal(revRow.actual_price,20.5);
+
+    // W22/W23 预警扫描、详情、观察/重算/专项任务/生成计划/处理
+    res=await postP06({action:'alert_scan'}); assert.equal(res.status,303); loc=p06Loc(res); assert.equal(loc.searchParams.get('saved'),'alerts_scanned');
+    const alerts=p06all("SELECT * FROM pp_alerts WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' ORDER BY created_at,id");
+    const devAlert=alerts.find(a=>a.alert_type==='price_deviation'); assert.ok(devAlert); assert.equal(devAlert.severity,'high'); assert.equal(devAlert.fact_status,'fact'); assert.ok(String(devAlert.evidence_json).includes('PC00000001'));
+    const actAlert=alerts.find(a=>a.alert_type==='promo_price'); assert.ok(actAlert);
+    const effAlert=alerts.find(a=>a.alert_type==='effect_review'); assert.ok(effAlert);
+    h=await getP06('&ptab=alerts'); for(const marker of ['08 价格与利润预警（W23 全部预警）','自身售价低于同口径竞品均价 28.6%','测试不合规活动','价格计划待效果复核','扫描当前周期异常']) assert.ok(h.includes(marker),marker);
+    h=await getP06('&p6_panel=alert&aid='+devAlert.id); for(const marker of ['W22 价格与利润预警详情','触发规则/时间','数据可信度/证据','P10 知识库未接入','继续观察','重新测算','创建专项任务','生成调整方案','记录处理结果']) assert.ok(h.includes(marker),marker);
+    res=await postP06({action:'alert_observe',id:devAlert.id,observe_until:'2026-12-31',review_condition:'补录第三个同口径竞品样本后复核'}); assert.equal(p06Loc(res).searchParams.get('saved'),'alert_observing');
+    assert.equal(p06row("SELECT status FROM pp_alerts WHERE id=?",devAlert.id).status,'observing');
+    res=await postP06({action:'alert_recalc',id:devAlert.id}); assert.equal(p06Loc(res).searchParams.get('saved'),'alert_recalculated');
+    res=await postP06({action:'alert_task',id:devAlert.id}); assert.equal(p06Loc(res).searchParams.get('saved'),'alert_task_created');
+    const devAfter=p06row("SELECT * FROM pp_alerts WHERE id=?",devAlert.id); assert.ok(devAfter.task_id); assert.ok(p06row("SELECT id FROM tasks WHERE id=?",devAfter.task_id));
+    res=await postP06({action:'alert_task',id:devAlert.id}); assert.equal(p06Loc(res).searchParams.get('saved'),'alert_task_exists');
+    res=await postP06({action:'alert_resolve',id:devAlert.id,resolution:'已核实样本并记录，继续监控价格'}); assert.equal(p06Loc(res).searchParams.get('saved'),'alert_resolved');
+    assert.equal(p06row("SELECT status FROM pp_alerts WHERE id=?",devAlert.id).status,'resolved'); assert.ok(p06row("SELECT count(*) AS n FROM pp_alert_events WHERE owner_id=1 AND alert_id=?",devAlert.id).n>=5);
+    res=await postP06({action:'alert_plan',id:actAlert.id}); assert.equal(res.status,303); loc=p06Loc(res); assert.equal(loc.searchParams.get('saved'),'alert_plan_created'); const alertPlanId=loc.searchParams.get('pid'); assert.ok(alertPlanId);
+    const alertPlan=p06row("SELECT * FROM pp_price_plans WHERE id=?",alertPlanId); assert.equal(alertPlan.alert_id,actAlert.id); assert.equal(alertPlan.current_step,2); assert.equal(p06row("SELECT plan_id FROM pp_alerts WHERE id=?",actAlert.id).plan_id,alertPlanId);
+
+    // Scope 隔离：白色子体数据不得出现在黑色子体，且跨产品 archive 被拒绝
+    const blackGet='/products/price-profit?store=6366&asin=B0CHILD001&sku=SKU-CHILD-BLACK&'+p06Query;
+    const blackHtml=await (await req(blackGet,null,cookie)).text();
+    assert.doesNotMatch(blackHtml,/AI测试：P06/); assert.doesNotMatch(blackHtml,/测试主推款价格计划/); assert.doesNotMatch(blackHtml,/PC00000001/);
+    const blackPost=body=>req('/products/price-profit?store=6366&asin=B0CHILD001&sku=SKU-CHILD-BLACK',{...p06Period,...body},cookie);
+    res=await blackPost({action:'price_record_archive',id:activeActual.id}); assert.equal(res.status,303); assert.match(p06Loc(res).searchParams.get('error')||'',/不存在或不在当前授权范围/);
+    assert.equal(p06row("SELECT status FROM pp_price_records WHERE id=?",activeActual.id).status,'active');
+  } finally {
+    globalThis.fetch=p06PrevFetch;
+  }
+}
 
 assert.equal((await req('/logout',{},cookie)).status,303);
 assert.equal((await req('/api/session',null,cookie)).status,401);

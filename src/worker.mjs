@@ -1,6 +1,8 @@
 import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Data, handleP03Action, renderP03Page} from "./plans.mjs";
 import {handleP04Action, renderMarketPage} from "./market.mjs";
 import {handleP05Action, renderKeywordsPage, KW_CSS} from "./keywords.mjs";
+import {handleP06Action, renderPricePage} from "./price.mjs";
+import {PP_CSS} from "./price_views.mjs";
 const home = `<!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
@@ -211,6 +213,7 @@ const shellStyle = `
 .product-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px}.product-directory{align-self:start}.product-item{display:block;padding:10px;border-bottom:1px solid #e0e6ee;overflow-wrap:anywhere}.product-item small{display:block;color:#718198}.product-main{min-width:0}@media(max-width:760px){.product-layout{grid-template-columns:minmax(0,1fr)}}
 
 ${KW_CSS}
+${PP_CSS}
 .workspace-columns{display:grid;grid-template-columns:2fr 1fr;gap:16px}.workspace-columns section{min-width:0}@media(max-width:760px){.workspace-columns{grid-template-columns:1fr}}
 
 *{box-sizing:border-box}
@@ -2378,7 +2381,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   const selfUrl = url.pathname + (selected ? "?" + queryString : "");
   const planScope = selected ? {connectionName:scope.connectionName, customerId:scope.customer.id, storeId:selected.storeId, marketplaceId:"ATVPDKIKX0DER", asin:selected.asin, sku:selected.sku} : null;
   if (request.method === "POST") {
-    if (!["plan", "market", "keywords-ads"].includes(view.active[0])) return reply("请求方法不支持", 405);
+    if (!["plan", "market", "keywords-ads", "price-profit"].includes(view.active[0])) return reply("请求方法不支持", 405);
     if (request.headers.get("Origin") !== url.origin) return reply("请求来源无效", 403);
     if (!selected || !request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")) return reply("请求无效", 400);
     const params = new URLSearchParams(await request.text());
@@ -2386,6 +2389,11 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     if (view.active[0] === "keywords-ads") {
       if (!String(data.action || "").trim()) return reply("请求无效", 400);
       const result = await handleP05Action({db, owner, scope:planScope, product:selected, customerName:scope.customer?.name || "", form:params, callModel:makeP03ModelCaller(stmt, owner, master, scope), modelRows:Array.isArray(scope.modelRows) ? scope.modelRows : []});
+      return redirect(productHref(selected, url.pathname, result.params || {}) + (result.hash || ""));
+    }
+    if (view.active[0] === "price-profit") {
+      if (!String(data.action || "").trim()) return reply("请求无效", 400);
+      const result = await handleP06Action({db, owner, scope:planScope, product:selected, customerName:scope.customer?.name || "", form:params, callModel:makeP03ModelCaller(stmt, owner, master, scope), modelRows:Array.isArray(scope.modelRows) ? scope.modelRows : []});
       return redirect(productHref(selected, url.pathname, result.params || {}) + (result.hash || ""));
     }
     if (view.active[0] === "market") {
@@ -2498,6 +2506,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   let p03Overlays = "";
   let p04Overlays = "";
   let p05Overlays = "";
+  let p06Overlays = "";
   if (activeTab === "overview") {
     let stageHtml;
     if (selected) {
@@ -2593,6 +2602,14 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       sections = p05.sections;
       p05Overlays = p05.overlays;
     }
+  } else if (activeTab === "price-profit") {
+    if (!selected) {
+      sections = `<section class="product-overview card product-placeholder"><h2>价格与利润</h2><p><span class="status-tag warn">需选择产品</span> P06 价格与利润的价格竞争、参考价与活动、利润分析、广告收益、定价测算、预警与价格计划按当前授权产品与美国站隔离；请从产品目录选择客户、店铺下的商品。</p><p class="field-note">未选择产品时不展示其他产品的价格、成本、利润、活动或 AI 报告，也不以示例数据填充。</p></section>`;
+    } else {
+      const p06 = await renderPricePage({url, product:selected, scope:planScope, esc:escapeText, productHref, formatUtcTime, db, owner, modelRows:Array.isArray(scope.modelRows) ? scope.modelRows : []});
+      sections = p06.sections;
+      p06Overlays = p06.overlays;
+    }
   } else if (activeTab === "tasks") {
     const taskStore = selected ? {id:selected.storeId, name:selected.storeName, listing_count:products.filter(product => product.storeId === selected.storeId).length} : selectedStore;
     const queueOptions = {scope, selectedStore:taskStore, basePath:"/products/tasks"};
@@ -2658,6 +2675,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   overlays += p03Overlays;
   overlays += p04Overlays;
   overlays += p05Overlays;
+  overlays += p06Overlays;
   const nonce = topbar.match(/nonce="([^"]+)"/)?.[1];
   const panel = `<div data-product-workspace><div class="product-layout">${directory}<div class="product-main">${identity}<nav class="tabs" aria-label="产品运营页签">${tabs}</nav>${sections}</div></div>${overlays}${nonce ? `<script nonce="${nonce}">
   (function(){
@@ -3027,7 +3045,7 @@ async function handle(request, db, master) {
   }
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
-  if ((request.method==="POST" && ["/products/plan","/products/market","/products/keywords-ads","/products/profile","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/nav/toggle"].includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
+  if ((request.method==="POST" && ["/products/plan","/products/market","/products/keywords-ads","/products/price-profit","/products/profile","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/nav/toggle"].includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));
