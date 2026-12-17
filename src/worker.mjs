@@ -3155,8 +3155,10 @@ function knowledgeManagementReply(view,panel,navCollapsed,path,status=200){
       const incoming=new DOMParser().parseFromString(html,"text/html").querySelector("[data-ai-management]");
       const current=root();if(!incoming||!current)return false;
       const selected=new Set([...current.querySelectorAll("[data-knowledge-check]:checked")].map(x=>x.value));
+      const matching=current.querySelector("[data-select-matching]")?.checked;
       current.replaceWith(incoming);
-      for(const check of incoming.querySelectorAll("[data-knowledge-check]"))check.checked=selected.has(check.value);
+      if(matching)incoming.querySelector("[data-select-matching]").checked=true;
+      for(const check of incoming.querySelectorAll("[data-knowledge-check]"))check.checked=matching||selected.has(check.value);
       updateSelection();return true;
     }
     function alert(message){
@@ -3182,21 +3184,24 @@ function knowledgeManagementReply(view,panel,navCollapsed,path,status=200){
         const children=grouped(box,rows),n=children.filter(r=>r.checked).length;
         box.checked=children.length>0&&n===children.length;box.indeterminate=n>0&&n<children.length;
       }
-      const label=current.querySelector("[data-selection-count]");if(label)label.textContent="已选 "+count+" 条";
-      for(const b of current.querySelectorAll("[data-bulk-button]"))b.disabled=!count;
+      const label=current.querySelector("[data-selection-count]");const all=current.querySelector("[data-select-matching]")?.checked,n=all?Number(current.dataset.total):count;if(label)label.textContent="已选 "+n+" 条";
+      for(const b of current.querySelectorAll("[data-bulk-button]"))b.disabled=!n||(b.value==="app_selected"&&pending>0);
     }
     document.addEventListener("change",event=>{
       const box=event.target;if(!root()?.contains(box)||!(box instanceof HTMLInputElement))return;
-      if(box.matches("[data-select-all]"))for(const r of checks())r.checked=box.checked;
+      if(box.matches("[data-select-matching]"))for(const r of checks())r.checked=box.checked;
+      else if(box.matches("[data-select-all]")){root().querySelector("[data-select-matching]").checked=false;for(const r of checks())r.checked=box.checked;}
       else if(box.matches("[data-select-group]"))for(const r of grouped(box,checks()))r.checked=box.checked;
       else if(!box.matches("[data-knowledge-check]"))return;
+      else if(!box.checked)root().querySelector("[data-select-matching]").checked=false;
       updateSelection();
     });
     document.addEventListener("submit",async event=>{
       if(event.target?.id==="k00-bulk"){
-        const count=checks().filter(r=>r.checked).length;
+        const count=root().querySelector("[data-select-matching]")?.checked?Number(root().dataset.total):checks().filter(r=>r.checked).length;
         if(!count){event.preventDefault();return}
         if(event.submitter?.value==="knowledge_delete"&&!confirm("删除已选 "+count+" 条知识？原文和编号保留，可从已删除列表恢复。"))event.preventDefault();
+        if(event.submitter?.value==="app_selected"&&!event.defaultPrevented){event.preventDefault();const form=event.target,button=event.submitter;button.disabled=true;button.textContent="正在分析…";const data=new URLSearchParams(new FormData(form));data.set("action","app_selected");pending++;revision++;try{const response=await fetch(form.action,{method:"POST",body:data,credentials:"same-origin"});revision++;if(!replace(await response.text()))alert("未取得分析结果，请刷新检查。");else if(response.redirected)history.replaceState(null,"",response.url);}catch{alert("请求中断，请检查分析状态。");}finally{pending--;updateSelection();} }
         return;
       }
       const form=event.target;

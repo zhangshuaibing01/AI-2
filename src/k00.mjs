@@ -395,8 +395,39 @@ async function ensureCatalog(db,owner){
 }
 function catalogQuery(params){
  const p=new URLSearchParams();
- for(const key of ["catalog","scope","knowledge_no"]){const value=params?.get(key);if(value)p.set(key,value)}
+ for(const key of ["catalog","scope","knowledge_no","q","category","source","marketplace","page","size","detail"]){const value=params?.get(key);if(value)p.set(key,value)}
  return p.toString()?"&"+p.toString():"";
+}
+// A fixed, short taxonomy; detailed AI scenarios remain part of the knowledge record.
+const catalogCategories=[
+ ["promotion","参考价与促销",["促销","参考价","优惠券","coupon","promotion","reference price","list price","was price","deal"]],
+ ["price","价格与利润",["价格","费用","利润","定价","pricing","price","fee","profit"]],
+ ["ads","广告与关键词",["广告","关键词","advertising","keyword","sponsored"]],
+ ["inventory","库存与货件",["库存","货件","配送","入库","物流","fba","inventory","shipment","fulfillment"]],
+ ["listing","商品与刊登",["刊登","商品合规","商品详情","listing","product detail","restricted product"]],
+ ["customer","买家沟通与售后",["沟通","售后","买家","退款","评价","message","communication","review","feedback","return","refund"]],
+ ["market","市场与竞品",["市场","竞品","market research","competitor"]],
+ ["integration","数据与接口",["接口","api","数据接入","integration","github"]],
+ ["account","账户与经营合规",["账户","合规","政策","account","compliance","seller code","policy"]],
+ ["other","通用运营 / 待分类",[]]
+];
+const catalogCategorySql="CASE "+catalogCategories.filter(c=>c[2].length).map(([id,_,terms])=>"WHEN "+terms.map(t=>"instr(lower(c.title||' '||substr(c.evidence,1,1800)),'"+t+"')>0").join(" OR ")+" THEN '"+id+"'").join(" ")+" ELSE 'other' END";
+const catalogFrom=" FROM k00_knowledge_catalog k JOIN k00_rule_candidates c ON c.owner_id=k.owner_id AND c.rule_key=k.rule_key AND c.state='approved' AND c.version=(SELECT max(v.version) FROM k00_rule_candidates v WHERE v.owner_id=k.owner_id AND v.rule_key=k.rule_key AND v.state='approved') JOIN k00_sources s ON s.id=c.source_id AND s.owner_id=c.owner_id LEFT JOIN k00_applicability_results j ON j.candidate_id=c.id AND j.owner_id=c.owner_id AND j.content_hash=c.content_hash LEFT JOIN k00_ai_structures z ON z.candidate_id=c.id AND z.owner_id=c.owner_id ";
+function catalogSpec(owner,params,filter="all"){
+ const where=["k.owner_id=?","k.state=?"],args=[owner,catalogFilter(params.get("catalog"))];
+ const add=(sql,...values)=>{where.push(sql);args.push(...values)};
+ const scope=pageFilter(params.get("scope")),q=String(params.get("q")||"").trim().slice(0,160),no=String(params.get("knowledge_no")||"").trim().toUpperCase();
+ if(scope.startsWith("P"))add("j.outcome='applicable' AND EXISTS(SELECT 1 FROM json_each(j.payload_json,'$.mappings') WHERE json_extract(value,'$.module')=?)",scope);
+ else if(scope!=="all")add("j.outcome=?",scope);
+ if(no)add("k.number=?",/^K?[0-9]{1,15}$/.test(no)?Number(no.replace(/^K/,"")):-1);
+ if(q)add("instr(lower(c.title||' '||c.evidence||' '||s.title||' '||coalesce(z.payload_json,'')||' '||coalesce(j.payload_json,'')),lower(?))>0",q);
+ const category=params.get("category"),source=params.get("source"),market=params.get("marketplace");
+ if(catalogCategories.some(c=>c[0]===category))add("("+catalogCategorySql+")=?",category);
+ if(source)add("c.source_id=?",source.slice(0,100));
+ if(market)add("c.marketplace=?",market.slice(0,30));
+ if(filter==="judged")add("j.candidate_id IS NOT NULL");
+ if(filter==="unjudged")add("j.candidate_id IS NULL");
+ return {sql:catalogFrom+" WHERE "+where.join(" AND "),args};
 }
 function catalogMatches(r,scope){
  if(scope==="all")return true;
@@ -405,18 +436,19 @@ function catalogMatches(r,scope){
 }
 async function manageBulk(db,owner,f,request){
  await ensureCatalog(db,owner);
- const ids=[...new Set(f.getAll("knowledge_ids").map(Number))];
- if(!ids.length||ids.length>1000||ids.some(n=>!Number.isSafeInteger(n)||n<1))return {status:400,error:"请选择要处理的知识（最多1000条）。"};
+ const ids=[...new Set(f.getAll("knowledge_ids").map(Number))],params=new URL(request.url).searchParams,matching=f.get("selection_all")==="1";
+ if(!matching&&(!ids.length||ids.length>1000||ids.some(n=>!Number.isSafeInteger(n)||n<1)))return {status:400,error:"请选择要处理的知识（最多1000条单选）。"};
  const state={knowledge_delete:"deleted",knowledge_archive:"archived",knowledge_restore:"active"}[f.get("action")];
- const encoded=JSON.stringify(ids);
- const available=await one(db,"SELECT count(*) n FROM k00_knowledge_catalog WHERE owner_id=? AND number IN (SELECT value FROM json_each(?))",owner,encoded);
- if(available.n!==ids.length)return {status:409,error:"部分知识不存在或不属于当前账号，请刷新。"};
+ const spec=catalogSpec(owner,params,appFilter(f.get("ai_status")));
+ const selection=matching?"SELECT k.number"+spec.sql:"SELECT value FROM json_each(?)",args=matching?spec.args:[JSON.stringify(ids)];
+ if(!matching){const available=await one(db,"SELECT count(*) n FROM k00_knowledge_catalog WHERE owner_id=? AND number IN ("+selection+")",owner,...args);
+ if(available.n!==ids.length)return {status:409,error:"部分知识不存在或不属于当前账号，请刷新。"};}
  if(state){
-  const result=await run(db,"UPDATE k00_knowledge_catalog SET state=?,updated_at=unixepoch() WHERE owner_id=? AND number IN (SELECT value FROM json_each(?)) AND state<>?",state,owner,encoded,state);
+  const result=await run(db,"UPDATE k00_knowledge_catalog SET state=?,updated_at=unixepoch() WHERE owner_id=? AND number IN ("+selection+") AND state<>?",state,owner,...args,state);
   return {redirect:appReturn("/knowledge/manage",appFilter(f.get("ai_status")),"&notice=bulk&count="+result.meta.changes,new URL(request.url).searchParams)};
  }
  if(f.get("action")==="knowledge_disable_ai"){
-  await run(db,"INSERT INTO k00_applicability_switches(candidate_id,owner_id,enabled) SELECT c.id,c.owner_id,0 FROM k00_rule_candidates c JOIN k00_knowledge_catalog k ON k.owner_id=c.owner_id AND k.rule_key=c.rule_key WHERE k.owner_id=? AND k.number IN (SELECT value FROM json_each(?)) ON CONFLICT(candidate_id) DO UPDATE SET enabled=0,updated_at=unixepoch() WHERE owner_id=excluded.owner_id",owner,encoded);
+  await run(db,"INSERT INTO k00_applicability_switches(candidate_id,owner_id,enabled) SELECT c.id,c.owner_id,0 FROM k00_rule_candidates c JOIN k00_knowledge_catalog k ON k.owner_id=c.owner_id AND k.rule_key=c.rule_key WHERE k.owner_id=? AND k.number IN ("+selection+") ON CONFLICT(candidate_id) DO UPDATE SET enabled=0,updated_at=unixepoch() WHERE owner_id=excluded.owner_id",owner,...args);
   return {redirect:appReturn("/knowledge/manage",appFilter(f.get("ai_status")),"&notice=disabled",new URL(request.url).searchParams)};
  }
  return {status:400,error:"未知批量操作。"};
@@ -464,19 +496,22 @@ export async function renderK00Questions(db,owner,url,error=""){
 
 const appFilter=f=>["judged","unjudged"].includes(f)?f:"all";
 const appReturn=(path,filter,more="",params)=>managementPath(path)+"?ai_status="+appFilter(filter)+catalogQuery(params)+more;
-async function applicabilityRows(db,owner,publishedOnly=false,includeInactive=false){
- await ensureCatalog(db,owner);
- const rows=(await ruleRows(db,owner,publishedOnly,true)).filter(r=>r.state!=="rejected");
+async function applicabilityRows(db,owner,publishedOnly=false,includeInactive=false,selectedIds=null){
+ if(!selectedIds)await ensureCatalog(db,owner);
+ if(selectedIds&&!selectedIds.length)return [];
+ const rows=(await ruleRows(db,owner,publishedOnly,true,selectedIds)).filter(r=>r.state!=="rejected");
  // The knowledge view uses current approved records and pending candidates, without duplicating older published versions.
  const latest=new Map();
  for(const r of rows)if(r.state==="approved"&&(!latest.has(r.rule_key)||latest.get(r.rule_key)<r.version))latest.set(r.rule_key,r.version);
  const current=rows.filter(r=>r.state!=="approved"||r.version===latest.get(r.rule_key));
+ const subset=(column,values)=>selectedIds?[" AND "+column+" IN (SELECT value FROM json_each(?))",JSON.stringify(values)]:[""];
+ const query=(sql,restriction)=>all(db,sql+restriction[0],owner,...restriction.slice(1));
  const [groups,switches,results,runs,catalog]=await Promise.all([
-  all(db,"SELECT * FROM k00_applicability_groups WHERE owner_id=?",owner),
-  all(db,"SELECT * FROM k00_applicability_switches WHERE owner_id=?",owner),
-  all(db,"SELECT * FROM k00_applicability_results WHERE owner_id=?",owner),
-  all(db,"SELECT id,target_id,state,created_at,finished_at,plan_json,result_json FROM k00_ai_runs WHERE owner_id=? AND kind='applicability' ORDER BY created_at DESC,id DESC LIMIT 1000",owner),
-  all(db,"SELECT * FROM k00_knowledge_catalog WHERE owner_id=?",owner)
+  query("SELECT * FROM k00_applicability_groups WHERE owner_id=?",subset("source_id",rows.map(r=>r.source_id))),
+  query("SELECT * FROM k00_applicability_switches WHERE owner_id=?",subset("candidate_id",selectedIds)),
+  query("SELECT * FROM k00_applicability_results WHERE owner_id=?",subset("candidate_id",selectedIds)),
+  all(db,"SELECT id,target_id,state,created_at,finished_at,plan_json,result_json FROM k00_ai_runs WHERE owner_id=? AND kind='applicability' "+(selectedIds?"AND (target_id IN (SELECT value FROM json_each(?)) OR EXISTS(SELECT 1 FROM json_each(plan_json,'$.selected_ids') WHERE value IN (SELECT value FROM json_each(?)))) ":"")+"ORDER BY created_at DESC,id DESC LIMIT 1000",owner,...(selectedIds?[JSON.stringify([...selectedIds,...rows.map(r=>r.source_id)]),JSON.stringify(selectedIds)]:[])),
+  query("SELECT * FROM k00_knowledge_catalog WHERE owner_id=?",subset("rule_key",rows.map(r=>r.rule_key)))
  ]);
  const key=(s,c)=>s+"\n"+c;
  const gm=new Map(groups.map(g=>[key(g.source_id,g.scenario),g.enabled]));
@@ -505,10 +540,23 @@ async function applicabilityRows(db,owner,publishedOnly=false,includeInactive=fa
 }
 async function performApplicability(db,owner,request,f,callModel){
  const action=f.get("action"),requestUrl=new URL(request.url),path=managementPath(requestUrl.pathname),filter=appFilter(f.get("ai_status")),publishedOnly=false;
- const rows=await applicabilityRows(db,owner,publishedOnly);
+ const selectedAction=action==="app_selected";
+ let selectedIds=null,selectedTotal=0;
+ if(selectedAction){
+  await ensureCatalog(db,owner);
+  const spec=catalogSpec(owner,requestUrl.searchParams,"unjudged"),ids=[...new Set(f.getAll("knowledge_ids").map(Number))],matching=f.get("selection_all")==="1";
+  if(catalogFilter(requestUrl.searchParams.get("catalog"))!=="active"||(!matching&&(!ids.length||ids.length>1000||ids.some(n=>!Number.isSafeInteger(n)||n<1))))return {status:400,error:"请选择正常知识进行分析。"};
+  const sql=spec.sql+(matching?"":" AND k.number IN (SELECT value FROM json_each(?))"),args=[...spec.args,...(matching?[]:[JSON.stringify(ids)])];
+  selectedTotal=(await one(db,"SELECT count(*) n"+sql,...args)).n;
+  selectedIds=(await all(db,"SELECT c.id"+sql+" ORDER BY k.number LIMIT 16",...args)).map(r=>r.id);
+  if(!selectedIds.length||filter==="judged")return {redirect:appReturn(path,filter,"&notice=nothing",requestUrl.searchParams)};
+  await run(db,"INSERT INTO k00_applicability_switches(candidate_id,owner_id,enabled) SELECT c.id,c.owner_id,1 FROM k00_rule_candidates c WHERE c.owner_id=? AND c.id IN (SELECT value FROM json_each(?)) ON CONFLICT(candidate_id) DO UPDATE SET enabled=1,updated_at=unixepoch() WHERE owner_id=excluded.owner_id",owner,JSON.stringify(selectedIds));
+ }
+ if(!selectedAction&&!["app_group_toggle","app_group_continue"].includes(action)){await ensureCatalog(db,owner);selectedIds=[String(f.get("id")||"").slice(0,80)];}
+ const rows=await applicabilityRows(db,owner,publishedOnly,false,selectedIds);
  const group=action==="app_group_toggle"||action==="app_group_continue",wholeSource=f.get("scope")==="source";
  const id=String(f.get("id")||"").slice(0,80),scenario=String(f.get("scenario")||"").slice(0,100);
- const target=group?rows.filter(r=>r.source_id===id&&(wholeSource||r.cls.scenario===scenario)):rows.filter(r=>r.id===id);
+ const target=selectedAction?rows:group?rows.filter(r=>r.source_id===id&&(wholeSource||r.cls.scenario===scenario)):rows.filter(r=>r.id===id);
  if(!target.length)return {status:404,error:"选中的知识、规则或分组不存在，请刷新。"};
  const on=f.get("enabled")==="1";
  if(action==="app_group_toggle"||action==="app_single_toggle"){
@@ -530,7 +578,7 @@ async function performApplicability(db,owner,request,f,callModel){
  const plan=JSON.stringify({selected_ids:selected.map(r=>r.id),scope:group?(wholeSource?"source":"scenario"):"single",scenario});
  const inserted=await run(db,"INSERT INTO k00_ai_runs(id,owner_id,kind,target_id,marketplace,model,provider,state,note,plan_json,result_json) SELECT ?,?,'applicability',?,?,?,?,'running','正在判定 AI-2 适用页面',?,? WHERE NOT EXISTS(SELECT 1 FROM k00_ai_runs WHERE owner_id=? AND state='running' AND created_at>unixepoch()-180)",runId,owner,id,target[0].marketplace,chosen.model,chosen.provider,plan,JSON.stringify({active_ids:[]}),owner);
  if(!inserted.meta.changes)return {status:429,error:"已有 AI 批次执行中，开关已保存，请稍后继续分析。"};
- const snapshot=active=>JSON.stringify({count:saved.length,total:selected.length,invalid:failed.length,remaining:Math.max(0,pending.length-selected.length),gaps:issues,judgments:saved,failed_ids:failed,active_ids:active});
+ const snapshot=active=>JSON.stringify({count:saved.length,total:selected.length,invalid:failed.length,remaining:Math.max(0,(selectedAction?selectedTotal:pending.length)-selected.length),gaps:issues,judgments:saved,failed_ids:failed,active_ids:active});
  try{
   for(let i=0;i<selected.length;i+=8){
    const batch=selected.slice(i,i+8);
@@ -550,7 +598,7 @@ async function performApplicability(db,owner,request,f,callModel){
    }
   }
  }catch{issues.push("分析批次中断，已保存的结果不会丢失。");for(const r of selected)if(!failed.includes(r.id)&&!saved.some(x=>x.candidate_id===r.id))failed.push(r.id)}
- const remaining=Math.max(0,pending.length-selected.length),state=saved.length?(failed.length||remaining||issues.length?"partial":"complete"):"failed";
+ const remaining=Math.max(0,(selectedAction?selectedTotal:pending.length)-selected.length),state=saved.length?(failed.length||remaining||issues.length?"partial":"complete"):"failed";
  await run(db,"UPDATE k00_ai_runs SET state=?,note=?,result_json=?,finished_at=unixepoch() WHERE owner_id=? AND id=?",state,`适用性判定成功 ${saved.length} 条，未通过校验/失败 ${failed.length} 条，剩余待批量处理 ${remaining} 条。`,snapshot([]),owner,runId);
  return {redirect:appReturn(path,filter,"&app_run="+encodeURIComponent(runId),requestUrl.searchParams)};
 }
@@ -994,7 +1042,7 @@ export async function handleK00Action(db,owner,request,browser=null,callModel=nu
  if(a?.startsWith("research_"))return u.pathname===ROOT?handleResearchAction(db,owner,f,callModel,browser):researchFail("请在知识采集器操作");
  if(["knowledge_delete","knowledge_archive","knowledge_restore","knowledge_disable_ai"].includes(a))return u.pathname==="/knowledge/manage"?manageBulk(db,owner,f,request):{status:400,error:"请在知识管理操作。"};
  if(["question_create","question_update","question_delete","question_restore"].includes(a))return u.pathname==="/knowledge/questions"?manageQuestion(db,owner,f):{status:400,error:"请在问题管理操作。"};
- if(["app_group_toggle","app_group_continue","app_single_toggle","app_single_retry"].includes(a))return performApplicability(db,owner,request,f,callModel);
+ if(["app_group_toggle","app_group_continue","app_single_toggle","app_single_retry","app_selected"].includes(a))return performApplicability(db,owner,request,f,callModel);
  if(["requirement_research","source_collect_ai","candidate_structure","batch_structure"].includes(a))return performAI(db,owner,a,id,v("model",200),callModel,browser,f.get("revision"));
  if(a==="source_create"||a==="source_edit"){
   const title=v("title",100),url=officialUrl(v("url",2048)),site=v("marketplace",40),kind=v("kind",40),interval=Number(f.get("interval_hours"));
@@ -1055,6 +1103,7 @@ export async function handleK00Action(db,owner,request,browser=null,callModel=nu
 
 export const K00_CSS=`
 .k00{display:grid;gap:16px;max-width:1500px;margin:auto;color:#1d2c43}.k00 h2,.k00 h3,.k00 p{margin:0}.k00 .k00-hero,.k00 .k00-section{background:white;border:1px solid #dbe3ee;border-radius:12px;padding:20px}.k00-hero{border-top:3px solid #31588d!important}.k00-head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;flex-wrap:wrap}.k00-head h2{font-size:24px;line-height:1.3;margin-bottom:5px}.k00-muted{color:#61738b;font-size:13px}.k00-links{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.k00 a.k00-primary,.k00 button{display:inline-flex;align-items:center;justify-content:center;padding:8px 12px;border:1px solid #31588d;background:#31588d;color:#fff;border-radius:6px;text-decoration:none;font-size:13px;cursor:pointer}.k00 button:disabled{cursor:not-allowed;background:#e7ecf2;color:#63748a;border-color:#d6dfe9}.k00 a.k00-secondary,.k00 button.k00-secondary{padding:7px 10px;border:1px solid #cbd8e8;border-radius:6px;color:#31588d;background:#fff;text-decoration:none;font-size:13px}.k00-tabbar{display:flex;gap:18px;overflow-x:auto;border-bottom:1px solid #dbe3ee;padding:0 4px}.k00-tabbar a{white-space:nowrap;text-decoration:none;padding:10px 2px;color:#536680;font-size:14px;border-bottom:2px solid transparent}.k00-tabbar a[aria-current=page]{color:#2858a2;border-color:#2858a2;font-weight:700}.k00-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.k00-metric{display:block;background:#fff;border:1px solid #dbe3ee;border-radius:10px;padding:15px;text-decoration:none}.k00-metric small{color:#63748a;display:block}.k00-metric b{font-size:25px;display:block;margin-top:6px;font-variant-numeric:tabular-nums}.k00-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:14px}.k00-note{border:1px solid #e5d3a9;background:#fffbef;color:#76501e;padding:12px;border-radius:8px;font-size:13px}.k00-badge{display:inline-block;padding:3px 8px;font-size:12px;line-height:1.5;border-radius:20px;color:#536680;background:#edf1f6;white-space:nowrap}.k00-badge.warn{background:#fff0d6;color:#8b5600}.k00-badge.ok{background:#e1f4ea;color:#176345}.k00-scroll{overflow:auto;margin-top:12px}.k00 table{width:100%;border-collapse:collapse;text-align:left;font-size:13px;min-width:670px}.k00 th{background:#f4f7fb;color:#526680;white-space:nowrap}.k00 th,.k00 td{padding:11px 9px;border-bottom:1px solid #e4eaf2;vertical-align:top}.k00 tr:last-child td{border-bottom:none}.k00 td a{color:#31588d;overflow-wrap:anywhere}.k00-empty{padding:34px 10px;text-align:center;color:#61738b}.k00-empty strong{color:#23344e}.k00-empty p{margin:6px 0 15px;font-size:13px}.k00-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}.k00-form label{display:grid;gap:5px;font-size:13px;color:#4d617b}.k00-form input,.k00-form select,.k00-form textarea{width:100%;box-sizing:border-box;padding:9px;border:1px solid #c6d2e3;border-radius:6px;background:#fff;color:#1d2c43;font:inherit}.k00-form textarea,.k00-wide{grid-column:1/-1}.k00-form button{justify-self:start}.k00-inline{display:inline-block;margin:2px}.k00-detail{background:#f7f9fc;border-radius:8px;padding:14px;margin-top:12px;overflow-wrap:anywhere}.k00-detail pre{white-space:pre-wrap;font:inherit;margin:8px 0}.k00-capability{display:grid;gap:9px;margin-top:12px}.k00-capability div{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid #e6ebf2;padding-bottom:8px;font-size:13px}.k00-filter{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.k00-filter input{border:1px solid #c6d2e3;border-radius:6px;padding:7px}.k00-alert{background:#fff0e8;padding:12px;border:1px solid #eac2a8;border-radius:8px;color:#8c3b12}.k00 .k00-title{font-size:16px;margin-bottom:3px}@media(max-width:850px){.k00-grid{grid-template-columns:1fr}.k00 .k00-hero,.k00 .k00-section{padding:14px}.k00-form{grid-template-columns:1fr}.k00-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.k00 .k00-catalog-list{padding:12px 16px}.k00 .k00-catalog-list table{table-layout:fixed;min-width:1050px;width:100%;margin:10px 0}.k00 .k00-catalog-list th,.k00 .k00-catalog-list td{padding:7px 9px;vertical-align:middle;overflow-wrap:anywhere;font-size:13px}.k00 .k00-catalog-list th:nth-child(1){width:48px}.k00 .k00-catalog-list th:nth-child(2){width:100px}.k00 .k00-catalog-list th:nth-child(4){width:120px}.k00 .k00-catalog-list th:nth-child(5){width:175px}.k00 .k00-catalog-list th:nth-child(6){width:150px}.k00 .k00-catalog-list th:nth-child(7){width:170px}.k00 .k00-catalog-list th:nth-child(8){width:58px}.k00 .k00-catalog-list td:last-child{min-width:0}.k00 .k00-catalog-list tbody tr:hover{background:#f4f8fd}.k00 .k00-catalog-list td:nth-child(3) strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.k00 .k00-catalog-list small{font-size:12px;color:#64748b}.k00 .k00-catalog-list .k00-switch-line{gap:4px}.k00 .k00-catalog-list .k00-head{align-items:center}
 .k00 .k00-switch-line{display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap;vertical-align:middle}.k00 .k00-ai-switch{display:inline-flex;align-items:center;gap:6px;border:1px solid #d5dbe2;border-radius:999px;background:#fff;color:#405268;font-size:12px;padding:5px 9px;white-space:nowrap;min-height:28px}.k00 .k00-ai-switch:hover{background:#f1f5f9}.k00 .k00-ai-switch:focus-visible{outline:2px solid #31588d;outline-offset:2px}.k00 .k00-switch-track{width:32px;height:18px;border-radius:999px;background:#8996a5;display:inline-flex;align-items:center;padding:2px;box-sizing:border-box;transition:background .16s ease;flex:none}.k00 .k00-switch-track:before{content:"";width:14px;height:14px;background:#fff;border-radius:50%;box-shadow:0 1px 2px #0003;transition:transform .16s ease}.k00 .k00-ai-switch[aria-checked="true"] .k00-switch-track{background:#249660}.k00 .k00-ai-switch[aria-checked="true"] .k00-switch-track:before{transform:translateX(14px)}.k00 .k00-ai-status{font-size:12px;white-space:nowrap;color:#64748b}.k00 .k00-ai-status.running{color:#2563a6}.k00 .k00-ai-status.complete{color:#18734b}.k00 .k00-ai-status.failed{color:#b44928}.k00 .k00-ai-switch:disabled{opacity:.7;cursor:wait}.k00 td:last-child{min-width:155px}
 .k00 .k00-check{width:15px;height:15px;accent-color:#31588d;vertical-align:middle;cursor:pointer}.k00 .k00-knowledge-no{white-space:nowrap;font-variant-numeric:tabular-nums;color:#31588d}.k00 .k00-filter{align-items:center;margin:0 0 14px}.k00 .k00-filter select{border:1px solid #c6d2e3;border-radius:6px;padding:7px;background:white;color:#1d2c43}.k00 .k00-filter label{font-size:13px;display:flex;align-items:center;gap:5px}.k00 .k00-bulk-bar{padding:12px 20px}.k00 .k00-bulk-bar [hidden]{display:none}.k00 .k00-question-pages{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:8px;border:1px solid #dbe3ee;border-radius:8px;padding:12px}.k00 .k00-question-pages label{display:flex;gap:7px;align-items:center}.k00 .k00-question-pages input{width:auto}.k00 .k00-question-pages legend{font-size:13px;color:#4d617b}
 .k00 .k00-research-control{display:grid;gap:16px}.k00-setting-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.k00-setting-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px;background:#f7f9fc;border:1px solid #e0e7ef;border-radius:10px}.k00-setting-row strong{font-size:14px}.k00-setting-row p{margin-top:4px;line-height:1.5}.k00-setting-row .k00-ai-switch{flex-shrink:0;font-size:13px;padding:7px 10px}.k00-setting-row .k00-ai-switch[aria-checked=true]{background:#e7f5ec;border-color:#a6d6b8;color:#16643d}.k00-setting-row .k00-ai-switch[aria-checked=false]{background:#f0f2f5;color:#64748b}.k00-research-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:8px 0}.k00-research-summary>div{padding:12px;background:#f8fafc;border:1px solid #e1e7ee;border-radius:8px}.k00-research-summary small{display:block;color:#64748b}.k00-research-summary strong{display:block;font-size:23px;margin-top:4px;font-variant-numeric:tabular-nums}.k00-research-summary .running{color:#2563a6}.k00-research-summary .complete{color:#198754}.k00-research-summary .failed{color:#a5611a}.k00 .k00-generate{padding:11px 16px;font-weight:650}.k00 button:active{transform:translateY(1px);opacity:.8}.k00 button.k00-pending{background:#dce8f5;border-color:#a7bed9;color:#31588d;cursor:wait;opacity:1}.k00 button.k00-pending:before{content:"";width:11px;height:11px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;margin-right:6px;animation:k00-spin .8s linear infinite}@keyframes k00-spin{to{transform:rotate(360deg)}}.k00-feedback{background:#eaf3ff;color:#264d7d;padding:10px 12px;border-radius:7px;border:1px solid #c7dcf5;font-size:13px}.k00-feedback[hidden]{display:none}.k00-task-controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.k00-task-controls a,.k00-task-controls button{white-space:nowrap}.k00-detail-link[aria-current=true]{background:#e9f0fc!important;border-color:#9cb6dc!important}.k00 #research-detail{scroll-margin-top:18px}.k00 progress{width:100%;accent-color:#31588d}@media(max-width:850px){.k00-setting-grid{grid-template-columns:1fr}.k00-research-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -1112,7 +1161,7 @@ async function renderAIHistory(db,owner,url){
 
  return body;
 }
-const ruleRows=async(db,owner,publishedOnly=false,unbounded=false)=>all(db,"SELECT c.*,s.title source_name,s.archived,s.revision source_revision,a.candidate_id auto_id,m.scenario,m.modules_json,m.language,m.evidence_url,z.payload_json,z.run_id ai_run_id,(SELECT p.id FROM k00_collection_pages p WHERE p.owner_id=c.owner_id AND p.source_id=c.source_id AND p.source_revision=s.revision AND p.url=c.source_url LIMIT 1) page_id FROM k00_rule_candidates c JOIN k00_sources s ON s.id=c.source_id AND s.owner_id=c.owner_id LEFT JOIN k00_auto_publications a ON a.candidate_id=c.id AND a.owner_id=c.owner_id LEFT JOIN k00_rule_metadata m ON m.candidate_id=c.id AND m.owner_id=c.owner_id LEFT JOIN k00_ai_structures z ON z.candidate_id=c.id AND z.owner_id=c.owner_id WHERE c.owner_id=? "+(publishedOnly?"AND c.state='approved' AND c.version=(SELECT max(v.version) FROM k00_rule_candidates v WHERE v.owner_id=c.owner_id AND v.rule_key=c.rule_key AND v.state='approved')":"")+" ORDER BY s.archived,s.title,c.created_at DESC,c.id"+(unbounded?"":" LIMIT 1000"),owner);
+const ruleRows=async(db,owner,publishedOnly=false,unbounded=false,selectedIds=null)=>all(db,"SELECT c.*,s.title source_name,s.archived,s.revision source_revision,a.candidate_id auto_id,m.scenario,m.modules_json,m.language,m.evidence_url,z.payload_json,z.run_id ai_run_id,(SELECT p.id FROM k00_collection_pages p WHERE p.owner_id=c.owner_id AND p.source_id=c.source_id AND p.source_revision=s.revision AND p.url=c.source_url LIMIT 1) page_id FROM k00_rule_candidates c JOIN k00_sources s ON s.id=c.source_id AND s.owner_id=c.owner_id LEFT JOIN k00_auto_publications a ON a.candidate_id=c.id AND a.owner_id=c.owner_id LEFT JOIN k00_rule_metadata m ON m.candidate_id=c.id AND m.owner_id=c.owner_id LEFT JOIN k00_ai_structures z ON z.candidate_id=c.id AND z.owner_id=c.owner_id WHERE c.owner_id=? "+(publishedOnly?"AND c.state='approved' AND c.version=(SELECT max(v.version) FROM k00_rule_candidates v WHERE v.owner_id=c.owner_id AND v.rule_key=c.rule_key AND v.state='approved')":"")+(selectedIds?" AND c.id IN (SELECT value FROM json_each(?))":"")+" ORDER BY s.archived,s.title,c.created_at DESC,c.id"+(unbounded?"":" LIMIT 1000"),owner,...(selectedIds?[JSON.stringify(selectedIds)]:[]));
 function rowClassification(r){
  const x=classifyRule(r.title,r.evidence);if(!r.scenario)return x;
  try{const modules=JSON.parse(r.modules_json);return {scenario:r.scenario,modules:Array.isArray(modules)&&modules.length?modules:x.modules}}catch{return x}
@@ -1185,40 +1234,52 @@ function applicationScenes(r){
  return r.judgment.mappings.map(m=>`<div class="k00-detail"><strong>${E(m.module+" · "+m.feature)}</strong><p>应用场景：${E(m.scenario)}</p><p>需考虑：${E(m.consideration)}</p></div>`).join("");
 }
 export async function renderK00Management(db,owner,url,error=""){
- const path=managementPath(url.pathname),filter=appFilter(url.searchParams.get("ai_status")),scope=pageFilter(url.searchParams.get("scope")),catalog=catalogFilter(url.searchParams.get("catalog")),searchNo=String(url.searchParams.get("knowledge_no")||"").trim().toUpperCase();
- const actionPath=path+"?ai_status="+filter+catalogQuery(url.searchParams);
+ const path=managementPath(url.pathname),params=url.searchParams,filter=appFilter(params.get("ai_status")),scope=pageFilter(params.get("scope")),catalog=catalogFilter(params.get("catalog"));
+ const size=[20,50,100].includes(Number(params.get("size")))?Number(params.get("size")):50;
+ const href=(changes={})=>{const p=new URLSearchParams(params);for(const key of ["notice","app_run"])p.delete(key);for(const [key,value] of Object.entries(changes))value===null?p.delete(key):p.set(key,value);return path+"?"+p};
+ const actionPath=href({ai_status:filter});
  try{
-  const allRows=await applicabilityRows(db,owner,true,true);
-  const rows=allRows.filter(r=>r.catalogState===catalog),scoped=rows.filter(r=>catalogMatches(r,scope)&&(!searchNo||knowledgeNo(r.knowledgeNumber)===searchNo));
-  const counts={all:scoped.length,judged:scoped.filter(r=>r.judgment).length,unjudged:scoped.filter(r=>!r.judgment).length};
-  const groups=new Map();
-  for(const r of rows){
-   if(!groups.has(r.source_id))groups.set(r.source_id,{id:r.source_id,name:r.source_name,archived:r.archived,rows:[],scenarios:new Map()});
-   const g=groups.get(r.source_id);g.rows.push(r);
-   if(!g.scenarios.has(r.cls.scenario))g.scenarios.set(r.cls.scenario,[]);
-   g.scenarios.get(r.cls.scenario).push(r);
-  }
-  const shown=r=>catalogMatches(r,scope)&&(!searchNo||knowledgeNo(r.knowledgeNumber)===searchNo)&&(filter==="all"||(filter==="judged"?!!r.judgment:!r.judgment));
-  const groupControls=(source,items,scene="")=>{
-   const active=items.filter(r=>r.enabled).length,remaining=items.filter(r=>r.enabled&&!r.judgment).length,status=groupStatus(items),busy=items.some(r=>appStatus(r).key==="running");
-   const extra=hidden("scenario",scene)+hidden("scope",scene?"scenario":"source");
-   return appSwitch(actionPath,filter,"app_group_toggle",source,active===items.length,scene?"本场景 AI":"整组 AI",extra,status.label,status.tone)+
-    (remaining&&!busy?appContinue(actionPath,filter,"app_group_continue",source,"继续分析 "+remaining+" 条",extra):"")+
-    `<span class="k00-muted">开启 ${active}/${items.length}</span>`;
-  };
-  const itemControls=r=>{const st=appStatus(r);return appSwitch(actionPath,filter,"app_single_toggle",r.id,r.enabled,"单条 AI","",st.label,st.tone)+(r.enabled&&st.key!=="running"?appContinue(actionPath,filter,"app_single_retry",r.id,st.key==="failed"?"重试分析":r.judgment?"重新判定":"立即判定"):"")};
-  const checkGroup=(source,scene="")=>`<input type="checkbox" class="k00-check" data-select-group data-source="${E(source)}" data-scene="${E(scene)}" aria-label="${scene?"选择本场景":"选择来源"}">`;
-  const sections=[...groups.values()].filter(g=>g.rows.some(shown)).map(g=>`<section class="k00-section"><div class="k00-head"><div><h3>${checkGroup(g.id)} ${E(g.name)} ${g.archived?badge("来源已归档"):""} ${badge(g.rows.filter(shown).length+" 条")}</h3></div><div class="k00-links">${catalog==="active"?groupControls(g.id,g.rows):badge(catalogStates[catalog])}</div></div>${[...g.scenarios].filter(([_,items])=>items.some(shown)).map(([scene,items])=>`<details open class="k00-detail"><summary>${checkGroup(g.id,scene)} <strong>${E(scene)}</strong> ${badge(items.filter(shown).length+" 条")}</summary><div class="k00-links">${catalog==="active"?groupControls(g.id,items,scene):""}</div>${table(["选择","知识编号","知识 / 规则原文","AI判定适用页面","应用场景及注意事项","来源 / 状态","AI分析开关"],items.filter(shown).map(r=>[`<input type="checkbox" class="k00-check" form="k00-bulk" name="knowledge_ids" value="${r.knowledgeNumber}" data-knowledge-check data-source="${E(r.source_id)}" data-scene="${E(scene)}" aria-label="选择 ${knowledgeNo(r.knowledgeNumber)}">`,`<strong class="k00-knowledge-no">${knowledgeNo(r.knowledgeNumber)}</strong>`,rowContent(r),judgmentContent(r),applicationScenes(r),ruleSource(r)+"<p>"+ruleState(r)+"</p>",catalog==="active"?itemControls(r)+'<div>'+ruleActions(r)+'</div>':badge(catalogStates[catalog])]))}</details>`).join("")}</section>`).join("");
-  const filters=`<section class="k00-section"><form method="get" action="/knowledge/manage" class="k00-filter"><label>适用范围 <select name="scope">${[["all","全部适用范围"],["applicable","适用于 AI-2"],["not_applicable","不适用于 AI-2"],["uncertain","适用性待核实"],...Object.entries(stageNames).map(([p,n])=>[p,p+" "+n])].map(([v,l])=>`<option value="${v}"${v===scope?" selected":""}>${E(l)}</option>`).join("")}</select></label><label>知识状态 <select name="catalog">${Object.entries(catalogStates).map(([v,l])=>`<option value="${v}"${v===catalog?" selected":""}>${l}</option>`).join("")}</select></label><label>知识编号 <input name="knowledge_no" placeholder="K000001" value="${E(searchNo)}"></label>${hidden("ai_status",filter)}<button>筛选</button><a class="k00-secondary" href="/knowledge/manage">重置</a></form><div class="k00-links">${[["all","全部"],["judged","已AI判定"],["unjudged","未AI判定"]].map(([k,l])=>`<a class="${filter===k?"k00-primary":"k00-secondary"}" href="${E(appReturn(path,k,"",url.searchParams))}"${filter===k?' aria-current="page"':""}>${l} (${counts[k]})</a>`).join("")}</div></section>`;
-  const bulk=`<section class="k00-section k00-bulk-bar"><form id="k00-bulk" action="${E(actionPath)}" method="post" class="k00-links">${hidden("ai_status",filter)}<label><input type="checkbox" class="k00-check" data-select-all> 全选当前筛选结果</label><span data-selection-count aria-live="polite">已选 0 条</span><button class="k00-secondary" name="action" value="knowledge_archive" data-bulk-button${catalog!=="active"?" hidden":""}>归档</button><button class="k00-secondary" name="action" value="knowledge_disable_ai" data-bulk-button${catalog!=="active"?" hidden":""}>关闭 AI 分析</button><button class="k00-secondary" name="action" value="knowledge_delete" data-bulk-button${catalog==="deleted"?" hidden":""}>删除</button><button class="k00-secondary" name="action" value="knowledge_restore" data-bulk-button${catalog==="active"?" hidden":""}>恢复</button></form></section>`;
-  const latestId=url.searchParams.get("app_run"),last=latestId?await one(db,"SELECT * FROM k00_ai_runs WHERE id=? AND owner_id=? AND kind='applicability'",latestId,owner):null;
+  await ensureCatalog(db,owner);
+  const base=catalogSpec(owner,params),spec=catalogSpec(owner,params,filter);
+  const [stats,sources,markets]=await Promise.all([
+   one(db,"SELECT count(*) n,count(j.candidate_id) judged"+base.sql,...base.args),
+   all(db,"SELECT id,title FROM k00_sources WHERE owner_id=? ORDER BY title",owner),
+   all(db,"SELECT DISTINCT marketplace FROM k00_rule_candidates WHERE owner_id=? ORDER BY marketplace",owner)
+  ]);
+  const counts={all:stats.n,judged:stats.judged,unjudged:stats.n-stats.judged},total=counts[filter],pages=Math.max(1,Math.ceil(total/size)),page=Math.max(1,Math.min(pages,Math.floor(Number(params.get("page"))||1)));
+  const items=await all(db,"SELECT c.id,("+catalogCategorySql+") category"+spec.sql+" ORDER BY k.number LIMIT ? OFFSET ?",...spec.args,size,(page-1)*size);
+  const detailNo=String(params.get("detail")||"").toUpperCase(),detailNum=/^K?[0-9]{1,15}$/.test(detailNo)?Number(detailNo.replace(/^K/,"")):0;
+  const detailId=detailNum?await one(db,"SELECT c.id"+spec.sql+" AND k.number=?",...spec.args,detailNum):null;
+  const hydrated=await applicabilityRows(db,owner,true,true,[...new Set([...items.map(i=>i.id),...(detailId?[detailId.id]:[])])]);
+  const byId=new Map(hydrated.map(r=>[r.id,r])),rows=items.map(i=>({...byId.get(i.id),category:i.category})).filter(r=>r.id);
+  const detail=detailId?byId.get(detailId.id):null;
+  const select=(name,options,value)=>'<select name="'+name+'">'+options.map(([v,l])=>`<option value="${E(v)}"${v===value?" selected":""}>${E(l)}</option>`).join("")+'</select>';
+  const itemControls=r=>{const st=appStatus(r);return appSwitch(actionPath,filter,"app_single_toggle",r.id,r.enabled,"AI","",st.label,st.tone)+(r.enabled&&st.key!=="running"?appContinue(actionPath,filter,"app_single_retry",r.id,st.key==="failed"?"重试":r.judgment?"重新判定":"立即判定"):"")};
+  const short=(v,n=90)=>{const t=String(v||"").replace(/\s+/g," ").trim();return E(t.length>n?t.slice(0,n)+"…":t)};
+  const filters=`<section class="k00-section"><form method="get" action="/knowledge/manage" class="k00-filter"><label>关键词 <input name="q" placeholder="参考价、促销、库存…" value="${E(params.get("q")||"")}"></label><label>分类 ${select("category",[["","全部分类"],...catalogCategories.map(c=>[c[0],c[1]])],params.get("category")||"")}</label><label>适用范围 ${select("scope",[["all","全部适用范围"],["applicable","适用于 AI-2"],["not_applicable","不适用于 AI-2"],["uncertain","适用性待核实"],...Object.entries(stageNames).map(([p,n])=>[p,p+" "+n])],scope)}</label><label>来源 ${select("source",[["","全部来源"],...sources.map(s=>[s.id,s.title])],params.get("source")||"")}</label><label>站点 ${select("marketplace",[["","全部站点"],...markets.map(m=>[m.marketplace,m.marketplace])],params.get("marketplace")||"")}</label><label>知识状态 ${select("catalog",Object.entries(catalogStates),catalog)}</label><label>知识编号 <input name="knowledge_no" placeholder="K000001" value="${E(params.get("knowledge_no")||"")}"></label>${hidden("ai_status",filter)}${hidden("size",size)}<button>筛选</button><a class="k00-secondary" href="/knowledge/manage">重置</a></form><div class="k00-links">${[["all","全部"],["judged","已AI判定"],["unjudged","未AI判定"]].map(([k,l])=>`<a class="${filter===k?"k00-primary":"k00-secondary"}" href="${E(href({ai_status:k,page:1,detail:null}))}"${filter===k?' aria-current="page"':""}>${l} (${counts[k]})</a>`).join("")}</div></section>`;
+  const bulk=`<section class="k00-section k00-bulk-bar"><form id="k00-bulk" action="${E(actionPath)}" method="post" class="k00-links">${hidden("ai_status",filter)}<label><input type="checkbox" class="k00-check" data-select-all> 全选本页</label><label><input type="checkbox" class="k00-check" data-select-matching name="selection_all" value="1"> 全选当前筛选结果 (${total})</label><span data-selection-count aria-live="polite">已选 0 条</span>${catalog==="active"?'<button name="action" value="app_selected" data-bulk-button>批量AI分析（每批16条）</button><button class="k00-secondary" name="action" value="knowledge_disable_ai" data-bulk-button>关闭 AI 分析</button><button class="k00-secondary" name="action" value="knowledge_archive" data-bulk-button>归档</button>':'<button class="k00-secondary" name="action" value="knowledge_restore" data-bulk-button>恢复</button>'}${catalog!=="deleted"?'<button class="k00-secondary" name="action" value="knowledge_delete" data-bulk-button>删除</button>':""}</form></section>`;
+  const detailPanel=detail?`<section class="k00-section" id="knowledge-detail"><div class="k00-head"><h3>${knowledgeNo(detail.knowledgeNumber)} · 知识详情</h3><a class="k00-secondary" href="${E(href({detail:null}))}">关闭详情</a></div>${rowContent(detail)}<h4>AI判定适用页面</h4>${judgmentContent(detail)}<h4>应用场景及注意事项</h4>${applicationScenes(detail)}<h4>来源 / 版本</h4>${ruleSource(detail)} ${ruleState(detail)} ${ruleActions(detail)} <a href="/knowledge/review">审核与版本</a></section>`:"";
+  const summary=r=>r.judgment?.outcome==="applicable"?r.judgment.mappings.map(m=>badge(m.module)).join(" "):r.judgment?badge(outcomeLabels[r.judgment.outcome]||"待核实","warn"):badge("未AI判定","warn");
+  const list=rows.length?table(["选择","知识编号","知识名称","分类","适用页面 / 场景","来源 / 版本","AI分析","详情"],rows.map(r=>[
+   `<input type="checkbox" class="k00-check" form="k00-bulk" name="knowledge_ids" value="${r.knowledgeNumber}" data-knowledge-check aria-label="选择 ${knowledgeNo(r.knowledgeNumber)}">`,
+   `<a class="k00-knowledge-no" href="${E(href({detail:knowledgeNo(r.knowledgeNumber)}))}#knowledge-detail">${knowledgeNo(r.knowledgeNumber)}</a>`,
+   `<strong title="${E(r.title)}">${short(r.title,72)}</strong><br><small>${badge(r.language==="zh-CN"||isChinese(r.evidence)?"官方中文":"待翻译",r.language==="zh-CN"||isChinese(r.evidence)?"ok":"warn")}</small>`,
+   E(catalogCategories.find(c=>c[0]===r.category)?.[1]||"通用运营 / 待分类"),
+   summary(r)+(r.judgment?.mappings?.[0]?`<br><small title="${E(r.judgment.mappings[0].scenario)}">${short(r.judgment.mappings[0].scenario,42)}</small>`:""),
+   `<span title="${E(r.source_name)}">${short(r.source_name,24)}</span><br><small>${E(r.marketplace)} · ${ruleState(r)}</small>`,
+   catalog==="active"?itemControls(r):badge(catalogStates[catalog]),
+   `<a href="${E(href({detail:knowledgeNo(r.knowledgeNumber)}))}#knowledge-detail">查看</a>`
+  ])):empty("暂无匹配记录","请切换筛选或从知识采集器采集资料。",link("ai"),"采集规则记录");
+  const pageLink=(n,label)=>`<a class="k00-secondary" href="${E(href({page:n,detail:null}))}">${label}</a>`;
+  const pageNav=`<div class="k00-head"><span class="k00-muted">共 ${total} 条 · 第 ${page} / ${pages} 页 · ${total?(page-1)*size+1:0}–${Math.min(total,page*size)} 条</span><div class="k00-links">${[20,50,100].map(n=>`<a class="${n===size?"k00-primary":"k00-secondary"}" href="${E(href({size:n,page:1,detail:null}))}">${n}条/页</a>`).join("")}${page>1?pageLink(1,"首页")+pageLink(page-1,"上一页"):""}${page<pages?pageLink(page+1,"下一页")+pageLink(pages,"末页"):""}<form method="get" action="${path}" class="k00-inline">${[...params].filter(([k])=>!["page","detail","notice","app_run"].includes(k)).map(([k,v])=>hidden(k,v)).join("")}<input type="number" name="page" min="1" max="${pages}" value="${page}" aria-label="跳转页码" style="width:70px"><button class="k00-secondary">跳转</button></form></div></div>`;
+  const latestId=params.get("app_run"),last=latestId?await one(db,"SELECT * FROM k00_ai_runs WHERE id=? AND owner_id=? AND kind='applicability'",latestId,owner):null;
   let message=error?`<p class="k00-alert">${E(error)}</p>`:"";
   if(last)message+=`<p class="k00-note">${E(last.note)} <a href="/knowledge/review?ai_detail=${encodeURIComponent(last.id)}">查看分析记录</a></p>`;
-  if(url.searchParams.get("notice")==="disabled")message+='<p class="k00-note">已关闭分析开关，既有 AI 判定结果仍保留。</p>';
-  if(url.searchParams.get("notice")==="nothing")message+='<p class="k00-note">没有需要继续判定的条目，既有判定结果保留。</p>';
-  if(url.searchParams.get("notice")==="bulk")message+=`<p class="k00-note">已处理 ${E(url.searchParams.get("count")||"0")} 条知识。</p>`;
-  return `<div class="k00" data-ai-management data-ai-busy="${rows.some(r=>r.attempt?.status==="running"||r.attempt?.status==="waiting")?"1":"0"}">${message}${filters}${bulk}${sections||`<section class="k00-section">${empty("暂无匹配记录","请切换筛选或从知识采集器采集资料。",link("ai"),"采集规则记录")}</section>`}</div>`;
- }catch{return '<div class="k00"><p class="k00-alert">知识适用性数据暂不可用，请检查部署及数据库迁移。</p></div>'}
+  if(params.get("notice")==="disabled")message+='<p class="k00-note">已关闭分析开关，既有 AI 判定结果仍保留。</p>';
+  if(params.get("notice")==="nothing")message+='<p class="k00-note">没有需要继续判定的条目，既有判定结果保留。</p>';
+  if(params.get("notice")==="bulk")message+=`<p class="k00-note">已处理 ${E(params.get("count")||"0")} 条知识。</p>`;
+  return `<div class="k00" data-ai-management data-total="${total}" data-ai-busy="${rows.some(r=>r.attempt?.status==="running"||r.attempt?.status==="waiting")?"1":"0"}">${message}${filters}${bulk}${detailPanel}<section class="k00-section k00-catalog-list">${pageNav}${list}${pageNav}</section></div>`;
+ }catch(e){console.error("catalog render",e.message);return '<div class="k00"><p class="k00-alert">知识适用性数据暂不可用，请检查部署及数据库迁移。</p></div>'}
 }
 export async function renderK00Review(db,owner,url,error=""){
  if(url.pathname==="/knowledge/rules"||url.pathname==="/knowledge/manage")return renderK00Management(db,owner,url,error);

@@ -296,6 +296,21 @@ test('knowledge stable identifiers, applicability filters, recoverable bulk acti
  assert.equal(db.prepare("SELECT enabled FROM k00_applicability_switches WHERE candidate_id='v2'").get().enabled,0);
  assert.equal(db.prepare("SELECT count(*) n FROM k00_rule_candidates").get().n,3);
  assert.equal((await post(base,[['action','knowledge_delete'],['knowledge_ids',String(no)]],2)).status,409);
+ // Large catalog: only one database page is rendered; full text appears on demand.
+ for(let i=0;i<1250;i++)insert('bulk'+i,'bulk'+i,'批量库存样本 '+String(i).padStart(4,'0'),1);
+ const compact=await page('?size=20');
+ assert.match(compact,/共 1251 条/);
+ assert.equal((compact.match(/data-knowledge-check/g)||[]).length,20);
+ assert.doesNotMatch(compact,/Synthetic fixture rule for a promotion price/);
+ assert.equal(((await page('?size=20&page=63')).match(/data-knowledge-check/g)||[]).length,11);
+ assert.match(await page('?detail=K000001'),/Synthetic fixture rule for a promotion price/);
+ assert.match(await page('?q=批量库存样本%200001'),/共 1 条/);
+ assert.match(await page('?q=批量库存样本%200001'),/批量库存样本 0001/);
+ assert.equal((await post(base+'?q=批量库存样本',[['action','knowledge_archive'],['selection_all','1']])).redirect.includes('notice=bulk'),true);
+ assert.equal(db.prepare("SELECT count(*) n FROM k00_knowledge_catalog WHERE state='archived'").get().n,1251);
+ assert.equal(db.prepare("SELECT state FROM k00_knowledge_catalog WHERE number=1").get().state,'active');
+ assert.equal(db.prepare("SELECT count(*) n FROM k00_rule_candidates").get().n,1253);
+
  db.close();
 });
 
