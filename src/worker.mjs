@@ -3145,6 +3145,12 @@ async function connectSource(request,stmt,owner,master) {
   return redirect("/integrations/connections");
 }
 
+function questionManagementReply(view,panel,navCollapsed,path,status=200){
+ const nonce=crypto.randomUUID(),script=`<script nonce="${nonce}">document.addEventListener("submit",e=>{const form=e.target;if(!form.matches("[data-question-ai-action]"))return;const button=form.querySelector("button");if(button.disabled){e.preventDefault();return}button.disabled=true;button.textContent="正在分析，请稍候…";});</script>`;
+ const response=reply(application(view,panel+script,navCollapsed,path),status);
+ response.headers.set("Content-Security-Policy",response.headers.get("Content-Security-Policy")+"; script-src 'nonce-"+nonce+"'");
+ return response;
+}
 function knowledgeManagementReply(view,panel,navCollapsed,path,status=200){
   const nonce=crypto.randomUUID();
   const script=`<script nonce="${nonce}">
@@ -3294,12 +3300,12 @@ async function handle(request, db, master, browser) {
     }
     if(path==="/knowledge/questions"){
       if(request.method==="POST"){
-        const result=await handleK00Action(db,session.admin_id,request,browser);
+        const result=await handleK00Action(db,session.admin_id,request,browser,async args=>makeP03ModelCaller(stmt,session.admin_id,master,{modelRows:(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC,model",session.admin_id).all()).results})(args));
         if(result.redirect)return redirect(result.redirect);
         if(result.status===403||result.status===415)return reply(escapeText(result.error),result.status);
-        return reply(application(views.get(path),await renderK00Questions(db,session.admin_id,url,result.error),navCollapsed,path),result.status||400);
+        return questionManagementReply(views.get(path),await renderK00Questions(db,session.admin_id,url,result.error),navCollapsed,path,result.status||400);
       }
-      if(get)return reply(application(views.get(path),await renderK00Questions(db,session.admin_id,url),navCollapsed,path));
+      if(get)return questionManagementReply(views.get(path),await renderK00Questions(db,session.admin_id,url),navCollapsed,path);
     }
     if (["/knowledge/review","/knowledge/manage","/knowledge"].includes(path)) {
       if(request.method==="POST"){

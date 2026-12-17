@@ -91,6 +91,10 @@ const directoryMigration=await readFile("migrations/0026_k00_directory_continuat
 const directoryMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:directoryMigration})});
 if(!directoryMigrated.ok||!(await directoryMigrated.json()).success)throw Error("K00 directory continuation migration failed");
 console.log("K00 directory continuation migration verified");
+const questionAiMigration=await readFile("migrations/0027_k00_question_ai.sql","utf8");
+const questionAiMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:questionAiMigration})});
+if(!questionAiMigrated.ok||!(await questionAiMigrated.json()).success)throw Error("K00 question AI migration failed");
+console.log("K00 question AI migration verified");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {
