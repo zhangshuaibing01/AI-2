@@ -3130,6 +3130,56 @@ async function connectSource(request,stmt,owner,master) {
   return redirect("/integrations/connections");
 }
 
+function knowledgeManagementReply(view,panel,navCollapsed,path,status=200){
+  const nonce=crypto.randomUUID();
+  const script=`<script nonce="${nonce}">
+  (() => {
+    let pending=0,polling=false,revision=0;
+    const root=()=>document.querySelector("[data-ai-management]");
+    function replace(html){
+      const incoming=new DOMParser().parseFromString(html,"text/html").querySelector("[data-ai-management]");
+      const current=root();if(!incoming||!current)return false;
+      current.replaceWith(incoming);return true;
+    }
+    function alert(message){
+      const current=root();if(!current)return;
+      const p=document.createElement("p");p.className="k00-alert";p.textContent=message;current.prepend(p);
+    }
+    async function refresh(){
+      if(polling||(!pending&&root()?.dataset.aiBusy!=="1"))return;
+      polling=true;const version=revision;
+      try{
+        const u=new URL(location.href);u.searchParams.delete("notice");u.searchParams.delete("app_run");
+        const response=await fetch(u,{cache:"no-store",credentials:"same-origin"});
+        if(response.ok&&version===revision)replace(await response.text());
+      }catch{}finally{polling=false}
+    }
+    document.addEventListener("submit",async event=>{
+      const form=event.target;
+      if(!(form instanceof HTMLFormElement)||!form.matches("form.k00-ai-form")||!root()?.contains(form))return;
+      event.preventDefault();
+      const button=form.querySelector("button");if(button?.disabled)return;
+      const data=new URLSearchParams(new FormData(form));
+      if(button)button.disabled=true;
+      const status=form.parentElement?.querySelector(".k00-ai-status");
+      if(status)status.textContent="正在提交…";
+      pending++;revision++;
+      try{
+        const response=await fetch(form.action,{method:"POST",body:data,credentials:"same-origin"});
+        const html=await response.text();revision++;
+        if(!replace(html)){alert("未取得分析结果，请刷新页面检查任务状态。");}
+        else if(response.redirected&&new URL(response.url).origin===location.origin)history.replaceState(null,"",response.url);
+      }catch{alert("请求连接中断，请刷新或等待状态更新；请勿重复提交。");}
+      finally{pending--;if(button)button.disabled=false}
+    });
+    setInterval(refresh,2500);
+  })();
+  </script>`;
+  const response=reply(application(view,panel+script,navCollapsed,path),status);
+  response.headers.set("Content-Security-Policy",response.headers.get("Content-Security-Policy")+"; script-src 'nonce-"+nonce+"'; connect-src 'self'");
+  return response;
+}
+
 async function handle(request, db, master, browser) {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -3167,9 +3217,13 @@ async function handle(request, db, master, browser) {
         const result=await handleK00Action(db,session.admin_id,request,browser,async args=>makeP03ModelCaller(stmt,session.admin_id,master,{modelRows:(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC,model",session.admin_id).all()).results})(args));
         if(result.redirect)return redirect(result.redirect);
         if(result.status===403||result.status===415)return reply(escapeText(result.error),result.status);
-        return reply(application(views.get(path),await (["/knowledge","/knowledge/manage"].includes(path)?renderK00Management(db,session.admin_id,url,result.error):renderK00Review(db,session.admin_id,url,result.error)),navCollapsed,path),result.status||400);
+        if(path!=="/knowledge/review")return knowledgeManagementReply(views.get(path),await renderK00Management(db,session.admin_id,url,result.error),navCollapsed,path,result.status||400);
+        return reply(application(views.get(path),await renderK00Review(db,session.admin_id,url,result.error),navCollapsed,path),result.status||400);
       }
-      if(get)return reply(application(views.get(path),await (["/knowledge","/knowledge/manage"].includes(path)?renderK00Management(db,session.admin_id,url):renderK00Review(db,session.admin_id,url)),navCollapsed,path));
+      if(get){
+        if(path!=="/knowledge/review")return knowledgeManagementReply(views.get(path),await renderK00Management(db,session.admin_id,url),navCollapsed,path);
+        return reply(application(views.get(path),await renderK00Review(db,session.admin_id,url),navCollapsed,path));
+      }
     }
     if (get && path==="/settings") return reply(application(settingsView,settingsPanel(navCollapsed),navCollapsed,path));
     if (request.method==="POST" && path==="/ai/connections") return connectModel(request,stmt,session.admin_id,master);

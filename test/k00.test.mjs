@@ -202,10 +202,12 @@ test('AI applicability: source group, single overrides, filters, retained and is
  const good=(id)=>({candidate_id:id,outcome:'applicable',reason:'测试理由',quote:evidence,mappings:[{module:'P06',feature:'促销价格',scenario:'设置促销时',consideration:'测试注意项'}]});
  const fake=async({prompt})=>{
   calls++;assert.match(prompt,/P14/);assert.match(prompt,/不翻译整篇规则/);
+  const during=await list('all');assert.match(during,/正在分析中/);assert.match(during,/data-ai-busy="1"/);assert.match(during,/role="switch" aria-checked="true"/);
   return {ok:true,data:{items:[good('c1'),{candidate_id:'c2',outcome:'not_applicable',reason:'不存在当前功能',quote:evidence,mappings:[]}, {...good('c3'),quote:'fabricated evidence that is not present'}]}};
  };
  const post=(fields,owner=1)=>handleK00Action(DB,owner,new Request(base,{method:'POST',headers:{Origin:new URL(base).origin},body:new URLSearchParams(fields)}),null,fake);
  assert.match(await list('unjudged'),/未AI判定 \(3\)/);
+ assert.match(await list('unjudged'),/role="switch" aria-checked="false"/);
  assert.equal(normalizeApplicability({...good('c1'),mappings:[{...good('c1').mappings[0],module:'P99'}]},{id:'c1',evidence}),null);
  assert.equal((await post({action:'app_group_toggle',scope:'source',id:'s',enabled:'1'},2)).status,404);
  assert.match((await post({action:'app_group_toggle',scope:'source',id:'s',enabled:'1'})).redirect,/app_run/);
@@ -213,10 +215,16 @@ test('AI applicability: source group, single overrides, filters, retained and is
  assert.equal(db.prepare('SELECT count(*) n FROM k00_applicability_results').get().n,2);
  const judged=await list('judged');assert.match(judged,/设置促销时/);assert.match(judged,/目前不适用于 AI-2/);assert.doesNotMatch(judged,/促销测试丙/);
  assert.match(await list('unjudged'),/促销测试丙/);
+ assert.match(await list('unjudged'),/分析失败 · 可重试/);
+ assert.match(judged,/已完成/);
  assert.match(await renderK00Management(DB,1,new URL('https://ai-2.example/knowledge/manage?ai_status=judged')),/设置促销时/);
  await post({action:'app_group_toggle',scope:'source',id:'s',enabled:'0'});assert.equal(calls,1);assert.match(await list('judged'),/已AI判定 \(2\)/);
  await post({action:'app_single_toggle',id:'c3',enabled:'1'});assert.equal(calls,2);assert.equal(db.prepare('SELECT enabled FROM k00_applicability_switches WHERE candidate_id=?').get('c3').enabled,1);
  assert.equal(db.prepare('SELECT count(*) n FROM k00_applicability_results').get().n,2);
  assert.doesNotMatch(await renderK00Management(DB,2,new URL(base)),/促销测试甲/);
+ db.prepare("INSERT INTO k00_ai_runs(id,owner_id,kind,target_id,marketplace,model,provider,state,created_at,plan_json,result_json) VALUES('stale',1,'applicability','c3','US','fixture-model','fixture-provider','running',unixepoch()-190,?,?)").run(JSON.stringify({selected_ids:['c3']}),JSON.stringify({active_ids:['c3']}));
+ db.prepare("UPDATE k00_ai_runs SET created_at=unixepoch()-200 WHERE id<>'stale'").run();
+ assert.match(await list('unjudged'),/分析超时 · 可重试/);
+ assert.match(await list('unjudged'),/data-ai-busy="0"/);
  db.close();
 });
