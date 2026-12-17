@@ -87,6 +87,10 @@ const researchMigrated=await fetch("https://api.cloudflare.com/client/v4/account
 const researchResult=await researchMigrated.json();
 if(!researchMigrated.ok||!researchResult.success)throw Error("K00 research migration failed: HTTP "+researchMigrated.status+" "+JSON.stringify(researchResult.errors||[]).slice(0,500));
 console.log("K00 autonomous research migration verified");
+const directoryMigration=await readFile("migrations/0026_k00_directory_continuation.sql","utf8");
+const directoryMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:directoryMigration})});
+if(!directoryMigrated.ok||!(await directoryMigrated.json()).success)throw Error("K00 directory continuation migration failed");
+console.log("K00 directory continuation migration verified");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

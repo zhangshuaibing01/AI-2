@@ -16,7 +16,7 @@ test('K00 public URL validation and evidence extraction',async()=>{
 });
 test('K00 authenticated page, source CRUD, research and records',async()=>{
  const db=new DatabaseSync(':memory:');
- for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql','0024_k00_knowledge_questions.sql','0025_k00_research_v2.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql','0024_k00_knowledge_questions.sql','0025_k00_research_v2.sql','0026_k00_directory_continuation.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0019_k00_official_rules.sql',import.meta.url),'utf8'));
  db.prepare('INSERT INTO admin(id) VALUES(1)').run();
  const token='a'.repeat(64),hash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))).toString('hex');
@@ -135,7 +135,7 @@ test('K00 directory shell needs rendered evidence; links stay in official docume
 test('K00 AI active research, evidence validation, model selection, approval and audit',async()=>{
  const {handleK00Action,renderK00Review,normalizeK00Structure}=await import('../src/k00.mjs');
  const db=new DatabaseSync(':memory:');
- for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql','0024_k00_knowledge_questions.sql','0025_k00_research_v2.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql','0024_k00_knowledge_questions.sql','0025_k00_research_v2.sql','0026_k00_directory_continuation.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
  db.prepare('INSERT INTO admin(id) VALUES(1)').run();
  db.prepare("INSERT INTO model_connections(owner_id,model,provider,encrypted_config) VALUES(1,'fixture-model','fixture-provider','not-a-real-key')").run();
  const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}}};
@@ -206,7 +206,7 @@ test('K00 automatic publication migration backfills only successfully collected 
 test('AI applicability: source group, single overrides, filters, retained and isolated decisions',async()=>{
  const {handleK00Action,renderK00Management,normalizeApplicability}=await import('../src/k00.mjs');
  const db=new DatabaseSync(':memory:');
- for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql','0024_k00_knowledge_questions.sql','0025_k00_research_v2.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql','0024_k00_knowledge_questions.sql','0025_k00_research_v2.sql','0026_k00_directory_continuation.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
  db.prepare('INSERT INTO admin(id) VALUES(1)').run();
  db.prepare("INSERT INTO model_connections(owner_id,model,provider,encrypted_config) VALUES(1,'fixture-model','fixture-provider','fake')").run();
  db.prepare("INSERT INTO k00_sources(id,owner_id,title,url,marketplace,kind) VALUES('s',1,'测试官方目录',?,'US','政策文档')").run(sourceUrl);
@@ -302,7 +302,7 @@ test('knowledge stable identifiers, applicability filters, recoverable bulk acti
 test('K00 V2 autonomous research runs bounded discovery, real evidence, dedup and official/manual split',async()=>{
  const {handleK00Action,renderK00,renderK00Management,renderK00Review,runK00ResearchTick,researchUrl}=await import('../src/k00.mjs');
  const db=new DatabaseSync(':memory:');
- for(const f of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql','0024_k00_knowledge_questions.sql','0025_k00_research_v2.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql','0024_k00_knowledge_questions.sql','0025_k00_research_v2.sql','0026_k00_directory_continuation.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  db.prepare('INSERT INTO admin(id) VALUES(1)').run();db.prepare("INSERT INTO model_connections(owner_id,model,provider,encrypted_config) VALUES(1,'fixture','火山方舟','fixture')").run();
  const DB={prepare(sql){return{bind(...args){const s=db.prepare(sql);return{all(){return{results:s.all(...args)}},run(){return{meta:s.run(...args)}},first(){return s.get(...args)}}}}}};
  const origin='https://ai-2.example',path=origin+'/knowledge/organize';
@@ -387,4 +387,65 @@ test('K00 search request requires a real tool and only accepts provider citation
   globalThis.fetch=async()=>Response.json({error:{code:'InvalidParameter',message:'do not store raw provider error'}},{status:400});
   const bad=await callP03Model(row,'fixture-key','test',1500,true);assert.equal(bad.code,'http_400');assert.equal(bad.providerCode,'InvalidParameter');
  }finally{globalThis.fetch=original}
+});
+
+test('K00 directory resumes beyond 50, deduplicates locales, keeps old queue and respects daily budget',async()=>{
+ const {handleK00Action,renderK00,runK00ResearchTick}=await import('../src/k00.mjs');
+ const db=new DatabaseSync(':memory:');
+ for(const f of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql','0024_k00_knowledge_questions.sql','0025_k00_research_v2.sql','0026_k00_directory_continuation.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ db.prepare('INSERT INTO admin(id) VALUES(1)').run();db.prepare("INSERT INTO model_connections(owner_id,model,provider,encrypted_config) VALUES(1,'fixture','火山方舟','fixture')").run();
+ const DB={prepare(sql){return{bind(...args){const s=db.prepare(sql);return{all(){return{results:s.all(...args)}},run(){return{meta:s.run(...args)}},first(){return s.get(...args)}}}}}};
+ const origin='https://ai-2.example',path=origin+'/knowledge/organize',base='https://sellercentral.amazon.com/help/hub/reference/external/';
+ let calls=0,reads=0;
+ const model=async()=>{calls++;return {ok:true,data:{items:[]}}};
+ const post=(fields)=>handleK00Action(DB,1,new Request(path,{method:'POST',headers:{Origin:origin},body:new URLSearchParams(fields)}),null,model);
+ const original=globalThis.fetch;
+ try{
+  globalThis.fetch=async raw=>{reads++;const u=new URL(raw);const links=u.pathname.endsWith('/G521')?'<a href="'+base+'GNEW?locale=en-US">new</a><a href="'+base+'GNEW?locale=zh-CN">duplicate</a>':'';
+   return new Response('<main><h1>Fixture directory article</h1><p>'+('Fixture text for verification only. '.repeat(12))+'</p>'+links+'</main>',{headers:{'Content-Type':'text/html'}})};
+  await post({action:'source_create',title:'多轮目录测试',url:base+'G521?locale=en-US',marketplace:'US',kind:'政策文档',interval_hours:'168'});
+  const source=db.prepare('SELECT id,revision FROM k00_sources').get();
+  for(let i=0;i<55;i++)db.prepare("INSERT INTO k00_collection_pages(id,owner_id,source_id,source_revision,url,state) VALUES(?,1,?,?,?,'queued')").run('p'+i,source.id,source.revision,base+'G'+(1000+i)+'?locale=en-US');
+  db.prepare("INSERT INTO k00_collection_pages(id,owner_id,source_id,source_revision,url,state) VALUES('dup',1,?,?,?,'queued')").run(source.id,source.revision,base+'G1000?locale=zh-CN');
+  // Simulate the already-running legacy task and its persisted completed document.
+  db.prepare("INSERT INTO k00_research_tasks(owner_id,title,goal,origin,source_id,state,phase,docs_processed,ai_calls,deadline) VALUES(1,'旧目录','旧任务','source',?,'running','collect',1,1,unixepoch()+3600)").run(source.id);
+  db.prepare("INSERT INTO k00_research_documents(id,owner_id,url,marketplace,title,source_id,state) VALUES('existing',1,?,'US','旧文档',?,'read')").run(base+'G1000?locale=en-US',source.id);
+  db.prepare("INSERT INTO k00_research_queue(task_no,document_id,owner_id,state) VALUES(1,'existing',1,'complete')").run();
+  const tick=()=>runK00ResearchTick(DB,(_owner,args)=>model(args));
+  await tick();
+  assert.equal(db.prepare('SELECT count(*) n FROM k00_directory_frontier').get().n,56);
+  assert.equal(db.prepare("SELECT state FROM k00_research_queue WHERE document_id='existing'").get().state,'complete');
+  assert.equal(db.prepare('SELECT count(*) n FROM k00_research_queue').get().n,50);
+  await post({action:'research_pause',number:'1'});
+  const before=reads;await tick();assert.equal(reads,before);
+  await post({action:'research_start',number:'1'});
+  for(let i=0;i<49;i++)await tick();
+  assert.equal(db.prepare('SELECT round_no FROM k00_directory_runs').get().round_no,2);
+  assert.equal(db.prepare('SELECT state FROM k00_research_tasks').get().state,'running');
+  assert.ok(db.prepare('SELECT count(*) n FROM k00_research_queue').get().n>50);
+  // Lower quota to current usage, wait automatically and honor a manual pause.
+  const used=db.prepare('SELECT docs,ai FROM k00_directory_daily').get();
+  await post({action:'research_directory_limits',max_docs:String(used.docs),max_ai:'100'});
+  await tick();assert.equal(db.prepare('SELECT state FROM k00_research_tasks').get().state,'daily_wait');
+  db.prepare("UPDATE k00_directory_daily SET day='2000-01-01'").run();
+  db.prepare("UPDATE k00_directory_runs SET resume_day='2000-01-01'").run();
+  await tick();assert.equal(db.prepare('SELECT state FROM k00_research_tasks').get().state,'running');
+  const today=db.prepare("SELECT docs FROM k00_directory_daily WHERE day<>'2000-01-01'").get();
+  await post({action:'research_directory_limits',max_docs:String(today.docs),max_ai:'100'});
+  await tick();assert.equal(db.prepare('SELECT state FROM k00_research_tasks').get().state,'daily_wait');
+  await post({action:'research_pause',number:'1'});assert.equal(db.prepare('SELECT state FROM k00_research_tasks').get().state,'paused');
+  db.prepare("UPDATE k00_directory_runs SET resume_day='2000-01-01'").run();
+  await tick();assert.equal(db.prepare('SELECT state FROM k00_research_tasks').get().state,'paused');
+  await post({action:'research_directory_limits',max_docs:'100',max_ai:'100'});
+  await post({action:'research_start',number:'1'});
+  for(let i=0;i<15;i++)await tick();
+  assert.equal(db.prepare('SELECT state FROM k00_research_tasks').get().state,'complete');
+  assert.equal(db.prepare('SELECT count(*) n FROM k00_directory_frontier').get().n,57);
+  assert.equal(db.prepare("SELECT count(*) n FROM k00_research_queue WHERE state='complete'").get().n,57);
+  const html=await renderK00(DB,1,new URL(path+'?k00=tasks&task=1'));
+  assert.match(html,/目录总体（已发现） 57\/57/);
+  assert.match(html,/第 2 轮/);
+  const second=await post({action:'research_source',id:source.id});
+  assert.match(second.redirect,/task=1/);assert.equal(db.prepare('SELECT count(*) n FROM k00_research_tasks').get().n,1);
+ }finally{globalThis.fetch=original;db.close()}
 });
