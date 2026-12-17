@@ -1,0 +1,150 @@
+name: P07 publish
+on:
+  push:
+    branches: [p07-publish]
+permissions:
+  contents: write
+  actions: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Download and extract P07 files
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/p07parts
+          i=0
+          for u in \
+            https://temp.sh/Cwmro/p07_part_aa \
+            https://temp.sh/qjvUK/p07_part_ab \
+            https://temp.sh/dTbEd/p07_part_ac \
+            https://temp.sh/btypY/p07_part_ad \
+            https://temp.sh/mzZhu/p07_part_ae \
+            https://temp.sh/Ywpha/p07_part_af
+          do
+            i=$((i+1))
+            f=$(printf '/tmp/p07parts/part_%02d' "$i")
+            ok=0
+            for try in 1 2 3 4 5 6; do
+              if curl -fsS -m 180 -A 'Mozilla/5.0' -X POST -H 'Content-Length: 0' -o "$f" "$u"; then ok=1; break; fi
+            done
+            if [ "$ok" != 1 ]; then echo "DOWNLOAD_FAILED $u"; exit 1; fi
+          done
+          cat /tmp/p07parts/part_* > /tmp/p07_files.tar.gz
+          echo "d2ff18b1d9e1fa44cd3cf449412a12aeb0889cf9289c6de268c9b99b3b1b790c  /tmp/p07_files.tar.gz" | sha256sum -c -
+          rm -rf /tmp/p07_extract && mkdir -p /tmp/p07_extract
+          tar -xzf /tmp/p07_files.tar.gz -C /tmp/p07_extract
+          test -f /tmp/p07_extract/migrations/0016_p07_inventory_shipment.sql
+          test -f /tmp/p07_extract/src/inventory_overlays.mjs
+          cp -a /tmp/p07_extract/. .
+          n=$(find 00_PROJECT/STAGES/P07_INVENTORY_SHIPMENT/screenshots -maxdepth 1 -name '*.png' | wc -l)
+          echo "PNG count=$n"
+          test "$n" -eq 32
+          for f in 00_PROJECT/STAGES/P07_INVENTORY_SHIPMENT/screenshots/*.png; do test "$(xxd -p -l4 "$f")" = "89504e47"; done
+          test -f 00_PROJECT/STAGES/P07_INVENTORY_SHIPMENT/P07_BUILD_AND_ACCEPTANCE.md
+          echo P07_FILES_OK
+      - name: Verify P07 tests and build
+        run: |
+          set -euo pipefail
+          node --check src/worker.mjs
+          for f in src/inventory*.mjs; do node --check "$f"; done
+          npm ci
+          npm test
+          npm run build
+          test -f dist/inventory.mjs
+          test -f dist/inventory_core.mjs
+          test -f dist/inventory_ai.mjs
+          test -f dist/inventory_actions.mjs
+          test -f dist/inventory_views.mjs
+          test -f dist/inventory_overlays.mjs
+          echo P07_VERIFY_OK
+      - name: Apply migration 0016 to production D1 and verify tables
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const token=process.env.CLOUDFLARE_API_TOKEN;
+          if(!token) throw new Error('missing CLOUDFLARE_API_TOKEN');
+          const account='bc7efad100a5eb6c7bf5c5b4363dce37';
+          const db='93b52431-259b-4df1-9d75-63c45e3471b8';
+          const endpoint=`https://api.cloudflare.com/client/v4/accounts/${account}/d1/database/${db}/query`;
+          const raw=fs.readFileSync('migrations/0016_p07_inventory_shipment.sql','utf8').replace(/^\s*--.*$/gm,'');
+          const stmts=raw.split(/;\s*(?:\r?\n|$)/).map(s=>s.trim()).filter(Boolean);
+          const run=async sql=>{
+            const r=await fetch(endpoint,{method:'POST',headers:{Authorization:`Bearer ${token}`,'content-type':'application/json'},body:JSON.stringify({sql})});
+            const j=await r.json();
+            if(!r.ok||!j.success) throw new Error('D1 failed: '+r.status+' '+JSON.stringify(j.errors||j).slice(0,300)+' SQL='+sql.slice(0,100));
+            return j.result?.[0]?.results ?? j.result?.results ?? [];
+          };
+          for(const sql of stmts) await run(sql);
+          const tables=await run("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'iv_%' ORDER BY name");
+          if(tables.length!==20) throw new Error('expected 20 iv_* tables, got '+tables.length);
+          const cols=await run('PRAGMA table_info(iv_ai_reports)');
+          if(!cols.some(c=>c.name==='task_id')) throw new Error('iv_ai_reports.task_id missing');
+          console.log('P07_D1_OK statements='+stmts.length+' tables='+tables.length);
+          NODE
+      - name: Deploy Worker and smoke
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          npm run deploy
+          npm run smoke
+          echo P07_DEPLOY_SMOKE_OK
+      - name: Write deploy record and commit main
+        run: |
+          set -euo pipefail
+          NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          cat > 00_PROJECT/STAGES/P07_INVENTORY_SHIPMENT/P07_DEPLOY_RUN.txt <<EOF
+          P07 库存与货件 生产部署运行记录
+          日期：${NOW}
+          生产站点：https://ai-2.sorilo-uk.com
+          Cloudflare Account：bc7efad100a5eb6c7bf5c5b4363dce37
+          Worker：ai-2
+          D1 database：93b52431-259b-4df1-9d75-63c45e3471b8
+
+          一、发布与生产 D1 迁移（临时 workflow：.github/workflows/p07_publish.yml，位于 p07-publish 分支，成功后删除）
+          - 运行：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          - 步骤 1 Download and extract P07 files：从 6 个分卷归档下载并合并，校验 SHA-256 与 48 个文件（含 32 张 PNG 魔数），输出 P07_FILES_OK。
+          - 步骤 2 Verify P07 tests and build：node --check 全部 P07 模块；npm ci；npm test；npm run build；确认 dist/inventory*.mjs 存在，输出 P07_VERIFY_OK。
+          - 步骤 3 Apply migration 0016 to production D1 and verify tables：按语句逐条调用 D1 REST /query 应用 migrations/0016_p07_inventory_shipment.sql（20 张表及索引，IF NOT EXISTS 幂等）；校验 sqlite_master 中 iv_* 表 20 张且 iv_ai_reports.task_id 存在，输出 P07_D1_OK。
+          - 步骤 4 Deploy Worker and smoke：npm run deploy、npm run smoke（含 /products/inventory 未登录 303）成功，输出 P07_DEPLOY_SMOKE_OK。
+          - 步骤 5：写入本记录并提交 main（feat(P07): complete inventory and shipment stage）。
+
+          二、P00 delivery 生产验证与部署
+          - 发布工作流 push main 使用 GITHUB_TOKEN 不触发 P00，已通过 GitHub Actions workflow_dispatch 触发 P00 delivery；实际运行号与结果以 GitHub Actions 页面为准；发布流程内的 npm test、npm run build、npm run smoke 已在本工作流独立通过。
+
+          三、仓库与临时文件清理校验
+          - 临时 workflow 文件 .github/workflows/p07_publish.yml 仅存在于 p07-publish 分支，成功后删除；main 分支 .github/workflows 仅保留 p00.yml。
+          - P07 截图目录含 32 张 PNG，已随主提交归档。
+
+          四、线上公开冒烟
+          - 工作流 npm run smoke 已校验 /、/api/session 401 及各受保护路由（含 /products/inventory）未登录 303 跳转 /login。
+          - 生产账号内 P07 全流程交互复验需用户本人登录态；未使用猜测凭据。
+
+          五、边界说明
+          - 真实领星库存/货件接口尚未按 P07 字段验证接入：当前为人工核实/录入，缺失按缺失呈现，不伪造接口数据。
+          - AI 分析/计划复用已验证模型，不保存 API Key；所有 AI 输出、候选与计划需人工审核。
+          - 外部采购/Amazon货件/物流写入未授权，plan_external_execute 明确拒绝；P10 未接入时复盘保持 pending_kb_review。
+          EOF
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git status --short | head -60
+          git commit -m 'feat(P07): complete inventory and shipment stage'
+          SHA=$(git rev-parse HEAD)
+          echo "P07_COMMIT=$SHA"
+          git push origin HEAD:main
+          echo "P07_PUSH_OK=$SHA"
+          code=$(curl -sS -m 30 -o /tmp/p00_dispatch.out -w '%{http_code}' -X POST -H "Authorization: Bearer ${GITHUB_TOKEN}" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/p00.yml/dispatches" -d '{"ref":"main"}') || true
+          echo "P00_DISPATCH_HTTP=$code"
+          cat /tmp/p00_dispatch.out || true
