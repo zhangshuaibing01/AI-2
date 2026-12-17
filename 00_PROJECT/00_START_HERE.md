@@ -87,10 +87,10 @@
 - 业务规范完整路径：`00_PROJECT/STAGES/P11_AI_CENTER/ai-center-spec.md`
 
 ### 12 软件对接中心
-- 业务规范：[integration-center-spec.md](STAGES/P12_INTEGRATION_CENTER/integration-center-spec.md)（V1.1，第19–23节为用户确认的九区域、55窗口及36项验收，保留V1.0基线）。
+- 当前业务规范：[integration-center-spec-v1.2.md](STAGES/P12_INTEGRATION_CENTER/integration-center-spec-v1.2.md)（V1.2，完整继承第1–23节，新增第24节数据源分类、领星商品准入与 P02 前置联动）。[V1.1 历史版本](STAGES/P12_INTEGRATION_CENTER/integration-center-spec.md) 同目录保留。
 - 交互参考：[integration-center-reference.html](../01_DASHBOARD/design/06_软件对接中心/integration-center-reference.html)
 - 视觉参考：[integration-center-reference.svg](../01_DASHBOARD/design/06_软件对接中心/integration-center-reference.svg)
-- 业务规范完整路径：`00_PROJECT/STAGES/P12_INTEGRATION_CENTER/integration-center-spec.md`
+- 当前业务规范完整路径：`00_PROJECT/STAGES/P12_INTEGRATION_CENTER/integration-center-spec-v1.2.md`
 
 读取每页 Markdown 后，可对应查看同目录、同前缀 HTML 与 SVG，理解视觉和操作方式。原型数据、阈值及账号仅供演示；不作为已实现的 AI-2 功能或正式运营规则。建议记录每页的业务需求、数据依赖、规则、按钮动作、AI能力、跨页引用及待确认项。
 
@@ -112,4 +112,4 @@
 
 ## 阶段资料统一管理（2026-12-16）
 
-唯一阶段总入口：[STAGES/README.md](STAGES/README.md)。P00–P14入口文件保持原路径；P01–P12完整规范位于对应同名阶段子目录，原版本、章节及验收内容不变。后续任务、依赖、进度与证据按阶段归档。旧design规范路径只提供迁移指引；原HTML/SVG、studio保留。不得重复维护两份业务规范。
+唯一阶段总入口：[STAGES/README.md](STAGES/README.md)。P00–P14入口文件保持原路径；P01–P12完整规范位于对应同名阶段子目录，原版本、章节及验收内容不变。后续任务、依赖、进度与证据按阶段归档。旧design规范路径只提供迁移指引；原HTML/SVG、studio保留。独立历史版本原样保留，后续建设以阶段入口指定的当前完整版本为准，不在多个位置重复维护当前正文。

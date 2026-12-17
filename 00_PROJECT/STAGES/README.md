@@ -1,6 +1,6 @@
 # AI-2 P00–P14 阶段建设资料统一入口
 
-2026-12-16：用户确认迁移十二页完整业务规范至本目录下对应阶段子目录。原规范版本、章节、窗口、验收及实际工程保持，只有路径及引用变化。以下为唯一完整业务规范入口；阶段入口文件保留原有内容、任务边界及历史证据。旧 `01_DASHBOARD/design/` 只保留 HTML/SVG 视觉交互参考与历史 Markdown 链接迁移指引，不保存完整业务副本。`public/studio/` 原型不变。
+2026-12-16：用户确认迁移十二页完整业务规范至本目录下对应阶段子目录。原规范版本、章节、窗口、验收及实际工程保持，只有路径及引用变化。以下为完整业务规范统一入口；同一阶段如有独立历史版本，以明确标识的当前版本为建设依据；阶段入口文件保留原有内容、任务边界及历史证据。旧 `01_DASHBOARD/design/` 只保留 HTML/SVG 视觉交互参考与历史 Markdown 链接迁移指引，不保存完整业务副本。`public/studio/` 原型不变。
 
 ## 当前进度与接续顺序
 
@@ -37,7 +37,7 @@
 | P09 | 任务与巡检中心 | [P09_TASK_INSPECTION.md](P09_TASK_INSPECTION.md) | [task-inspection-spec.md](P09_TASK_INSPECTION/task-inspection-spec.md) |
 | P10 | 运营知识库 | [P10_KNOWLEDGE_BASE.md](P10_KNOWLEDGE_BASE.md) | [knowledge-spec.md](P10_KNOWLEDGE_BASE/knowledge-spec.md) |
 | P11 | AI智能中心 | [P11_AI_CENTER.md](P11_AI_CENTER.md) | [ai-center-spec.md](P11_AI_CENTER/ai-center-spec.md) |
-| P12 | 软件对接中心 | [P12_INTEGRATION_CENTER.md](P12_INTEGRATION_CENTER.md) | [integration-center-spec.md](P12_INTEGRATION_CENTER/integration-center-spec.md) |
+| P12 | 软件对接中心 | [P12_INTEGRATION_CENTER.md](P12_INTEGRATION_CENTER.md) | [V1.2 当前完整规范](P12_INTEGRATION_CENTER/integration-center-spec-v1.2.md)；[V1.1 历史版本](P12_INTEGRATION_CENTER/integration-center-spec.md) |
 | P13 | 全软件联动与综合测试 | [P13_SYSTEM_INTEGRATION.md](P13_SYSTEM_INTEGRATION.md) | 阶段文件 |
 | P14 | 正式上线与生产验收 | [P14_PRODUCTION_RELEASE.md](P14_PRODUCTION_RELEASE.md) | 阶段文件 |
 

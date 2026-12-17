@@ -46,7 +46,7 @@ P09 阶段入口：[任务与巡检中心详细建设规划](00_PROJECT/STAGES/P
 
 P10 阶段入口：[运营知识库详细建设规划](00_PROJECT/STAGES/P10_KNOWLEDGE_BASE.md)，完整详细规范保存在 [第10页 knowledge-spec.md](00_PROJECT/STAGES/P10_KNOWLEDGE_BASE/knowledge-spec.md)。
 
-P12 阶段入口：[软件对接中心详细建设规划](00_PROJECT/STAGES/P12_INTEGRATION_CENTER.md)，完整详细规范保存在 [第12页 integration-center-spec.md](00_PROJECT/STAGES/P12_INTEGRATION_CENTER/integration-center-spec.md)。
+P12 阶段入口：[软件对接中心详细建设规划](00_PROJECT/STAGES/P12_INTEGRATION_CENTER.md)，当前完整详细规范为 [第12页 V1.2](00_PROJECT/STAGES/P12_INTEGRATION_CENTER/integration-center-spec-v1.2.md)，[V1.1 历史版本](00_PROJECT/STAGES/P12_INTEGRATION_CENTER/integration-center-spec.md) 同目录原样保留。
 
 P13 阶段入口：[全软件联动与综合测试规划](00_PROJECT/STAGES/P13_SYSTEM_INTEGRATION.md)，包含九区域、45组测试、10条端到端场景、369项窗口追踪基线及30项综合验收。规划归档不等于实际测试完成。
 
@@ -54,7 +54,7 @@ P14 阶段入口：[正式上线与生产验收规划](00_PROJECT/STAGES/P14_PRO
 
 ## 设计及读取位置
 
-- [`00_PROJECT/STAGES/`](00_PROJECT/STAGES/README.md)：P00–P14阶段入口、P01–P12各阶段子目录唯一完整业务规范、后续任务与验收资料。
+- [`00_PROJECT/STAGES/`](00_PROJECT/STAGES/README.md)：P00–P14阶段入口、P01–P12各阶段子目录当前完整业务规范及历史版本、后续任务与验收资料。
 - `01_DASHBOARD/design/`：原HTML交互参考、SVG视觉参考及旧规范迁移指引；不保存完整业务规范副本。
 - `public/studio/`：十二页交互预览（1.html 至 12.html、对应 JS 及 review.js），用于新项目前端开发参考。原型使用虚构演示数据，不代表正式业务功能。
 
