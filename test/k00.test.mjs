@@ -499,9 +499,9 @@ test('question AI assistance maps verified live knowledge, identifies gaps and p
  const number=db.prepare('SELECT number FROM k00_knowledge_catalog').get().number;
  let calls=0;
  const fake=async({prompt})=>{
-  calls++;if(prompt.includes('问题路由助手'))return {ok:true,data:{modules:['P06','P02'],terms:['促销','promotion'],data_needs:['当前价格、近期销量'],knowledge_needs:['促销资格判断']}};
+  calls++;if(prompt.includes('问题路由助手'))return {ok:true,data:{modules:['P06','P02'],terms:['促销','promotion'],data_needs:['当前价格、近期销量'],knowledge_needs:['促销资格判断'],dimensions:[{title:'促销判断',module:'P06',mode:'judge',fields:[{name:'日常售价',period:'促销前当前时点',grain:'ASIN/站点',purpose:'核验价格'}],method:'核验售价与活动资格',standard_need:'促销资格判断',output:'促销资格状态'},{title:'经营趋势',module:'P02',mode:'judge',fields:[{name:'销量',period:'待确认',grain:'ASIN/站点',purpose:'趋势判断'}],method:'比较近期销量',standard_need:'经营趋势判定标准',output:'趋势状态'}],workflow:['先核验促销条件，再结合经营趋势','依据不足时保留待确认状态']}};
   assert.match(prompt,/promotion price/);
-  return {ok:true,data:{matches:[{number,quote:'promotion price must be checked before a deal',reason:'需要核对促销价格'},{number:999,quote:'promotion price must be checked before a deal',reason:'虚构编号'}],gaps:['资格及例外规则尚未检索到']}};
+  return {ok:true,data:{matches:[{dimension_id:'D01',number,quote:'promotion price must be checked before a deal',reason:'需要核对促销价格',criterion:'促销前核验促销价格',coverage:'full'},{dimension_id:'D02',number:999,quote:'promotion price must be checked before a deal',reason:'虚构编号',criterion:'虚构标准',coverage:'full'},{dimension_id:'D02',number,quote:'promotion price must be checked before a deal',reason:'数字无证据',criterion:'销量增长超过30%时判定成功',coverage:'full'}],gaps:['资格及例外规则尚未检索到']}};
  };
  assert.equal((await post({action:'question_ai_analyze',number:'1'},fake,2)).status,404);
  assert.match((await post({action:'question_ai_analyze',number:'1'},fake)).redirect,/assist=1/);
@@ -510,20 +510,20 @@ test('question AI assistance maps verified live knowledge, identifies gaps and p
  assert.deepEqual(JSON.parse(row.modules_json),['P03','P06','P02']);
  assert.deepEqual(JSON.parse(row.knowledge_json),[number]);
  const ai=db.prepare('SELECT * FROM k00_question_ai WHERE question_no=1').get();
- assert.equal(ai.state,'partial');assert.equal(JSON.parse(ai.payload_json).invalid,1);
+ assert.equal(ai.state,'partial');assert.equal(JSON.parse(ai.payload_json).invalid,2);const logic=JSON.parse(ai.payload_json);assert.equal(logic.logicVersion,2);assert.equal(logic.dimensions[0].criteria[0].number,number);assert.equal(logic.dimensions[1].criteria.length,0);assert.ok(logic.gaps.some(g=>g.includes('经营趋势')));
  const panel=await renderK00Questions(DB,1,new URL(base+'?assist=1'));
- assert.match(panel,/需实时读取的数据/);assert.match(panel,/当前价格、近期销量/);assert.match(panel,/生成补采研究任务/);assert.match(panel,/K000001/);
+ assert.match(panel,/分析逻辑模板/);assert.match(panel,/日常售价/);assert.match(panel,/ASIN\/站点/);assert.match(panel,/促销前核验促销价格/);assert.match(panel,/综合判断顺序/);assert.match(panel,/标准待补齐/);assert.doesNotMatch(panel,/虚构标准|销量增长超过30%/);assert.match(panel,/生成补采研究任务/);assert.match(panel,/K000001/);
  await post({action:'question_ai_research',number:'1'});await post({action:'question_ai_research',number:'1'});
  assert.equal(db.prepare('SELECT count(*) n FROM k00_research_tasks').get().n,1);
  assert.equal(db.prepare('SELECT state FROM k00_research_tasks').get().state,'draft');
  assert.match(await renderK00Questions(DB,1,new URL(base+'?assist=1')),/查看研究任务/);
  await post({action:'question_create',question:'当前库存多少？'});
- const dataOnly=async()=>({ok:true,data:{modules:['P07'],terms:['库存'],data_needs:['当前可售库存'],knowledge_needs:[]}});
+ const dataOnly=async()=>({ok:true,data:{modules:['P07'],terms:['库存'],data_needs:['当前可售库存'],knowledge_needs:[],dimensions:[{title:'库存读取',module:'P07',mode:'read',fields:[{name:'可售库存',period:'当前时点',grain:'SKU/站点',purpose:'读取数量'}],method:'读取库存数量',standard_need:'',output:'可售库存'}],workflow:['按SKU与站点读取可售库存']}});
  await post({action:'question_ai_analyze',number:'2'},dataOnly);
  assert.equal(db.prepare('SELECT state FROM k00_question_ai WHERE question_no=2').get().state,'data_only');
  assert.equal((await post({action:'question_ai_research',number:'2'})).status,409);
  await post({action:'question_create',question:'库存补货策略？'});
- const gap=async()=>({ok:true,data:{modules:['P07'],terms:['补货'],data_needs:['销量和库存'],knowledge_needs:['补货判断方法']}});
+ const gap=async()=>({ok:true,data:{modules:['P07'],terms:['补货'],data_needs:['销量和库存'],knowledge_needs:['补货判断方法'],dimensions:[{title:'补货需求',module:'P07',mode:'judge',fields:[{name:'可售库存',period:'当前时点',grain:'SKU/站点',purpose:'判断补货需求'}],method:'根据库存与销量评估',standard_need:'补货判断方法',output:'补货状态'}],workflow:['先核实库存与销量，再依据标准判定']}});
  await post({action:'question_ai_analyze',number:'3'},gap);
  assert.equal(db.prepare('SELECT state FROM k00_question_ai WHERE question_no=3').get().state,'gap');
  assert.deepEqual(JSON.parse(db.prepare('SELECT knowledge_json FROM k00_questions WHERE number=3').get().knowledge_json),[]);

@@ -3146,7 +3146,7 @@ async function connectSource(request,stmt,owner,master) {
 }
 
 function questionManagementReply(view,panel,navCollapsed,path,status=200){
- const nonce=crypto.randomUUID(),script=`<script nonce="${nonce}">document.addEventListener("submit",e=>{const form=e.target;if(!form.matches("[data-question-ai-action]"))return;const button=form.querySelector("button");if(button.disabled){e.preventDefault();return}button.disabled=true;button.textContent="正在分析，请稍候…";});</script>`;
+ const nonce=crypto.randomUUID(),script=`<script nonce="${nonce}">document.addEventListener("submit",e=>{const form=e.target;if(!form.matches("[data-question-ai-action]"))return;const button=form.querySelector("button");if(button.disabled){e.preventDefault();return}button.disabled=true;button.textContent="正在生成分析逻辑，请稍候…";});</script>`;
  const response=reply(application(view,panel+script,navCollapsed,path),status);
  response.headers.set("Content-Security-Policy",response.headers.get("Content-Security-Policy")+"; script-src 'nonce-"+nonce+"'");
  return response;
