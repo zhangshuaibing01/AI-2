@@ -1114,9 +1114,9 @@ async function analyzeTask(request, stmt, owner, master, url) {
     ? {model:row.model, stream:false, thinking:{type:"disabled"}, input:[{role:"user", content:[{type:"input_text", text:prompt}]}]}
     : {model:row.model, messages:[{role:"system", content:"你只输出合法 JSON，不要输出 Markdown。"},{role:"user", content:prompt}]};
   const budget=applyAiRequestLimits(payload,policy.limits,row.provider);if(!budget.ok)return jsonReply({ok:false,message:budget.error});
-  let res;
+  let res,requestMeta;
   try {
-    res = await fetch(address, {method:"POST", redirect:"error", signal:AbortSignal.timeout(45000), headers:{"Content-Type":"application/json", Authorization:"Bearer "+config.key}, body:JSON.stringify(payload)});
+    ({res,requestMeta}=await compatibleModelFetch(address,config.key,payload,45000));
   } catch (error) {
     return jsonReply({ok:false, message:error?.name === "TimeoutError" ? "模型请求超时，请稍后重试。" : "模型请求失败或响应无效，请稍后重试。"});
   }
@@ -1811,9 +1811,9 @@ async function callProductAnalysisModel(row, key, prompt, limits) {
     ? {model:row.model, stream:false, thinking:{type:"disabled"}, input:[{role:"user", content:[{type:"input_text", text:prompt}]}]}
     : {model:row.model, messages:[{role:"system", content:"你只输出合法 JSON，不要输出 Markdown。"}, {role:"user", content:prompt}]};
   const budget=applyAiRequestLimits(payload,limits,row.provider);if(!budget.ok)return budget;
-  let res;
+  let res,requestMeta;
   try {
-    res = await fetch(address, {method:"POST", redirect:"error", signal:AbortSignal.timeout(45000), headers:{"Content-Type":"application/json", Authorization:"Bearer " + key}, body:JSON.stringify(payload)});
+    ({res,requestMeta}=await compatibleModelFetch(address,key,payload,45000));
   } catch (error) {
     return {ok:false, error:error?.name === "TimeoutError" ? "模型请求超时，请稍后重试。" : "模型请求失败或响应无效，请稍后重试。"};
   }
@@ -1839,6 +1839,28 @@ async function callProductAnalysisModel(row, key, prompt, limits) {
   if (!report) return {ok:false, error:"AI 返回内容无法解析为结构化运营报告，请重试。"};
   return {ok:true, report};
 }
+// Only retry a rejected output-budget parameter; never retry auth, quota, or unrelated tool errors.
+async function compatibleModelFetch(address,key,payload,timeout){
+ const field=["max_output_tokens","max_completion_tokens","max_tokens"].find(k=>Object.hasOwn(payload,k))||"";
+ const requested=field?payload[field]:0;
+ const send=()=>fetch(address,{method:"POST",redirect:"error",signal:AbortSignal.timeout(timeout),headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify(payload)});
+ let res=await send(),effective=requested,parameter="",fallback=false;
+ if(res.status===400){
+  let e={};try{e=(await res.clone().json())?.error||{}}catch{}
+  const msg=String(e.message||""),param=String(e.param||e.parameter||"");
+  // Only expose known parameter names; never store raw error bodies in question records.
+  if(field&&(param===field||msg.toLowerCase().includes(field)))parameter=field;
+  const otherParam=param&&!["max_output_tokens","max_completion_tokens","max_tokens"].includes(param);
+  const invalid=String(e.code||"")==="InvalidParameter";
+  const limitRejected=parameter&&!/too (small|low)|minimum|at least|must be greater|最小|不得小于/i.test(msg);
+  // A generic InvalidParameter for an operator-supplied output above the compatibility budget may be tested once
+  // with a conservative positive budget. This is a compatibility retry, never a hidden global cap.
+  if(field&&requested>6000&&!otherParam&&(limitRejected||(invalid&&!/web_search|tool_choice|thinking|invalid model|context.length|input.length/i.test(msg)))){
+   effective=6000;payload[field]=effective;fallback=true;res=await send();
+  }
+ }
+ return {res,requestMeta:{requestedOutputTokens:requested,effectiveOutputTokens:effective,parameter,parameterFallback:fallback}};
+}
 export async function callP03Model(row, key, prompt, maxTokens = 6000, webSearch = false, limits = {inputChars:0,outputTokens:maxTokens}) {
   const ark = row.provider === "火山方舟";
   const openai = row.provider === "OpenAI";
@@ -1855,9 +1877,9 @@ export async function callP03Model(row, key, prompt, maxTokens = 6000, webSearch
     payload.input[0].content[0].text="必须调用 web_search 实际搜索公开网络，回答列出真实搜索引文及对应网址；不要用记忆中的网址代替搜索结果。\n"+prompt;
   }
   const budget=applyAiRequestLimits(payload,limits,row.provider);if(!budget.ok)return budget;
-  let res;
+  let res,requestMeta;
   try {
-    res = await fetch(address, {method:"POST", redirect:"error", signal:AbortSignal.timeout(60000), headers:{"Content-Type":"application/json", Authorization:"Bearer " + key}, body:JSON.stringify(payload)});
+    ({res,requestMeta}=await compatibleModelFetch(address,key,payload,60000));
   } catch (error) {
     return {ok:false, code:"network", provider:row.provider, model:row.model, error:error?.name === "TimeoutError" ? "模型请求超时，请稍后重试。" : "模型请求失败或响应无效，请稍后重试。"};
   }
@@ -1865,29 +1887,29 @@ export async function callP03Model(row, key, prompt, maxTokens = 6000, webSearch
     let detail = "",providerCode="";
     try { const problem = await res.json(); if (typeof problem?.error?.message === "string" && problem.error.message) detail = "：" + problem.error.message.slice(0, 160); if(/^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$/.test(problem?.error?.code||""))providerCode=problem.error.code; } catch {}
     const errors = {400:"模型或请求参数不受支持", 401:"API Key 无效", 402:"账户余额不足", 403:"模型权限不足", 404:"模型不可用", 429:"额度或请求频率受限"};
-    return {ok:false, code:"http_" + res.status, providerCode, provider:row.provider, model:row.model, error:"模型调用失败：" + (errors[res.status] || "服务暂不可用") + "（HTTP " + res.status + "）" + detail + "。"};
+    return {ok:false, code:"http_" + res.status, providerCode, requestMeta, provider:row.provider, model:row.model, error:"模型调用失败：" + (errors[res.status] || "服务暂不可用") + "（HTTP " + res.status + "）" + detail + "。"};
   }
   let data;
-  try { data = await res.json(); } catch { return {ok:false, code:"bad_response", provider:row.provider, model:row.model, error:"模型服务返回了无法识别的内容，请稍后重试。"}; }
+  try { data = await res.json(); } catch { return {ok:false, code:"bad_response",requestMeta, provider:row.provider, model:row.model, error:"模型服务返回了无法识别的内容，请稍后重试。"}; }
   if(webSearch){
     const messages=Array.isArray(data.output)?data.output.filter(x=>x.type==="message").flatMap(x=>x.content||[]):[];
     const citations=messages.flatMap(x=>Array.isArray(x.annotations)?x.annotations:[]).filter(x=>x.type==="url_citation").map(x=>x.url_citation||x).filter(x=>typeof x.url==="string"&&x.url.startsWith("https://")).map(x=>({url:x.url,title:x.title||""}));
     const unique=[...new Map(citations.map(x=>[x.url,x])).values()];
     const searched=Number(data.usage?.tool_usage?.web_search)||0;
-    return unique.length?{ok:true,data:{citations:unique},provider:row.provider,model:row.model}:{ok:false,code:"no_citations",searched,error:"联网搜索未返回可核实的来源引用。"};
+    return unique.length?{ok:true,data:{citations:unique},requestMeta,provider:row.provider,model:row.model}:{ok:false,code:"no_citations",searched,error:"联网搜索未返回可核实的来源引用。"};
   }
   const text = ark
     ? (typeof data.output_text === "string" ? data.output_text : Array.isArray(data.output) ? data.output.filter(item => item.type === "message").flatMap(item => Array.isArray(item.content) ? item.content : []).filter(part => part.type === "output_text").map(part => part.text || "").join("") : "")
     : data.choices?.[0]?.message?.content;
-  if (!(text || "").trim()) return {ok:false, code:"empty_text", provider:row.provider, model:row.model, error:"模型已响应，但未返回有效内容，请重试。"};
+  if (!(text || "").trim()) return {ok:false, code:"empty_text",requestMeta, provider:row.provider, model:row.model, error:"模型已响应，但未返回有效内容，请重试。"};
   let parsed = null;
   const clean = String(text).trim().replace(/^```(?:json)?\s*/i, "").replace(/```$/, "").trim();
   try { parsed = JSON.parse(clean); } catch {
     const start = clean.indexOf("{"), end = clean.lastIndexOf("}");
     if (start >= 0 && end > start) { try { parsed = JSON.parse(clean.slice(start, end + 1)); } catch {} }
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {const truncated=data.status==="incomplete"||data.choices?.[0]?.finish_reason==="length";return {ok:false,code:truncated?"output_truncated":"bad_json",provider:row.provider,model:row.model,error:truncated?"模型输出未完成或达到长度限制。":"AI 返回内容无法解析为结构化 JSON，请重试。"};}
-  return {ok:true, data:parsed, provider:row.provider, model:row.model};
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {const truncated=data.status==="incomplete"||data.choices?.[0]?.finish_reason==="length";return {ok:false,code:truncated?"output_truncated":"bad_json",requestMeta,provider:row.provider,model:row.model,error:truncated?"模型输出未完成或达到长度限制。":"AI 返回内容无法解析为结构化 JSON，请重试。"};}
+  return {ok:true, data:parsed,requestMeta, provider:row.provider, model:row.model};
 }
 const makeP03ModelCaller = (stmt, owner, master, scope, defaultCapability = "") => async ({prompt, model = "", maxTokens = 2800, webSearch = false, capability = "", purpose = ""}) => {
   const policy = await governedPrompt(stmt,owner,capability || capabilityForAction("plan",purpose) || defaultCapability,prompt);

@@ -421,6 +421,27 @@ test('K00 search request requires a real tool and only accepts provider citation
  }finally{globalThis.fetch=original}
 });
 
+test('model-rejected oversized output budget retries once, preserves request, and does not retry unrelated errors',async()=>{
+ const {callP03Model}=await import('../src/worker.mjs');
+ const row={provider:'火山方舟',model:'fixture'},original=globalThis.fetch;
+ const reply=()=>Response.json({output:[{type:'message',content:[{type:'output_text',text:'{"ok":true}'}]}]});
+ try{
+  for(const requested of [60000000,500000]){
+   const seen=[];
+   globalThis.fetch=async(_url,init)=>{const body=JSON.parse(init.body);seen.push(body);return seen.length===1?Response.json({error:{code:'InvalidParameter',message:'invalid request parameter'}},{status:400}):reply()};
+   const result=await callP03Model(row,'fixture','question',6000,false,{inputChars:0,outputTokens:requested});
+   assert.equal(result.ok,true);assert.equal(seen.length,2);assert.equal(seen[0].max_output_tokens,requested);assert.equal(seen[1].max_output_tokens,6000);assert.deepEqual(seen[0].input,seen[1].input);assert.equal(result.requestMeta.parameterFallback,true);assert.equal(result.requestMeta.effectiveOutputTokens,6000);
+  }
+  let calls=0;
+  globalThis.fetch=async(_url,init)=>{calls++;assert.equal(Object.hasOwn(JSON.parse(init.body),'max_output_tokens'),false);return reply()};
+  assert.equal((await callP03Model(row,'fixture','question',6000,false,{inputChars:0,outputTokens:0})).ok,true);assert.equal(calls,1);
+  calls=0;globalThis.fetch=async()=>{calls++;return Response.json({error:{code:'InvalidParameter',param:'tool_choice',message:'tool_choice not supported'}},{status:400})};
+  assert.equal((await callP03Model(row,'fixture','question',6000,true,{inputChars:0,outputTokens:500000})).ok,false);assert.equal(calls,1);
+  calls=0;globalThis.fetch=async()=>{calls++;return Response.json({error:{code:'Unauthorized'}},{status:401})};
+  assert.equal((await callP03Model(row,'fixture','question',6000,false,{inputChars:0,outputTokens:500000})).code,'http_401');assert.equal(calls,1);
+ }finally{globalThis.fetch=original}
+});
+
 test('K00 directory resumes beyond 50, deduplicates locales, keeps old queue and respects daily budget',async()=>{
  const {handleK00Action,renderK00,runK00ResearchTick}=await import('../src/k00.mjs');
  const db=new DatabaseSync(':memory:');
