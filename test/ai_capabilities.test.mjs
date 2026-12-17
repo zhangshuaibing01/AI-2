@@ -9,6 +9,11 @@ test('unique stable IDs, versioned configuration, real runtime guard and render'
  db.exec('INSERT INTO admin(id) VALUES(1)');
  const stmt=(sql,...args)=>{const s=db.prepare(sql);return {first:async()=>s.get(...args),all:async()=>({results:s.all(...args)}),run:async()=>({meta:s.run(...args)})}};
  assert.equal(new Set(AI_CAPABILITIES.map(c=>c.id)).size,AI_CAPABILITIES.length);
+ const active=AI_CAPABILITIES.filter(c=>c.active);
+ assert.equal(active.length,22);
+ for(const c of active){const g=await governedPrompt(stmt,1,c.id,'业务测试');assert.equal(g.ok,true,c.id);assert.ok(g.prompt.includes(c.id));assert.ok(g.prompt.includes('业务测试'))}
+ for(const c of AI_CAPABILITIES.filter(c=>!c.active))assert.equal((await governedPrompt(stmt,1,c.id,'test')).ok,false,c.id);
+
  assert.equal(capabilityForAction('market','alert_analyze'),'AI-P04-04');
  const id='AI-P10-03';
  assert.match((await governedPrompt(stmt,1,id,'business-json')).prompt,/AI-P10-03 · v1/);

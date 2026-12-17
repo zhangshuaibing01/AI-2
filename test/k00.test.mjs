@@ -403,6 +403,22 @@ test('K00 V2 autonomous research runs bounded discovery, real evidence, dedup an
   const page=await renderK00(DB,1,new URL(path+'?k00=tasks&task='+t3.number));assert.match(page,/id="research-detail"/);assert.match(page,/真实正文/);assert.ok(page.indexOf('id="research-detail"')<page.indexOf('data-research-progress'));
   db.prepare("UPDATE k00_research_tasks SET lease_until=unixepoch()+60 WHERE number=?").run(t3.number);
   const busy=await post({action:'research_step',number:String(t3.number)});assert.match(busy.redirect,/notice=busy#research-detail/);
+  // Simulate a completed failed directory fallback and retry the same research task.
+  db.prepare("UPDATE k00_research_tasks SET state='failed',lease_until=0,docs_processed=1 WHERE number=?").run(t3.number);
+  db.prepare("UPDATE k00_research_queue SET state='failed' WHERE task_no=?").run(t3.number);
+  const fresh='https://github.com/fixture/fresh-research';
+  const retryModel=async args=>{
+   if(args.webSearch){assert.match(args.prompt,/排除网址/);return {ok:false,code:'no_citations',searched:0}}
+   if(args.prompt.includes('没有联网工具'))return {ok:true,data:{sources:[{url:fresh,title:'新公开来源'},{url:'https://127.0.0.1/private'}]}};
+   return model(args);
+  };
+  const retry=await handleK00Action(DB,1,new Request(path,{method:'POST',headers:{Origin:origin},body:new URLSearchParams({action:'research_retry',number:String(t3.number)})}),null,retryModel);
+  assert.match(retry.redirect,/notice=step/);
+  const queued=db.prepare("SELECT q.state,q.note,d.url FROM k00_research_queue q JOIN k00_research_documents d ON d.id=q.document_id WHERE q.task_no=?").all(t3.number);
+  assert.ok(queued.some(r=>r.state==='failed'));assert.ok(queued.some(r=>r.state==='queued'&&r.url===fresh&&r.note.includes('未联网核验')));
+  assert.match(await renderK00(DB,1,new URL(path+'?k00=tasks&task='+t3.number)),/自主推荐/);
+  await runK00ResearchTick(DB,(_owner,args)=>retryModel(args));
+  assert.equal(db.prepare("SELECT state FROM k00_research_queue WHERE task_no=? AND document_id=(SELECT id FROM k00_research_documents WHERE url=?)").get(t3.number,fresh).state,'complete');
 
  }finally{globalThis.fetch=original;db.close()}
 });
