@@ -22,7 +22,7 @@ const metricLabel = (t) => (t?.metric_id || t?.feature_key || t?.kind || "接口
 
 function pageHead(tab, q, title, sub) {
   const err = q.get("p12_err") || "", msg = q.get("p12_msg") || "";
-  return `<section class="m5-card p12-card"><div class="p12-subhead"><div><h1>${e(title)}</h1><p class="m5-sub">${sub}</p></div><div class="p12-actions"><a class="button-link" href="/integrations/connections">软件接入</a><a class="button-link" href="/integrations/stores">客户与店铺</a><a class="button-link" href="/integrations/mapping">数据能力与映射</a><a class="button-link" href="/integrations/permissions">接口权限</a><a class="button-link" href="/integrations/history">测试与运行记录</a></div></div></section>${err ? `<p class="m5-alert error" role="alert">${e(err)}</p>` : ""}${msg ? `<p class="m5-alert ok">${e(msg)}</p>` : ""}`;
+  return `<section class="m5-card p12-card"><div class="p12-subhead"><div><h1>${e(title)}</h1><p class="m5-sub">${sub}</p></div></div></section>${err ? `<p class="m5-alert error" role="alert">${e(err)}</p>` : ""}${msg ? `<p class="m5-alert ok">${e(msg)}</p>` : ""}`;
 }
 
 export const P12_CSS = `
