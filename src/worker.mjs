@@ -1,4 +1,4 @@
-import {renderK00,renderK00Review,handleK00Action,K00_CSS} from "./k00.mjs";
+import {renderK00,renderK00Review,renderK00Management,handleK00Action,K00_CSS} from "./k00.mjs";
 import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Data, handleP03Action, renderP03Page} from "./plans.mjs";
 import {handleP04Action, renderMarketPage} from "./market.mjs";
 import {handleP05Action, renderKeywordsPage, KW_CSS} from "./keywords.mjs";
@@ -3148,7 +3148,7 @@ async function handle(request, db, master, browser) {
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
   const integrationPaths = ["/integrations","/integrations/connections","/integrations/stores","/integrations/mapping","/integrations/permissions","/integrations/history"];
-  if ((request.method==="POST" && ["/products/plan","/products/market","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/knowledge/organize","/knowledge/review","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
+  if ((request.method==="POST" && ["/products/plan","/products/market","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/rules","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));
@@ -3162,16 +3162,15 @@ async function handle(request, db, master, browser) {
       }
       if(get)return reply(application(views.get(path),await renderK00(db,session.admin_id,url),navCollapsed,path));
     }
-    if (["/knowledge/review","/knowledge/rules"].includes(path)) {
+    if (["/knowledge/review","/knowledge/rules","/knowledge/manage","/knowledge"].includes(path)) {
       if(request.method==="POST"){
         const result=await handleK00Action(db,session.admin_id,request,browser,async args=>makeP03ModelCaller(stmt,session.admin_id,master,{modelRows:(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC,model",session.admin_id).all()).results})(args));
         if(result.redirect)return redirect(result.redirect);
         if(result.status===403||result.status===415)return reply(escapeText(result.error),result.status);
-        return reply(application(views.get(path),await renderK00Review(db,session.admin_id,url,result.error),navCollapsed,path),result.status||400);
+        return reply(application(views.get(path),await (["/knowledge","/knowledge/manage"].includes(path)?renderK00Management(db,session.admin_id,url,result.error):renderK00Review(db,session.admin_id,url,result.error)),navCollapsed,path),result.status||400);
       }
-      if(get)return reply(application(views.get(path),await renderK00Review(db,session.admin_id,url),navCollapsed,path));
+      if(get)return reply(application(views.get(path),await (["/knowledge","/knowledge/manage"].includes(path)?renderK00Management(db,session.admin_id,url):renderK00Review(db,session.admin_id,url)),navCollapsed,path));
     }
-    if(get && ["/knowledge","/knowledge/manage"].includes(path))return reply(application(views.get(path),'<div class="k00"><section class="k00-hero"><div class="k00-head"><div><h2>运营知识库</h2><p class="k00-muted">知识管理待接入；可先登记官方来源、研究需求及检查公开资料。</p></div><a class="k00-primary" href="/knowledge/organize">进入知识采集器</a></div></section></div>',navCollapsed,path));
     if (get && path==="/settings") return reply(application(settingsView,settingsPanel(navCollapsed),navCollapsed,path));
     if (request.method==="POST" && path==="/ai/connections") return connectModel(request,stmt,session.admin_id,master);
     if (get && ["/ai","/ai/connections"].includes(path)) return modelPage(stmt,session.admin_id,"",{},200,navCollapsed,path);

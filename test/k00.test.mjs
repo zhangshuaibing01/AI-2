@@ -16,7 +16,7 @@ test('K00 public URL validation and evidence extraction',async()=>{
 });
 test('K00 authenticated page, source CRUD, research and records',async()=>{
  const db=new DatabaseSync(':memory:');
- for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0019_k00_official_rules.sql',import.meta.url),'utf8'));
  db.prepare('INSERT INTO admin(id) VALUES(1)').run();
  const token='a'.repeat(64),hash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))).toString('hex');
@@ -25,7 +25,7 @@ test('K00 authenticated page, source CRUD, research and records',async()=>{
  const origin='https://ai-2.example',path='/knowledge/organize';
  const request=(p=path,body,authenticated=true,from=origin)=>worker.fetch(new Request(origin+p,{method:body?'POST':'GET',headers:{Origin:from,Cookie:authenticated?'__Host-ai2_session='+token:''},body:body&&new URLSearchParams(body)}),{DB});
  assert.equal((await request(path,null,false)).status,303);
- assert.match(await (await request('/knowledge')).text(),/进入知识采集器/);
+ assert.match(await (await request('/knowledge')).text(),/知识管理/);
  assert.match(await (await request()).text(),/知识采集器/);
  assert.match(await (await request()).text(),/周期自动检查/);
  const fields={action:'source_create',title:'参考价测试',url:sourceUrl,marketplace:'US',kind:'政策文档',interval_hours:'168'};
@@ -115,7 +115,7 @@ test('K00 directory shell needs rendered evidence; links stay in official docume
 test('K00 AI active research, evidence validation, model selection, approval and audit',async()=>{
  const {handleK00Action,renderK00Review,normalizeK00Structure}=await import('../src/k00.mjs');
  const db=new DatabaseSync(':memory:');
- for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
  db.prepare('INSERT INTO admin(id) VALUES(1)').run();
  db.prepare("INSERT INTO model_connections(owner_id,model,provider,encrypted_config) VALUES(1,'fixture-model','fixture-provider','not-a-real-key')").run();
  const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}}};
@@ -180,5 +180,43 @@ test('K00 automatic publication migration backfills only successfully collected 
  assert.deepEqual(db.prepare("SELECT version FROM k00_rule_candidates WHERE state='approved' ORDER BY version").all().map(x=>x.version),[1,2]);
  assert.equal(db.prepare("SELECT count(*) n FROM k00_auto_publications").get().n,2);
  assert.equal(db.prepare("SELECT count(*) n FROM k00_rule_candidates WHERE state='pending'").get().n,2);
+ db.close();
+});
+
+test('AI applicability: source group, single overrides, filters, retained and isolated decisions',async()=>{
+ const {handleK00Action,renderK00Management,normalizeApplicability}=await import('../src/k00.mjs');
+ const db=new DatabaseSync(':memory:');
+ for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+ db.prepare('INSERT INTO admin(id) VALUES(1)').run();
+ db.prepare("INSERT INTO model_connections(owner_id,model,provider,encrypted_config) VALUES(1,'fixture-model','fixture-provider','fake')").run();
+ db.prepare("INSERT INTO k00_sources(id,owner_id,title,url,marketplace,kind) VALUES('s',1,'测试官方目录',?,'US','政策文档')").run(sourceUrl);
+ db.prepare("INSERT INTO k00_checks(id,owner_id,source_id,source_revision,source_url,state,http_status,note) VALUES('a',1,'s',1,?,'initial',200,'test')").run(sourceUrl);
+ const evidence='Synthetic fixture rule for a promotion price. Not actual Amazon policy.';
+ for(const [id,title] of [['c1','促销测试甲'],['c2','沟通测试乙'],['c3','促销测试丙']]){
+  db.prepare("INSERT INTO k00_rule_candidates(id,owner_id,source_id,check_id,source_url,marketplace,kind,rule_key,content_hash,title,evidence,state,version) VALUES(?,1,'s','a',?,'US','政策文档',?,?,?,?, 'approved',1)").run(id,sourceUrl,id,id+'hash',title,evidence);
+ }
+ const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}}};
+ const base='https://ai-2.example/knowledge/rules';
+ const list=filter=>renderK00Management(DB,1,new URL(base+'?ai_status='+filter));
+ let calls=0;
+ const good=(id)=>({candidate_id:id,outcome:'applicable',reason:'测试理由',quote:evidence,mappings:[{module:'P06',feature:'促销价格',scenario:'设置促销时',consideration:'测试注意项'}]});
+ const fake=async({prompt})=>{
+  calls++;assert.match(prompt,/P14/);assert.match(prompt,/不翻译整篇规则/);
+  return {ok:true,data:{items:[good('c1'),{candidate_id:'c2',outcome:'not_applicable',reason:'不存在当前功能',quote:evidence,mappings:[]}, {...good('c3'),quote:'fabricated evidence that is not present'}]}};
+ };
+ const post=(fields,owner=1)=>handleK00Action(DB,owner,new Request(base,{method:'POST',headers:{Origin:new URL(base).origin},body:new URLSearchParams(fields)}),null,fake);
+ assert.match(await list('unjudged'),/未AI判定 \(3\)/);
+ assert.equal(normalizeApplicability({...good('c1'),mappings:[{...good('c1').mappings[0],module:'P99'}]},{id:'c1',evidence}),null);
+ assert.equal((await post({action:'app_group_toggle',scope:'source',id:'s',enabled:'1'},2)).status,404);
+ assert.match((await post({action:'app_group_toggle',scope:'source',id:'s',enabled:'1'})).redirect,/app_run/);
+ assert.equal(calls,1);
+ assert.equal(db.prepare('SELECT count(*) n FROM k00_applicability_results').get().n,2);
+ const judged=await list('judged');assert.match(judged,/设置促销时/);assert.match(judged,/目前不适用于 AI-2/);assert.doesNotMatch(judged,/促销测试丙/);
+ assert.match(await list('unjudged'),/促销测试丙/);
+ assert.match(await renderK00Management(DB,1,new URL('https://ai-2.example/knowledge/manage?ai_status=judged')),/设置促销时/);
+ await post({action:'app_group_toggle',scope:'source',id:'s',enabled:'0'});assert.equal(calls,1);assert.match(await list('judged'),/已AI判定 \(2\)/);
+ await post({action:'app_single_toggle',id:'c3',enabled:'1'});assert.equal(calls,2);assert.equal(db.prepare('SELECT enabled FROM k00_applicability_switches WHERE candidate_id=?').get('c3').enabled,1);
+ assert.equal(db.prepare('SELECT count(*) n FROM k00_applicability_results').get().n,2);
+ assert.doesNotMatch(await renderK00Management(DB,2,new URL(base)),/促销测试甲/);
  db.close();
 });

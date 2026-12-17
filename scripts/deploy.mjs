@@ -73,6 +73,10 @@ const autoMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts/"+
 const autoResult=await autoMigrated.json();
 if(!autoMigrated.ok||!autoResult.success)throw Error("K00 automatic publication migration failed: HTTP "+autoMigrated.status+" "+JSON.stringify(autoResult.errors||[]).slice(0,500));
 console.log("K00 automatic rule publication migration verified");
+const applicabilityMigration=await readFile("migrations/0023_k00_applicability.sql","utf8");
+const applicabilityMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:applicabilityMigration})});
+if(!applicabilityMigrated.ok||!(await applicabilityMigrated.json()).success)throw Error("K00 applicability migration failed: HTTP "+applicabilityMigrated.status);
+console.log("K00 applicability migration verified");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {
