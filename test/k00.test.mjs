@@ -16,7 +16,7 @@ test('K00 public URL validation and evidence extraction',async()=>{
 });
 test('K00 authenticated page, source CRUD, research and records',async()=>{
  const db=new DatabaseSync(':memory:');
- for(const name of ['0001_admin.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0019_k00_official_rules.sql',import.meta.url),'utf8'));
  db.prepare('INSERT INTO admin(id) VALUES(1)').run();
  const token='a'.repeat(64),hash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))).toString('hex');
@@ -90,4 +90,47 @@ test('K00 directory shell needs rendered evidence; links stay in official docume
  assert.equal(result.state,'initial');
  assert.equal(result.points.length,0);
  assert.deepEqual(result.links,['https://sellercentral.amazon.com/help/hub/reference/external/G123?locale=en-US']);
+});
+
+test('K00 AI active research, evidence validation, model selection, approval and audit',async()=>{
+ const {handleK00Action,renderK00Review,normalizeK00Structure}=await import('../src/k00.mjs');
+ const db=new DatabaseSync(':memory:');
+ for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+ db.prepare('INSERT INTO admin(id) VALUES(1)').run();
+ db.prepare("INSERT INTO model_connections(owner_id,model,provider,encrypted_config) VALUES(1,'fixture-model','fixture-provider','not-a-real-key')").run();
+ const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}}};
+ const origin='https://ai-2.example',path='/knowledge/organize';
+ const post=(fields,callModel,owner=1,from=origin)=>handleK00Action(DB,owner,new Request(origin+path,{method:'POST',headers:{Origin:from},body:new URLSearchParams(fields)}),null,callModel);
+ const root='https://sellercentral.amazon.com/help/hub/reference/external/G521?locale=en-US';
+ await post({action:'source_create',title:'测试政策',url:root,marketplace:'US',kind:'政策文档',interval_hours:'168'});
+ await post({action:'requirement_create',title:'政策测试',question:'核实测试统计期',marketplace:'US',module:'P06',priority:'重要'});
+ const source=db.prepare('SELECT * FROM k00_sources').get(),req=db.prepare('SELECT * FROM k00_requirements').get();
+ const evidence='Test-only example policy: sellers may apply an example 7 day window, except fixture-only exclusions. This is not a real Amazon policy.';
+ const original=globalThis.fetch;let calls=0;
+ const fake=async ({prompt,model})=>{
+  calls++;assert.equal(model,'fixture-model');
+  if(calls===1){assert.match(prompt,/核实测试统计期/);return {ok:true,data:{selected_ids:[source.id,'untrusted-id'],research_points:['测试'],reason:'选择官方测试目录'}}}
+  const c=db.prepare('SELECT * FROM k00_rule_candidates WHERE owner_id=1').get();
+  assert.ok(c);assert.match(prompt,/Test-only example policy/);
+  return {ok:true,data:{items:[{candidate_id:c.id,title:'测试规则',summary:'仅测试规则',scope:'US 测试',conditions:['仅夹具'],parameters:[{name:'测试窗口',value:'7',unit:'day',window:'7 day',basis:'example 7 day window'}],exceptions:['fixture-only exclusions'],actions:['仅测试建议'],unknowns:['生效日期'],effective_date:'2026-01-01',module:'P06',quote:evidence},{candidate_id:'unknown',title:'fake',quote:'fabricated evidence'}],gaps:[]}};
+ };
+ try{
+  globalThis.fetch=async url=>new Response(url===root?'<main><h1>Program policies</h1><a href="/help/hub/reference/external/G123">Example test policy</a></main>':'<main><h1>Example policy</h1><p>'+evidence+'</p></main>',{headers:{'Content-Type':'text/html'}});
+  assert.equal((await post({action:'requirement_research',id:req.id,model:'fixture-model'},fake,2)).status,409);
+  assert.equal((await post({action:'requirement_research',id:req.id,model:'fixture-model'},fake,1,'https://evil.example')).status,403);
+  const result=await post({action:'requirement_research',id:req.id,model:'fixture-model'},fake);
+  assert.match(result.redirect,/k00=ai/);assert.equal(calls,2);
+  assert.ok(db.prepare('SELECT label FROM k00_document_labels').get());
+  const run=db.prepare('SELECT * FROM k00_ai_runs').get();assert.equal(run.state,'partial');
+  const s=db.prepare('SELECT * FROM k00_ai_structures').get();assert.ok(s);
+  const payload=JSON.parse(s.payload_json);assert.equal(payload.effective_date,'官方片段未明确');assert.equal(payload.parameters[0].value,'7');
+  const c=db.prepare('SELECT * FROM k00_rule_candidates WHERE id=?').get(s.candidate_id);
+  assert.equal(normalizeK00Structure({candidate_id:c.id,title:'bad',summary:'bad',scope:'US',quote:'not found in official source evidence'},c),null);
+  assert.match(await renderK00Review(DB,1,new URL(origin+'/knowledge/review')),/测试规则/);
+  assert.doesNotMatch(await renderK00Review(DB,2,new URL(origin+'/knowledge/review')),/测试规则/);
+  assert.equal((await post({action:'candidate_approve',id:c.id})).status,409);
+  assert.match((await post({action:'candidate_approve',id:c.id,ai_run_id:s.run_id})).redirect,/knowledge\/rules/);
+  assert.match(await renderK00Review(DB,1,new URL(origin+'/knowledge/rules')),/测试规则/);
+  assert.match(await renderK00Review(DB,1,new URL(origin+'/knowledge/rules')),/已发布 V1/);
+ }finally{globalThis.fetch=original;db.close()}
 });

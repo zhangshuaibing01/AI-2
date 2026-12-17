@@ -3155,7 +3155,7 @@ async function handle(request, db, master, browser) {
     if (request.method==="POST" && path==="/nav/toggle") return toggleNav(request,url);
     if (path==="/knowledge/organize") {
       if (request.method==="POST") {
-        const result=await handleK00Action(db,session.admin_id,request,browser);
+        const result=await handleK00Action(db,session.admin_id,request,browser,async args=>makeP03ModelCaller(stmt,session.admin_id,master,{modelRows:(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC,model",session.admin_id).all()).results})(args));
         if(result.redirect)return redirect(result.redirect);
         if(result.status===403||result.status===415)return reply(escapeText(result.error),result.status);
         return reply(application(views.get(path),await renderK00(db,session.admin_id,url,result.error,result.tab),navCollapsed,path),result.status||400);
@@ -3164,7 +3164,7 @@ async function handle(request, db, master, browser) {
     }
     if (["/knowledge/review","/knowledge/rules"].includes(path)) {
       if(request.method==="POST"){
-        const result=await handleK00Action(db,session.admin_id,request,browser);
+        const result=await handleK00Action(db,session.admin_id,request,browser,async args=>makeP03ModelCaller(stmt,session.admin_id,master,{modelRows:(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC,model",session.admin_id).all()).results})(args));
         if(result.redirect)return redirect(result.redirect);
         if(result.status===403||result.status===415)return reply(escapeText(result.error),result.status);
         return reply(application(views.get(path),await renderK00Review(db,session.admin_id,url,result.error),navCollapsed,path),result.status||400);
