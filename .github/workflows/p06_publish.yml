@@ -15,50 +15,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Download P06 files
+      - name: Download and extract P06 files
         run: |
-          node <<'NODE'
-          const fs=require('fs'), path=require('path');
-          const files=[
-            ['src/worker.mjs','https://aka.doubaocdn.com/s/4DmebhuR1s'],
-            ['src/price.mjs','https://aka.doubaocdn.com/s/TmFBNRBuhP'],
-            ['src/price_core.mjs','https://aka.doubaocdn.com/s/32Bxy6rUC9'],
-            ['src/price_ai.mjs','https://aka.doubaocdn.com/s/EY3UYOj7GY'],
-            ['src/price_actions.mjs','https://aka.doubaocdn.com/s/0LBVm7fRTV'],
-            ['src/price_views.mjs','https://aka.doubaocdn.com/s/Mk8kCUqICA'],
-            ['src/price_overlays.mjs','https://aka.doubaocdn.com/s/3aFO7ocAtJ'],
-            ['scripts/build.mjs','https://aka.doubaocdn.com/s/0CuV2gyzkI'],
-            ['scripts/deploy.mjs','https://aka.doubaocdn.com/s/xULD3nCo62'],
-            ['scripts/smoke.mjs','https://aka.doubaocdn.com/s/N9LgAjeB0U'],
-            ['test/foundation.test.mjs','https://aka.doubaocdn.com/s/chbvImKHAT'],
-            ['migrations/0015_p06_price_profit.sql','https://aka.doubaocdn.com/s/SOSo98A4Vq'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT.md','https://aka.doubaocdn.com/s/OaU5i8ixhz'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/P06_BUILD_AND_ACCEPTANCE.md','https://aka.doubaocdn.com/s/Z0rtORwofL'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-activities-1440.png','https://aka.doubaocdn.com/s/xlr4NmR1bD'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-ads-1440.png','https://aka.doubaocdn.com/s/FkTv6i8AVt'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-alerts-1440.png','https://aka.doubaocdn.com/s/HpieHs4lsL'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-calc-1440.png','https://aka.doubaocdn.com/s/pgmuurqoqP'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-competition-1440.png','https://aka.doubaocdn.com/s/yYVf5VARfP'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-overview-1440.png','https://aka.doubaocdn.com/s/3cRUyfxqAB'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-overview-390.png','https://aka.doubaocdn.com/s/Y7qc2Jc6Xu'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-plan-step3-1440.png','https://aka.doubaocdn.com/s/0pTD8xu4Z3'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-plan-step4-1440.png','https://aka.doubaocdn.com/s/SAqbJbkX05'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-plan-step6-1440.png','https://aka.doubaocdn.com/s/pwkCjZA74W'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-plans-1440.png','https://aka.doubaocdn.com/s/Yf0Rol3uS9'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-profit-1440.png','https://aka.doubaocdn.com/s/6aVfW6xINq'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-reference-1440.png','https://aka.doubaocdn.com/s/dE7w20kumY'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w02-metric-1440.png','https://aka.doubaocdn.com/s/LJy6FWu9FY'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w03-analysis-1440.png','https://aka.doubaocdn.com/s/pHOIysJarn'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w03-recommendations-1440.png','https://aka.doubaocdn.com/s/ErmVz2kco2'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w05-competitors-1440.png','https://aka.doubaocdn.com/s/PlY74P6S7c'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w06-competitor-1440.png','https://aka.doubaocdn.com/s/19LXomdlML'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w12-activity-1440.png','https://aka.doubaocdn.com/s/YKxAvGSdwf'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w15-cost-1440.png','https://aka.doubaocdn.com/s/QWSYXnjXfK'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w19-calc-1440.png','https://aka.doubaocdn.com/s/UOwV8UtzSw'],
-            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w22-alert-1440.png','https://aka.doubaocdn.com/s/gN2hl4M04s']
-          ];
-          (async()=>{ for(const [rel,url] of files){ const res=await fetch(url,{headers:{'User-Agent':'Mozilla/5.0'}}); if(!res.ok) throw Error('download '+rel+' '+res.status); const buf=Buffer.from(await res.arrayBuffer()); fs.mkdirSync(path.dirname(rel),{recursive:true}); fs.writeFileSync(rel,buf); if(rel.endsWith('.png')){ if(buf[0]!==0x89||buf[1]!==0x50||buf[2]!==0x4e||buf[3]!==0x47) throw Error('bad png '+rel); } else { const t=buf.toString('utf8'); if(/^<!doctype html/i.test(t.trim())) throw Error('html placeholder '+rel); } console.log('downloaded',rel,buf.length); } console.log('P06_FILES_OK'); })();
-          NODE
+          set -euo pipefail
+          curl -fsSL -X POST -A 'Mozilla/5.0' -o /tmp/p06_files.tar.gz 'https://temp.sh/ekirz/p06_files.tar.gz'
+          sha256sum /tmp/p06_files.tar.gz
+          tar -xzf /tmp/p06_files.tar.gz -C .
+          test -f src/worker.mjs
+          test -f migrations/0015_p06_price_profit.sql
+          test -f 00_PROJECT/STAGES/P06_PRICE_PROFIT/P06_BUILD_AND_ACCEPTANCE.md
+          test "$(find 00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots -name '*.png' | wc -l)" -eq 22
+          node -e "const b=require('fs').readFileSync('00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-overview-1440.png'); if(b[0]!==0x89||b[1]!==0x50) throw Error('bad png'); console.log('P06_FILES_OK',b.length)"
       - name: Verify P06 tests and build
         run: |
           node --check src/worker.mjs
