@@ -90,20 +90,27 @@ test('K00 authenticated page, source CRUD, research and records',async()=>{
  assert.equal((await request(path,{action:'requirement_create',title:'参考价研究',question:'研究价格规则',marketplace:'US',module:'P06',priority:'重要'})).status,303);
  assert.match(await (await request(path+'?k00=requirements')).text(),/参考价研究/);
  assert.equal(db.prepare('SELECT state FROM k00_requirements').get().state,'draft');
- // Overview has one row per source, preserves last check across archival/source revision changes,
- // and keeps the complete log separately accessible.
+ // All collector routes use the same three-tab shell, with historical evidence still available.
  const overview=await (await request(path+'?k00=overview')).text();
- assert.match(overview,/<h2>知识采集器<\/h2>/);
- assert.doesNotMatch(overview,/AI知识整理/);
- assert.match(overview,/来源名称/);
- assert.match(overview,/最近采集时间/);
- assert.equal((overview.match(/已编辑/g)||[]).length,1);
- assert.match(overview,/已编辑 <span[^>]*>已归档<\/span>/);
+ assert.match(overview,/data-collector-page="tasks"/);
+ assert.match(overview,/参考价研究/);
+ const sources=await (await request(path+'?k00=sources')).text();
+ assert.match(sources,/data-collector-page="sources"/);
+ assert.match(sources,/来源名称/);
+ assert.match(sources,/最近采集时间/);
+ assert.match(sources,/已编辑<\/strong> <span[^>]*>已归档<\/span>/);
  const last=db.prepare('SELECT id FROM k00_checks WHERE source_id=? ORDER BY created_at DESC,id DESC LIMIT 1').get(source.id);
- assert.match(overview,new RegExp('detail='+last.id));
+ assert.match(sources,new RegExp('detail='+last.id));
  assert.match(await (await request(path+'?k00=overview&detail='+last.id)).text(),/采集证据/);
  const fullLog=await (await request(path+'?k00=runs')).text();
- assert.equal((fullLog.match(/已编辑/g)||[]).length,3);
+ assert.match(fullLog,/采集历史/);
+ assert.match(fullLog,/首次获取/);
+ for(const tab of ['tasks','sources','ai','overview','requirements','changes','runs']){
+  const html=await (await request(path+'?k00='+tab)).text();
+  assert.match(html,/data-collector-page="(?:tasks|sources|ai)"/);
+  assert.equal((html.match(/aria-label="知识采集器"/g)||[]).length,1);
+  assert.doesNotMatch(html,/<h2>知识采集器<\/h2>|拟定复核频率|周期自动检查（P09）|新增研究需求/);
+ }
 
  db.close();
 });
@@ -327,6 +334,15 @@ test('K00 V2 autonomous research runs bounded discovery, real evidence, dedup an
   assert.equal(task.state,'complete',task.note);assert.equal(task.useful,2);assert.equal(reads,2);
   assert.equal(db.prepare("SELECT state FROM k00_rule_candidates WHERE title='官方测试规则'").get().state,'approved');
   assert.equal(db.prepare("SELECT state FROM k00_rule_candidates WHERE title='第三方测试方法'").get().state,'pending');
+  const sourcesPage=await renderK00(DB,1,new URL(path+'?k00=sources'));
+  assert.match(sourcesPage,/data-collector-page="sources"/);
+  assert.match(sourcesPage,/已读 1\/1/);
+  assert.match(sourcesPage,/第三方公开知识/);
+  const recordsPage=await renderK00(DB,1,new URL(path+'?k00=ai'));
+  assert.match(recordsPage,/data-collector-page="ai"/);
+  assert.match(recordsPage,/第三方测试方法/);
+  assert.match(recordsPage,/官方测试规则/);
+  assert.doesNotMatch(recordsPage,/K00 · 公开来源与采集记录/);
   const review=await renderK00Review(DB,1,new URL(origin+'/knowledge/review'));assert.match(review,/第三方测试方法/);assert.match(review,/测试运营场景/);
   const knowledge=await renderK00Management(DB,1,new URL(origin+'/knowledge/manage'));assert.match(knowledge,/官方测试规则/);assert.doesNotMatch(knowledge,/第三方测试方法/);
   const candidate=db.prepare("SELECT c.id,z.run_id FROM k00_rule_candidates c JOIN k00_ai_structures z ON z.candidate_id=c.id WHERE c.title='第三方测试方法'").get();
