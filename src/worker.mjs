@@ -1,4 +1,4 @@
-import {renderK00,renderK00Review,renderK00Management,renderK00Questions,handleK00Action,K00_CSS} from "./k00.mjs";
+import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,handleK00Action,K00_CSS} from "./k00.mjs";
 import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Data, handleP03Action, renderP03Page} from "./plans.mjs";
 import {handleP04Action, renderMarketPage} from "./market.mjs";
 import {handleP05Action, renderKeywordsPage, KW_CSS} from "./keywords.mjs";
@@ -1832,14 +1832,16 @@ async function callProductAnalysisModel(row, key, prompt) {
   if (!report) return {ok:false, error:"AI 返回内容无法解析为结构化运营报告，请重试。"};
   return {ok:true, report};
 }
-async function callP03Model(row, key, prompt, maxTokens = 2800) {
+async function callP03Model(row, key, prompt, maxTokens = 2800, webSearch = false) {
   const limit = Math.min(6000, Math.max(800, Number(maxTokens) || 2800));
   const ark = row.provider === "火山方舟";
   const openai = row.provider === "OpenAI";
+  if(webSearch&&!ark)return {ok:false,code:"search_unavailable",error:"当前模型未接入联网搜索；请使用支持联网工具的火山方舟模型。"};
   const address = ark ? "https://ark.cn-beijing.volces.com/api/v3/responses" : openai ? "https://api.openai.com/v1/chat/completions" : "https://api.deepseek.com/chat/completions";
   const payload = ark
     ? {model:row.model, stream:false, thinking:{type:"disabled"}, max_output_tokens:limit, input:[{role:"user", content:[{type:"input_text", text:prompt}]}]}
     : {model:row.model, messages:[{role:"system", content:"你只输出合法 JSON，不要输出 Markdown。"}, {role:"user", content:prompt}], [openai ? "max_completion_tokens" : "max_tokens"]:limit};
+  if(webSearch){payload.tools=[{type:"web_search",limit:10,max_keyword:2}];payload.max_tool_calls=2;}
   let res;
   try {
     res = await fetch(address, {method:"POST", redirect:"error", signal:AbortSignal.timeout(60000), headers:{"Content-Type":"application/json", Authorization:"Bearer " + key}, body:JSON.stringify(payload)});
@@ -1854,6 +1856,11 @@ async function callP03Model(row, key, prompt, maxTokens = 2800) {
   }
   let data;
   try { data = await res.json(); } catch { return {ok:false, code:"bad_response", provider:row.provider, model:row.model, error:"模型服务返回了无法识别的内容，请稍后重试。"}; }
+  if(webSearch){
+    const messages=Array.isArray(data.output)?data.output.filter(x=>x.type==="message").flatMap(x=>x.content||[]):[];
+    const citations=messages.flatMap(x=>x.annotations||[]).filter(x=>x.type==="url_citation"&&typeof x.url==="string").map(x=>({url:x.url,title:x.title||""}));
+    return citations.length?{ok:true,data:{citations},provider:row.provider,model:row.model}:{ok:false,code:"no_citations",error:"联网搜索未返回可核实的来源引用。"};
+  }
   const text = ark
     ? (typeof data.output_text === "string" ? data.output_text : Array.isArray(data.output) ? data.output.filter(item => item.type === "message").flatMap(item => Array.isArray(item.content) ? item.content : []).filter(part => part.type === "output_text").map(part => part.text || "").join("") : "")
     : data.choices?.[0]?.message?.content;
@@ -1867,7 +1874,7 @@ async function callP03Model(row, key, prompt, maxTokens = 2800) {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {ok:false, code:"bad_json", provider:row.provider, model:row.model, error:"AI 返回内容无法解析为结构化 JSON，请重试。"};
   return {ok:true, data:parsed, provider:row.provider, model:row.model};
 }
-const makeP03ModelCaller = (stmt, owner, master, scope) => async ({prompt, model = "", maxTokens = 2800}) => {
+const makeP03ModelCaller = (stmt, owner, master, scope) => async ({prompt, model = "", maxTokens = 2800, webSearch = false}) => {
   const rows = Array.isArray(scope.modelRows) ? scope.modelRows : [];
   if (!rows.length) return {ok:false, code:"no_model", error:"尚未配置已验证 AI 模型，无法执行 AI 生成/分析。"};
   const chosen = model ? rows.find(row => row.model === model) : rows[0];
@@ -1878,7 +1885,7 @@ const makeP03ModelCaller = (stmt, owner, master, scope) => async ({prompt, model
   let config;
   try { config = await decryptConfig(master, [owner, "model", row.model], row.encrypted_config); } catch { return {ok:false, code:"decrypt", provider:row.provider, model:row.model, error:"模型配置无法读取，请重新连接模型。"}; }
   if (!config || typeof config.key !== "string" || !config.key) return {ok:false, code:"decrypt", provider:row.provider, model:row.model, error:"模型配置无法读取，请重新连接模型。"};
-  return await callP03Model(row, config.key, prompt, maxTokens);
+  return await callP03Model(row, config.key, prompt, maxTokens, webSearch);
 };
 function buildProductProcess({histories, stageTargets, tasks, events, reports, drafts, today}) {
   const taskMap = new Map(tasks.map(task => [task.id, task]));
@@ -3209,6 +3216,13 @@ function knowledgeManagementReply(view,panel,navCollapsed,path,status=200){
   return response;
 }
 
+function knowledgeCollectorReply(view,panel,navCollapsed,path,status=200){
+ const nonce=crypto.randomUUID();
+ const script=`<script nonce="${nonce}">(()=>{let busy=false;setInterval(async()=>{const root=document.querySelector("[data-ai-management]");if(!root||root.dataset.aiBusy!=="1"||busy)return;busy=true;try{const r=await fetch(location.href,{credentials:"same-origin",cache:"no-store"});if(!r.ok)return;const d=new DOMParser().parseFromString(await r.text(),"text/html");const next=d.querySelector("[data-ai-management]");if(!next)return;for(const selector of ["[data-research-progress]","[data-research-detail]"]){const a=root.querySelector(selector),b=next.querySelector(selector);if(a&&b)a.replaceWith(b)}root.dataset.aiBusy=next.dataset.aiBusy;}catch{}finally{busy=false}},5000)})();</script>`;
+ const response=reply(application(view,panel+script,navCollapsed,path),status);
+ response.headers.set("Content-Security-Policy",response.headers.get("Content-Security-Policy")+"; script-src 'nonce-"+nonce+"'; connect-src 'self'");
+ return response;
+}
 async function handle(request, db, master, browser) {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -3238,9 +3252,9 @@ async function handle(request, db, master, browser) {
         const result=await handleK00Action(db,session.admin_id,request,browser,async args=>makeP03ModelCaller(stmt,session.admin_id,master,{modelRows:(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC,model",session.admin_id).all()).results})(args));
         if(result.redirect)return redirect(result.redirect);
         if(result.status===403||result.status===415)return reply(escapeText(result.error),result.status);
-        return reply(application(views.get(path),await renderK00(db,session.admin_id,url,result.error,result.tab),navCollapsed,path),result.status||400);
+        return knowledgeCollectorReply(views.get(path),await renderK00(db,session.admin_id,url,result.error,result.tab),navCollapsed,path,result.status||400);
       }
-      if(get)return reply(application(views.get(path),await renderK00(db,session.admin_id,url),navCollapsed,path));
+      if(get)return knowledgeCollectorReply(views.get(path),await renderK00(db,session.admin_id,url),navCollapsed,path);
     }
     if(path==="/knowledge/questions"){
       if(request.method==="POST"){
@@ -3321,6 +3335,11 @@ async function handle(request, db, master, browser) {
 }
 
 export default {
+  async scheduled(event,env,ctx){
+    const stmt=(sql,...args)=>env.DB.prepare(sql).bind(...args);
+    const caller=async (owner,args)=>makeP03ModelCaller(stmt,owner,env.CONNECTION_MASTER_KEY,{modelRows:(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC,model",owner).all()).results})(args);
+    ctx.waitUntil(runK00ResearchTick(env.DB,caller,env.BROWSER).catch(()=>{}));
+  },
   async fetch(request,env) {
     try {
       const response=await handle(request,env.DB,env.CONNECTION_MASTER_KEY,env.BROWSER);

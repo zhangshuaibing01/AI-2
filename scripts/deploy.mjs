@@ -82,6 +82,11 @@ const catalogMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts
 const catalogResult=await catalogMigrated.json();
 if(!catalogMigrated.ok||!catalogResult.success)throw Error("K00 knowledge catalog migration failed: HTTP "+catalogMigrated.status+" "+JSON.stringify(catalogResult.errors||[]).slice(0,500));
 console.log("K00 knowledge catalog and question migration verified");
+const researchMigration=await readFile("migrations/0025_k00_research_v2.sql","utf8");
+const researchMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:researchMigration})});
+const researchResult=await researchMigrated.json();
+if(!researchMigrated.ok||!researchResult.success)throw Error("K00 research migration failed: HTTP "+researchMigrated.status+" "+JSON.stringify(researchResult.errors||[]).slice(0,500));
+console.log("K00 autonomous research migration verified");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {
@@ -94,3 +99,6 @@ if (!response.ok) throw new Error("Worker upload failed: HTTP " + response.statu
 const result = await response.json();
 if (!result.success) throw new Error("Worker deployment failed");
 console.log("Deployed AI-2", result.result.etag);
+const schedule=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/workers/scripts/ai-2/schedules",{method:"PUT",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify([{cron:"*/2 * * * *"}])});
+if(!schedule.ok||!(await schedule.json()).success)throw Error("K00 background schedule setup failed: HTTP "+schedule.status);
+console.log("K00 background research schedule verified");

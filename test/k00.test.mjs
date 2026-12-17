@@ -16,7 +16,7 @@ test('K00 public URL validation and evidence extraction',async()=>{
 });
 test('K00 authenticated page, source CRUD, research and records',async()=>{
  const db=new DatabaseSync(':memory:');
- for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql','0024_k00_knowledge_questions.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql','0024_k00_knowledge_questions.sql','0025_k00_research_v2.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0019_k00_official_rules.sql',import.meta.url),'utf8'));
  db.prepare('INSERT INTO admin(id) VALUES(1)').run();
  const token='a'.repeat(64),hash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))).toString('hex');
@@ -32,8 +32,8 @@ test('K00 authenticated page, source CRUD, research and records',async()=>{
  assert.equal((await request('/knowledge/questions',{action:'question_create',question:'测试问题'})).status,303);
  assert.match(await (await request('/knowledge/questions')).text(),/Q000001/);
  assert.equal((await request('/knowledge/questions',null,false)).status,303);
- assert.match(await (await request()).text(),/知识采集器/);
- assert.match(await (await request()).text(),/周期自动检查/);
+ assert.match(await (await request()).text(),/自主知识研究/);
+ assert.match(await (await request()).text(),/持续复核来源更新/);
  const fields={action:'source_create',title:'参考价测试',url:sourceUrl,marketplace:'US',kind:'政策文档',interval_hours:'168'};
  assert.equal((await request(path,fields,true,'https://evil.example')).status,403);
  assert.equal((await request(path,{...fields,url:'https://evil.example/help'})).status,400);
@@ -92,7 +92,7 @@ test('K00 authenticated page, source CRUD, research and records',async()=>{
  assert.equal(db.prepare('SELECT state FROM k00_requirements').get().state,'draft');
  // Overview has one row per source, preserves last check across archival/source revision changes,
  // and keeps the complete log separately accessible.
- const overview=await (await request()).text();
+ const overview=await (await request(path+'?k00=overview')).text();
  assert.match(overview,/<h2>知识采集器<\/h2>/);
  assert.doesNotMatch(overview,/AI知识整理/);
  assert.match(overview,/来源名称/);
@@ -121,7 +121,7 @@ test('K00 directory shell needs rendered evidence; links stay in official docume
 test('K00 AI active research, evidence validation, model selection, approval and audit',async()=>{
  const {handleK00Action,renderK00Review,normalizeK00Structure}=await import('../src/k00.mjs');
  const db=new DatabaseSync(':memory:');
- for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql','0024_k00_knowledge_questions.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql','0024_k00_knowledge_questions.sql','0025_k00_research_v2.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
  db.prepare('INSERT INTO admin(id) VALUES(1)').run();
  db.prepare("INSERT INTO model_connections(owner_id,model,provider,encrypted_config) VALUES(1,'fixture-model','fixture-provider','not-a-real-key')").run();
  const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}}};
@@ -192,7 +192,7 @@ test('K00 automatic publication migration backfills only successfully collected 
 test('AI applicability: source group, single overrides, filters, retained and isolated decisions',async()=>{
  const {handleK00Action,renderK00Management,normalizeApplicability}=await import('../src/k00.mjs');
  const db=new DatabaseSync(':memory:');
- for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql','0024_k00_knowledge_questions.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql','0024_k00_knowledge_questions.sql','0025_k00_research_v2.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
  db.prepare('INSERT INTO admin(id) VALUES(1)').run();
  db.prepare("INSERT INTO model_connections(owner_id,model,provider,encrypted_config) VALUES(1,'fixture-model','fixture-provider','fake')").run();
  db.prepare("INSERT INTO k00_sources(id,owner_id,title,url,marketplace,kind) VALUES('s',1,'测试官方目录',?,'US','政策文档')").run(sourceUrl);
@@ -283,4 +283,60 @@ test('knowledge stable identifiers, applicability filters, recoverable bulk acti
  assert.equal(db.prepare("SELECT count(*) n FROM k00_rule_candidates").get().n,3);
  assert.equal((await post(base,[['action','knowledge_delete'],['knowledge_ids',String(no)]],2)).status,409);
  db.close();
+});
+
+test('K00 V2 autonomous research runs bounded discovery, real evidence, dedup and official/manual split',async()=>{
+ const {handleK00Action,renderK00,renderK00Management,renderK00Review,runK00ResearchTick,researchUrl}=await import('../src/k00.mjs');
+ const db=new DatabaseSync(':memory:');
+ for(const f of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql','0024_k00_knowledge_questions.sql','0025_k00_research_v2.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ db.prepare('INSERT INTO admin(id) VALUES(1)').run();db.prepare("INSERT INTO model_connections(owner_id,model,provider,encrypted_config) VALUES(1,'fixture','火山方舟','fixture')").run();
+ const DB={prepare(sql){return{bind(...args){const s=db.prepare(sql);return{all(){return{results:s.all(...args)}},run(){return{meta:s.run(...args)}},first(){return s.get(...args)}}}}}};
+ const origin='https://ai-2.example',path=origin+'/knowledge/organize';
+ const post=(fields)=>handleK00Action(DB,1,new Request(path,{method:'POST',headers:{Origin:origin},body:new URLSearchParams(fields)}),null,model);
+ const official='https://sellercentral.amazon.com/help/hub/reference/external/GTEST';
+ const third='https://github.com/fixture/public-research';
+ const quote='Fixture-only promotion policy, example evidence for a test eligibility condition.';
+ const other='Fixture-only independent inventory method, evidence for a test forecasting condition.';
+ let calls=0,reads=0;
+ const model=async args=>{calls++;if(args.webSearch)return {ok:true,data:{citations:[{url:official,title:'测试官方政策'},{url:third,title:'测试公开方法'},{url:'https://127.0.0.1/private',title:'unsafe'},{url:official,title:'重复'}]}};
+  if(args.prompt.includes('主动总结最多3个'))return {ok:true,data:{tasks:[{title:'价格研究',goal:'测试知识缺口',modules:['P06']}]}};
+  const isOfficial=args.prompt.includes(official);
+  return {ok:true,data:{items:[{title:isOfficial?'官方测试规则':'第三方测试方法',summary:'仅供测试',outcome:'applicable',reason:'测试理由',quote:isOfficial?quote:other,mappings:[{module:isOfficial?'P06':'P07',feature:'测试功能',scenario:'测试运营场景',consideration:'测试注意事项'}]}]}};
+ };
+ const original=globalThis.fetch;
+ try{
+  globalThis.fetch=async url=>{
+   const u=new URL(url);if(u.hostname==='cloudflare-dns.com')return new Response(JSON.stringify({Status:0,Answer:u.searchParams.get('type')==='A'?[{type:1,data:'140.82.112.3'}]:[]}),{headers:{'Content-Type':'application/json'}});
+   if(u.pathname==='/robots.txt')return new Response(null,{status:404});
+   reads++;
+   return new Response('<main><h1>Fixture</h1><p>'+(u.hostname==='github.com'?other:quote)+'</p><p>'+('Additional testing context, not a real Amazon policy. '.repeat(4))+'</p></main>',{headers:{'Content-Type':'text/html'}});
+  };
+  assert.equal(researchUrl('https://127.0.0.1/x'),null);
+  assert.equal(researchUrl('https://ai-2.sorilo-uk.com/knowledge'),null);
+  assert.match((await post({action:'research_generate'})).redirect,/generated=1/);
+  assert.match((await post({action:'research_generate'})).redirect,/generated=0/);
+  assert.match(await renderK00(DB,1,new URL(path)),/价格研究/);
+  assert.match((await post({action:'research_create',title:'人工研究',goal:'测试',marketplace:'US'})).redirect,/task=/);
+  const t=db.prepare("SELECT number FROM k00_research_tasks WHERE title='人工研究'").get();
+  await post({action:'research_start',number:String(t.number)});
+  const tick=()=>runK00ResearchTick(DB,(_owner,args)=>model(args));
+  await tick();
+  assert.equal(db.prepare('SELECT count(*) n FROM k00_research_queue').get().n,2);
+  await tick();await tick();await tick();
+  const task=db.prepare('SELECT * FROM k00_research_tasks WHERE number=?').get(t.number);
+  assert.equal(task.state,'complete',task.note);assert.equal(task.useful,2);assert.equal(reads,2);
+  assert.equal(db.prepare("SELECT state FROM k00_rule_candidates WHERE title='官方测试规则'").get().state,'approved');
+  assert.equal(db.prepare("SELECT state FROM k00_rule_candidates WHERE title='第三方测试方法'").get().state,'pending');
+  const review=await renderK00Review(DB,1,new URL(origin+'/knowledge/review'));assert.match(review,/第三方测试方法/);assert.match(review,/测试运营场景/);
+  const knowledge=await renderK00Management(DB,1,new URL(origin+'/knowledge/manage'));assert.match(knowledge,/官方测试规则/);assert.doesNotMatch(knowledge,/第三方测试方法/);
+  const candidate=db.prepare("SELECT c.id,z.run_id FROM k00_rule_candidates c JOIN k00_ai_structures z ON z.candidate_id=c.id WHERE c.title='第三方测试方法'").get();
+  const approved=await handleK00Action(DB,1,new Request(origin+'/knowledge/review',{method:'POST',headers:{Origin:origin},body:new URLSearchParams({action:'candidate_approve',id:candidate.id,ai_run_id:candidate.run_id})}));
+  assert.match(approved.redirect,/knowledge\/manage/);assert.match(await renderK00Management(DB,1,new URL(origin+'/knowledge/manage')),/第三方测试方法/);
+  await post({action:'research_create',title:'不同的运营问题',marketplace:'US'});
+  const t2=db.prepare("SELECT number FROM k00_research_tasks WHERE title='不同的运营问题'").get();
+  await post({action:'research_start',number:String(t2.number)});
+  await tick();await tick();await tick();await tick();
+  assert.equal(reads,2);assert.equal(db.prepare('SELECT count(*) n FROM k00_rule_candidates').get().n,2);
+  assert.equal(db.prepare('SELECT useful FROM k00_research_tasks WHERE number=?').get(t2.number).useful,0);
+ }finally{globalThis.fetch=original;db.close()}
 });
