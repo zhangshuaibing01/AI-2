@@ -520,7 +520,7 @@ test('K00 directory resumes beyond 50, deduplicates locales, keeps old queue and
 });
 
 test('question AI assistance maps verified live knowledge, identifies gaps and prepares one bounded research draft',async()=>{
- const {handleK00Action,renderK00Questions}=await import('../src/k00.mjs');
+ const {handleK00Action,renderK00Questions,renderK00Management,renderK00}=await import('../src/k00.mjs');
  const db=new DatabaseSync(':memory:');
  for(const m of ['0001_admin.sql','0004_models.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql','0021_k00_ai_research.sql','0022_k00_official_auto_publish.sql','0023_k00_applicability.sql','0024_k00_knowledge_questions.sql','0025_k00_research_v2.sql','0026_k00_directory_continuation.sql','0027_k00_question_ai.sql','0028_ai_capability_versions.sql','0029_ai_request_limits.sql'])db.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));
  db.prepare('INSERT INTO admin(id) VALUES(1)').run();
@@ -529,7 +529,7 @@ test('question AI assistance maps verified live knowledge, identifies gaps and p
  db.prepare("INSERT INTO k00_checks(id,owner_id,source_id,source_revision,source_url,state,http_status,note) VALUES('a',1,'s',1,?,'initial',200,'test')").run(sourceUrl);
  const evidence='Synthetic fixture rule: promotion price must be checked before a deal. Not actual Amazon policy.';
  db.prepare("INSERT INTO k00_rule_candidates(id,owner_id,source_id,check_id,source_url,marketplace,kind,rule_key,content_hash,title,evidence,state,version) VALUES('c1',1,'s','a',?,'US','政策文档','promotion-key','hash','促销价格判断',?,'approved',1)").run(sourceUrl,evidence);
- const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}}};
+ const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){db.exec('BEGIN');try{const r=stmts.map(s=>s.run());db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}};
  const base='https://ai-2.example/knowledge/questions',origin=new URL(base).origin;
  const post=(fields,model,owner=1)=>handleK00Action(DB,owner,new Request(base,{method:'POST',headers:{Origin:origin},body:new URLSearchParams(fields)}),null,model);
  await post({action:'question_create',question:'当前产品是否可以促销？',modules:'P03'});
@@ -554,6 +554,36 @@ test('question AI assistance maps verified live knowledge, identifies gaps and p
  assert.equal(db.prepare('SELECT count(*) n FROM k00_research_tasks').get().n,1);
  assert.equal(db.prepare('SELECT state FROM k00_research_tasks').get().state,'draft');
  assert.match(await renderK00Questions(DB,1,new URL(base+'?assist=1')),/查看研究任务/);
+ // Explicit approval creates one canonical K number, protects historical versions, does not certify missing criteria.
+ const publish=()=>post({action:'question_logic_publish',number:'1',run_id:db.prepare('SELECT run_id FROM k00_question_ai WHERE question_no=1').get().run_id});
+ assert.match(panel,/确认逻辑并入库/);
+ assert.equal((await post({action:'question_logic_publish',number:'1',run_id:'stale'})).status,409);
+ assert.equal((await post({action:'question_logic_publish',number:'1',run_id:ai.run_id},null,2)).status,409);
+ assert.match((await publish()).redirect,/logic_saved/);
+ assert.match((await publish()).redirect,/logic_saved/);
+ const saved=db.prepare("SELECT * FROM k00_knowledge_catalog WHERE rule_key='question-logic:1'").get();
+ assert.ok(saved.number>number);
+ assert.equal(db.prepare("SELECT count(*) n FROM k00_rule_candidates WHERE rule_key='question-logic:1'").get().n,1);
+ assert.ok(JSON.parse(db.prepare("SELECT knowledge_json FROM k00_questions WHERE number=1").get().knowledge_json).includes(saved.number));
+ assert.match(await renderK00Questions(DB,1,new URL(base+'?assist=1')),/逻辑已确认/);
+ const logicUrl=new URL(origin+'/knowledge/manage?knowledge_type=logic&scope=P06&detail=K'+saved.number);
+ const catalogPage=await renderK00Management(DB,1,logicUrl);
+ assert.match(catalogPage,/判断标准待完善/);assert.match(catalogPage,/人工确认 · 非官方规则/);assert.match(catalogPage,/日常售价/);
+ assert.doesNotMatch(await renderK00(DB,1,new URL(origin+'/knowledge/organize?k00=ai')),/当前产品是否可以促销？ · 分析逻辑/);
+ assert.doesNotMatch(await renderK00(DB,1,new URL(origin+'/knowledge/organize?k00=sources')),/问题管理（内部来源）/);
+ // Rerunning the model never updates the approved version. Changed draft creates V2 only after explicit confirmation.
+ await post({action:'question_ai_analyze',number:'1'},fake);
+ const draft=db.prepare('SELECT * FROM k00_question_ai WHERE question_no=1').get(),next=JSON.parse(draft.payload_json);
+ next.workflow.push('新增人工确认版本测试步骤');
+ db.prepare('UPDATE k00_question_ai SET payload_json=? WHERE question_no=1').run(JSON.stringify(next));
+ assert.equal(db.prepare("SELECT max(version) v FROM k00_rule_candidates WHERE rule_key='question-logic:1'").get().v,1);
+ assert.match(await renderK00Questions(DB,1,new URL(base+'?assist=1')),/确认新版本并入库/);
+ assert.match((await publish()).redirect,/logic_saved/);
+ assert.equal(db.prepare("SELECT max(version) v FROM k00_rule_candidates WHERE rule_key='question-logic:1'").get().v,2);
+ assert.equal(db.prepare("SELECT number FROM k00_knowledge_catalog WHERE rule_key='question-logic:1'").get().number,saved.number);
+ assert.match(await renderK00Management(DB,1,logicUrl),/历史版本/);
+ assert.match(await renderK00Management(DB,1,logicUrl),/新增人工确认版本测试步骤/);
+
  await post({action:'question_create',question:'当前库存多少？'});
  const dataOnly=async()=>({ok:true,data:{modules:['P07'],terms:['库存'],data_needs:['当前可售库存'],knowledge_needs:[],dimensions:[{title:'库存读取',module:'P07',mode:'read',fields:[{name:'可售库存',period:'当前时点',grain:'SKU/站点',purpose:'读取数量'}],method:'读取库存数量',standard_need:'',output:'可售库存'}],workflow:['按SKU与站点读取可售库存']}});
  await post({action:'question_ai_analyze',number:'2'},dataOnly);
