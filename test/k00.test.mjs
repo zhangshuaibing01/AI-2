@@ -60,6 +60,20 @@ test('K00 authenticated page, source CRUD, research and records',async()=>{
  globalThis.fetch=async()=>new Response('<article>'+('Changed example evidence. '.repeat(20))+'</article>',{headers:{'Content-Type':'text/html'}});
  assert.equal((await request(path,{action:'source_check',id:source.id,revision:String(source.revision)})).status,303);
  assert.match(await (await request(path+'?k00=changes')).text(),/资料变化 · 待核实/);
+ const revised=db.prepare("SELECT * FROM k00_rule_candidates WHERE state='pending'").get();
+ assert.ok(revised);
+ assert.equal((await request('/knowledge/review',{action:'candidate_approve',id:revised.id})).status,303);
+ assert.match(await (await request('/knowledge/rules')).text(),/已发布 V2/);
+ assert.doesNotMatch(await (await request('/knowledge/rules')).text(),/已发布 V1/);
+ assert.match(await (await request('/knowledge/review')).text(),/已发布 V1/);
+ const root='https://sellercentral.amazon.com/help/hub/reference/external/G521?locale=en-US';
+ assert.equal((await request(path,{...fields,title:'目录测试',url:root})).status,303);
+ const directory=db.prepare("SELECT * FROM k00_sources WHERE url=?").get(root);
+ globalThis.fetch=async url=>new Response(url===root?'<body><h1>Program Policies</h1><a href="/help/hub/reference/external/G123?locale=en-US">Policy article</a><a href="/help/hub/reference/external/G123?locale=ja-JP">Duplicate locale</a></body>':'<body><h1>Article rule test</h1><p>'+('Directory rule test only. '.repeat(10))+'</p></body>',{headers:{'Content-Type':'text/html'}});
+ assert.equal((await request(path,{action:'source_collect',id:directory.id,revision:'1'})).status,303);
+ assert.equal(db.prepare('SELECT count(*) n FROM k00_collection_pages WHERE source_id=?').get(directory.id).n,2);
+ assert.equal(db.prepare('SELECT count(*) n FROM k00_rule_candidates WHERE source_id=?').get(directory.id).n,1);
+
  }finally{globalThis.fetch=original}
  assert.equal((await request(path,{action:'source_archive',id:source.id,revision:String(source.revision)})).status,303);
  assert.equal((await request(path,{action:'requirement_create',title:'参考价研究',question:'研究价格规则',marketplace:'US',module:'P06',priority:'重要'})).status,303);

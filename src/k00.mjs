@@ -42,7 +42,8 @@ function childUrl(href,base){
  if(root.hostname.startsWith("sellercentral")&&!/\/(?:reference\/external|gp\/help\/external)\/[\w-]+\/?$/i.test(u.pathname))return null;
  if(root.hostname==="sell.amazon.com"&&!/^\/blog\/[^/]+\/?$/.test(u.pathname))return null;
  for(const k of [...u.searchParams.keys()])if(!["locale","language","lang"].includes(k))u.searchParams.delete(k);
- if(root.searchParams.has("locale")&&!u.searchParams.has("locale"))u.searchParams.set("locale",root.searchParams.get("locale"));
+ if(root.searchParams.has("locale"))u.searchParams.set("locale",root.searchParams.get("locale"));
+ if(u.pathname===root.pathname&&u.search===root.search)return null;
  return officialUrl(u.href);
  }catch{return null}
 }
@@ -52,16 +53,18 @@ function parsePage(html,url,type){
  if(/sign in|captcha|robot check|access denied|登录|验证码/i.test(title))return {blocked:true};
  const clean=cleanHtml(html);
  const semantic=clean.match(/<(article|main)\b[^>]*>([\s\S]*?)<\/\1>/i)?.[2];
- const content=semantic||clean.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i)?.[1]||clean;
- const links=[...new Set([...content.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>/gi)].map(m=>childUrl(m[1],url)).filter(x=>x&&x!==url))].slice(0,150);
+ let content=semantic||clean.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i)?.[1]||clean;
+ if(!semantic){const headingIndex=content.search(/<h1\b/i);if(headingIndex>=0)content=content.slice(headingIndex);}
+ const links=[...new Set([...content.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>/gi)].map(m=>childUrl(m[1],url)).filter(x=>x&&x!==url))].slice(0,300);
  const h1=plain(content.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]);
  const text=plain(content);
  // The public SPA shell, marketing footer and login prompts are not policy evidence.
- if(!semantic&&!h1&&!links.length&&/enable JavaScript|log in|sign up/i.test(plain(html)))return {shell:true,links:[]};
+ if(!semantic&&!h1&&/enable JavaScript|log in|sign up/i.test(plain(html)))return {shell:true,links:[]};
  const directory=/\/(?:G?2|G?521)\/?$/i.test(new URL(url).pathname)||new URL(url).pathname.replace(/\/$/,"")==="/blog";
  let heading=h1||title||"官方资料",points=[];
  if(!directory){
-  for(const m of content.matchAll(/<(h[1-4]|p|li)\b[^>]*>([\s\S]*?)<\/\1>/gi)){
+  const article=content.split(/<h[2-4]\b[^>]*>\s*(?:See also|Related articles|Need more help\?)\s*<\/h[2-4]>/i)[0];
+  for(const m of article.matchAll(/<(h[1-4]|p|li)\b[^>]*>([\s\S]*?)<\/\1>/gi)){
    const t=plain(m[2]); if(/^h/.test(m[1])){if(t&&t.length<200)heading=t;continue}
    if(t.length<65||/^(sign up|log in|learn more|read more|select your preferred language|subscribe|cookie|©)/i.test(t)||(/^<a\b/i.test(m[2].trim())&&t.length<160))continue;
    if(!semantic&&!h1)continue;
@@ -104,16 +107,20 @@ async function collect(db,owner,source,checkId,browser){
  await enqueue(root,0);
  let pages=await all(db,"SELECT * FROM k00_collection_pages WHERE owner_id=? AND source_id=? AND source_revision=? AND state='queued' ORDER BY depth,url LIMIT 4",owner,source.id,source.revision);
  if(!pages.length)pages=await all(db,"SELECT * FROM k00_collection_pages WHERE owner_id=? AND source_id=? AND source_revision=? ORDER BY coalesce(checked_at,0),depth,url LIMIT 4",owner,source.id,source.revision);
- let usedBrowser=false,created=0,discovered=0,read=0,failed=0,changed=0,fresh=0,results=[];
+ let usedBrowser=0,lastRenderAt=0,created=0,discovered=0,read=0,failed=0,changed=0,fresh=0,results=[];
  const render=browser&&typeof browser.quickAction==="function"?async url=>{
-  if(usedBrowser)return null;usedBrowser=true;
-  // Bound use to ten rendering attempts per UTC day, one per immediate collection.
+  if(usedBrowser>=2)return null;
+  if(lastRenderAt){const wait=12500-(Date.now()-lastRenderAt);if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait))}
+  usedBrowser++;
+  // Bound use to ten rendering attempts per UTC day, two per immediate collection.
   const reservation=await run(db,"INSERT INTO k00_render_budget(id) SELECT ? WHERE (SELECT count(*) FROM k00_render_budget WHERE created_at>=unixepoch('now','start of day'))<10 AND NOT EXISTS(SELECT 1 FROM k00_render_budget WHERE created_at>unixepoch()-12)",crypto.randomUUID());
   if(!reservation.meta.changes)return null;
+  lastRenderAt=Date.now();
   const result=await browser.quickAction("content",{url,gotoOptions:{waitUntil:"networkidle2",timeout:12000}});
-  if(!result.ok)return null;return boundedText(result);
+  if(!result.ok)return null;const body=await boundedText(result);if(body.trim().startsWith("{")){try{const data=JSON.parse(body);return typeof data.result==="string"?data.result:null}catch{return null}}return body;
  }:null;
  for(let index=0;index<pages.length&&index<4;index++){
+  if(index>0&&usedBrowser>=2)break;
   const p=pages[index];
   const r=await checkPublicSource({url:p.url},fetch,render);results.push(r);
   if(r.state==="initial"){
@@ -139,7 +146,7 @@ async function collect(db,owner,source,checkId,browser){
    for(let i=0;i<inserts.length;i+=7){const chunk=inserts.slice(i,i+7);const ins=await run(db,"INSERT OR IGNORE INTO k00_rule_candidates(id,owner_id,source_id,check_id,source_url,marketplace,kind,rule_key,content_hash,title,evidence) VALUES "+chunk.map(()=>"(?,?,?,?,?,?,?,?,?,?,?)").join(","),...chunk.flat());created+=ins.meta.changes||0}
   }else failed++;
   await run(db,"UPDATE k00_collection_pages SET state=?,note=?,content_hash=coalesce(?,content_hash),checked_at=unixepoch(),check_id=? WHERE id=? AND owner_id=?",r.state==="initial"?"read":"failed",r.note,r.content_hash||null,checkId,p.id,owner);
-  if(index===pages.length-1&&pages.length<4&&!usedBrowser&&discovered){const next=await all(db,"SELECT * FROM k00_collection_pages WHERE owner_id=? AND source_id=? AND source_revision=? AND state='queued' ORDER BY depth,url LIMIT ?",owner,source.id,source.revision,4-pages.length);pages.push(...next)}
+  if(index===pages.length-1&&pages.length<4&&usedBrowser<2&&discovered){const next=await all(db,"SELECT * FROM k00_collection_pages WHERE owner_id=? AND source_id=? AND source_revision=? AND state='queued' ORDER BY depth,url LIMIT ?",owner,source.id,source.revision,4-pages.length);pages.push(...next)}
  }
  const queued=await one(db,"SELECT count(*) n FROM k00_collection_pages WHERE owner_id=? AND source_id=? AND source_revision=? AND state='queued'",owner,source.id,source.revision);
  const first=results[0]||{};
@@ -229,7 +236,7 @@ export async function renderK00(db,owner,url,error="",forcedTab=""){
  if(detailId){
    const c=checks.find(c=>c.id===detailId);const pages=c?await all(db,"SELECT url,state,note FROM k00_collection_pages WHERE owner_id=? AND check_id=? ORDER BY depth,url LIMIT 20",owner,c.id):[];if(c)body+=`<section class="k00-section"><div class="k00-head"><h3>采集证据 · ${E(c.title)}</h3><a class="k00-secondary" href="${link(tab)}">关闭详情</a></div><div class="k00-detail"><p>状态：${statusBadge(c.state)} · HTTP ${E(c.http_status||"—")}</p><p>获取时间：${date(c.created_at)}</p><p>来源网址：${E(c.source_url)}</p><p>来源配置版本：${c.source_revision}</p><p>正文指纹：${E(c.content_hash||"—")}</p><p>${E(c.note)}</p><p><a href="/knowledge/review">查看待审核规则</a> · <a href="${link("sources")}">继续采集</a></p>${pages.length?table(["本批文档","状态","结果"],pages.map(p=>[E(p.url),badge(p.state==="read"?"已读取":"未取得证据"),E(p.note)])):""}<h3 class="k00-title">必要资料片段（未审核）</h3><pre>${E(c.excerpt||"无可用正文证据")}</pre></div></section>`;
  }
- return `<div class="k00"><section class="k00-hero"><div class="k00-head"><div><h2>官方规则持续采集</h2><p class="k00-muted">K00 · 亚马逊官方政策来源、研究需求与变化监控</p></div><div class="k00-links"><a class="k00-primary" href="${link("sources")}">登记官方来源</a><a class="k00-secondary" href="${link("requirements")}">新增研究需求</a></div></div><p class="k00-note" style="margin-top:14px">当前提供来源管理、研究需求登记、公开资料立即采集及内容变化记录。采集真实正文后生成待审核条目；目录分批追踪。审核通过直接发布至规则管理。周期自动调度和 AI 深度结构化尚未接入。</p></section><nav class="k00-tabbar" aria-label="K00 工作区">${tabs.map(([id,label])=>`<a href="${link(id)}"${tab===id?' aria-current="page"':""}>${label}</a>`).join("")}</nav>${error?`<p role="alert" class="k00-alert">${E(error)}</p>`:""}${body}</div>`;
+ return `<div class="k00"><section class="k00-hero"><div class="k00-head"><div><h2>官方规则持续采集</h2><p class="k00-muted">K00 · 亚马逊官方政策来源、研究需求与变化监控</p></div><div class="k00-links"><a class="k00-primary" href="${link("sources")}">登记官方来源</a><a class="k00-secondary" href="${link("requirements")}">新增研究需求</a></div></div><p class="k00-note" style="margin-top:14px">当前提供来源管理、研究需求登记、公开资料立即采集及内容变化记录。采集真实正文后生成待审核条目；目录分批追踪，首次动态页面可能需要约 30 秒。审核通过直接发布至规则管理。周期自动调度和 AI 深度结构化尚未接入。</p></section><nav class="k00-tabbar" aria-label="K00 工作区">${tabs.map(([id,label])=>`<a href="${link(id)}"${tab===id?' aria-current="page"':""}>${label}</a>`).join("")}</nav>${error?`<p role="alert" class="k00-alert">${E(error)}</p>`:""}${body}</div>`;
 }
 
 export async function renderK00Review(db,owner,url,error=""){
