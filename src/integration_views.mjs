@@ -106,8 +106,12 @@ function addQuery(q, extra) {
   return "/integrations" + (qs ? "?" + qs : "");
 }
 
+function enabledLingxingConnections(connections) {
+  return connections.filter(c => c.source_type === "lingxing_mcp" && c.config_status === "enabled");
+}
+
 function productBoard(ctx, q, products = ctx.products) {
-  const accounts = ctx.connections.filter(c=>c.source_type==="lingxing_mcp");
+  const accounts = enabledLingxingConnections(ctx.connections);
   const admissions = new Map(ctx.admissions.map(a=>[a.product_identity_id,a]));
   const skuMap = new Map();
   for (const s of ctx.skus) {
@@ -144,7 +148,7 @@ function productBoard(ctx, q, products = ctx.products) {
         <div class="p12-mini">${sync?dt(sync.started_at)+" · "+e(label(IC_STATUS_LABELS,sync.status))+(sync.status!=="success"?" · 数据可能不完整，请重新识别":""):"尚未识别，请同步现有连接"}</div></div>
         <form method="post" action="/integrations/stores"><input type="hidden" name="action" value="sync_products">
         <input type="hidden" name="connection_id" value="${e(conn.id)}"><input type="hidden" name="return_to" value="/integrations/stores">
-        <button ${conn.config_status==="enabled"?"":"disabled"}>识别店铺与商品</button></form></div>
+        <button>识别店铺与商品</button></form></div>
         ${shops.map(shop=>{
           const rows=products.filter(p=>p.connection_id===conn.id&&p.store_key===shop.store_key);
           const groups=new Map();
@@ -161,7 +165,7 @@ function productBoard(ctx, q, products = ctx.products) {
             <strong>${e(shop.name)} · ${e(shop.store_key)}</strong>　父 ASIN ${parents}　子 ASIN ${children}　独立 ${singles}　待核实 ${rows.length-children-singles}　SKU ${count(rows)}　已接入 ${rows.filter(p=>admissions.get(p.product_identity_id)?.ops_enabled).length}</summary>
             ${[...groups].map(([title,list])=>`<h4>${e(title)} · ${list.length} 个商品 · ${count(list)} SKU</h4>${list.map(p=>product(p,shop,conn)).join("")}`).join("")||"暂无符合条件的商品"}</details>`;
         }).join("")}`;
-    }).join("")||'<a href="/integrations/connections#w04">添加领星 MCP，自动识别店铺与商品</a>'}</div>`;
+    }).join("")||'<p class="p12-mini">暂无已启用的领星 MCP 连接。<a href="/integrations/connections#w04">前往软件接入启用或添加连接</a></p>'}</div>`;
 }
 
 function renderStoresTabBase(ctx, q) {
@@ -170,6 +174,8 @@ function renderStoresTabBase(ctx, q) {
   const fa = formAction(tab), back = hiddenBack(q);
   const qs = (q.get("sq") || "").toLowerCase();
   const filterStatus = q.get("sstatus") || "", filterIdentity = q.get("sidentity") || "", filterStore = q.get("sstore") || "";
+  const activeConnectionIds = new Set(enabledLingxingConnections(connections).map(c => c.id));
+  const admissionStores = stores.filter(s => activeConnectionIds.has(s.connection_id));
   const filtered = products.filter(p => {
     const skuRows = skus.filter(s => s.discovery_product_id === p.id);
     const text = `${p.asin} ${p.parent_asin} ${p.product_name} ${p.store_name} ${skuRows.map(s => `${s.sku} ${s.fnsku}`).join(" ")}`.toLowerCase();
@@ -199,7 +205,7 @@ function renderStoresTabBase(ctx, q) {
 
   const u04 = win("U04", "商品身份识别与分类汇总", `<div class="p12-grid"><div class="p12-metric"><span>授权店铺数</span><strong>${summary.stores}</strong></div><div class="p12-metric"><span>父 ASIN 数 / 子 ASIN 数</span><strong>${new Set(products.filter(p=>p.identity_type==="child"&&p.parent_asin).map(p=>p.parent_asin)).size} / ${products.filter(p=>p.identity_type==="child").length}</strong></div><div class="p12-metric"><span>独立 ASIN 数</span><strong>${products.filter(p=>p.identity_type==="standalone").length}</strong></div><div class="p12-metric"><span>SKU 数</span><strong>${summary.skus}</strong><small>同一 ASIN 多 SKU 只计 1 个产品</small></div><div class="p12-metric"><span>已发现可经营 / 已接入</span><strong>${summary.operable} / ${summary.enabled}</strong><small>未接入 ${Math.max(0, summary.operable - summary.enabled)}</small></div><div class="p12-metric"><span>待核实 / 未完整</span><strong>${summary.pendingVerify}</strong><small>缺失 parent_asin 标 unknown，不算独立商品</small></div></div><p class="p12-mini">统计仅来源于真实领星 MCP 返回并按客户/店铺/站点隔离；父体系列不作为重复商品；冲突/未识别进入待核实，不能直接开启准入。</p>`);
 
-  const u05 = win("U05", "商品准入筛选与开关管理", `<form method="get" action="/integrations/stores" class="p12-search"><input type="hidden" name="tab" value="stores"><label class="p12-mini">搜索 ASIN/SKU/名称<input name="sq" value="${val(q.get("sq")||"")}" placeholder="ASIN / SKU / 名称"></label><label class="p12-mini">接入状态<select name="sstatus"><option value="">全部</option><option value="enabled"${selected(filterStatus,"enabled")}>已接入</option><option value="disabled"${selected(filterStatus,"disabled")}>未接入</option><option value="verify"${selected(filterStatus,"verify")}>待核实</option></select></label><label class="p12-mini">父子类型<select name="sidentity"><option value="">全部</option><option value="child"${selected(filterIdentity,"child")}>子体</option><option value="standalone"${selected(filterIdentity,"standalone")}>独立商品</option><option value="unknown"${selected(filterIdentity,"unknown")}>未核实（缺失 Parent）</option><option value="conflict"${selected(filterIdentity,"conflict")}>身份冲突</option></select></label><label class="p12-mini">店铺<select name="sstore"><option value="">全部</option>${stores.map(s=>`<option value="${val(s.store_key)}"${selected(filterStore,s.store_key)}>${e(s.name)}</option>`).join("")}</select></label><button type="submit">筛选</button></form>
+  const u05 = win("U05", "商品准入筛选与开关管理", `<form method="get" action="/integrations/stores" class="p12-search"><input type="hidden" name="tab" value="stores"><label class="p12-mini">搜索 ASIN/SKU/名称<input name="sq" value="${val(q.get("sq")||"")}" placeholder="ASIN / SKU / 名称"></label><label class="p12-mini">接入状态<select name="sstatus"><option value="">全部</option><option value="enabled"${selected(filterStatus,"enabled")}>已接入</option><option value="disabled"${selected(filterStatus,"disabled")}>未接入</option><option value="verify"${selected(filterStatus,"verify")}>待核实</option></select></label><label class="p12-mini">父子类型<select name="sidentity"><option value="">全部</option><option value="child"${selected(filterIdentity,"child")}>子体</option><option value="standalone"${selected(filterIdentity,"standalone")}>独立商品</option><option value="unknown"${selected(filterIdentity,"unknown")}>未核实（缺失 Parent）</option><option value="conflict"${selected(filterIdentity,"conflict")}>身份冲突</option></select></label><label class="p12-mini">店铺<select name="sstore"><option value="">全部</option>${admissionStores.map(s=>`<option value="${val(s.store_key)}"${selected(filterStore,s.store_key)}>${e(s.name)}</option>`).join("")}</select></label><button type="submit">筛选</button></form>
     <p class="p12-callout warn">新发现商品默认关闭，不进入 P02、不触发历史经营查询或 AI 诊断。逐商品开关仅开放身份已核实且权限有效的子体/独立商品；未核实/冲突/权限不足由服务端拒绝并逐项显示原因。开启幂等：重开复用档案，不重复建档/任务。</p>
     ${productBoard(ctx,q,filtered)}`);
 
