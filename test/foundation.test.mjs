@@ -34,6 +34,7 @@ db.exec(readFileSync(new URL('../migrations/0014_p05_keyword_ads.sql', import.me
 db.exec(readFileSync(new URL('../migrations/0016_p07_inventory_shipment.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0017_p12_integration_center.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0018_p12_archive_numbers.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0028_ai_capability_versions.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -61,6 +62,14 @@ for (const path of ['/workspace','/products','/products/plan','/products/market'
   assert.equal(page.status,200);
   assert.match(await page.text(),/主导航/);
 }
+const capabilityPath='/ai/capabilities';
+assert.equal((await req(capabilityPath)).status,303);
+assert.match(await (await req(capabilityPath,null,cookie)).text(),/AI-P10-03/);
+const disabled=await req(capabilityPath,{id:'AI-P03-01',version:'1',enabled:'0',instruction:'测试补充规范'},cookie);
+assert.equal(disabled.status,303);
+assert.match(await (await req(capabilityPath+'?id=AI-P03-01',null,cookie)).text(),/已停用/);
+assert.equal((await req(capabilityPath,{id:'AI-P03-01',version:'1',enabled:'1',instruction:''},cookie)).status,409);
+assert.equal((await req(capabilityPath,{id:'AI-P03-01',version:'2',enabled:'1',instruction:''},cookie)).status,303);
 const workspaceHtml=await (await req('/workspace',null,cookie)).text();
 assert.match(workspaceHtml,/class="nav-item" href="\/workspace" aria-current="page"/);
 for (const href of ['/workspace','/products','/tasks','/knowledge','/ai','/integrations']) assert.match(workspaceHtml,new RegExp('class="nav-item" href="'+href+'"'));
@@ -1186,7 +1195,7 @@ const p02Today=new Date().toISOString().slice(0,10);
       assert.equal(opts.headers.Authorization, 'Bearer fixture-ark-key');
       const body = JSON.parse(opts.body);
       const prompt = body.input?.[0]?.content?.[0]?.text || '';
-      if (prompt.startsWith('P03_PHASE2_MULTI_PLAN')) {
+      if (prompt.includes('P03_PHASE2_MULTI_PLAN')) {
         p03MultiPrompt = prompt;
         return Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:JSON.stringify({candidates:[
           {name:'黑五AI稳价方案',plan_type:'组合计划',summary:'AI 候选：保留目标售价并控制预算',assumptions:'仅使用已核实事实；平台资格待核实',risks:'效果未评估',min_price:'24.99',max_budget:'2000',min_profit:'18',safety_stock:'300',recommendation_reason:'与目标价一致，预算在约束内，并覆盖库存缺口',tradeoffs:'广告预算 1000 需人工确认',missing_conditions:['平台活动资格待核实'],items:[
@@ -1201,7 +1210,7 @@ const p02Today=new Date().toISOString().slice(0,10);
           ]}
         ],summary:'AI 生成两套候选，均需审核',recommendation_reason:'稳价方案更贴合目标'})}]}]});
       }
-      if (prompt.startsWith('P03_PHASE2_ANALYSIS')) {
+      if (prompt.includes('P03_PHASE2_ANALYSIS')) {
         p03AnalysisPrompt = prompt;
         if (failP03Analysis) return Response.json({error:{message:'模拟W05上游故障'}}, {status:500});
         return Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:JSON.stringify({
@@ -1657,13 +1666,13 @@ const p02Today=new Date().toISOString().slice(0,10);
         const prompt=body.input?.[0]?.content?.[0]?.text||'';
         p04LastPrompt=prompt;
         if(p04Fail) return Response.json({error:{message:'模拟P04模型故障'}},{status:500});
-        if(prompt.startsWith('P04_PHASE2_MARKET')) return p04Reply(p2MarketReport);
-        if(prompt.startsWith('P04_PHASE2_DISCOVERY')) return p04Reply(p2Discovery);
-        if(prompt.startsWith('P04_PHASE2_KEYWORDS')) return p04Reply(p2Keywords);
-        if(prompt.startsWith('P04_PHASE2_LISTING')) return p04Reply(p2Listing);
-        if(prompt.startsWith('P04_PHASE2_RHYTHM')) return p04Reply(p2Rhythm);
-        if(prompt.startsWith('P04_PHASE2_ALERT')) return p04Reply(p2Alert);
-        if(prompt.startsWith('P04_PHASE2_TREND')) return p04Reply(p2Trend);
+        if(prompt.includes('P04_PHASE2_MARKET')) return p04Reply(p2MarketReport);
+        if(prompt.includes('P04_PHASE2_DISCOVERY')) return p04Reply(p2Discovery);
+        if(prompt.includes('P04_PHASE2_KEYWORDS')) return p04Reply(p2Keywords);
+        if(prompt.includes('P04_PHASE2_LISTING')) return p04Reply(p2Listing);
+        if(prompt.includes('P04_PHASE2_RHYTHM')) return p04Reply(p2Rhythm);
+        if(prompt.includes('P04_PHASE2_ALERT')) return p04Reply(p2Alert);
+        if(prompt.includes('P04_PHASE2_TREND')) return p04Reply(p2Trend);
         throw Error('unexpected P04 prompt: '+prompt.slice(0,60));
       };
       try {
@@ -2008,10 +2017,10 @@ const p02Today=new Date().toISOString().slice(0,10);
       const body=JSON.parse(opts.body); assert.equal(body.stream,false);
       const prompt=body.input?.[0]?.content?.[0]?.text||''; p05LastPrompt=prompt;
       if(p05Fail) return Response.json({error:{message:'模拟P05模型故障'}},{status:500});
-      if(prompt.startsWith('P05_AI_ANALYSIS')) return p05Reply(p05Analysis);
-      if(prompt.startsWith('P05_AI_MINING')) return p05Reply(p05Mining);
-      if(prompt.startsWith('P05_AI_PLAN')) return p05Reply(p05Plan);
-      if(prompt.startsWith('P05_AI_ITEM')) return p05Reply(p05ItemReport);
+      if(prompt.includes('P05_AI_ANALYSIS')) return p05Reply(p05Analysis);
+      if(prompt.includes('P05_AI_MINING')) return p05Reply(p05Mining);
+      if(prompt.includes('P05_AI_PLAN')) return p05Reply(p05Plan);
+      if(prompt.includes('P05_AI_ITEM')) return p05Reply(p05ItemReport);
       throw Error('unexpected P05 prompt: '+prompt.slice(0,60));
     };
     try {
@@ -2021,7 +2030,7 @@ const p02Today=new Date().toISOString().slice(0,10);
       p05res=await postP05({action:'analysis_run',model:'ep-test-endpoint',question:'本周期排名与广告效率的主要矛盾？',create_task:'1'}); assert.equal(p05res.status,303);
       p05loc=p05Loc(p05res); assert.equal(p05loc.searchParams.get('saved'),'analysis_done_task'); assert.equal(p05loc.searchParams.get('m5_panel'),'analysis');
       const p05ReportId=p05loc.searchParams.get('aid'); assert.ok(p05ReportId);
-      assert.match(p05LastPrompt,/^P05_AI_ANALYSIS/); assert.match(p05LastPrompt,/排名与广告效率的主要矛盾/); assert.match(p05LastPrompt,/wireless earbuds/);
+      assert.match(p05LastPrompt,/P05_AI_ANALYSIS/); assert.match(p05LastPrompt,/排名与广告效率的主要矛盾/); assert.match(p05LastPrompt,/wireless earbuds/);
       const p05ReportRow=db.prepare('SELECT * FROM kw_ai_reports WHERE id=?').get(p05ReportId);
       assert.equal(p05ReportRow.report_type,'promotion_analysis'); assert.equal(p05ReportRow.status,'success'); assert.equal(p05ReportRow.model_id,'ep-test-endpoint'); assert.ok(p05ReportRow.task_id);
       assert.ok(db.prepare('SELECT id FROM tasks WHERE id=?').get(p05ReportRow.task_id));
@@ -2042,7 +2051,7 @@ const p02Today=new Date().toISOString().slice(0,10);
       p05res=await postP05({action:'mining_run',model:'ep-test-endpoint',criteria:'音频配件相关长尾词',candidate_pool:'earbuds case'}); assert.equal(p05res.status,303);
       p05loc=p05Loc(p05res); assert.equal(p05loc.searchParams.get('saved'),'mining_done');
       const miningId=p05loc.searchParams.get('mid'); assert.ok(miningId);
-      assert.match(p05LastPrompt,/^P05_AI_MINING/); assert.match(p05LastPrompt,/音频配件相关长尾词/);
+      assert.match(p05LastPrompt,/P05_AI_MINING/); assert.match(p05LastPrompt,/音频配件相关长尾词/);
       const cands=db.prepare('SELECT * FROM kw_ai_candidates WHERE owner_id=1 AND report_id=? ORDER BY created_at, id').all(miningId);
       assert.equal(cands.length,2);
       const candNew=cands.find(c=>c.normalized_key==='earbuds case'); const candDup=cands.find(c=>c.normalized_key==='wireless earbuds');
@@ -2058,7 +2067,7 @@ const p02Today=new Date().toISOString().slice(0,10);
       // W20 事项 AI 诊断
       p05res=await postP05({action:'item_analyze',id:rankItem.id,model:'ep-test-endpoint'}); assert.equal(p05res.status,303);
       assert.equal(p05Loc(p05res).searchParams.get('saved'),'item_analyzed');
-      assert.match(p05LastPrompt,/^P05_AI_ITEM/); assert.match(p05LastPrompt,/排名偏离|Wireless Earbuds|wireless earbuds/);
+      assert.match(p05LastPrompt,/P05_AI_ITEM/); assert.match(p05LastPrompt,/排名偏离|Wireless Earbuds|wireless earbuds/);
       assert.match(db.prepare('SELECT ai_explanation FROM kw_optimization_items WHERE id=?').get(rankItem.id).ai_explanation,/目标偏紧/);
       p05html=await (await req(p05Get+'&m5_panel=item&id='+rankItem.id,null,cookie)).text();
       for(const marker of ['AI 解释 / 其他解释 / 风险','目标偏紧','先核实排名观察与目标','事项处理与操作历史']) assert.ok(p05html.includes(marker),marker);
@@ -2073,7 +2082,7 @@ const p02Today=new Date().toISOString().slice(0,10);
       for(const marker of ['第 2 步：数据与知识前置校验','真实数据可用性清单','数据缺口与边界','AI 多情景推演（W23）','P10 知识库未接入']) assert.ok(p05html.includes(marker),marker);
       p05res=await postP05({action:'plan_analyze',id:p05PlanId,model:'ep-test-endpoint'}); assert.equal(p05res.status,303);
       assert.equal(p05Loc(p05res).searchParams.get('saved'),'plan_analyzed'); assert.equal(p05Loc(p05res).searchParams.get('step'),'3');
-      assert.match(p05LastPrompt,/^P05_AI_PLAN/); assert.match(p05LastPrompt,/核心词重点推广 v2/); assert.match(p05LastPrompt,/150/); assert.match(p05LastPrompt,/重点推广/);
+      assert.match(p05LastPrompt,/P05_AI_PLAN/); assert.match(p05LastPrompt,/核心词重点推广 v2/); assert.match(p05LastPrompt,/150/); assert.match(p05LastPrompt,/重点推广/);
       assert.ok(db.prepare("SELECT id FROM kw_ai_reports WHERE owner_id=1 AND report_type='plan_scenarios' AND status='success'").get());
       p05html=await (await req(p05Get+'&m5_panel=plan&pid='+p05PlanId+'&step=3',null,cookie)).text();
       for(const marker of ['保守测试','增长情景','AI 推荐','选择要进入具体方案的候选情景']) assert.ok(p05html.includes(marker),marker);
@@ -2273,8 +2282,8 @@ const p02Today=new Date().toISOString().slice(0,10);
     const body=JSON.parse(opts.body); assert.equal(body.stream,false);
     const prompt=body.input?.[0]?.content?.[0]?.text||''; p06LastPrompt=prompt;
     if(p06Fail) return Response.json({error:{message:'模拟P06模型故障'}},{status:500});
-    if(prompt.startsWith('P06_AI_ANALYSIS')) return p06Reply(p06Analysis);
-    if(prompt.startsWith('P06_AI_PLAN')) return p06Reply(p06Plan);
+    if(prompt.includes('P06_AI_ANALYSIS')) return p06Reply(p06Analysis);
+    if(prompt.includes('P06_AI_PLAN')) return p06Reply(p06Plan);
     throw Error('unexpected P06 prompt: '+prompt.slice(0,60));
   };
   try {
@@ -2283,7 +2292,7 @@ const p02Today=new Date().toISOString().slice(0,10);
     res=await postP06({action:'analysis_run',model:'ep-test-endpoint',question:'当前价格与利润主要矛盾？',create_task:'1'}); assert.equal(res.status,303);
     let loc=p06Loc(res); assert.equal(loc.searchParams.get('saved'),'analysis_done_task'); assert.equal(loc.searchParams.get('p6_panel'),'analysis');
     const reportId=loc.searchParams.get('aid'); assert.ok(reportId);
-    assert.match(p06LastPrompt,/^P06_AI_ANALYSIS/); assert.match(p06LastPrompt,/当前价格与利润主要矛盾/); assert.match(p06LastPrompt,/PC00000001/); assert.match(p06LastPrompt,/P10 知识库尚未接入/);
+    assert.match(p06LastPrompt,/P06_AI_ANALYSIS/); assert.match(p06LastPrompt,/当前价格与利润主要矛盾/); assert.match(p06LastPrompt,/PC00000001/); assert.match(p06LastPrompt,/P10 知识库尚未接入/);
     const reportRow=p06row("SELECT * FROM pp_ai_reports WHERE id=?",reportId); assert.equal(reportRow.report_type,'price_profit_analysis'); assert.equal(reportRow.status,'success'); assert.equal(reportRow.model_id,'ep-test-endpoint'); assert.ok(reportRow.task_id); assert.ok(p06row("SELECT id FROM tasks WHERE id=?",reportRow.task_id));
     let h=await getP06('&p6_panel=analysis&aid='+reportId+'&atab=overview');
     for(const marker of ['W03 AI 价格与利润综合判断（七视图）','1 综合判断','2 价格竞争','3 利润分析','4 广告收益','5 活动影响','6 优化建议','7 数据及知识','AI测试：P06 自身售价低于同口径竞品均价','情景预测（预测，非事实）','P10 知识库未接入']) assert.ok(h.includes(marker),marker);
@@ -2315,7 +2324,7 @@ const p02Today=new Date().toISOString().slice(0,10);
     p06Fail=false; p06BadOutput=true; res=await postP06({action:'plan_analyze',id:plan1,model:'ep-test-endpoint'}); assert.equal(res.status,303); assert.match(p06Loc(res).searchParams.get('error')||'',/缺少结构化候选情景/);
     p06BadOutput=false; assert.ok(p06row("SELECT count(*) AS n FROM pp_ai_runs WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND report_type='plan_scenarios' AND status='error'").n>=2);
     res=await postP06({action:'plan_analyze',id:plan1,model:'ep-test-endpoint'}); assert.equal(p06Loc(res).searchParams.get('saved'),'plan_analyzed');
-    assert.match(p06LastPrompt,/^P06_AI_PLAN/); assert.match(p06LastPrompt,/测试主推款价格计划/); assert.match(p06LastPrompt,/保守与增长/);
+    assert.match(p06LastPrompt,/P06_AI_PLAN/); assert.match(p06LastPrompt,/测试主推款价格计划/); assert.match(p06LastPrompt,/保守与增长/);
     const plan1Row=p06row("SELECT * FROM pp_price_plans WHERE id=?",plan1); const scenarios=JSON.parse(plan1Row.scenarios_json); assert.equal(scenarios.length,2); assert.equal(plan1Row.recommended_key,'conservative'); assert.ok(scenarios[0].computed.cycle_contribution>0);
     h=await getP06('&p6_panel=plan&pid='+plan1+'&step=4'); for(const marker of ['第 4 步：W25 价格及广告影响分析 / 选择候选情景','保守测试','增长测试','AI 推荐','选定该情景并生成影响分析']) assert.ok(h.includes(marker),marker);
     res=await postP06({action:'plan_select',id:plan1,scenario_key:'conservative'}); assert.equal(p06Loc(res).searchParams.get('saved'),'plan_selected');
@@ -2512,8 +2521,8 @@ const p02Today=new Date().toISOString().slice(0,10);
     assert.equal(address,'https://ark.cn-beijing.volces.com/api/v3/responses');
     p07Calls++; const body=JSON.parse(opts.body); p07Prompt=body.input?.[0]?.content?.[0]?.text||'';
     if(p07Fail) return Response.json({error:{message:'模拟P07模型故障'}},{status:500});
-    if(p07Prompt.startsWith('P07_AI_ANALYSIS')) return p07Reply(p07Analysis);
-    if(p07Prompt.startsWith('P07_AI_PLAN')) return p07Reply({scenarios:[{key:'regular',name:'常规 320 件',description:'第20天可售，使用常规运输',transport_mode:'standard',qty:320,unit_freight:2,expected_sellable_date:'2027-01-20',tasks:[{title:'人工确认供应商与交期',description:'核验合同与排产',priority:'high'}],risks:['最晚启动已过']},{key:'express',name:'加急 320 件',description:'第5天可售，使用加急运输',transport_mode:'express',qty:320,unit_freight:6,expected_sellable_date:'2027-01-05',tasks:[{title:'核实加急舱位报价',description:'人工询价',priority:'medium'}],risks:['运费更高']}],recommended_key:'regular',reasoning:'常规满足逐日安全线，加急可更早形成可售'});
+    if(p07Prompt.includes('P07_AI_ANALYSIS')) return p07Reply(p07Analysis);
+    if(p07Prompt.includes('P07_AI_PLAN')) return p07Reply({scenarios:[{key:'regular',name:'常规 320 件',description:'第20天可售，使用常规运输',transport_mode:'standard',qty:320,unit_freight:2,expected_sellable_date:'2027-01-20',tasks:[{title:'人工确认供应商与交期',description:'核验合同与排产',priority:'high'}],risks:['最晚启动已过']},{key:'express',name:'加急 320 件',description:'第5天可售，使用加急运输',transport_mode:'express',qty:320,unit_freight:6,expected_sellable_date:'2027-01-05',tasks:[{title:'核实加急舱位报价',description:'人工询价',priority:'medium'}],risks:['运费更高']}],recommended_key:'regular',reasoning:'常规满足逐日安全线，加急可更早形成可售'});
     throw Error('unexpected P07 prompt '+p07Prompt.slice(0,40));
   };
   try {
@@ -2524,7 +2533,7 @@ const p02Today=new Date().toISOString().slice(0,10);
     p07BadOutput=true; res=await postP07({action:'analysis_run',model:'ep-test-endpoint',question:'无效结构'}); assert.match(p07Loc(res).searchParams.get('error')||'',/缺少七视图结构化库存分析字段/); p07BadOutput=false;
     assert.equal(p07row("SELECT count(*) AS n FROM iv_ai_reports WHERE owner_id=1 AND asin='B0CHILD002' AND report_type='inventory_analysis'").n,0);
     res=await postP07({action:'analysis_run',model:'ep-test-endpoint',question:'未来缺口与补货建议？',create_task:'1'}); const aloc=p07Loc(res); assert.equal(aloc.searchParams.get('saved'),'analysis_done_task'); const reportId=aloc.searchParams.get('aid'); assert.ok(reportId);
-    assert.match(p07Prompt,/^P07_AI_ANALYSIS/); assert.match(p07Prompt,/未来缺口与补货建议/); assert.match(p07Prompt,/SUP-45-400/); assert.match(p07Prompt,/1160/);
+    assert.match(p07Prompt,/P07_AI_ANALYSIS/); assert.match(p07Prompt,/未来缺口与补货建议/); assert.match(p07Prompt,/SUP-45-400/); assert.match(p07Prompt,/1160/);
     const rr=p07row("SELECT * FROM iv_ai_reports WHERE id=?",reportId); assert.equal(rr.report_type,'inventory_analysis'); assert.ok(rr.task_id); assert.ok(p07row("SELECT id FROM tasks WHERE id=?",rr.task_id));
     for(const at of ['summary','demand','supply','replenishment','cost','impact','data']){ html=await getP07('&p7_panel=analysis&aid='+reportId+'&atab='+at); for(const marker of ['W03 AI 库存与供应链判断（七视图）','1 综合判断','2 需求预测','3 供应风险','4 补货建议','5 成本比较','6 运营影响','7 数据及知识','P10 知识库未接入']) assert.ok(html.includes(marker),`analysis ${at} ${marker}`); }
     html=await getP07('&p7_panel=analysis&atab=history'); for(const marker of ['AI 调用与报告历史','AI 调用审计','ep-test-endpoint','模拟P07模型故障','失败','成功']) assert.ok(html.includes(marker),marker);
@@ -2573,7 +2582,7 @@ const p02Today=new Date().toISOString().slice(0,10);
     const plan1=p07row("SELECT * FROM iv_replenishment_plans WHERE id=?",pid1); assert.equal(plan1.raw_qty,310); assert.equal(plan1.qty,320); assert.equal(JSON.parse(plan1.constraints_json).hardConflict,false); assert.equal(JSON.parse(plan1.data_json).demand.total,1160);
     html=await getP07('&ptab=plans&p7_panel=plan&pid='+pid1+'&step=2'); for(const marker of ['数据快照','600 件','1,160 件','320 件','2026-12-23','重新读取并计算数据快照','进入第 3 步']) assert.ok(html.includes(marker),marker);
     res=await postP07({action:'plan_analyze',pid:pid1,model:'ep-test-endpoint',question:'比较常规与加急'}); loc=p07Loc(res); assert.equal(loc.searchParams.get('saved'),'plan_scenarios_generated'); assert.equal(loc.searchParams.get('step'),'4');
-    assert.match(p07Prompt,/^P07_AI_PLAN/); assert.match(p07Prompt,/P10 知识库未接入/);
+    assert.match(p07Prompt,/P07_AI_PLAN/); assert.match(p07Prompt,/P10 知识库未接入/);
     const plan1b=p07row("SELECT * FROM iv_replenishment_plans WHERE id=?",pid1); const sc=JSON.parse(plan1b.scenarios_json); assert.equal(sc.length,2); assert.equal(sc.find(s=>s.key==='regular').validation.endBalance,160); assert.equal(sc.find(s=>s.key==='regular').validation.hardConflict,false);
     html=await getP07('&ptab=plans&p7_panel=plan&pid='+pid1+'&step=3'); for(const marker of ['步骤 3 使用已验证模型','常规 320 件','加急 320 件','进入第 4 步选择']) assert.ok(html.includes(marker),marker);
     res=await postP07({action:'plan_select',pid:pid1,key:'regular'}); loc=p07Loc(res); assert.equal(loc.searchParams.get('saved'),'plan_scenario_selected'); assert.equal(loc.searchParams.get('step'),'5');

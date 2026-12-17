@@ -12,6 +12,7 @@ const metadata = {
 };
 const modules = [
   "worker.mjs",
+  "ai_capabilities.mjs",
   "k00.mjs",
   "plans.mjs",
   "p03_phase2.mjs",
@@ -95,6 +96,10 @@ const questionAiMigration=await readFile("migrations/0027_k00_question_ai.sql","
 const questionAiMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:questionAiMigration})});
 if(!questionAiMigrated.ok||!(await questionAiMigrated.json()).success)throw Error("K00 question AI migration failed");
 console.log("K00 question AI migration verified");
+const capabilityMigration=await readFile("migrations/0028_ai_capability_versions.sql","utf8");
+const capabilityMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:capabilityMigration})});
+if(!capabilityMigrated.ok||!(await capabilityMigrated.json()).success)throw Error("AI capability migration failed");
+console.log("AI capability migration verified");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

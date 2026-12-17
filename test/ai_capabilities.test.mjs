@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {AI_CAPABILITIES,capabilityForAction,governedPrompt,saveCapability,renderCapabilities} from '../src/ai_capabilities.mjs';
+test('unique stable IDs, versioned configuration, real runtime guard and render',async()=>{
+ const db=new DatabaseSync(':memory:');
+ for(const m of ['0001_admin.sql','0028_ai_capability_versions.sql'])db.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));
+ db.exec('INSERT INTO admin(id) VALUES(1)');
+ const stmt=(sql,...args)=>{const s=db.prepare(sql);return {first:async()=>s.get(...args),all:async()=>({results:s.all(...args)}),run:async()=>({meta:s.run(...args)})}};
+ assert.equal(new Set(AI_CAPABILITIES.map(c=>c.id)).size,AI_CAPABILITIES.length);
+ assert.equal(capabilityForAction('market','alert_analyze'),'AI-P04-04');
+ const id='AI-P10-03';
+ assert.match((await governedPrompt(stmt,1,id,'business-json')).prompt,/AI-P10-03 · v1/);
+ assert.equal((await governedPrompt(stmt,1,'AI-P11-01','test')).ok,false);
+ assert.equal((await governedPrompt(stmt,1,'','test')).ok,false);
+ const form=(version,enabled,instruction)=>new URLSearchParams({id,version,enabled,instruction});
+ assert.ok((await saveCapability(stmt,1,form(1,0,'测试'))).redirect);
+ assert.equal((await governedPrompt(stmt,1,id,'business-json')).ok,false);
+ assert.equal((await saveCapability(stmt,1,form(1,1,''))).status,409);
+ assert.ok((await saveCapability(stmt,1,form(2,1,'<script>规则</script>'))).redirect);
+ const g=await governedPrompt(stmt,1,id,'business-json');assert.equal(g.version,3);assert.match(g.prompt,/规则/);assert.match(g.prompt,/business-json/);
+ const html=await renderCapabilities(stmt,1,new URL('https://test/ai/capabilities?stage=P10&id='+id));
+ assert.match(html,/AI-P10-03/);assert.match(html,/&lt;script&gt;规则&lt;\/script&gt;/);assert.doesNotMatch(html,/<script>规则/);
+ assert.ok((await saveCapability(stmt,1,form(3,1,'<script>规则</script>'))).redirect);
+ assert.equal(db.prepare('SELECT count(*) n FROM ai_capability_versions').get().n,2);
+});
