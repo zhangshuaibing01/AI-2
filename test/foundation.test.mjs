@@ -33,6 +33,7 @@ db.exec(readFileSync(new URL('../migrations/0015_p06_price_profit.sql', import.m
 db.exec(readFileSync(new URL('../migrations/0014_p05_keyword_ads.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0016_p07_inventory_shipment.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0017_p12_integration_center.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0018_p12_archive_numbers.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -2705,7 +2706,7 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     assert.match(await getP12('/stores'), /<h3>店铺与商品接入<\/h3>/);
     const managementPage = await getP12('/connections','?p12_panel=connection_management');
     assert.match(managementPage,/id="p12-drawer"/);
-    allP12 += managementPage;
+    allP12 += managementPage + await getP12("/stores","?p12_panel=stores_management");
     for(let i=1;i<=55;i++){const code='W'+String(i).padStart(2,'0');assert.ok(allP12.includes('data-window="'+code+'"'),'missing '+code);}
     for(let i=1;i<=7;i++){const code='U0'+i;assert.ok(allP12.includes('data-window="'+code+'"'),'missing '+code);}
     assert.ok(p12row("SELECT count(*) AS n FROM ic_metrics WHERE owner_id=1").n>=20);
@@ -2730,9 +2731,17 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     assert.equal(p12Loc(connRes).pathname,"/integrations/stores");
     assert.doesNotMatch(page, /US-A Store|B0CHILD002/);
     page=await getP12("/stores");
-    assert.match(page,/US-A Store · 6366<\/strong>　父 ASIN 1　子 ASIN 2　独立 1　待核实 2　SKU 7　已接入 0/);
-    assert.match(page,/US-B Store · 6367<\/strong>　父 ASIN 1　子 ASIN 1　独立 0　待核实 0　SKU 1　已接入 0/);
-    assert.match(page,/父 ASIN B0PARENT01 · 2 个商品 · 3 SKU/);
+    assert.match(page,/US-A Store · 6366<\/strong>/);
+    assert.match(page,/US-B Store · 6367<\/strong>/);
+    assert.match(page,/父 ASIN B0PARENT01<\/strong>/);
+    assert.match(page,/\d{6}-\d{3}-\d{3}-\d{3}/);
+    const rootArchive=p12row("SELECT archive_no FROM ic_archive_numbers WHERE owner_id=1 AND node_key=?", "m:"+mainConn.id).archive_no;
+    assert.match(rootArchive,/^\d{6}$/);
+    const archiveBefore=p12all("SELECT node_key,archive_no FROM ic_archive_numbers WHERE owner_id=1 ORDER BY node_key");
+    await getP12('/stores');
+    assert.deepEqual(p12all("SELECT node_key,archive_no FROM ic_archive_numbers WHERE owner_id=1 ORDER BY node_key"),archiveBefore);
+
+    assert.doesNotMatch(page,/data-window="U0[1-4]"|data-window="U0[67]"|data-window="W08"/);
     assert.equal(page.match(/aria-label="B0CHILD002 接入 AI-2" aria-checked="false"/g)?.length,2);
     // Amazon API SP-API 与 Ads API 分开独立配置
     const spRes=await postP12('/connections',{action:'connection_create',source_type:'amazon_api',subtype:'sp_api',remark_name:'Amazon SP 主账号',legal_owner:'张帅兵',client_id:'sp-client',client_secret:'sp-secret-123',refresh_token:'sp-refresh-123',return_to:'/integrations/connections'});
@@ -2761,6 +2770,7 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     const renameRes=await postP12('/connections',{action:'connection_rename',connection_id:mainConn.id,remark_name:'领星 P12 美国主账号-已备注',return_to:'/integrations/connections'});
     assert.match(p12Loc(renameRes).searchParams.get('p12_msg')||'',/备注名称已更新/);
     mainConn=p12row("SELECT * FROM ic_connections WHERE id=?",mainConn.id); assert.equal(mainConn.remark_name,'领星 P12 美国主账号-已备注');
+    await getP12('/stores');assert.equal(p12row("SELECT archive_no FROM ic_archive_numbers WHERE owner_id=1 AND node_key=?", "m:"+mainConn.id).archive_no,rootArchive);
     assert.ok(p12row("SELECT name FROM mcp_connections WHERE owner_id=1 AND name='领星 P12 美国主账号-已备注'"));
     assert.equal(p12row("SELECT count(*) AS n FROM mcp_connections WHERE owner_id=1 AND name='领星 P12 美国主账号'").n,0);
     const savedLegacy=p12row("SELECT encrypted_config FROM mcp_connections WHERE owner_id=1 AND name=?",mainConn.remark_name).encrypted_config;
@@ -2844,6 +2854,11 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     const admUnknown=p12row("SELECT * FROM ic_product_admissions WHERE owner_id=1 AND connection_id=? AND asin='B0STAND003' AND store_id='6366'",mainConn.id);
     const admConflict=p12row("SELECT * FROM ic_product_admissions WHERE owner_id=1 AND connection_id=? AND asin='B0CONF004' AND store_id='6366'",mainConn.id);
     assert.equal(admConflict.status,'blocked'); assert.equal(admChild.ops_enabled,0); assert.equal(admChild.identity_verified,1);
+    const wrongScope=await postP12('/stores',{action:'admission_scope_batch',connection_id:mainConn.id,store_key:'6367',ids:admChild.id,enable:'1'});
+    assert.equal(wrongScope.status,400);
+    const wrongResult=await wrongScope.json();assert.equal(wrongResult.ok,false);
+    assert.equal(p12row("SELECT ops_enabled FROM ic_product_admissions WHERE id=?",admChild.id).ops_enabled,0);
+
     const syncAgain=await postP12('/stores',{action:'sync_products',connection_id:mainConn.id,return_to:'/integrations/stores'});
     assert.match(p12Loc(syncAgain).searchParams.get('p12_msg')||'',/商品同步完成/);
     assert.equal(p12row("SELECT count(*) AS n FROM ic_discovered_products WHERE owner_id=1 AND connection_id=?",mainConn.id).n,6);
@@ -2905,6 +2920,8 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     const diagTask=p12row("SELECT * FROM tasks WHERE owner_id=1 AND id=?",admAfter.diagnosis_task_id); assert.ok(diagTask); assert.equal(diagTask.executor,'ai'); assert.equal(diagTask.customer_id,'10875965'); assert.equal(diagTask.store_id,'6366');
     assert.ok(p12row("SELECT id FROM task_events WHERE owner_id=1 AND task_id=?",diagTask.id));
     assert.equal(p12row("SELECT count(*) AS n FROM ic_admission_events WHERE owner_id=1 AND admission_id=? AND event_type='enable'",admChild.id).n,1);
+    const sameScope=await postP12('/stores',{action:'admission_scope_batch',connection_id:mainConn.id,store_key:'6366',parent_asin:'B0PARENT01',ids:admChild.id,enable:'1'});
+    assert.equal(sameScope.status,200);assert.equal((await sameScope.json()).success,1);
     const enabledPage=await getP12("/stores");
     assert.match(enabledPage,/aria-label="B0CHILD002 接入 AI-2" aria-checked="true"/);
     assert.match(enabledPage,/售价 USD 19.99 · FBA 可售 50 件/);
@@ -3167,7 +3184,7 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     // 页面与抽屉最终复验：全部窗口、筛选、抽屉详情、状态与数据展示
     let finalAll='';
     for(const p of ['/connections','/stores','/mapping','/permissions','/history']){const h=await getP12(p);assert.match(h,/id="p12-root"/);finalAll+=h;}
-    finalAll += await getP12('/connections','?p12_panel=connection_management');
+    finalAll += await getP12('/connections','?p12_panel=connection_management') + await getP12("/stores","?p12_panel=stores_management");
     for(let i=1;i<=55;i++){const code='W'+String(i).padStart(2,'0');assert.ok(finalAll.includes('data-window="'+code+'"'),'final missing '+code);}
     for(let i=1;i<=7;i++){const code='U0'+i;assert.ok(finalAll.includes('data-window="'+code+'"'),'final missing '+code);}
     assert.ok(finalAll.includes('领星 P12 美国主账号-已备注'));

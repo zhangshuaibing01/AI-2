@@ -307,9 +307,21 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       if (field === "ops_enabled" && !value) await icRun(db, "UPDATE ic_stores SET automation_enabled=0 WHERE id=? AND owner_id=?", store.id, owner);
       return okRedirect(form, field === "ops_enabled" ? (value ? "店铺已纳入经营范围（不自动授予外部写入）。" : "店铺已移出经营范围，如需同步 P02 请确认影响。") : (value ? "已标记自动化授权启用（仍需具体写操作独立授权）。" : "自动化授权已关闭。"));
     });
-    case "admission_enable": case "admission_disable": case "admission_reopen": case "admission_retry": case "admission_batch": case "diagnosis_progress": return guard(async () => {
+    case "admission_scope_batch": case "admission_enable": case "admission_disable": case "admission_reopen": case "admission_retry": case "admission_batch": case "diagnosis_progress": return guard(async () => {
       let result;
-      if (action === "admission_enable") result = await enableAdmission(db, owner, fv(form,"admission_id"));
+      if (action === "admission_scope_batch") {
+        const connId=fv(form,"connection_id"),storeKey=fv(form,"store_key"),parentAsin=fv(form,"parent_asin"),enable=fv(form,"enable","1")!=="0";
+        const conn=await icOne(db,"SELECT * FROM ic_connections WHERE owner_id=? AND id=? AND source_type='lingxing_mcp'",owner,connId);
+        if(!conn||conn.config_status!=="enabled"||conn.auth_status!=="valid") return {...errRedirect(form,"连接未启用或授权失效。"),bulk:{ok:false,success:0,failed:0,error:"连接未启用或授权失效。"}};
+        const ids=[...new Set(fv(form,"ids").split(",").filter(Boolean))];
+        const scope=await icAll(db,`SELECT DISTINCT a.id FROM ic_product_admissions a JOIN ic_discovered_products d ON d.owner_id=a.owner_id AND d.id=a.discovery_product_id JOIN ic_stores s ON s.owner_id=d.owner_id AND s.connection_id=d.connection_id AND s.store_key=d.store_key WHERE a.owner_id=? AND a.connection_id=? AND d.connection_id=? AND (?='' OR d.store_key=?) AND (?='' OR d.parent_asin=?) AND s.auth_status='valid' AND s.mapping_status<>'conflict' AND (a.ops_enabled=1 OR (d.identity_verified=1 AND d.identity_type IN ('child','standalone') AND a.status NOT IN ('blocked','auth_invalid')))`,owner,connId,connId,storeKey,storeKey,parentAsin,parentAsin);
+        const permitted=new Set(scope.map(x=>x.id));
+        if(!ids.length||ids.length>4||ids.some(id=>!permitted.has(id))) return {...errRedirect(form,"批次范围无效，请刷新重试。"),bulk:{ok:false,success:0,failed:ids.length,error:"批次范围无效，请刷新重试。"}};
+        result=await batchAdmissions(db,owner,{ids,enable});
+        const message=`批量${enable?"接入":"关闭"}：成功 ${result.success||0}，失败 ${result.failed||0}。`;
+        return {...okRedirect(form,message),bulk:{ok:result.ok,success:result.success||0,failed:result.failed||0,results:result.results||[]}};
+      }
+      else if (action === "admission_enable") result = await enableAdmission(db, owner, fv(form,"admission_id"));
       else if (action === "admission_disable") result = await disableAdmission(db, owner, fv(form,"admission_id"), {reason:fv(form,"reason","人工关闭产品准入")});
       else if (action === "admission_reopen") result = await reopenAdmission(db, owner, fv(form,"admission_id"));
       else if (action === "admission_retry") result = await retryAdmissionDiagnosis(db, owner, fv(form,"admission_id"));

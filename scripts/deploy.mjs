@@ -48,6 +48,12 @@ const modules = [
   "integration_views.mjs",
   "integration_gateway.mjs"
 ];
+// Idempotent additive migration, before publishing the Worker that reads the table.
+const archiveMigration = await readFile("migrations/0018_p12_archive_numbers.sql","utf8");
+const migrated = await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:archiveMigration})});
+const migrationResult=await migrated.json();
+if(!migrated.ok||!migrationResult.success) throw Error("P12 archive migration failed: HTTP "+migrated.status);
+console.log("P12 archive migration verified");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

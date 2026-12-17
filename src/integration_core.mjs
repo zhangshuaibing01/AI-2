@@ -610,6 +610,35 @@ export async function buildAdmissionSummary(db, owner, connectionId = "", custom
   };
 }
 
+
+export const archiveMcpKey = id => "m:"+id;
+export const archiveShopKey = id => "s:"+id;
+export const archiveParentKey = (id, market, asin) => "p:"+id+"|"+market+"|"+asin;
+export const archiveAsinKey = id => "a:"+id;
+
+// Immutable, owner-scoped allocation; each statement serializes sibling sequence allocation.
+export async function ensureArchiveNumbers(db, owner) {
+  const allocate=async(level, candidates)=>{
+    const width=level===1?6:3;
+    await icRun(db,`WITH candidates AS (${candidates}),
+      missing AS (SELECT DISTINCT x.node_key,x.parent_key,COALESCE(p.archive_no,'') AS parent_no
+        FROM candidates x LEFT JOIN ic_archive_numbers p ON p.owner_id=?1 AND p.node_key=x.parent_key
+        WHERE NOT EXISTS (SELECT 1 FROM ic_archive_numbers n WHERE n.owner_id=?1 AND n.node_key=x.node_key)
+        AND (x.parent_key='' OR p.node_key IS NOT NULL)),
+      ranked AS (SELECT m.*,COALESCE((SELECT MAX(n.seq) FROM ic_archive_numbers n WHERE n.owner_id=?1 AND n.parent_key=m.parent_key),0)+ROW_NUMBER() OVER(PARTITION BY m.parent_key ORDER BY m.node_key) AS next_seq FROM missing m)
+      INSERT INTO ic_archive_numbers(owner_id,node_key,parent_key,level,seq,archive_no)
+      SELECT ?1,node_key,parent_key,${level},next_seq,CASE WHEN parent_no='' THEN printf('%06d',next_seq) ELSE parent_no||'-'||printf('%0${width}d',next_seq) END FROM ranked
+      WHERE next_seq<=999999
+      ON CONFLICT(owner_id,node_key) DO NOTHING`,owner);
+  };
+  await allocate(1,"SELECT 'm:'||id node_key,'' parent_key FROM ic_connections WHERE owner_id=?1 AND source_type='lingxing_mcp'");
+  await allocate(2,"SELECT 's:'||s.id node_key,'m:'||s.connection_id parent_key FROM ic_stores s JOIN ic_connections c ON c.owner_id=s.owner_id AND c.id=s.connection_id WHERE s.owner_id=?1 AND c.source_type='lingxing_mcp'");
+  const base=" FROM ic_discovered_products d JOIN ic_stores s ON s.owner_id=d.owner_id AND s.connection_id=d.connection_id AND s.store_key=d.store_key WHERE d.owner_id=?1 AND d.identity_verified=1";
+  await allocate(3,"SELECT 'p:'||s.id||'|'||d.marketplace_id||'|'||d.parent_asin node_key,'s:'||s.id parent_key"+base+" AND d.identity_type='child' AND d.parent_asin<>'' UNION SELECT 'a:'||d.id node_key,'s:'||s.id parent_key"+base+" AND d.identity_type='standalone'");
+  await allocate(4,"SELECT 'a:'||d.id node_key,'p:'||s.id||'|'||d.marketplace_id||'|'||d.parent_asin parent_key"+base+" AND d.identity_type='child' AND d.parent_asin<>''");
+  return await icAll(db,"SELECT node_key,parent_key,archive_no FROM ic_archive_numbers WHERE owner_id=?",owner);
+}
+
 const ADMITTABLE_TYPES = new Set(["child","standalone"]);
 export function listingAssessment(row) {
   const {price,available} = icParse(row.source_json,{}) || {};
@@ -765,7 +794,7 @@ export async function batchAdmissions(db, owner, {ids = [], parentAsin = "", sto
   const results = [];
   let success = 0, failed = 0;
   for (const admission of targets) {
-    const r = enable ? (admission.ops_enabled ? {ok:true, already:true, taskId:admission.diagnosis_task_id} : await enableAdmission(db, owner, admission.id, {actor})) : await disableAdmission(db, owner, admission.id, {actor, reason:"父体批量关闭"});
+    const r = enable ? (admission.ops_enabled ? {ok:true, already:true, taskId:admission.diagnosis_task_id} : (admission.status==="disabled" ? await reopenAdmission(db, owner, admission.id, {actor}) : await enableAdmission(db, owner, admission.id, {actor}))) : await disableAdmission(db, owner, admission.id, {actor, reason:"父体批量关闭"});
     if (r.ok) success++; else failed++;
     results.push({id:admission.id, asin:admission.asin, store_id:admission.store_id, ok:r.ok, already:r.already || false, error:r.error || "", taskId:r.taskId || ""});
   }

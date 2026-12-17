@@ -7,7 +7,7 @@ import {handleP07Action, renderInventoryPage, INV_CSS} from "./inventory.mjs";
 import {renderIntegrationPage, P12_CSS} from "./integration_views.mjs";
 import {handleP12Action, handleLegacyConnection} from "./integration_actions.mjs";
 import {handleExternalGateway} from "./integration_gateway.mjs";
-import {ensureIntegrationCatalog, migrateLegacyConnections, icAll, icOne, icRun, icJson, normalizeMcpHeaderName} from "./integration_core.mjs";
+import {ensureIntegrationCatalog, migrateLegacyConnections, icAll, icOne, icRun, icJson, normalizeMcpHeaderName, ensureArchiveNumbers} from "./integration_core.mjs";
 const home = `<!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
@@ -1957,7 +1957,7 @@ function productTabsNav(product, basePath, names, current, extra = {}, hash = ""
     return `<a href="${escapeText(href)}"${current === key ? ' aria-current="page"' : ""}>${escapeText(label)}</a>`;
   }).join("")}</nav>`;
 }
-function renderProfileDrawer({scope, product, relatedProducts, profile, history, mark, tab, error, saved, basePath}) {
+function renderProfileDrawer({scope, product, relatedProducts, profile, history, mark, tab, error, saved, basePath, archiveNumber}) {
   const tabs = [["basic", "基础资料"], ["ops", "运营属性"], ["mapping", "身份映射"], ["history", "变更记录"]];
   const activeTab = tabs.some(([key]) => key === tab) ? tab : "basic";
   const closeHref = productHref(product, basePath);
@@ -1974,6 +1974,7 @@ function renderProfileDrawer({scope, product, relatedProducts, profile, history,
       <dt>店铺</dt><dd>${escapeText(product.storeName)}（店铺 ID ${escapeText(product.storeId)}）</dd>
       <dt>站点</dt><dd>美国站（ATVPDKIKX0DER）</dd>
       <dt>产品类型</dt><dd>${escapeText(type.label)}</dd>
+      <dt>ASIN 档案号</dt><dd>${escapeText(archiveNumber || "待生成")}</dd>
       <dt>内部产品 ID</dt><dd>${escapeText(productRef(product))}</dd>
       <dt>人工运营名称</dt><dd>${escapeText(profile?.manual_name || "未设置")}</dd>
       <dt>外部商品名称</dt><dd>${escapeText(product.title || "外部接口未提供")}</dd>
@@ -2673,7 +2674,13 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
 
   let overlays = "";
   if (selected && url.searchParams.get("archive") === "1") {
-    overlays += renderProfileDrawer({
+    let archiveNumber = "";
+    try {
+      await ensureArchiveNumbers(db, owner);
+      const n=await icOne(db,`SELECT n.archive_no FROM ic_archive_numbers n JOIN ic_discovered_products d ON n.owner_id=d.owner_id AND n.node_key=\'a:\'||d.id JOIN ic_connections c ON c.owner_id=d.owner_id AND c.id=d.connection_id WHERE d.owner_id=? AND d.customer_id=? AND d.store_key=? AND d.asin=? AND c.remark_name=? ORDER BY d.id LIMIT 1`,owner,scope.customer.id,selected.storeId,selected.asin,scope.connectionName);
+      archiveNumber=n?.archive_no||"";
+    } catch {}
+    overlays += renderProfileDrawer({archiveNumber,
       scope, product:selected, relatedProducts:products, profile:selectedProfile, history:histories, mark:selectedMark,
       tab:url.searchParams.get("tab") || "basic", error:url.searchParams.get("error") || "", saved:url.searchParams.get("saved") || "",
       basePath:url.pathname
@@ -3040,7 +3047,7 @@ async function connectModel(request,stmt,owner,master) {
   return redirect("/ai/connections");
 }
 
-async function renderIntegrationRoute(request, url, stmt, owner, master, db, error = "", oneTimeToken = "", notice = "") {
+async function renderIntegrationRoute(request, url, stmt, owner, master, db, error = "", oneTimeToken = "", notice = "", status = 200) {
   let catalogError = "";
   try {
     if (db) {
@@ -3054,7 +3061,26 @@ async function renderIntegrationRoute(request, url, stmt, owner, master, db, err
   const alert = (error || catalogError) ? `<p class="m5-alert error" role="alert">${escapeText(error || catalogError)}</p>` : "";
   const noticeBanner = notice ? `<p class="m5-alert" role="status">${escapeText(notice)}</p>` : "";
   const tokenBanner = oneTimeToken ? `<section class="card p12-token-once" role="status"><h2>外部 AI 独立令牌（仅本次显示）</h2><p>请立即复制并安全交付；完整令牌不落库、不写入 URL 或日志。</p><pre style="user-select:all;overflow-wrap:anywhere;white-space:pre-wrap"><code>${escapeText(oneTimeToken)}</code></pre></section>` : "";
-  return application(view, `${alert}${noticeBanner}${tokenBanner}${pageData.sections}${pageData.overlays}`, isNavCollapsed(request), url.pathname);
+  const nonce=crypto.randomUUID();
+  const script=url.pathname==="/integrations/stores" ? `<script nonce="${nonce}">
+  document.addEventListener('click',e=>{if(e.target.closest('.tree-form')) e.stopPropagation();});
+  document.addEventListener('submit',async e=>{
+    const f=e.target.closest('[data-archive-bulk]');if(!f)return;e.preventDefault();
+    const d=new URLSearchParams(new FormData(f));if(e.submitter?.name==='scope_off')d.set('enable','0');
+    const ids=(d.get('ids')||'').split(',').filter(Boolean);if(!ids.length)return;
+    const buttons=document.querySelectorAll('[data-archive-tree] button');buttons.forEach(b=>b.disabled=true);
+    const status=document.getElementById('archive-bulk-status');let success=0,failed=0,errors=[];
+    for(let i=0;i<ids.length;i+=4){
+      d.set('ids',ids.slice(i,i+4).join(','));status.textContent='正在处理 '+Math.min(i+4,ids.length)+'/'+ids.length;
+      try{const res=await fetch('/integrations/stores',{method:'POST',body:d});const j=await res.json();success+=j.success||0;failed+=j.failed||0;if(j.error)errors.push(j.error);for(const item of j.results||[])if(!item.ok&&item.error)errors.push(item.asin+': '+item.error);}
+      catch{failed+=Math.min(4,ids.length-i);errors.push('批次结果未知，请刷新核对');}
+    }
+    const url=new URL(location.href);url.searchParams.set('p12_msg','批量完成：成功 '+success+'，失败 '+failed+(errors.length?'；'+errors.slice(0,3).join('；'):''));location.href=url.href;
+  });
+  </script>`:"";
+  const response=reply(application(view, `${alert}${noticeBanner}${tokenBanner}${pageData.sections}${pageData.overlays}${script}`, isNavCollapsed(request), url.pathname),status);
+  if(script)response.headers.set("Content-Security-Policy",response.headers.get("Content-Security-Policy")+"; script-src 'nonce-"+nonce+"'; connect-src 'self'");
+  return response;
 }
 async function handleIntegrationPost(request, stmt, owner, master, url, db) {
   if (request.headers.get("Origin") !== new URL(request.url).origin) return reply("请求来源无效", 403);
@@ -3064,8 +3090,7 @@ async function handleIntegrationPost(request, stmt, owner, master, url, db) {
   if (url.pathname === "/integrations/connections" && !action) {
     const legacy = await handleLegacyConnection(db, owner, master, form);
     if (!legacy.ok) {
-      const page = await renderIntegrationRoute(request, url, stmt, owner, master, db, legacy.error);
-      return reply(page, legacy.status || 400);
+      return renderIntegrationRoute(request, url, stmt, owner, master, db, legacy.error,"","",legacy.status||400);
     }
     scopeCache.delete(owner);
     return redirect(legacy.redirect || "/integrations/connections");
@@ -3075,9 +3100,9 @@ async function handleIntegrationPost(request, stmt, owner, master, url, db) {
   const scope = {modelRows};
   const result = await handleP12Action(db, owner, form, {master, modelRows, callModel:makeP03ModelCaller(stmt, owner, master, scope)});
   scopeCache.delete(owner);
+  if (action === "admission_scope_batch") return jsonReply(result.bulk || {ok:false,success:0,failed:0,error:result.error||"批量操作失败"},result.ok?200:400);
   if (result.oneTimeToken) {
-    const page = await renderIntegrationRoute(request, url, stmt, owner, master, db, "", result.oneTimeToken, result.oneTimeMessage || "");
-    return reply(page, 200);
+    return renderIntegrationRoute(request, url, stmt, owner, master, db, "", result.oneTimeToken, result.oneTimeMessage || "");
   }
   if (result.redirect) return redirect(result.redirect);
   return reply(escapeText(result.error || "操作失败"), result.status || 400);
@@ -3130,7 +3155,7 @@ async function handle(request, db, master) {
     if (request.method==="POST" && path==="/ai/connections") return connectModel(request,stmt,session.admin_id,master);
     if (get && ["/ai","/ai/connections"].includes(path)) return modelPage(stmt,session.admin_id,"",{},200,navCollapsed,path);
     if (request.method==="POST" && integrationPaths.includes(path)) return handleIntegrationPost(request, stmt, session.admin_id, master, url, db);
-    if (get && path.startsWith("/integrations") && views.has(path)) return reply(await renderIntegrationRoute(request, url, stmt, session.admin_id, master, db));
+    if (get && path.startsWith("/integrations") && views.has(path)) return renderIntegrationRoute(request, url, stmt, session.admin_id, master, db);
     if (request.method==="POST" && path==="/workspace/scope") return saveWorkspaceScope(request,stmt,session.admin_id,master,url);
     if (request.method==="POST" && path==="/workspace/scope/sync") return syncWorkspaceScope(request,stmt,session.admin_id,master,url);
     if (request.method==="POST" && path==="/workspace/products/mark") return saveProductMark(request,stmt,session.admin_id,master,url);

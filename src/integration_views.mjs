@@ -1,5 +1,5 @@
 import {
-  listingAssessment, icAll, icOne, icParse, icJson, icPct, icFmtPct, icToday, icNow, icUid,
+  listingAssessment, ensureArchiveNumbers, archiveMcpKey, archiveShopKey, archiveParentKey, archiveAsinKey, icAll, icOne, icParse, icJson, icPct, icFmtPct, icToday, icNow, icUid,
   computeQualityMetrics, computeResourceScenario, computeCostSummary,
   IC_SOURCE_LABELS, IC_SUBTYPE_LABELS, IC_STATUS_LABELS, IC_DIRECTION_LABELS
 } from "./integration_core.mjs";
@@ -26,7 +26,7 @@ function pageHead(tab, q, title, sub) {
 }
 
 export const P12_CSS = `
-.ic-board{overflow-wrap:anywhere;color:#223751}
+.ic-board{overflow-wrap:anywhere;color:#223751}.tree-node,.tree-leaf{border:1px solid #dfe7f2;border-radius:6px;margin:7px 0;background:white}.tree-node>summary,.tree-leaf,.tree-head{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:10px 12px;list-style:none}.tree-node>summary::-webkit-details-marker{display:none}.tree-node>summary:before{content:"▸";color:#235785;flex:none}.tree-node[open]>summary:before{content:"▾"}.tree-name{flex:1;min-width:0;line-height:1.5}.tree-name small{display:block;color:#65778f}.tree-children{margin-left:25px;padding:0 10px 8px;border-left:1px solid #e1e8f2}.tree-actions,.tree-form{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0}.tree-archive{font-family:monospace;font-weight:600;min-width:150px;text-align:right;color:#284b76}.tree-head{color:#5d718a;font-size:12px}.tree-rename input{max-width:220px}.tree-actions .ic-switch{display:flex;align-items:center;gap:7px;border:1px solid #cbd5e1;border-radius:20px;padding:6px 10px;background:#f1f5f9;color:#33465e}.tree-actions .ic-switch[aria-checked=true]{background:#e2f8ef;color:#00664d;border-color:#93d5bd}.tree-actions .ic-switch[aria-checked=mixed]{background:#fff5dc;color:#865b03}.tree-actions .ic-switch:disabled{opacity:.55}@media(max-width:800px){.tree-node>summary,.tree-leaf{flex-wrap:wrap}.tree-children{margin-left:12px}.tree-actions{width:100%}.tree-archive{margin-left:auto;min-width:0}}
 .ic-board summary{cursor:pointer;line-height:2;color:#235785}
 .ic-board h4{padding:9px 12px;margin:10px 0 0;background:#eef5ff;border-radius:6px}
 .ic-line{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 6px;line-height:1.6;border-bottom:1px solid #e4ebf3;scroll-margin-top:110px}
@@ -111,61 +111,40 @@ function enabledLingxingConnections(connections) {
 }
 
 function productBoard(ctx, q, products = ctx.products) {
-  const accounts = enabledLingxingConnections(ctx.connections);
-  const admissions = new Map(ctx.admissions.map(a=>[a.product_identity_id,a]));
-  const skuMap = new Map();
-  for (const s of ctx.skus) {
-    if (!skuMap.has(s.discovery_product_id)) skuMap.set(s.discovery_product_id,[]);
-    skuMap.get(s.discovery_product_id).push(s);
+  const accounts=enabledLingxingConnections(ctx.connections);
+  const admissions=new Map(ctx.admissions.map(a=>[a.product_identity_id,a]));
+  const nums=new Map((ctx.archiveNumbers||[]).map(x=>[x.node_key,x.archive_no]));
+  const no=key=>`<span class="tree-archive">${e(nums.get(key)||"待生成")}</span>`;
+  const back=q.get("_self")||"/integrations/stores";
+  const post=(action,fields,button)=>`<form method="post" action="/integrations/stores" class="tree-form"><input type="hidden" name="action" value="${e(action)}"><input type="hidden" name="return_to" value="${e(back)}">${Object.entries(fields).map(([k,val])=>`<input type="hidden" name="${e(k)}" value="${e(val)}">`).join("")}${button}</form>`;
+  const allowed=(p,conn,shop)=>{
+    const a=admissions.get(p.product_identity_id);
+    return a&&a.connection_id===conn.id&&a.discovery_product_id===p.id&&shop.auth_status==="valid"&&shop.mapping_status!=="conflict"&&conn.auth_status==="valid"&&(a.ops_enabled||p.identity_verified&&["child","standalone"].includes(p.identity_type)&&!["blocked","auth_invalid"].includes(a.status));
+  };
+  function bulk(rows,conn,shop=null,parent="") {
+    const applicable=rows.filter(p=>allowed(p,conn,shop||ctx.stores.find(s=>s.connection_id===conn.id&&s.store_key===p.store_key)||{}));
+    const ids=[...new Set(applicable.map(p=>admissions.get(p.product_identity_id).id))],on=ids.filter(id=>ctx.admissions.some(a=>a.id===id&&a.ops_enabled)).length;
+    const all=ids.length>0&&on===ids.length, mixed=on>0&&!all;
+    return `<form method="post" action="/integrations/stores" class="tree-form" data-archive-bulk><input type="hidden" name="action" value="admission_scope_batch"><input type="hidden" name="connection_id" value="${e(conn.id)}"><input type="hidden" name="store_key" value="${e(shop?.store_key||"")}"><input type="hidden" name="parent_asin" value="${e(parent)}"><input type="hidden" name="ids" value="${e(ids.join(","))}"><input type="hidden" name="enable" value="${all?0:1}"><button type="submit" class="ic-switch" role="switch" aria-checked="${mixed?"mixed":all}" ${ids.length?"":"disabled"}>${all?"全部已接入":mixed?"部分接入 · 全部接入":"一键全部接入"} ${on}/${ids.length}</button>${mixed?`<button type="submit" name="scope_off" value="1" class="tree-off">全部关闭</button>`:""}</form>`;
   }
-  const variants = p => skuMap.get(p.id) || [];
-  const count = rows => rows.reduce((n,p)=>n+variants(p).filter(s=>s.sku).length,0);
-  const selectedShop = q.get("shop");
   function product(p,shop,conn) {
-    const a = admissions.get(p.product_identity_id);
-    const on = !!a?.ops_enabled;
-    const action = on ? "admission_disable" : a?.status==="disabled" ? "admission_reopen" : "admission_enable";
-    const blocked = !a || !p.identity_verified || a.status==="blocked" || conn.config_status!=="enabled" || conn.auth_status!=="valid" || shop.auth_status!=="valid";
-    const back = new URL(q.get("_self"),"https://local.invalid");
-    back.searchParams.set("shop",shop.id);
-    back.hash = "item-"+p.id;
-    return `<div class="ic-line" id="item-${e(p.id)}"><div><strong>${e(p.asin)}</strong> · ${count([p])} SKU
-      <div class="p12-mini">${e(p.product_name)}</div>
-      ${variants(p).map(s=>`<div><b>${e(s.sku||"SKU 缺失")}</b> ${s.fnsku?" / "+e(s.fnsku):""}${on?`<div class="p12-mini">${e(listingAssessment(s))} · ${dt(s.last_sync_at)}</div>`:""}</div>`).join("")}
-      ${on?`<div class="p12-mini">专属档案 · ${e(a.profile_key)} · 初始诊断 ${e(label(IC_STATUS_LABELS,a.diagnosis_status))}</div>`:""}
-      ${blocked||on?`<div class="p12-mini">${e(p.conflict_reason||a?.reason||"请复核授权和身份")}</div>`:""}</div>
-      <form method="post" action="/integrations/stores">
-      <input type="hidden" name="return_to" value="${e(back.pathname+back.search+back.hash)}">
-      <input type="hidden" name="action" value="${action}"><input type="hidden" name="admission_id" value="${e(a?.id)}">
-      <button class="ic-switch" type="submit" role="switch" aria-label="${e(p.asin)} 接入 AI-2" aria-checked="${on}" ${!on&&blocked?"disabled":""}>${on?"已接入":"接入 AI-2"}</button></form></div>`;
+    const a=admissions.get(p.product_identity_id),on=!!a?.ops_enabled,ok=allowed(p,conn,shop);
+    const action=on?"admission_disable":a?.status==="disabled"?"admission_reopen":"admission_enable";
+    const status=!ok?'<span class="p12-mini">待核实 / 其他连接管理</span>':post(action,{admission_id:a.id},`<button class="ic-switch" type="submit" role="switch" aria-label="${e(p.asin)} 接入 AI-2" aria-checked="${on}">${on?"已接入":"接入 AI-2"}</button>`);
+    const skus=ctx.skus.filter(s=>s.discovery_product_id===p.id);
+    return `<div class="tree-leaf" id="item-${e(p.id)}"><div class="tree-name"><strong>${e(p.asin)}</strong><small>${e(p.product_name||"")}</small>${on?`<small>${skus.map(s=>e(listingAssessment(s))).join("；")}</small>`:""}</div><div class="tree-actions">${status}${no(archiveAsinKey(p.id))}</div></div>`;
   }
-  return `<div class="ic-board"><h3>店铺与商品接入</h3>
-    <p class="p12-mini">美国站 · 张帅兵负责的商品　新商品默认关闭。开启后按 SKU 建档，检查售价及 FBA 库存并提交初始诊断。关闭后保留历史档案。</p>
-    ${accounts.map(conn=>{
-      const shops=ctx.stores.filter(s=>s.connection_id===conn.id);
-      const sync=ctx.syncs.find(s=>s.connection_id===conn.id&&s.kind==="lingxing_products");
-      return `<div class="ic-line"><div><strong>${e(conn.remark_name)} · ${shops.length} 家店铺</strong>
-        <div class="p12-mini">${sync?dt(sync.started_at)+" · "+e(label(IC_STATUS_LABELS,sync.status))+(sync.status!=="success"?" · 数据可能不完整，请重新识别":""):"尚未识别，请同步现有连接"}</div></div>
-        <form method="post" action="/integrations/stores"><input type="hidden" name="action" value="sync_products">
-        <input type="hidden" name="connection_id" value="${e(conn.id)}"><input type="hidden" name="return_to" value="/integrations/stores">
-        <button>识别店铺与商品</button></form></div>
-        ${shops.map(shop=>{
-          const rows=products.filter(p=>p.connection_id===conn.id&&p.store_key===shop.store_key);
-          const groups=new Map();
-          let children=0,singles=0;
-          for(const p of rows){
-            const key=p.identity_type==="child"?"父 ASIN "+p.parent_asin:p.identity_type==="standalone"?"独立 ASIN":"待核实";
-            if(!groups.has(key)) groups.set(key,[]);
-            groups.get(key).push(p);
-            if(p.identity_type==="child") children++;
-            if(p.identity_type==="standalone") singles++;
-          }
-          const parents=[...groups.keys()].filter(k=>k.startsWith("父")).length;
-          return `<details class="p12-details" ${selectedShop===shop.id||(!selectedShop&&shops.length===1)?"open":""}><summary>
-            <strong>${e(shop.name)} · ${e(shop.store_key)}</strong>　父 ASIN ${parents}　子 ASIN ${children}　独立 ${singles}　待核实 ${rows.length-children-singles}　SKU ${count(rows)}　已接入 ${rows.filter(p=>admissions.get(p.product_identity_id)?.ops_enabled).length}</summary>
-            ${[...groups].map(([title,list])=>`<h4>${e(title)} · ${list.length} 个商品 · ${count(list)} SKU</h4>${list.map(p=>product(p,shop,conn)).join("")}`).join("")||"暂无符合条件的商品"}</details>`;
-        }).join("")}`;
-    }).join("")||'<p class="p12-mini">暂无已启用的领星 MCP 连接。<a href="/integrations/connections#w02">前往软件接入启用或添加连接</a></p>'}</div>`;
+  const rootRows=accounts.map(conn=>{
+    const shops=ctx.stores.filter(s=>s.connection_id===conn.id),rows=products.filter(p=>p.connection_id===conn.id);
+    const rename=`<form method="post" action="/integrations/stores" class="tree-form tree-rename"><input type="hidden" name="action" value="connection_rename"><input type="hidden" name="connection_id" value="${e(conn.id)}"><input type="hidden" name="return_to" value="${e(back)}"><input aria-label="MCP 名称" name="remark_name" value="${e(conn.remark_name)}" required maxlength="80"><button type="submit">保存名称</button></form>`;
+    const sync=post("sync_products",{connection_id:conn.id},'<button type="submit">识别店铺与商品</button>');
+    return `<details class="tree-node tree-root" id="mcp-${e(conn.id)}"><summary><div class="tree-name">${rename}</div><div class="tree-actions">${sync}${bulk(rows,conn)}${no(archiveMcpKey(conn.id))}</div></summary><div class="tree-children">${shops.map(shop=>{
+      const data=rows.filter(p=>p.store_key===shop.store_key),groups=new Map(),others=[];
+      for(const p of data) {if(p.identity_verified&&p.identity_type==="child"&&p.parent_asin){const key=p.marketplace_id+"|"+p.parent_asin;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p);}else others.push(p);}
+      return `<details class="tree-node tree-shop" id="shop-${e(shop.id)}" ${q.get("shop")===shop.id?"open":""}><summary><div class="tree-name"><strong>${e(shop.name)} · ${e(shop.store_key)}</strong><small>${groups.size} 父 ASIN · ${data.length} 商品</small></div><div class="tree-actions">${bulk(data,conn,shop)}${no(archiveShopKey(shop.id))}</div></summary><div class="tree-children">${[...groups.values()].map(list=>{const p=list[0];return `<details class="tree-node tree-parent"><summary><div class="tree-name"><strong>父 ASIN ${e(p.parent_asin)}</strong><small>${list.length} 子 ASIN</small></div><div class="tree-actions">${bulk(list,conn,shop,p.parent_asin)}${no(archiveParentKey(shop.id,p.marketplace_id,p.parent_asin))}</div></summary><div class="tree-children">${list.map(p=>product(p,shop,conn)).join("")}</div></details>`;}).join("")}${others.map(p=>product(p,shop,conn)).join("")||""}${!data.length?'<p class="p12-mini">暂无商品</p>':""}</div></details>`;
+    }).join("")||'<p class="p12-mini">尚未识别店铺</p>'}</div></details>`;
+  }).join("");
+  return `<div class="ic-board" data-archive-tree><h3>店铺与商品接入</h3><div class="tree-head"><span>名称</span><span>接入操作 / 档案号</span></div>${rootRows||'<p class="p12-mini">暂无已启用的领星 MCP 连接。<a href="/integrations/connections#w02">前往软件接入</a></p>'}<p role="status" id="archive-bulk-status"></p></div>`;
 }
 
 function renderStoresTabBase(ctx, q) {
@@ -368,10 +347,14 @@ function renderOverlay(tab, ctx, q) {
   const close = addQuery(q, {p12_panel:"", conn_id:"", tool_row:"", store_id:"", capability_id:"", metric_id:"", run_id:"", analysis_id:""});
   const {connections, credentials, tools, toolChanges, toolAnalyses, modelRows, stores, products, skus, admissions, metrics, capabilities, capabilityVersions, routes, routeEvents, features, gaps} = ctx;
   let title = "", body = "";
-  if (panel === "connection_management") {
+  if (panel === "stores_management") {
+    title="客户与店铺详细管理";
+    const p=renderStoresTabBase(ctx,q);
+    body=`${p.u01}${p.u02}${p.u03}${p.u04}${p.u06}${p.u07}${p.w08}${p.w09}${p.w10}${p.w11}${p.w12}${p.w13}${p.w14}`;
+  } else if (panel === "connection_management") {
     title = "连接管理与工具设置";
     const parts = renderConnectionsTabBase(ctx, q);
-    body = `${parts.w03}${parts.w04}${parts.w05}${parts.w06}${parts.w07}${parts.w15}${parts.w16}${parts.w17}${parts.w18}${parts.w19}${parts.w20}`;
+    body = `<a href="/integrations/stores?p12_panel=stores_management#p12-drawer">客户与店铺详细管理</a>${parts.w03}${parts.w04}${parts.w05}${parts.w06}${parts.w07}${parts.w15}${parts.w16}${parts.w17}${parts.w18}${parts.w19}${parts.w20}`;
   } else if (panel === "software_detail") {
     const c = connections.find(x=>x.id===q.get("conn_id"));
     if (!c) body = `<p class="p12-mini">连接不存在。</p>`;
@@ -470,8 +453,8 @@ export async function renderIntegrationPage({url, db, owner, master, modelRows})
     const parts = renderConnectionsTabBase(ctx, q);
     content = pageHead(tab,q,"P12 软件对接中心 · 软件接入","新增及管理外部软件连接。") + `<div class="m5-page" id="p12-root">${parts.w02}${parts.w01}</div>`;
   } else if (tab === "stores") {
-    const parts = renderStoresTabBase(ctx, q);
-    content = pageHead(tab,q,"P12 软件对接中心 · 客户与店铺","V1.2 新增 U01–U07：数据源分类及多账号、领星店铺/商品自动识别、商品准入主视图（默认关闭、身份核实、父体系列批量）、P02 档案与初始诊断联动。") + `<div class="m5-page" id="p12-root">${parts.u05}<div class="p12-callout"><strong>商品准入主视图</strong>位于本页签内（不新增一级导航）；本轮只按美国站 + 负责人张帅兵 UID 10875965 的真实领星 MCP 数据同步，其他范围不自动扩大。</div>${parts.u01}${parts.u02}${parts.u03}${parts.u04}${parts.u06}${parts.u07}${parts.w08}${parts.w09}${parts.w10}${parts.w11}${parts.w12}${parts.w13}${parts.w14}</div>`;
+    ctx.archiveNumbers=await ensureArchiveNumbers(db,owner);
+    content = pageHead(tab,q,"P12 软件对接中心 · 客户与店铺","") + `<div class="m5-page" id="p12-root"><section class="p12-window" data-window="U05">${productBoard(ctx,q)}</section></div>`;
   } else if (tab === "mapping") {
     const parts = renderMappingTabBase(ctx, q);
     content = pageHead(tab,q,"P12 软件对接中心 · 数据能力与映射","业务问题驱动 → 标准指标 → 数据能力映射 → 四层验证 → 主备/对比/补充 → 功能覆盖矩阵与缺口。真实覆盖不做按工具倒推。") + `<div class="m5-page" id="p12-root">${parts.w21}${parts.w22}${parts.w23}${parts.w24}${parts.w25}${parts.w26}${parts.w27}${parts.w28}${parts.w29}${parts.w30}${parts.w31}${parts.w32}${parts.w33}${parts.w34}${parts.w35}${parts.w36}</div>`;
