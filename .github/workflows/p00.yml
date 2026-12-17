@@ -34,3 +34,5 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - run: npm run smoke
+        env:
+          AI2_EXPECT_KNOWLEDGE_CATALOG: '1'

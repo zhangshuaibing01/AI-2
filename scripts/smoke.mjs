@@ -7,10 +7,18 @@ assert.match(await home.text(), /AI-2 智能运营管理平台/);
 const session = await get("/api/session");
 assert.equal(session.status, 401);
 assert.deepEqual(await session.json(), {authenticated:false});
-for (const path of ["/workspace", "/products/market", "/products/keywords-ads", "/products/price-profit", "/products/inventory", "/tasks", "/knowledge", "/knowledge/organize", "/knowledge/review", "/knowledge/manage", "/knowledge/questions", "/ai", "/integrations", "/integrations/connections", "/integrations/stores", "/integrations/mapping", "/integrations/permissions", "/integrations/history"]) {
+for (const path of ["/workspace", "/products/market", "/products/keywords-ads", "/products/price-profit", "/products/inventory", "/tasks", "/knowledge", "/knowledge/organize", "/knowledge/review", "/knowledge/manage", "/ai", "/integrations", "/integrations/connections", "/integrations/stores", "/integrations/mapping", "/integrations/permissions", "/integrations/history"]) {
   const res = await get(path);
   assert.equal(res.status, 303);
   assert.equal(new URL(res.headers.get("location"), origin).pathname, "/login");
+}
+if (process.env.AI2_EXPECT_KNOWLEDGE_CATALOG === "1") {
+  const questions = await get("/knowledge/questions");
+  assert.equal(questions.status,303);
+  assert.equal(new URL(questions.headers.get("location"),origin).pathname,"/login");
+  const oldRules = await get("/knowledge/rules");
+  assert.equal(oldRules.status,303);
+  assert.equal(new URL(oldRules.headers.get("location"),origin).pathname,"/knowledge/manage");
 }
 const gateway = await fetch(origin + "/api/p12/gateway", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", signal: AbortSignal.timeout(20000) });
 assert.equal(gateway.status, 401);
