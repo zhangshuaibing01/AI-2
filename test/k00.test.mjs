@@ -16,7 +16,7 @@ test('K00 public URL validation and evidence extraction',async()=>{
 });
 test('K00 authenticated page, source CRUD, research and records',async()=>{
  const db=new DatabaseSync(':memory:');
- for(const name of ['0001_admin.sql','0019_k00_official_rules.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['0001_admin.sql','0019_k00_official_rules.sql','0020_k00_collection_review.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
  db.exec(readFileSync(new URL('../migrations/0019_k00_official_rules.sql',import.meta.url),'utf8'));
  db.prepare('INSERT INTO admin(id) VALUES(1)').run();
  const token='a'.repeat(64),hash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))).toString('hex');
@@ -45,6 +45,13 @@ test('K00 authenticated page, source CRUD, research and records',async()=>{
  assert.equal((await request(path,{action:'source_check',id:source.id,revision:String(source.revision)})).status,303);
  assert.equal(db.prepare('SELECT state FROM k00_checks').get().state,'initial');
  assert.match(await (await request(path+'?k00=runs')).text(),/首次获取/);
+ assert.match(await (await request('/knowledge/review')).text(),/审核通过/);
+ const candidate=db.prepare('SELECT * FROM k00_rule_candidates').get();
+ assert.ok(candidate);
+ assert.equal((await request('/knowledge/review',{action:'candidate_approve',id:candidate.id},true,'https://evil.example')).status,403);
+ assert.equal((await request('/knowledge/review',{action:'candidate_approve',id:candidate.id})).status,303);
+ assert.match(await (await request('/knowledge/rules')).text(),/已发布 V1/);
+ assert.equal((await request('/knowledge/review',{action:'candidate_approve',id:candidate.id})).status,409);
  assert.equal((await request(path,{action:'source_check',id:source.id,revision:String(source.revision)})).status,429);
  db.prepare('UPDATE k00_checks SET created_at=created_at-60').run();
  assert.equal((await request(path,{action:'source_check',id:source.id,revision:String(source.revision)})).status,303);
@@ -59,4 +66,14 @@ test('K00 authenticated page, source CRUD, research and records',async()=>{
  assert.match(await (await request(path+'?k00=requirements')).text(),/参考价研究/);
  assert.equal(db.prepare('SELECT state FROM k00_requirements').get().state,'draft');
  db.close();
+});
+test('K00 directory shell needs rendered evidence; links stay in official document scope',async()=>{
+ const root='https://sellercentral.amazon.com/help/hub/reference/external/G521?locale=en-US';
+ const shell='<html><body><noscript>You need to enable JavaScript</noscript><div>Log in Sign up</div></body></html>';
+ const fetcher=async()=>new Response(shell,{headers:{'content-type':'text/html'}});
+ assert.equal((await checkPublicSource({url:root},fetcher)).state,'incomplete');
+ const result=await checkPublicSource({url:root},fetcher,async()=>'<main><h1>Program policies</h1><a href="/help/hub/reference/external/G123">Policy</a><a href="https://evil.com/help/x">Bad</a><a href="/orders">Orders</a></main>');
+ assert.equal(result.state,'initial');
+ assert.equal(result.points.length,0);
+ assert.deepEqual(result.links,['https://sellercentral.amazon.com/help/hub/reference/external/G123?locale=en-US']);
 });

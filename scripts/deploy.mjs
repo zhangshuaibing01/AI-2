@@ -6,9 +6,9 @@ const account = "bc7efad100a5eb6c7bf5c5b4363dce37";
 const metadata = {
   keep_bindings: ["secret_text"],
   main_module: "worker.mjs",
-  compatibility_date: "2025-06-01",
+  compatibility_date: "2026-03-24",
   compatibility_flags: ["fetch_redirect_error"],
-  bindings: [{ type: "d1", name: "DB", id: "93b52431-259b-4df1-9d75-63c45e3471b8" }]
+  bindings: [{ type: "d1", name: "DB", id: "93b52431-259b-4df1-9d75-63c45e3471b8" }, {type:"browser",name:"BROWSER"}]
 };
 const modules = [
   "worker.mjs",
@@ -60,6 +60,10 @@ const k00Migrated = await fetch("https://api.cloudflare.com/client/v4/accounts/"
 const k00Result=await k00Migrated.json();
 if(!k00Migrated.ok||!k00Result.success)throw Error("K00 migration failed: HTTP "+k00Migrated.status);
 console.log("K00 migration verified");
+const k00ReviewMigration=await readFile("migrations/0020_k00_collection_review.sql","utf8");
+const reviewMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:k00ReviewMigration})});
+if(!reviewMigrated.ok||!(await reviewMigrated.json()).success)throw Error("K00 review migration failed: HTTP "+reviewMigrated.status);
+console.log("K00 collection and review migration verified");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

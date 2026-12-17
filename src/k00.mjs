@@ -33,30 +33,119 @@ async function boundedText(response) {
  try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>1024*1024)throw Error("资料正文超过检查限制");result+=decoder.decode(value,{stream:true})}return result+decoder.decode()}
  finally{await reader.cancel().catch(()=>{})}
 }
-export async function checkPublicSource(source,fetcher=fetch){
+const plain=html=>String(html||"").replace(/<[^>]*>/g," ").replace(/&(?:nbsp|#160);/gi," ").replace(/&amp;/gi,"&").replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'").replace(/&lt;/gi,"<").replace(/&gt;/gi,">").replace(/\s+/g," ").trim();
+const hashText=async t=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(t))),b=>b.toString(16).padStart(2,"0")).join("");
+const cleanHtml=h=>h.replace(/<(script|style|nav|header|footer|noscript|aside)\b[^>]*>[\s\S]*?<\/\1>/gi," ");
+function childUrl(href,base){
+ try{const u=new URL(href.replace(/&amp;/gi,"&"),base),root=new URL(base);
+ if(u.hostname!==root.hostname||!officialUrl(u.href))return null;
+ if(root.hostname.startsWith("sellercentral")&&!/\/(?:reference\/external|gp\/help\/external)\/[\w-]+\/?$/i.test(u.pathname))return null;
+ if(root.hostname==="sell.amazon.com"&&!/^\/blog\/[^/]+\/?$/.test(u.pathname))return null;
+ for(const k of [...u.searchParams.keys()])if(!["locale","language","lang"].includes(k))u.searchParams.delete(k);
+ if(root.searchParams.has("locale")&&!u.searchParams.has("locale"))u.searchParams.set("locale",root.searchParams.get("locale"));
+ return officialUrl(u.href);
+ }catch{return null}
+}
+function parsePage(html,url,type){
+ if(!/html/i.test(type)){const t=plain(html);return {title:"官方文字资料",text:t,links:[],points:t.length>=160?[{title:"官方文字资料",evidence:t.slice(0,420)}]:[]}}
+ const title=plain(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]);
+ if(/sign in|captcha|robot check|access denied|登录|验证码/i.test(title))return {blocked:true};
+ const clean=cleanHtml(html);
+ const semantic=clean.match(/<(article|main)\b[^>]*>([\s\S]*?)<\/\1>/i)?.[2];
+ const content=semantic||clean.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i)?.[1]||clean;
+ const links=[...new Set([...content.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>/gi)].map(m=>childUrl(m[1],url)).filter(x=>x&&x!==url))].slice(0,150);
+ const h1=plain(content.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]);
+ const text=plain(content);
+ // The public SPA shell, marketing footer and login prompts are not policy evidence.
+ if(!semantic&&!h1&&!links.length&&/enable JavaScript|log in|sign up/i.test(plain(html)))return {shell:true,links:[]};
+ const directory=/\/(?:G?2|G?521)\/?$/i.test(new URL(url).pathname)||new URL(url).pathname.replace(/\/$/,"")==="/blog";
+ let heading=h1||title||"官方资料",points=[];
+ if(!directory){
+  for(const m of content.matchAll(/<(h[1-4]|p|li)\b[^>]*>([\s\S]*?)<\/\1>/gi)){
+   const t=plain(m[2]); if(/^h/.test(m[1])){if(t&&t.length<200)heading=t;continue}
+   if(t.length<65||/^(sign up|log in|learn more|read more|select your preferred language|subscribe|cookie|©)/i.test(t)||(/^<a\b/i.test(m[2].trim())&&t.length<160))continue;
+   if(!semantic&&!h1)continue;
+   points.push({title:heading,evidence:t.slice(0,420)});
+   if(points.length>=15)break;
+  }
+  if(!points.length&&semantic&&text.length>=160)points.push({title:heading,evidence:text.slice(0,420)});
+ }
+ return {title:h1||title||"官方资料",text,links,points};
+}
+export async function checkPublicSource(source,fetcher=fetch,render=null){
  const u=officialUrl(source.url);if(!u)return {state:"failed",note:"来源超出公开官方资料允许范围"};
- let response;
+ let response,final=u;
  try{
-   response=await fetcher(u,{redirect:"manual",signal:AbortSignal.timeout(12000),headers:{Accept:"text/html,text/plain"}});
-   if(response.status>=300&&response.status<400)return {state:"incomplete",http_status:response.status,note:"来源发生跳转，请人工核实最终网址后重新登记"};
+   for(let i=0;i<4;i++){
+    response=await fetcher(final,{redirect:"manual",signal:AbortSignal.timeout(8000),headers:{Accept:"text/html,text/plain"}});
+    if(response.status<300||response.status>=400)break;
+    const next=childUrl(response.headers.get("Location")||"",final);
+    if(!next||next===final||i===3)return {state:"incomplete",http_status:response.status,note:"跳转不在同站公开文档范围，请人工核实"};
+    final=next;
+   }
    if(!response.ok)return {state:"failed",http_status:response.status,note:response.status===401||response.status===403?"需要授权或访问受限":"官方来源未返回成功状态"};
    const type=response.headers.get("content-type")||"";
    if(!/text\/(html|plain)/i.test(type))return {state:"incomplete",http_status:response.status,note:"非支持的公开文字资料格式"};
-   let text=await boundedText(response);
-   if(/text\/html/i.test(type)){
-     const title=text.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]||"";
-     if(/sign in|captcha|robot check|access denied|登录|验证码/i.test(title))return {state:"incomplete",http_status:response.status,note:"返回登录、验证码或访问限制页面"};
-     const content=text.match(/<(?:article|main)\b[^>]*>([\s\S]*?)<\/(?:article|main)>/i)?.[1];
-     if(!content)return {state:"incomplete",http_status:response.status,note:"未识别独立正文，需通过授权研究工具或人工核实"};
-     text=content.replace(/<(script|style|nav|header|footer|noscript|aside)\b[^>]*>[\s\S]*?<\/\1>/gi," ").replace(/<[^>]*>/g," ").replace(/&nbsp;|&#160;/gi," ").replace(/&amp;/gi,"&").replace(/&lt;/gi,"<").replace(/&gt;/gi,">");
+   let parsed=parsePage(await boundedText(response),final,type);
+   if(parsed.blocked)return {state:"incomplete",http_status:response.status,note:"返回登录、验证码或访问限制页面"};
+   let renderNote="";
+   if(render&&(parsed.shell||(!parsed.points?.length&&!parsed.links?.length))){
+    try{const rendered=await render(final);if(rendered){parsed=parsePage(rendered,final,"text/html");renderNote=" · 浏览器渲染"}else renderNote=" · 浏览器额度或调度受限"}
+    catch{renderNote=" · 浏览器渲染暂不可用"}
    }
-   text=text.replace(/\s+/g," ").trim();
-   if(text.length<160||/^(sign in|access denied|robot check|captcha)/i.test(text))return {state:"incomplete",http_status:response.status,note:"未获取足够的规则正文证据"};
-   const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,"0")).join("");
-   return {state:"initial",http_status:response.status,content_hash:hash,excerpt:text.slice(0,600),note:"已获取公开资料候选；政策适用性及语义尚未审核"};
+   if(parsed.blocked||parsed.shell||(!parsed.points?.length&&!parsed.links?.length))return {state:"incomplete",http_status:response.status,note:"未取得真实正文或可采集目录；可能需要登录、JavaScript 或授权"+renderNote};
+   const text=parsed.text||"",hash=await hashText(text+"\n"+parsed.links.join("\n"));
+   return {state:"initial",http_status:response.status,content_hash:hash,excerpt:text.slice(0,600),links:parsed.links,points:parsed.points,note:"取得公开资料"+renderNote};
  }catch{return {state:"failed",http_status:response?.status??null,note:"公开资料访问超时、网络失败或超过读取限制"}}
 }
-export async function handleK00Action(db,owner,request){
+async function collect(db,owner,source,checkId,browser){
+ const root=source.url;
+ const enqueue=async(url,depth)=>run(db,"INSERT OR IGNORE INTO k00_collection_pages(id,owner_id,source_id,source_revision,url,depth) SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM k00_collection_pages WHERE owner_id=? AND source_id=? AND source_revision=?)<500",crypto.randomUUID(),owner,source.id,source.revision,url,depth,owner,source.id,source.revision);
+ await enqueue(root,0);
+ let pages=await all(db,"SELECT * FROM k00_collection_pages WHERE owner_id=? AND source_id=? AND source_revision=? AND state='queued' ORDER BY depth,url LIMIT 4",owner,source.id,source.revision);
+ if(!pages.length)pages=await all(db,"SELECT * FROM k00_collection_pages WHERE owner_id=? AND source_id=? AND source_revision=? ORDER BY coalesce(checked_at,0),depth,url LIMIT 4",owner,source.id,source.revision);
+ let usedBrowser=false,created=0,discovered=0,read=0,failed=0,changed=0,fresh=0,results=[];
+ const render=browser&&typeof browser.quickAction==="function"?async url=>{
+  if(usedBrowser)return null;usedBrowser=true;
+  // Bound use to ten rendering attempts per UTC day, one per immediate collection.
+  const reservation=await run(db,"INSERT INTO k00_render_budget(id) SELECT ? WHERE (SELECT count(*) FROM k00_render_budget WHERE created_at>=unixepoch('now','start of day'))<10 AND NOT EXISTS(SELECT 1 FROM k00_render_budget WHERE created_at>unixepoch()-12)",crypto.randomUUID());
+  if(!reservation.meta.changes)return null;
+  const result=await browser.quickAction("content",{url,gotoOptions:{waitUntil:"networkidle2",timeout:12000}});
+  if(!result.ok)return null;return boundedText(result);
+ }:null;
+ for(let index=0;index<pages.length&&index<4;index++){
+  const p=pages[index];
+  const r=await checkPublicSource({url:p.url},fetch,render);results.push(r);
+  if(r.state==="initial"){
+   read++;if(!p.content_hash)fresh++;else if(p.content_hash!==r.content_hash)changed++;
+   if(p.depth<3){
+    const existing=await all(db,"SELECT url FROM k00_collection_pages WHERE owner_id=? AND source_id=? AND source_revision=?",owner,source.id,source.revision);
+    const known=new Set(existing.map(e=>e.url));
+    // Bulk writes keep D1 query use bounded even for large directory pages.
+    const links=(r.links||[]).filter(l=>!known.has(l)).slice(0,Math.max(0,500-existing.length));
+    for(let i=0;i<links.length;i+=12){
+     const chunk=links.slice(i,i+12);
+     const q=await run(db,"INSERT OR IGNORE INTO k00_collection_pages(id,owner_id,source_id,source_revision,url,depth) VALUES "+chunk.map(()=>"(?,?,?,?,?,?)").join(","),...chunk.flatMap(l=>[crypto.randomUUID(),owner,source.id,source.revision,l,p.depth+1]));
+     discovered+=q.meta.changes||0;
+    }
+   }
+   const ordinal=new Map(),inserts=[];
+   for(const point of (r.points||[])){
+    // Section + occurrence provides stable revision identity. Source and evidence remain immutable.
+    const n=(ordinal.get(point.title)||0)+1;ordinal.set(point.title,n);
+    const key=await hashText(source.marketplace+"\n"+p.url+"\n"+point.title+"\n"+n),hash=await hashText(point.evidence);
+    inserts.push([crypto.randomUUID(),owner,source.id,checkId,p.url,source.marketplace,source.kind,key,hash,point.title,point.evidence]);
+   }
+   for(let i=0;i<inserts.length;i+=7){const chunk=inserts.slice(i,i+7);const ins=await run(db,"INSERT OR IGNORE INTO k00_rule_candidates(id,owner_id,source_id,check_id,source_url,marketplace,kind,rule_key,content_hash,title,evidence) VALUES "+chunk.map(()=>"(?,?,?,?,?,?,?,?,?,?,?)").join(","),...chunk.flat());created+=ins.meta.changes||0}
+  }else failed++;
+  await run(db,"UPDATE k00_collection_pages SET state=?,note=?,content_hash=coalesce(?,content_hash),checked_at=unixepoch(),check_id=? WHERE id=? AND owner_id=?",r.state==="initial"?"read":"failed",r.note,r.content_hash||null,checkId,p.id,owner);
+  if(index===pages.length-1&&pages.length<4&&!usedBrowser&&discovered){const next=await all(db,"SELECT * FROM k00_collection_pages WHERE owner_id=? AND source_id=? AND source_revision=? AND state='queued' ORDER BY depth,url LIMIT ?",owner,source.id,source.revision,4-pages.length);pages.push(...next)}
+ }
+ const queued=await one(db,"SELECT count(*) n FROM k00_collection_pages WHERE owner_id=? AND source_id=? AND source_revision=? AND state='queued'",owner,source.id,source.revision);
+ const first=results[0]||{};
+ return {state:read?(changed?"changed":fresh?"initial":"unchanged"):first.state||"failed",http_status:first.http_status,content_hash:read?await hashText(results.map(r=>r.content_hash||"").join("|")):null,excerpt:results.find(r=>r.excerpt)?.excerpt,note:`本批读取 ${read} 页，新增待审 ${created} 条，发现 ${discovered} 个链接，剩余待采集 ${queued.n} 页，失败 ${failed} 页。`+(failed?" "+results.find(r=>r.state!=="initial")?.note:"")};
+}
+export async function handleK00Action(db,owner,request,browser=null){
  const u=new URL(request.url);if(request.headers.get("Origin")!==u.origin)return {status:403,error:"请求来源无效"};
  if(!(request.headers.get("content-type")||"").startsWith("application/x-www-form-urlencoded"))return {status:415,error:"表单格式无效"};
  const f=new URLSearchParams(await request.text()),a=f.get("action"),v=(n,max=500)=>String(f.get(n)||"").trim().slice(0,max+1),id=v("id",80);
@@ -73,17 +162,27 @@ export async function handleK00Action(db,owner,request){
   const r=await run(db,"UPDATE k00_sources SET archived=?,revision=revision+1,updated_at=unixepoch() WHERE id=? AND owner_id=? AND revision=? AND archived=?",a==="source_archive"?1:0,id,owner,Number(f.get("revision")),a==="source_archive"?0:1);
   return r.meta.changes?{redirect:link("sources")}:{status:409,error:"来源状态已变更，请刷新。",tab:"sources"};
  }
- if(a==="source_check"){
+ if(a==="source_check"||a==="source_collect"){
   const source=await one(db,"SELECT * FROM k00_sources WHERE id=? AND owner_id=? AND archived=0",id,owner);
   if(!source||source.revision!==Number(f.get("revision")))return {status:409,error:"来源不可用或版本变化。",tab:"sources"};
   const checkId=crypto.randomUUID();
-  const inserted=await run(db,"INSERT INTO k00_checks(id,owner_id,source_id,source_revision,source_url,state,note) SELECT ?,?,?,?,?,'pending','正在检查公开资料' WHERE NOT EXISTS (SELECT 1 FROM k00_checks WHERE owner_id=? AND source_id=? AND created_at>unixepoch()-30)",checkId,owner,id,source.revision,source.url,owner,id);
-  if(!inserted.meta.changes)return {status:429,error:"该来源刚刚检查过，请稍后再试。",tab:"sources"};
-  const prev=await one(db,"SELECT content_hash FROM k00_checks WHERE owner_id=? AND source_id=? AND source_revision=? AND content_hash IS NOT NULL ORDER BY created_at DESC,id DESC LIMIT 1",owner,id,source.revision);
-  const result=await checkPublicSource(source);
-  if(result.content_hash&&prev)result.state=result.content_hash===prev.content_hash?"unchanged":"changed";
+  const inserted=await run(db,"INSERT INTO k00_checks(id,owner_id,source_id,source_revision,source_url,state,note) SELECT ?,?,?,?,?,'pending','正在采集公开资料' WHERE NOT EXISTS (SELECT 1 FROM k00_checks WHERE owner_id=? AND source_id=? AND created_at>unixepoch()-30)",checkId,owner,id,source.revision,source.url,owner,id);
+  if(!inserted.meta.changes)return {status:429,error:"该来源刚刚采集过，请稍后再试。",tab:"sources"};
+  let result;try{result=await collect(db,owner,source,checkId,browser)}catch{result={state:"failed",note:"采集批次中断；已保存的候选及目录可继续审核和采集。"}}
+
   await run(db,"UPDATE k00_checks SET state=?,http_status=?,content_hash=?,excerpt=?,note=? WHERE id=? AND owner_id=?",result.state,result.http_status??null,result.content_hash??null,result.excerpt??null,result.note,checkId,owner);
   return {redirect:link("runs","&detail="+encodeURIComponent(checkId))};
+ }
+ if(a==="candidate_approve"||a==="candidate_reject"){
+  const c=await one(db,"SELECT * FROM k00_rule_candidates WHERE id=? AND owner_id=? AND state='pending'",id,owner);
+  if(!c)return {status:409,error:"规则已审核或不存在。"};
+  if(a==="candidate_approve"){
+   const r=await run(db,"UPDATE k00_rule_candidates SET state='approved',reviewed_at=unixepoch(),version=(SELECT coalesce(max(version),0)+1 FROM k00_rule_candidates WHERE owner_id=? AND rule_key=?) WHERE id=? AND owner_id=? AND state='pending'",owner,c.rule_key,id,owner);
+   if(!r.meta.changes)return {status:409,error:"规则已审核，请刷新。"};
+   return {redirect:"/knowledge/rules?published="+encodeURIComponent(id)};
+  }
+  await run(db,"UPDATE k00_rule_candidates SET state='rejected',reviewed_at=unixepoch() WHERE id=? AND owner_id=? AND state='pending'",id,owner);
+  return {redirect:"/knowledge/review"};
  }
  if(a==="requirement_create"){
   const title=v("title",100),question=v("question",2000),site=v("marketplace",40),module=v("module",40),priority=v("priority",20);
@@ -114,21 +213,30 @@ export async function renderK00(db,owner,url,error="",forcedTab=""){
  }catch{return '<div class="k00"><section class="k00-hero"><h2>官方规则持续采集</h2><p class="k00-note">K00 数据存储尚未就绪，请完成数据库迁移及部署验证后使用。</p></section></div>'}
  const actionForm=(a,s,label)=>form(a,hidden("id",s.id)+hidden("revision",s.revision),label,"k00-inline");
  const sourceForm=s=>form(s?"source_edit":"source_create",(s?hidden("id",s.id)+hidden("revision",s.revision):"")+inp("title","来源名称",s?.title,"text","required maxlength=100")+inp("url","官方资料 HTTPS 网址",s?.url,"url","required maxlength=2048")+sel("marketplace","适用站点",sites,s?.marketplace||"US")+sel("kind","来源类型",kinds,s?.kind||kinds[0])+`<label>拟定复核频率（自动调度未接入）<select name="interval_hours">${[24,72,168,720].map(h=>`<option value="${h}"${h===(s?.interval_hours||168)?" selected":""}>${h/24} 天</option>`).join("")}</select></label>`,s?"保存修改":"登记来源","k00-form");
- const runTable=rows=>rows.length?table(["来源 / 站点","检查时间","结果","说明","操作"],rows.map(c=>[E(c.title)+"<br><small>"+E(c.marketplace)+"</small>",date(c.created_at),statusBadge(c.state),E(c.note),`<a href="${link(tab,"&detail="+encodeURIComponent(c.id))}">查看证据</a>`])):empty("暂无采集记录","登记来源后，点击立即检查以读取公开资料。",link("sources"),"管理官方来源");
+ const runTable=rows=>rows.length?table(["来源 / 站点","采集时间","结果","说明","操作"],rows.map(c=>[E(c.title)+"<br><small>"+E(c.marketplace)+"</small>",date(c.created_at),statusBadge(c.state),E(c.note),`<a href="${link(tab,"&detail="+encodeURIComponent(c.id))}">查看证据</a>`])):empty("暂无采集记录","登记来源后，点击立即采集以读取公开资料。",link("sources"),"管理官方来源");
  let body="";
  if(tab==="overview"){
-   body=`<div class="k00-metrics">${[["登记来源",totals.sources,"sources"],["待研究需求",totals.requirements,"requirements"],["待核实资料变化",totals.changes,"changes"],["访问异常",totals.failures,"runs"]].map(([l,n,t])=>`<a class="k00-metric" href="${link(t)}"><small>${l}</small><b>${n}</b></a>`).join("")}</div><div class="k00-grid"><section class="k00-section"><div class="k00-head"><h3 class="k00-title">最近采集记录</h3><a class="k00-secondary" href="${link("runs")}">全部记录</a></div>${runTable(checks.slice(0,5))}</section><section class="k00-section"><h3 class="k00-title">执行能力</h3><div class="k00-capability"><div>官方来源登记 ${badge("可用","ok")}</div><div>公开资料立即检查 ${badge("可用 · 需真实访问","ok")}</div><div>正文变化识别 ${badge("可用 · 待人工核实","ok")}</div><div>周期自动检查（P09） ${badge("待接入","warn")}</div><div>AI 主动研究及结构化（P11） ${badge("待接入","warn")}</div><div>正式规则发布及业务调用（P10） ${badge("待接入","warn")}</div></div></section></div><section class="k00-section"><h3 class="k00-title">全软件研究需求</h3><p class="k00-muted">支持登记 P00–P14 相关知识需求。现阶段为研究草稿，不会自动创建经营操作。</p><a class="k00-secondary" href="${link("requirements")}">查看研究需求</a></section>`;
+   body=`<div class="k00-metrics">${[["登记来源",totals.sources,"sources"],["待研究需求",totals.requirements,"requirements"],["待核实资料变化",totals.changes,"changes"],["访问异常",totals.failures,"runs"]].map(([l,n,t])=>`<a class="k00-metric" href="${link(t)}"><small>${l}</small><b>${n}</b></a>`).join("")}</div><div class="k00-grid"><section class="k00-section"><div class="k00-head"><h3 class="k00-title">最近采集记录</h3><a class="k00-secondary" href="${link("runs")}">全部记录</a></div>${runTable(checks.slice(0,5))}</section><section class="k00-section"><h3 class="k00-title">执行能力</h3><div class="k00-capability"><div>官方来源登记 ${badge("可用","ok")}</div><div>公开资料立即采集 ${badge("可用 · 需真实访问","ok")}</div><div>正文变化识别 ${badge("可用 · 待人工核实","ok")}</div><div>周期自动检查（P09） ${badge("待接入","warn")}</div><div>AI 主动研究及深度结构化（P11） ${badge("待接入","warn")}</div><div>规则审核与发布（P10） ${badge("可用","ok")}</div></div></section></div><section class="k00-section"><h3 class="k00-title">全软件研究需求</h3><p class="k00-muted">支持登记 P00–P14 相关知识需求。现阶段为研究草稿，不会自动创建经营操作。</p><a class="k00-secondary" href="${link("requirements")}">查看研究需求</a></section>`;
  }else if(tab==="sources"){
    const edit=sources.find(s=>s.id===url.searchParams.get("edit")&&!s.archived);
-   body=`<section class="k00-section"><div class="k00-head"><div><h3 class="k00-title">${edit?"编辑官方来源":"新增官方来源"}</h3><p class="k00-muted">仅支持白名单中的公开官方文档；登记不等于政策验证，也不会自动启动定时任务。</p></div>${edit?`<a class="k00-secondary" href="${link("sources")}">取消编辑</a>`:""}</div>${sourceForm(edit)}</section><section class="k00-section"><h3 class="k00-title">官方来源列表</h3>${sources.length?table(["来源","站点 / 类型","拟定复核周期","最近检查","操作"],sources.map(s=>[`<strong>${E(s.title)}</strong><br><small>${E(s.url)}</small>`,E(s.marketplace)+" / "+E(s.kind),s.interval_hours/24+" 天 · 未自动启用",s.archived?badge("已归档"):statusBadge(s.last_state||"待检查"),s.archived?actionForm("source_restore",s,"恢复"):`<div class="k00-links"><a href="${link("sources","&edit="+encodeURIComponent(s.id))}">编辑</a>${actionForm("source_check",s,"立即检查")}${actionForm("source_archive",s,"归档")}</div>`])):empty("尚未登记官方来源","请新增具体 Seller Central 或其他支持的官方资料网址。")}</section>`;
+   body=`<section class="k00-section"><div class="k00-head"><div><h3 class="k00-title">${edit?"编辑官方来源":"新增官方来源"}</h3><p class="k00-muted">仅支持白名单中的公开官方文档；登记不等于政策验证，也不会自动启动定时任务。</p></div>${edit?`<a class="k00-secondary" href="${link("sources")}">取消编辑</a>`:""}</div>${sourceForm(edit)}</section><section class="k00-section"><h3 class="k00-title">官方来源列表</h3>${sources.length?table(["来源","站点 / 类型","拟定复核周期","最近采集","操作"],sources.map(s=>[`<strong>${E(s.title)}</strong><br><small>${E(s.url)}</small>`,E(s.marketplace)+" / "+E(s.kind),s.interval_hours/24+" 天 · 未自动启用",s.archived?badge("已归档"):statusBadge(s.last_state||"待采集"),s.archived?actionForm("source_restore",s,"恢复"):`<div class="k00-links"><a href="${link("sources","&edit="+encodeURIComponent(s.id))}">编辑</a>${actionForm("source_collect",s,"立即采集")}${actionForm("source_archive",s,"归档")}</div>`])):empty("尚未登记官方来源","请新增具体 Seller Central 或其他支持的官方资料网址。")}</section>`;
  }else if(tab==="requirements"){
    body=`<section class="k00-section"><h3 class="k00-title">新增研究需求</h3>${form("requirement_create",inp("title","需求名称","","text","required maxlength=100")+sel("marketplace","目标站点",sites,"US")+sel("module","关联阶段 / 页面",topics,"P06")+sel("priority","优先级",["普通","重要","紧急"],"重要")+'<label class="k00-wide">具体研究问题<textarea name="question" required maxlength="2000" rows="4" placeholder="例如：参考价的统计周期、促销纳入条件和例外。"></textarea></label>',"保存研究需求","k00-form")}<p class="k00-muted">保存为研究草稿；AI 主动发现和自动研究尚未接入。</p></section><section class="k00-section"><h3 class="k00-title">研究需求列表</h3>${reqs.length?table(["需求及问题","站点","关联","优先级","状态","操作"],reqs.map(r=>[`<strong>${E(r.title)}</strong><br>${E(r.question)}`,E(r.marketplace),E(r.module),E(r.priority),badge(r.state==="closed"?"已关闭":"待研究"),r.state==="draft"?form("requirement_close",hidden("id",r.id),"关闭","k00-inline"):"—"])):empty("暂无研究需求","从具体运营问题出发，建立待核实的官方规则需求。")}</section>`;
  }else if(tab==="changes"){
-   body=`<section class="k00-section"><h3 class="k00-title">资料变化待核实</h3><p class="k00-note">内容指纹不同只代表资料变化，不代表政策已变更；尚未接入 AI 语义对比、规则审核及正式发布。</p>${runTable(checks.filter(c=>c.state==="changed"))}</section>`;
- }else body=`<section class="k00-section"><h3 class="k00-title">公开资料检查记录</h3>${runTable(checks)}</section>`;
+   body=`<section class="k00-section"><h3 class="k00-title">资料变化待核实</h3><p class="k00-note">内容指纹不同只代表资料变化，不代表政策已变更；审核通过后发布新版本；暂未接入 AI 语义对比。</p>${runTable(checks.filter(c=>c.state==="changed"))}</section>`;
+ }else body=`<section class="k00-section"><h3 class="k00-title">公开资料采集记录</h3>${runTable(checks)}</section>`;
  const detailId=url.searchParams.get("detail");
  if(detailId){
-   const c=checks.find(c=>c.id===detailId);if(c)body+=`<section class="k00-section"><div class="k00-head"><h3>检查证据 · ${E(c.title)}</h3><a class="k00-secondary" href="${link(tab)}">关闭详情</a></div><div class="k00-detail"><p>状态：${statusBadge(c.state)} · HTTP ${E(c.http_status||"—")}</p><p>获取时间：${date(c.created_at)}</p><p>来源网址：${E(c.source_url)}</p><p>来源配置版本：${c.source_revision}</p><p>正文指纹：${E(c.content_hash||"—")}</p><p>${E(c.note)}</p><h3 class="k00-title">必要资料片段（未审核）</h3><pre>${E(c.excerpt||"无可用正文证据")}</pre></div></section>`;
+   const c=checks.find(c=>c.id===detailId);const pages=c?await all(db,"SELECT url,state,note FROM k00_collection_pages WHERE owner_id=? AND check_id=? ORDER BY depth,url LIMIT 20",owner,c.id):[];if(c)body+=`<section class="k00-section"><div class="k00-head"><h3>采集证据 · ${E(c.title)}</h3><a class="k00-secondary" href="${link(tab)}">关闭详情</a></div><div class="k00-detail"><p>状态：${statusBadge(c.state)} · HTTP ${E(c.http_status||"—")}</p><p>获取时间：${date(c.created_at)}</p><p>来源网址：${E(c.source_url)}</p><p>来源配置版本：${c.source_revision}</p><p>正文指纹：${E(c.content_hash||"—")}</p><p>${E(c.note)}</p><p><a href="/knowledge/review">查看待审核规则</a> · <a href="${link("sources")}">继续采集</a></p>${pages.length?table(["本批文档","状态","结果"],pages.map(p=>[E(p.url),badge(p.state==="read"?"已读取":"未取得证据"),E(p.note)])):""}<h3 class="k00-title">必要资料片段（未审核）</h3><pre>${E(c.excerpt||"无可用正文证据")}</pre></div></section>`;
  }
- return `<div class="k00"><section class="k00-hero"><div class="k00-head"><div><h2>官方规则持续采集</h2><p class="k00-muted">K00 · 亚马逊官方政策来源、研究需求与变化监控</p></div><div class="k00-links"><a class="k00-primary" href="${link("sources")}">登记官方来源</a><a class="k00-secondary" href="${link("requirements")}">新增研究需求</a></div></div><p class="k00-note" style="margin-top:14px">当前提供来源管理、研究需求登记、公开资料手动检查及内容变化记录。自动周期调度、AI 提取和正式业务规则尚未接入。</p></section><nav class="k00-tabbar" aria-label="K00 工作区">${tabs.map(([id,label])=>`<a href="${link(id)}"${tab===id?' aria-current="page"':""}>${label}</a>`).join("")}</nav>${error?`<p role="alert" class="k00-alert">${E(error)}</p>`:""}${body}</div>`;
+ return `<div class="k00"><section class="k00-hero"><div class="k00-head"><div><h2>官方规则持续采集</h2><p class="k00-muted">K00 · 亚马逊官方政策来源、研究需求与变化监控</p></div><div class="k00-links"><a class="k00-primary" href="${link("sources")}">登记官方来源</a><a class="k00-secondary" href="${link("requirements")}">新增研究需求</a></div></div><p class="k00-note" style="margin-top:14px">当前提供来源管理、研究需求登记、公开资料立即采集及内容变化记录。采集真实正文后生成待审核条目；目录分批追踪。审核通过直接发布至规则管理。周期自动调度和 AI 深度结构化尚未接入。</p></section><nav class="k00-tabbar" aria-label="K00 工作区">${tabs.map(([id,label])=>`<a href="${link(id)}"${tab===id?' aria-current="page"':""}>${label}</a>`).join("")}</nav>${error?`<p role="alert" class="k00-alert">${E(error)}</p>`:""}${body}</div>`;
+}
+
+export async function renderK00Review(db,owner,url,error=""){
+ const rules=url.pathname==="/knowledge/rules";
+ let rows;
+ try{rows=await all(db,rules?"SELECT * FROM k00_rule_candidates c WHERE owner_id=? AND state='approved' AND version=(SELECT max(v.version) FROM k00_rule_candidates v WHERE v.owner_id=c.owner_id AND v.rule_key=c.rule_key AND v.state='approved') ORDER BY reviewed_at DESC,id LIMIT 500":"SELECT * FROM k00_rule_candidates WHERE owner_id=? ORDER BY CASE state WHEN 'pending' THEN 0 ELSE 1 END,created_at DESC,id LIMIT 500",owner)}catch{return '<div class="k00"><p class="k00-alert">规则数据存储未就绪，请联系管理员。</p></div>'}
+ const src=r=>`<a href="${E(r.source_url)}" target="_blank" rel="noopener noreferrer">${E(r.source_url)}</a><br><small>${E(r.marketplace)} / ${E(r.kind)} · ${date(r.created_at)}</small>`;
+ const act=(r,a,label)=>`<form class="k00-inline" method="post" action="/knowledge/review"><input type="hidden" name="id" value="${E(r.id)}"><input type="hidden" name="action" value="${a}"><button>${label}</button></form>`;
+ return `<div class="k00"><section class="k00-hero"><div class="k00-head"><div><h2>${rules?"规则管理":"审核与版本"}</h2><p class="k00-muted">${rules?"已审核发布的当前版本；原始来源与旧版本在审核与版本保留。":"采集所得候选规则与历史版本。点击审核通过即发布至规则管理。"}</p></div><div class="k00-links"><a class="k00-primary" href="${rules?"/knowledge/review":"/knowledge/rules"}">${rules?"审核与版本":"规则管理"}</a><a class="k00-secondary" href="/knowledge/organize?k00=sources">官方来源</a></div></div>${error?`<p class="k00-alert">${E(error)}</p>`:""}${rules&&rows.some(r=>r.id===url.searchParams.get("published"))?'<p class="k00-note">审核通过，规则已发布。</p>':""}</section><section class="k00-section"><h3>${rules?"已发布规则":"待审核及版本记录"}</h3><p class="k00-muted">资料片段为原文提取，适用条件及生效日期须人工核实；已发布条目属于参考规则，不自动触发经营操作。</p>${rows.length?table(["规则 / 证据片段","官方来源","状态 / 版本","操作"],rows.map(r=>[`<strong>${E(r.title)}</strong><div class="k00-detail">${E(r.evidence)}</div>`,src(r),badge(r.state==="approved"?"已发布 V"+r.version:r.state==="rejected"?"已驳回":"待审核",r.state==="approved"?"ok":"warn"),r.state==="pending"?act(r,"candidate_approve","审核通过")+act(r,"candidate_reject","驳回"):"—"])):empty(rules?"暂无已发布规则":"暂无待审核内容",rules?"审核通过后自动进入此处。":"请先从官方来源点击立即采集。",rules?"/knowledge/review":link("sources"),rules?"前往审核":"立即采集")}</section></div>`;
 }
