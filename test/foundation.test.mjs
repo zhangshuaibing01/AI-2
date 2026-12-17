@@ -2723,6 +2723,8 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     let page=await getP12('/connections'); assert.ok(page.includes('领星 P12 美国主账号')); assert.ok(!page.includes('fixture-p12-key'));
 
     assert.equal(p12Loc(connRes).pathname,"/integrations/stores");
+    assert.doesNotMatch(page, /US-A Store|B0CHILD002/);
+    page=await getP12("/stores");
     assert.match(page,/US-A Store · 6366<\/strong>　父 ASIN 1　子 ASIN 2　独立 1　待核实 2　SKU 7　已接入 0/);
     assert.match(page,/US-B Store · 6367<\/strong>　父 ASIN 1　子 ASIN 1　独立 0　待核实 0　SKU 1　已接入 0/);
     assert.match(page,/父 ASIN B0PARENT01 · 2 个商品 · 3 SKU/);
