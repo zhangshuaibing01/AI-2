@@ -1,6 +1,6 @@
 # AI-2 P12 软件对接中心阶段规划入口
 
-状态：用户已确认详细业务设计，已有 P01 领星连接与范围选择交付记录，详见 [P01](P01_WORKSPACE.md)，本阶段完整验收待完成。正式P00–P14建设顺序不变；P00–P14 规划已归档，见 [P14](P14_PRODUCTION_RELEASE.md)。P13见[全软件联动与综合测试](P13_SYSTEM_INTEGRATION.md)。
+状态：用户已确认详细业务设计，已有 P01 领星连接与范围选择交付记录，详见 [P01](P01_WORKSPACE.md)；P12 V1.1（五页签/55窗口/36项验收）与 V1.2 第24节（数据源分类、领星商品识别、默认关闭准入、P02 档案/诊断联动）已完成代码、0017 迁移、自动化测试、构建、22 张截图、真实授权领星只读复验及验收文档归档，详见 [P12_BUILD_AND_ACCEPTANCE.md](P12_INTEGRATION_CENTER/P12_BUILD_AND_ACCEPTANCE.md) 与 [P12_DEPLOY_RUN.txt](P12_INTEGRATION_CENTER/P12_DEPLOY_RUN.txt)。正式P00–P14建设顺序不变；P00–P14 规划已归档，见 [P14](P14_PRODUCTION_RELEASE.md)。P13见[全软件联动与综合测试](P13_SYSTEM_INTEGRATION.md)。
 
 当前完整设计依据：[第12页 V1.2](P12_INTEGRATION_CENTER/integration-center-spec-v1.2.md)；[历史 V1.1](P12_INTEGRATION_CENTER/integration-center-spec.md) 原文件不变。V1.2 继承第1–23节并新增第24节（2026-12-17 用户确认）：数据源分类、多账号备注、领星 MCP 店铺及父子 ASIN/SKU 分类汇总、默认关闭的产品准入开关、开启后专属档案与 P02 诊断联动。Amazon API 下分 SP-API、Ads API，Amazon 商品筛选待定。P02 自身升级仍待独立审核；先提供 P12 前置准入服务，不改变正式页面建设顺序。五个内部页签（软件接入默认、客户与店铺、数据能力与映射、接口权限、测试与运行记录），九区域、55窗口、36项验收，不增加一级业务页面或独立数据质量页。
 

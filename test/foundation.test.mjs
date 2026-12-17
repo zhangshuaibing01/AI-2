@@ -32,6 +32,7 @@ db.exec(readFileSync(new URL('../migrations/0015_p06_price_profit.sql', import.m
 db.exec(readFileSync(new URL('../migrations/0015_p06_price_profit.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0014_p05_keyword_ads.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0016_p07_inventory_shipment.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0017_p12_integration_center.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -2612,6 +2613,538 @@ const p02Today=new Date().toISOString().slice(0,10);
     const crossRes=await req('/products/inventory?store=6366&asin=B0CHILD001&sku=SKU-CHILD-BLACK',{...p07Period,action:'supply_update',id:sup400.id,remaining_qty:'1'},cookie);
     assert.equal(crossRes.status,303); assert.match(p07Loc(crossRes).searchParams.get('error')||'',/供应批次不存在或不在当前授权范围/);
   } finally { globalThis.fetch=p07PrevFetch; }
+}
+
+// ==== P12 软件对接中心：五页签 / 55窗口 + U01–U07 / 领星商品准入 / 权限与测试 ====
+{
+  const p12all=(sql,...a)=>db.prepare(sql).all(...a);
+  const p12row=(sql,...a)=>db.prepare(sql).get(...a);
+  const p12run=(sql,...a)=>db.prepare(sql).run(...a);
+  const p12Loc=res=>new URL(res.headers.get('location'),origin);
+  const postP12=(path,body)=>req('/integrations'+path,body,cookie);
+  const getP12=async(path='/connections',query='')=>{const r=await req('/integrations'+path+query,null,cookie);assert.equal(r.status,200,'GET /integrations'+path+query);return await r.text();};
+  const prevFetchP12=globalThis.fetch;
+  const p12State={badKey:false,failPage2:false,schemaRev:1,modelFail:false,invalidAnalysis:false,failAction:false,analysisCalls:0,upstreamCalls:0};
+  const p12Tools=[{name:'help'},{name:'search'},{name:'action'},{name:'approval_status'}];
+  const p12Business=[{toolId:'erp_listing',displayName:'领星商品列表',toolType:'read',description:'查询商品Listing'},{toolId:'ad_campaign_report',displayName:'广告活动报表',toolType:'read',description:'查询广告报表'}];
+  const p12RowList=[
+    {id:'row-1',store_id:'6366',marketplace_id:'ATVPDKIKX0DER',mid:'1',principal_uids:['10875965'],parent_asin:'B0PARENT01',asin:'B0CHILD002',msku:'SKU-A',fnsku:'FNA',local_name:'P12 儿童杯 A',seller_name:'US-A Store',listing_price:19.99,afn_fulfillable_quantity:50,stars:4.6,reviews_num:120,small_rank:999},
+    {id:'row-2',store_id:'6366',marketplace_id:'ATVPDKIKX0DER',mid:'1',principal_uids:['10875965'],parent_asin:'B0PARENT01',asin:'B0CHILD002',msku:'SKU-B',fnsku:'FNB',local_name:'P12 儿童杯 A',seller_name:'US-A Store',listing_price:19.99,afn_fulfillable_quantity:30,stars:4.6,reviews_num:120,small_rank:999},
+    {id:'row-3',store_id:'6367',marketplace_id:'ATVPDKIKX0DER',mid:'1',principal_uids:['10875965'],parent_asin:'B0PARENT01',asin:'B0CHILD002',msku:'SKU-C',fnsku:'FNC',local_name:'P12 儿童杯 B店',seller_name:'US-B Store',listing_price:21.99,afn_fulfillable_quantity:15},
+    {id:'row-4',store_id:'6366',marketplace_id:'ATVPDKIKX0DER',mid:'1',principal_uids:['10875965'],parent_asin:'',asin:'B0STAND003',msku:'SKU-D',fnsku:'FND',local_name:'P12 无父体商品',seller_name:'US-A Store',listing_price:9.99,afn_fulfillable_quantity:5},
+    {id:'row-5',store_id:'6366',marketplace_id:'ATVPDKIKX0DER',mid:'1',principal_uids:['10875965'],parent_asin:'P-X',asin:'B0CONF004',msku:'SKU-E',fnsku:'FNE',local_name:'P12 冲突商品',seller_name:'US-A Store',listing_price:15,afn_fulfillable_quantity:1},
+    {id:'row-6',store_id:'6366',marketplace_id:'ATVPDKIKX0DER',mid:'1',principal_uids:['10875965'],parent_asin:'P-Y',asin:'B0CONF004',msku:'SKU-F',fnsku:'FNF',local_name:'P12 冲突商品',seller_name:'US-A Store',listing_price:15,afn_fulfillable_quantity:2},
+    {id:'row-7',store_id:'6366',marketplace_id:'ATVPDKIKX0DER',mid:'1',principal_uids:['10875965'],parent_asin:'B0ALONE005',asin:'B0ALONE005',msku:'SKU-G',fnsku:'FNG',local_name:'P12 独立商品',seller_name:'US-A Store',listing_price:12,afn_fulfillable_quantity:8},
+    {id:'row-8',store_id:'6366',marketplace_id:'ATVPDKIKX0DER',mid:'1',principal_uids:['10875965'],parent_asin:'B0PARENT01',asin:'B0CHILD006',msku:'SKU-H',fnsku:'FNH',local_name:'P12 儿童杯 C',seller_name:'US-A Store',listing_price:18.5,afn_fulfillable_quantity:12},
+    {id:'row-9',store_id:'6366',marketplace_id:'ATVPDKIKX0DER',mid:'1',principal_uids:['99999999'],parent_asin:'B0FORBID',asin:'B0FORBIDDEN',msku:'SKU-X',fnsku:'FNX',local_name:'非张帅兵商品',seller_name:'US-A Store'},
+    {id:'row-10',store_id:'999',marketplace_id:'A1F83G8C2ARO7P',mid:'1',principal_uids:['10875965'],parent_asin:'B0UK',asin:'B0UKONLY',msku:'SKU-UK',fnsku:'FNU',local_name:'英国站商品',seller_name:'UK Store'}
+  ];
+  const mcpPack=(id,payload)=>Response.json({jsonrpc:'2.0',id,result:{content:[{type:'text',text:JSON.stringify(payload)}]}});
+  globalThis.fetch=async(address,opts={})=>{
+    const url=String(address);
+    if(url.startsWith('https://ark.cn-beijing.volces.com')){
+      p12State.analysisCalls++;
+      if(p12State.modelFail) return Response.json({error:{message:'模拟P12模型故障'}},{status:500});
+      if(p12State.invalidAnalysis) return Response.json({output_text:JSON.stringify({function:['仅一个视图']})});
+      const report={function:['查询商品列表与商品身份字段'],io:['输入 offset/length；返回 list/total；字段待真实调用验证'],grain:['店铺/站点/ASIN/SKU'],read_write:['只读查询，不修改业务数据'],permission:['需领星账号授权与 X-Mcp-Key，按授权店铺范围'],scenarios:['P12 商品身份识别、P01/P02 产品档案'],risks:['分页限制与字段空值需实测，缺失不填零'],advice:['优先小范围真实只读测试，验证后再升级能力']};
+      return Response.json({output_text:JSON.stringify(report)});
+    }
+    const h=opts.headers||{};
+    const key=h['X-Mcp-Key']||h['x-mcp-key']||'';
+    if(p12State.badKey || !String(key).startsWith('fixture-p12-key')) return new Response('unauthorized',{status:401});
+    const rpc=JSON.parse(opts.body||'{}');
+    if(!rpc.id) return new Response(null,{status:202});
+    if(rpc.method==='initialize') return Response.json({jsonrpc:'2.0',id:rpc.id,result:{protocolVersion:'2025-03-26',capabilities:{tools:{}}}});
+    if(rpc.method==='tools/list') return Response.json({jsonrpc:'2.0',id:rpc.id,result:{tools:p12Tools}});
+    if(rpc.method==='tools/call'){
+      const n=rpc.params?.name, args=rpc.params?.arguments||{};
+      if(p12State.failAction && args.toolId==='get_my_sids') return mcpPack(rpc.id,{code:0,success:false,message:'模拟只读测试失败'});
+      if(n==='help'){
+        const off=Number(args.offset||0);
+        return mcpPack(rpc.id,{code:1,success:true,data:{tools:off>0?[]:p12Business,total:p12Business.length}});
+      }
+      if(n==='search'){
+        const tid=args.toolId||'';
+        return mcpPack(rpc.id,{code:1,success:true,data:{description:tid, toolType:'read', inputSchema:{type:'object',properties:{limit:{type:'number',description:'rev'+p12State.schemaRev},offset:{type:'number'}}}}});
+      }
+      if(n==='action'){
+        if(args.toolId==='get_my_sids') return mcpPack(rpc.id,{code:1,success:true,data:{list:[{id:6366,name:'US-A Store',seller_id:'SELLER-US-A',country:'美国',country_code:'US'},{id:6367,name:'US-B Store',seller_id:'SELLER-US-B',country:'美国',country_code:'US'},{id:999,name:'UK Store',seller_id:'SELLER-UK',country:'英国',country_code:'UK'}]}});
+        if(args.toolId==='erp_listing'){
+          const off=Number(args.params?.offset||0);
+          if(off>0 && p12State.failPage2) return new Response('server error',{status:500});
+          return mcpPack(rpc.id,{code:1,success:true,data:{data:{total:p12State.failPage2?500:p12RowList.length,list:p12RowList}}});
+        }
+      }
+      return mcpPack(rpc.id,{code:0,success:false,message:'unknown fixture action'});
+    }
+    return new Response('method',{status:400});
+  };
+  try {
+    // 五页签与55窗口+U00基础渲染
+    const paths=['','/connections','/stores','/mapping','/permissions','/history'];
+    let allP12='';
+    for(const p of paths){const h=await getP12(p||'/connections');assert.match(h,/id="p12-root"/);allP12+=h;}
+    for(let i=1;i<=55;i++){const code='W'+String(i).padStart(2,'0');assert.ok(allP12.includes('data-window="'+code+'"'),'missing '+code);}
+    for(let i=1;i<=7;i++){const code='U0'+i;assert.ok(allP12.includes('data-window="'+code+'"'),'missing '+code);}
+    assert.ok(p12row("SELECT count(*) AS n FROM ic_metrics WHERE owner_id=1").n>=20);
+    assert.ok(p12row("SELECT count(*) AS n FROM ic_feature_requirements WHERE owner_id=1").n>=40);
+    assert.ok(p12row("SELECT count(*) AS n FROM ic_external_tools WHERE owner_id=1").n>=8);
+
+    // 连接新增失败不改旧数据；成功后凭证加密/脱敏，旧P01连接兼容
+    const badConn=await postP12('/connections',{action:'connection_create',source_type:'lingxing_mcp',remark_name:'领星 P12 失败连接',address:'https://openmcp.lingxing.com/mcp-servers/lingxing-mcp',key:'bad-key',return_to:'/integrations/connections'});
+    assert.match(p12Loc(badConn).searchParams.get('p12_err')||'',/认证失败/);
+    p12State.badKey=true;
+    const badConn2=await postP12('/connections',{action:'connection_create',source_type:'lingxing_mcp',remark_name:'领星 P12 失败连接2',address:'https://openmcp.lingxing.com/mcp-servers/lingxing-mcp',key:'fixture-p12-key',return_to:'/integrations/connections'});
+    assert.match(p12Loc(badConn2).searchParams.get('p12_err')||'',/认证失败/);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_connections WHERE owner_id=1 AND remark_name LIKE '领星 P12 失败连接%'").n,0);
+    p12State.badKey=false;
+    const connRes=await postP12('/connections',{action:'connection_create',source_type:'lingxing_mcp',remark_name:'领星 P12 美国主账号',address:'https://openmcp.lingxing.com/mcp-servers/lingxing-mcp',key:'fixture-p12-key',customer_bind:'10875965',return_to:'/integrations/connections'});
+    assert.equal(connRes.status,303); assert.match(p12Loc(connRes).searchParams.get('p12_msg')||'',/连接已启用并保存加密凭证/);
+    let mainConn=p12row("SELECT * FROM ic_connections WHERE owner_id=1 AND remark_name='领星 P12 美国主账号'"); assert.ok(mainConn); assert.equal(mainConn.config_status,'enabled'); assert.equal(mainConn.auth_status,'valid');
+    const cred1=p12row("SELECT * FROM ic_credential_versions WHERE owner_id=1 AND connection_id=? AND status='active'",mainConn.id);
+    assert.ok(cred1 && cred1.version===1); assert.ok(!cred1.encrypted_config.includes('fixture-p12-key')); assert.match(cred1.masked_hint,/^fix••••-key$/); assert.ok(p12row("SELECT name FROM mcp_connections WHERE owner_id=1 AND name=?",mainConn.remark_name));
+    let page=await getP12('/connections'); assert.ok(page.includes('领星 P12 美国主账号')); assert.ok(!page.includes('fixture-p12-key'));
+
+    // Amazon API SP-API 与 Ads API 分开独立配置
+    const spRes=await postP12('/connections',{action:'connection_create',source_type:'amazon_api',subtype:'sp_api',remark_name:'Amazon SP 主账号',legal_owner:'张帅兵',client_id:'sp-client',client_secret:'sp-secret-123',refresh_token:'sp-refresh-123',return_to:'/integrations/connections'});
+    assert.match(p12Loc(spRes).searchParams.get('p12_msg')||'',/SP-API 连接已独立保存/);
+    const adsRes=await postP12('/connections',{action:'connection_create',source_type:'amazon_api',subtype:'ads_api',remark_name:'Amazon Ads 主账号',legal_owner:'张帅兵',client_id:'ads-client',client_secret:'ads-secret-123',refresh_token:'ads-refresh-123',profile_id:'123',return_to:'/integrations/connections'});
+    assert.match(p12Loc(adsRes).searchParams.get('p12_msg')||'',/Ads API 连接已独立保存/);
+    const spConn=p12row("SELECT * FROM ic_connections WHERE owner_id=1 AND source_type='amazon_api' AND subtype='sp_api' AND remark_name='Amazon SP 主账号'");
+    const adsConn=p12row("SELECT * FROM ic_connections WHERE owner_id=1 AND source_type='amazon_api' AND subtype='ads_api' AND remark_name='Amazon Ads 主账号'");
+    assert.ok(spConn&&adsConn&&spConn.id!==adsConn.id); assert.notEqual(spConn.config_status,'enabled'); assert.notEqual(adsConn.config_status,'enabled');
+    assert.ok(!JSON.stringify(p12all("SELECT * FROM ic_credential_versions WHERE owner_id=1 AND connection_id IN (?,?)",spConn.id,adsConn.id)).includes('sp-secret-123'));
+    const otherRes=await postP12('/connections',{action:'connection_create',source_type:'other',remark_name:'自定义来源待适配',address:'https://example.com/api',purpose:'专项数据',return_to:'/integrations/connections'});
+    assert.match(p12Loc(otherRes).searchParams.get('p12_msg')||'',/已登记其他来源连接/);
+    assert.ok(p12row("SELECT id FROM ic_connections WHERE owner_id=1 AND source_type='other' AND remark_name='自定义来源待适配'"));
+
+    // 备注修改稳定连接ID不改变历史；凭证轮换失败保留旧配置，成功则旧版被替代
+    const renameRes=await postP12('/connections',{action:'connection_rename',connection_id:mainConn.id,remark_name:'领星 P12 美国主账号-已备注',return_to:'/integrations/connections'});
+    assert.match(p12Loc(renameRes).searchParams.get('p12_msg')||'',/备注名称已更新/);
+    mainConn=p12row("SELECT * FROM ic_connections WHERE id=?",mainConn.id); assert.equal(mainConn.remark_name,'领星 P12 美国主账号-已备注');
+    assert.ok(p12row("SELECT name FROM mcp_connections WHERE owner_id=1 AND name='领星 P12 美国主账号-已备注'"));
+    assert.equal(p12row("SELECT count(*) AS n FROM mcp_connections WHERE owner_id=1 AND name='领星 P12 美国主账号'").n,0);
+    const savedLegacy=p12row("SELECT encrypted_config FROM mcp_connections WHERE owner_id=1 AND name=?",mainConn.remark_name).encrypted_config;
+    const credFail=await postP12('/connections',{action:'credential_replace',connection_id:mainConn.id,address:mainConn.address,key:'wrong-new-key',return_to:'/integrations/connections'});
+    assert.match(p12Loc(credFail).searchParams.get('p12_err')||'',/原凭证与连接不受影响/);
+    assert.equal(p12row("SELECT status FROM ic_credential_versions WHERE owner_id=1 AND connection_id=? AND status='active'",mainConn.id).status,'active');
+    assert.equal(p12row("SELECT encrypted_config FROM mcp_connections WHERE owner_id=1 AND name=?",mainConn.remark_name).encrypted_config,savedLegacy);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_credential_versions WHERE owner_id=1 AND connection_id=? AND status='failed'",mainConn.id).n,1);
+    const credOk=await postP12('/connections',{action:'credential_replace',connection_id:mainConn.id,address:mainConn.address,key:'fixture-p12-key-2',return_to:'/integrations/connections'});
+    assert.match(p12Loc(credOk).searchParams.get('p12_msg')||'',/凭证已替换为 v3/);
+    assert.equal(p12row("SELECT status FROM ic_credential_versions WHERE owner_id=1 AND connection_id=? AND version=1",mainConn.id).status,'superseded');
+    assert.equal(p12row("SELECT status FROM ic_credential_versions WHERE owner_id=1 AND connection_id=? AND version=2",mainConn.id).status,'failed');
+    assert.equal(p12row("SELECT status FROM ic_credential_versions WHERE owner_id=1 AND connection_id=? AND version=3",mainConn.id).status,'active');
+    assert.ok(p12row("SELECT id FROM ic_connections WHERE id=?",mainConn.id));
+
+    // 工具发现、变更影响、AI接口分析
+    const toolsRes=await postP12('/connections',{action:'tools_refresh',connection_id:mainConn.id,return_to:'/integrations/connections'});
+    assert.match(p12Loc(toolsRes).searchParams.get('p12_msg')||'',/工具目录已同步/);
+    mainConn=p12row("SELECT * FROM ic_connections WHERE id=?",mainConn.id);
+    assert.equal(mainConn.tools_status,'discovered'); assert.equal(mainConn.tool_count,6);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_interface_tools WHERE owner_id=1 AND connection_id=?",mainConn.id).n,6);
+    assert.ok(p12row("SELECT id FROM ic_interface_tools WHERE owner_id=1 AND connection_id=? AND tool_id='erp_listing'",mainConn.id));
+    assert.ok(p12row("SELECT count(*) AS n FROM ic_capabilities WHERE owner_id=1 AND connection_id=? AND status='pending'",mainConn.id).n>=7);
+    const toolRow=p12row("SELECT * FROM ic_interface_tools WHERE owner_id=1 AND connection_id=? AND tool_id='erp_listing'",mainConn.id);
+    const analyzeOk=await postP12('/connections',{action:'tool_analyze',tool_id:toolRow.id,model_id:'ep-test-endpoint',return_to:'/integrations/connections'});
+    assert.match(p12Loc(analyzeOk).searchParams.get('p12_msg')||'',/AI 接口分析已生成七视图报告/);
+    const ta=p12row("SELECT * FROM ic_tool_analyses WHERE owner_id=1 AND tool_row_id=? AND status='success' ORDER BY rowid DESC LIMIT 1",toolRow.id); assert.ok(ta);
+    const taReport=JSON.parse(ta.report_json); for(const k of ['function','io','grain','read_write','permission','scenarios','risks','advice']) assert.ok(Array.isArray(taReport[k])&&taReport[k].length,k);
+    p12State.invalidAnalysis=true;
+    const analyzeBad=await postP12('/connections',{action:'tool_analyze',tool_id:toolRow.id,model_id:'ep-test-endpoint',return_to:'/integrations/connections'});
+    assert.match(p12Loc(analyzeBad).searchParams.get('p12_err')||'',/AI 接口分析失败/);
+    p12State.invalidAnalysis=false;
+    assert.ok(p12row("SELECT id FROM ic_tool_analyses WHERE owner_id=1 AND tool_row_id=? AND status='error'",toolRow.id));
+    assert.ok(p12row("SELECT ai_analysis_json FROM ic_interface_tools WHERE id=?",toolRow.id).ai_analysis_json.includes(ta.id));
+    p12State.modelFail=true;
+    const analyzeFail=await postP12('/connections',{action:'tool_analyze',tool_id:toolRow.id,model_id:'ep-test-endpoint',return_to:'/integrations/connections'});
+    assert.match(p12Loc(analyzeFail).searchParams.get('p12_err')||'',/AI 接口分析失败/);
+    p12State.modelFail=false;
+    p12State.schemaRev=2;
+    const toolChangeRes=await postP12('/connections',{action:'tools_refresh',connection_id:mainConn.id,return_to:'/integrations/connections'});
+    assert.match(p12Loc(toolChangeRes).searchParams.get('p12_msg')||'',/变化 2 个|变化 1 个/);
+    const change1=p12row("SELECT * FROM ic_tool_changes WHERE owner_id=1 AND connection_id=? AND tool_id='erp_listing' AND status='pending_review' ORDER BY rowid DESC LIMIT 1",mainConn.id); assert.ok(change1);
+    assert.equal(p12row("SELECT status FROM ic_interface_tools WHERE id=?",toolRow.id).status,'review');
+    await postP12('/connections',{action:'tool_change_resolve',change_id:change1.id,decision:'paused',return_to:'/integrations/connections'});
+    assert.equal(p12row("SELECT status FROM ic_tool_changes WHERE id=?",change1.id).status,'paused');
+    assert.equal(p12row("SELECT status FROM ic_interface_tools WHERE id=?",toolRow.id).status,'review');
+    assert.ok(p12row("SELECT count(*) AS n FROM ic_capabilities WHERE owner_id=1 AND connection_id=? AND tool_id='erp_listing' AND status='review'",mainConn.id).n>=1);
+    p12State.schemaRev=3;
+    await postP12('/connections',{action:'tools_refresh',connection_id:mainConn.id,return_to:'/integrations/connections'});
+    const change2=p12row("SELECT * FROM ic_tool_changes WHERE owner_id=1 AND connection_id=? AND tool_id='erp_listing' AND status='pending_review' ORDER BY rowid DESC LIMIT 1",mainConn.id); assert.ok(change2 && change2.id!==change1.id);
+    await postP12('/connections',{action:'tool_change_resolve',change_id:change2.id,decision:'confirmed',return_to:'/integrations/connections'});
+    assert.equal(p12row("SELECT status FROM ic_tool_changes WHERE id=?",change2.id).status,'confirmed');
+    assert.equal(p12row("SELECT status FROM ic_interface_tools WHERE id=?",toolRow.id).status,'discovered');
+
+    // 领星商品同步：仅美国站 + 负责人张帅兵 + 多SKU合并/去重/分类，默认关闭
+    const syncRes=await postP12('/stores',{action:'sync_products',connection_id:mainConn.id,return_to:'/integrations/stores'});
+    assert.equal(syncRes.status,303); assert.match(p12Loc(syncRes).searchParams.get('p12_msg')||'',/商品同步完成/);
+    const syncRun=p12row("SELECT * FROM ic_sync_runs WHERE owner_id=1 AND connection_id=? AND kind='lingxing_products' ORDER BY rowid DESC LIMIT 1",mainConn.id);
+    assert.equal(syncRun.status,'success'); assert.equal(syncRun.fetched,10);
+    const sum1=JSON.parse(syncRun.summary_json);
+    assert.equal(sum1.authorizedStores,2); assert.equal(sum1.parentAsinCount,1); assert.equal(sum1.childAsinCount,3); assert.equal(sum1.standaloneAsinCount,1); assert.equal(sum1.unknownCount,1); assert.equal(sum1.conflictCount,1); assert.equal(sum1.skuCount,8); assert.equal(sum1.discoveredOperable,4); assert.equal(sum1.admittedCount,0); assert.equal(sum1.unadmittedCount,4); assert.equal(sum1.pendingVerify,2);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_stores WHERE owner_id=1 AND connection_id=?",mainConn.id).n,2);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_stores WHERE owner_id=1 AND connection_id=? AND store_key='999'",mainConn.id).n,0);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_discovered_products WHERE owner_id=1 AND connection_id=?",mainConn.id).n,6);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_product_skus s JOIN ic_discovered_products d ON d.id=s.discovery_product_id WHERE d.owner_id=1 AND d.connection_id=?",mainConn.id).n,8);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_product_admissions WHERE owner_id=1 AND connection_id=? AND ops_enabled=0",mainConn.id).n,6);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_product_admissions WHERE owner_id=1 AND connection_id=?",mainConn.id).n,6);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_discovered_products WHERE owner_id=1 AND connection_id=? AND asin IN ('B0FORBIDDEN','B0UKONLY')",mainConn.id).n,0);
+    const childD=p12row("SELECT * FROM ic_discovered_products WHERE owner_id=1 AND connection_id=? AND store_key='6366' AND asin='B0CHILD002'",mainConn.id);
+    assert.equal(childD.identity_type,'child'); assert.equal(childD.identity_verified,1); assert.equal(childD.parent_asin,'B0PARENT01');
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_product_skus WHERE owner_id=1 AND discovery_product_id=?",childD.id).n,2);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_discovered_products WHERE owner_id=1 AND connection_id=? AND asin='B0CHILD002'",mainConn.id).n,2);
+    assert.equal(p12row("SELECT identity_type FROM ic_discovered_products WHERE owner_id=1 AND connection_id=? AND asin='B0STAND003'",mainConn.id).identity_type,'unknown');
+    assert.equal(p12row("SELECT identity_type FROM ic_discovered_products WHERE owner_id=1 AND connection_id=? AND asin='B0CONF004'",mainConn.id).identity_type,'conflict');
+    assert.equal(p12row("SELECT identity_type FROM ic_discovered_products WHERE owner_id=1 AND connection_id=? AND asin='B0ALONE005'",mainConn.id).identity_type,'standalone');
+    assert.ok(p12row("SELECT conflict_reason FROM ic_discovered_products WHERE owner_id=1 AND connection_id=? AND asin='B0CONF004'",mainConn.id).conflict_reason.includes('不一致'));
+    const admChild=p12row("SELECT * FROM ic_product_admissions WHERE owner_id=1 AND connection_id=? AND asin='B0CHILD002' AND store_id='6366'",mainConn.id);
+    const admChild6=p12row("SELECT * FROM ic_product_admissions WHERE owner_id=1 AND connection_id=? AND asin='B0CHILD006' AND store_id='6366'",mainConn.id);
+    const admUnknown=p12row("SELECT * FROM ic_product_admissions WHERE owner_id=1 AND connection_id=? AND asin='B0STAND003' AND store_id='6366'",mainConn.id);
+    const admConflict=p12row("SELECT * FROM ic_product_admissions WHERE owner_id=1 AND connection_id=? AND asin='B0CONF004' AND store_id='6366'",mainConn.id);
+    assert.equal(admConflict.status,'blocked'); assert.equal(admChild.ops_enabled,0); assert.equal(admChild.identity_verified,1);
+    const syncAgain=await postP12('/stores',{action:'sync_products',connection_id:mainConn.id,return_to:'/integrations/stores'});
+    assert.match(p12Loc(syncAgain).searchParams.get('p12_msg')||'',/商品同步完成/);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_discovered_products WHERE owner_id=1 AND connection_id=?",mainConn.id).n,6);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_product_admissions WHERE owner_id=1 AND connection_id=?",mainConn.id).n,6);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_product_skus s JOIN ic_discovered_products d ON d.id=s.discovery_product_id WHERE d.owner_id=1 AND d.connection_id=?",mainConn.id).n,8);
+
+    // 店铺范围/自动化开关；客户创建/绑定
+    const storeA=p12row("SELECT * FROM ic_stores WHERE owner_id=1 AND connection_id=? AND store_key='6366'",mainConn.id);
+    let r=await postP12('/stores',{action:'store_toggle',store_id:storeA.id,field:'automation_enabled',value:'1',return_to:'/integrations/stores'});
+    assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/自动化授权启用/);
+    assert.equal(p12row("SELECT automation_enabled FROM ic_stores WHERE id=?",storeA.id).automation_enabled,1);
+    r=await postP12('/stores',{action:'store_toggle',store_id:storeA.id,field:'ops_enabled',value:'0',return_to:'/integrations/stores'});
+    assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/店铺已移出经营范围/);
+    assert.equal(p12row("SELECT ops_enabled,automation_enabled FROM ic_stores WHERE id=?",storeA.id).ops_enabled,0);
+    assert.equal(p12row("SELECT automation_enabled FROM ic_stores WHERE id=?",storeA.id).automation_enabled,0);
+    r=await postP12('/stores',{action:'store_toggle',store_id:storeA.id,field:'ops_enabled',value:'1',return_to:'/integrations/stores'});
+    assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/店铺已纳入经营范围/);
+    assert.equal(p12row("SELECT ops_enabled FROM ic_stores WHERE id=?",storeA.id).ops_enabled,1);
+    r=await postP12('/stores',{action:'customer_create',name:'P12 测试客户',customer_id:'cust-p12-test',note:'仅测试',return_to:'/integrations/stores'});
+    assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/客户已创建/);
+    r=await postP12('/stores',{action:'customer_create',name:'重复客户',customer_id:'cust-p12-test',return_to:'/integrations/stores'});
+    assert.match(p12Loc(r).searchParams.get('p12_err')||'',/客户身份ID已存在/);
+    r=await postP12('/stores',{action:'customer_bind',customer_id:'cust-p12-test',connection_id:mainConn.id,return_to:'/integrations/stores'});
+    assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/授权绑定/);
+    assert.ok(p12row("SELECT binding_status FROM ic_customer_connections WHERE owner_id=1 AND customer_id='cust-p12-test' AND connection_id=?",mainConn.id));
+
+    // 部分同步：分页失败标记 partial，不覆盖已有有效数据
+    p12State.failPage2=true;
+    const partialRes=await postP12('/stores',{action:'sync_products',connection_id:mainConn.id,return_to:'/integrations/stores'});
+    assert.equal(partialRes.status,303); assert.match(p12Loc(partialRes).searchParams.get('p12_msg')||'',/部分/);
+    const partialRun=p12row("SELECT * FROM ic_sync_runs WHERE owner_id=1 AND connection_id=? AND kind='lingxing_products' ORDER BY rowid DESC LIMIT 1",mainConn.id);
+    assert.equal(partialRun.status,'partial'); assert.equal(partialRun.partial,1); assert.ok(partialRun.error_note.includes('分页中断'));
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_discovered_products WHERE owner_id=1 AND connection_id=?",mainConn.id).n,6);
+    p12State.failPage2=false;
+
+    // 准入前置阻断与枚举：未知/冲突不可开启；暂停连接时服务端拦截
+    r=await postP12('/stores',{action:'admission_enable',admission_id:admUnknown.id,return_to:'/integrations/stores'});
+    assert.match(p12Loc(r).searchParams.get('p12_err')||'',/身份未核实/);
+    assert.equal(p12row("SELECT ops_enabled FROM ic_product_admissions WHERE id=?",admUnknown.id).ops_enabled,0);
+    r=await postP12('/stores',{action:'admission_enable',admission_id:admConflict.id,return_to:'/integrations/stores'});
+    assert.match(p12Loc(r).searchParams.get('p12_err')||'',/身份冲突/);
+    assert.equal(p12row("SELECT ops_enabled FROM ic_product_admissions WHERE id=?",admConflict.id).ops_enabled,0);
+    await postP12('/connections',{action:'connection_set_status',connection_id:mainConn.id,status:'paused',return_to:'/integrations/connections'});
+    r=await postP12('/stores',{action:'admission_enable',admission_id:admChild.id,return_to:'/integrations/stores'});
+    assert.match(p12Loc(r).searchParams.get('p12_err')||'',/连接未启用|已暂停/);
+    assert.equal(p12row("SELECT ops_enabled FROM ic_product_admissions WHERE id=?",admChild.id).ops_enabled,0);
+    await postP12('/connections',{action:'connection_set_status',connection_id:mainConn.id,status:'enabled',return_to:'/integrations/connections'});
+
+    // 产品准入开启：建/复用档案、P02诊断任务、幂等、诊断不伪造
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_product_admissions WHERE owner_id=1 AND customer_id='10875965' AND ops_enabled=1").n,0);
+    p12run("INSERT INTO product_profiles(owner_id,customer_id,product_key,manual_name,tags,owner_name,positioning,updated_at) VALUES(1,'10875965',?,'人工已命名','[]','张帅兵','测试人工档案',unixepoch()) ON CONFLICT(owner_id,customer_id,product_key) DO NOTHING",'6366|B0CHILD002|SKU-A');
+    const enableRes=await postP12('/stores',{action:'admission_enable',admission_id:admChild.id,return_to:'/integrations/stores'});
+    const enableLoc=p12Loc(enableRes); assert.match(enableLoc.searchParams.get('p12_msg')||'',/产品已准入/);
+    const admAfter=p12row("SELECT * FROM ic_product_admissions WHERE id=?",admChild.id);
+    assert.equal(admAfter.ops_enabled,1); assert.equal(admAfter.status,'initializing'); assert.equal(admAfter.diagnosis_status,'queued'); assert.ok(admAfter.diagnosis_task_id);
+    const prof1=p12row("SELECT * FROM product_profiles WHERE owner_id=1 AND customer_id='10875965' AND product_key='6366|B0CHILD002|SKU-A'"); assert.equal(prof1.manual_name,'人工已命名');
+    assert.ok(p12row("SELECT * FROM product_profiles WHERE owner_id=1 AND customer_id='10875965' AND product_key='6366|B0CHILD002|SKU-B'"));
+    assert.equal(p12row("SELECT count(*) AS n FROM product_profiles WHERE owner_id=1 AND customer_id='10875965' AND product_key LIKE '6366|B0CHILD002|%'").n,2);
+    const diagTask=p12row("SELECT * FROM tasks WHERE owner_id=1 AND id=?",admAfter.diagnosis_task_id); assert.ok(diagTask); assert.equal(diagTask.executor,'ai'); assert.equal(diagTask.customer_id,'10875965'); assert.equal(diagTask.store_id,'6366');
+    assert.ok(p12row("SELECT id FROM task_events WHERE owner_id=1 AND task_id=?",diagTask.id));
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_admission_events WHERE owner_id=1 AND admission_id=? AND event_type='enable'",admChild.id).n,1);
+    const enableAgain=await postP12('/stores',{action:'admission_enable',admission_id:admChild.id,return_to:'/integrations/stores'});
+    assert.match(p12Loc(enableAgain).searchParams.get('p12_msg')||'',/未重复建档|已准入/);
+    assert.equal(p12row("SELECT count(*) AS n FROM product_profiles WHERE owner_id=1 AND customer_id='10875965' AND product_key LIKE '6366|B0CHILD002|%'").n,2);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_admission_events WHERE owner_id=1 AND admission_id=? AND event_type='enable'",admChild.id).n,1);
+    const diagProg=await postP12('/stores',{action:'diagnosis_progress',admission_id:admChild.id,return_to:'/integrations/stores'});
+    assert.match(p12Loc(diagProg).searchParams.get('p12_msg')||'',/needs_config|待配置/);
+    const admNeeds=p12row("SELECT * FROM ic_product_admissions WHERE id=?",admChild.id); assert.equal(admNeeds.status,'needs_config'); assert.equal(admNeeds.diagnosis_status,'needs_config');
+    // P02 工作空间按已准入范围过滤（mock erp_listing）
+    let ws=await (await req('/workspace',null,cookie)).text();
+    assert.match(ws,/B0CHILD002|P12 儿童杯/);
+    assert.doesNotMatch(ws,/B0STAND003|P12 无父体商品/);
+
+    // 关闭保留历史、停止 P02 展示；重开复用档案并创建新诊断任务（generation+1）
+    const disableRes=await postP12('/stores',{action:'admission_disable',admission_id:admChild.id,reason:'测试关闭准入',return_to:'/integrations/stores'});
+    assert.match(p12Loc(disableRes).searchParams.get('p12_msg')||'',/产品准入已关闭/);
+    let admDis=p12row("SELECT * FROM ic_product_admissions WHERE id=?",admChild.id); assert.equal(admDis.ops_enabled,0); assert.equal(admDis.status,'disabled'); assert.equal(p12row("SELECT count(*) AS n FROM product_profiles WHERE owner_id=1 AND customer_id='10875965' AND product_key LIKE '6366|B0CHILD002|%'").n,2);
+    ws=await (await req('/workspace',null,cookie)).text();
+    assert.match(ws,/P02 初始诊断 · P12 儿童杯 A/);
+    assert.ok(p12row("SELECT id FROM tasks WHERE owner_id=1 AND id=?",diagTask.id));
+    const reopenRes=await postP12('/stores',{action:'admission_reopen',admission_id:admChild.id,return_to:'/integrations/stores'});
+    assert.match(p12Loc(reopenRes).searchParams.get('p12_msg')||'',/产品已重新开启/);
+    const admRe=p12row("SELECT * FROM ic_product_admissions WHERE id=?",admChild.id); assert.equal(admRe.ops_enabled,1); assert.equal(admRe.generation,2); assert.equal(admRe.status,'initializing'); assert.notEqual(admRe.diagnosis_task_id,diagTask.id);
+    assert.equal(p12row("SELECT count(*) AS n FROM product_profiles WHERE owner_id=1 AND customer_id='10875965' AND product_key LIKE '6366|B0CHILD002|%'").n,2);
+    assert.ok(p12row("SELECT id FROM tasks WHERE owner_id=1 AND id=?",admRe.diagnosis_task_id));
+    const reopenAgain=await postP12('/stores',{action:'admission_reopen',admission_id:admChild.id,return_to:'/integrations/stores'});
+    assert.match(p12Loc(reopenAgain).searchParams.get('p12_msg')||'',/未重复|已准入/); assert.equal(p12row("SELECT generation FROM ic_product_admissions WHERE id=?",admChild.id).generation,2);
+
+    // 批量父体开启 + 指定IDs部分失败（series partial）
+    r=await postP12('/stores',{action:'admission_batch',parent_asin:'B0PARENT01',store_key:'6366',enable:'1',return_to:'/integrations/stores'});
+    assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/批量开启完成：成功 2，失败 0/);
+    assert.equal(p12row("SELECT ops_enabled FROM ic_product_admissions WHERE id=?",admChild6.id).ops_enabled,1);
+    const parentSumBefore=await getP12('/stores');
+    assert.ok(parentSumBefore.includes('B0PARENT01'));
+    r=await postP12('/stores',{action:'admission_batch',ids:admChild6.id+','+admUnknown.id,enable:'1',return_to:'/integrations/stores'});
+    assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/成功 1，失败 1/);
+    assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/部分启用/);
+    // 重试诊断：needs_config 后可重试，generation 增加且复用档案
+    await postP12('/stores',{action:'diagnosis_progress',admission_id:admChild.id,return_to:'/integrations/stores'});
+    const retryRes=await postP12('/stores',{action:'admission_retry',admission_id:admChild.id,return_to:'/integrations/stores'});
+    assert.match(p12Loc(retryRes).searchParams.get('p12_msg')||'',/已重试初始诊断/);
+    assert.equal(p12row("SELECT generation FROM ic_product_admissions WHERE id=?",admChild.id).generation,3);
+
+    // 指标口径版本与影响
+    const mc=await postP12('/mapping',{action:'metric_create',metric_id:'p12.custom.metric',name:'P12测试指标',definition:'测试用自定义指标',nature:'raw',unit:'件',grain:'store/asin/day',business_question:'测试业务问题',formula:'',target_modules:'P01,P06',return_to:'/integrations/mapping'});
+    assert.match(p12Loc(mc).searchParams.get('p12_msg')||'',/指标已创建/);
+    assert.equal(p12row("SELECT version FROM ic_metrics WHERE owner_id=1 AND id='p12.custom.metric'").version,1);
+    r=await postP12('/mapping',{action:'metric_create',metric_id:'p12.custom.metric',name:'重复指标',return_to:'/integrations/mapping'});
+    assert.match(p12Loc(r).searchParams.get('p12_err')||'',/指标ID已存在/);
+    const mr=await postP12('/mapping',{action:'metric_revise',metric_id:'p12.custom.metric',definition:'修订后的定义',return_to:'/integrations/mapping'});
+    assert.match(p12Loc(mr).searchParams.get('p12_msg')||'',/v2 待复核版本/);
+    let metricM=p12row("SELECT * FROM ic_metrics WHERE owner_id=1 AND id='p12.custom.metric'"); assert.equal(metricM.version,2); assert.equal(metricM.status,'pending_review');
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_metric_versions WHERE owner_id=1 AND metric_id='p12.custom.metric'").n,2);
+    await postP12('/mapping',{action:'metric_activate',metric_id:'p12.custom.metric',return_to:'/integrations/mapping'});
+    assert.equal(p12row("SELECT status FROM ic_metrics WHERE owner_id=1 AND id='p12.custom.metric'").status,'active');
+
+    // 能力映射版本、禁止绕过验证、转换测试
+    const capCreate=await postP12('/mapping',{action:'capability_create',metric_id:'inventory.fba.sellable',connection_id:mainConn.id,tool_id:'erp_listing',name:'FBA可售库存 · P12主源',request_params_json:'{"toolId":"erp_listing"}',field_path:'afn_fulfillable_quantity',data_type:'number',grain:'store/asin/sku',unit:'件',aggregation:'sum',missing_semantics:'缺失不填零',role:'primary',return_to:'/integrations/mapping'});
+    assert.match(p12Loc(capCreate).searchParams.get('p12_msg')||'',/能力映射候选已创建/);
+    const capId=p12row("SELECT id FROM ic_capabilities WHERE owner_id=1 AND connection_id=? AND tool_id='erp_listing' AND name='FBA可售库存 · P12主源'",mainConn.id).id;
+    assert.equal(p12row("SELECT status FROM ic_capabilities WHERE id=?",capId).status,'pending');
+    r=await postP12('/mapping',{action:'capability_status',capability_id:capId,status:'verified',return_to:'/integrations/mapping'});
+    assert.match(p12Loc(r).searchParams.get('p12_err')||'',/不能绕过六层测试/);
+    assert.equal(p12row("SELECT status FROM ic_capabilities WHERE id=?",capId).status,'pending');
+    const upd=await postP12('/mapping',{action:'capability_update',capability_id:capId,grain:'store/asin/sku/day',return_to:'/integrations/mapping'});
+    assert.match(p12Loc(upd).searchParams.get('p12_msg')||'',/v2 新版本（待验证）/);
+    assert.equal(p12row("SELECT version FROM ic_capabilities WHERE id=?",capId).version,2);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_capability_versions WHERE owner_id=1 AND capability_id=?",capId).n,2);
+    const tr=await postP12('/mapping',{action:'transform_test',capability_id:capId,field_path:'listing_price',aggregation:'sum',sample_json:JSON.stringify([{listing_price:10},{listing_price:null},{listing_price:30}]),return_to:'/integrations/mapping'});
+    assert.match(p12Loc(tr).searchParams.get('p12_msg')||'',/样本 3，非空 2，缺失 1/);
+    const capEv=JSON.parse(p12row("SELECT evidence_json FROM ic_capabilities WHERE id=?",capId).evidence_json); assert.equal(capEv.transform_test.transformed,40); assert.equal(capEv.transform_test.missing_values,1);
+
+    // 六层测试：受控只读、筛选、字段、独立准确；无独立来源不通过；写测试永远 blocked
+    const createTest=async f=>{await postP12('/history',{action:'test_create',connection_id:mainConn.id,return_to:'/integrations/history',...f});return p12row("SELECT id FROM ic_tests WHERE owner_id=1 ORDER BY rowid DESC LIMIT 1").id;};
+    const runTest=async(id,extra={})=>await postP12('/history',{action:'test_run',test_id:id,return_to:'/integrations/history',...extra});
+    const tRead=await createTest({capability_id:capId,test_type:'read',params_json:JSON.stringify({toolId:'get_my_sids',params:{}})});
+    r=await runTest(tRead); assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/passed/);
+    assert.equal(p12row("SELECT status FROM ic_tests WHERE id=?",tRead).status,'passed');
+    assert.ok(p12row("SELECT id FROM ic_runs WHERE owner_id=1 AND connection_id=? AND feature_key='p12.test_read' AND tool_id='get_my_sids' AND status='success'",mainConn.id));
+    assert.equal(JSON.parse(p12row("SELECT evidence_json FROM ic_capabilities WHERE id=?",capId).evidence_json).layers.read,'passed');
+    assert.equal(p12row("SELECT status FROM ic_capabilities WHERE id=?",capId).status,'partial');
+
+    const tFilter=await createTest({capability_id:capId,test_type:'filter',target_scope_json:JSON.stringify({store_id:'6366'})});
+    r=await runTest(tFilter,{observed_json:JSON.stringify([{store_id:'6366'},{store_id:'6367'}])}); assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/failed/);
+    assert.ok(JSON.parse(p12row("SELECT result_json FROM ic_tests WHERE id=?",tFilter).result_json).checks.some(c=>!c.matched));
+    r=await runTest(tFilter,{observed_json:JSON.stringify([{store_id:'6366'},{store_id:'6366'}])}); assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/passed/);
+    assert.equal(JSON.parse(p12row("SELECT evidence_json FROM ic_capabilities WHERE id=?",capId).evidence_json).layers.identity_filter,'passed');
+
+    const tFields=await createTest({capability_id:capId,test_type:'fields'});
+    r=await runTest(tFields,{observed_json:JSON.stringify([{asin:'B0A'}]),expected_fields:'asin,sku',missing_semantics:'缺失不填零'}); assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/partial/);
+    r=await runTest(tFields,{observed_json:JSON.stringify([{asin:'B0A',sku:'SKU-A'}]),expected_fields:'asin,sku',missing_semantics:'缺失不填零'}); assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/passed/);
+    assert.equal(JSON.parse(p12row("SELECT evidence_json FROM ic_capabilities WHERE id=?",capId).evidence_json).layers.fields,'passed');
+
+    const tAcc=await createTest({capability_id:capId,test_type:'accuracy'});
+    r=await runTest(tAcc,{expected_value:'100',actual_value:'98',tolerance:'0.02'}); assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/blocked/);
+    r=await runTest(tAcc,{expected_value:'100',actual_value:'98',tolerance:'0.01',independent_source:'Amazon后台'}); assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/failed/);
+    r=await runTest(tAcc,{expected_value:'100',actual_value:'98',tolerance:'0.02',independent_source:'Amazon后台'}); assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/passed/);
+    assert.equal(p12row("SELECT status FROM ic_capabilities WHERE id=?",capId).status,'verified');
+    assert.equal(p12row("SELECT capability_status FROM ic_connections WHERE id=?",mainConn.id).capability_status,'verified');
+    assert.equal(JSON.parse(p12row("SELECT evidence_json FROM ic_capabilities WHERE id=?",capId).evidence_json).layers.accuracy,'passed');
+    assert.ok(p12row("SELECT count(*) AS n FROM ic_test_evidence WHERE owner_id=1 AND independent_source='Amazon后台'").n>=1);
+    const errRun=p12row("SELECT id FROM ic_runs WHERE owner_id=1 AND connection_id=? AND status='error' ORDER BY rowid DESC LIMIT 1",mainConn.id); assert.ok(errRun);
+
+    const callsBeforeWrite=p12State.analysisCalls+1;
+    const tWrite=await createTest({capability_id:capId,test_type:'write'});
+    r=await runTest(tWrite); assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/blocked/);
+    assert.equal(p12row("SELECT status FROM ic_tests WHERE id=?",tWrite).status,'blocked');
+    assert.ok(p12row("SELECT id FROM ic_permission_audits WHERE owner_id=1 AND action='external_write_test' AND result='blocked'"));
+    assert.equal(p12row("SELECT status FROM ic_capabilities WHERE id=?",capId).status,'verified');
+
+    // 主备路由、对比与共享/资源测算/缺口
+    await postP12('/mapping',{action:'capability_create',metric_id:'inventory.fba.sellable',connection_id:mainConn.id,tool_id:'erp_listing',name:'FBA可售库存 · P12备用源',request_params_json:'{"toolId":"erp_listing"}',field_path:'afn_fulfillable_quantity_backup',unit:'件',aggregation:'sum',role:'backup',return_to:'/integrations/mapping'});
+    const cap2=p12row("SELECT id FROM ic_capabilities WHERE owner_id=1 AND connection_id=? AND tool_id='erp_listing' AND name='FBA可售库存 · P12备用源'",mainConn.id).id;
+    assert.ok(cap2);
+    const routeSave=await postP12('/mapping',{action:'route_save',metric_id:'inventory.fba.sellable',customer_id:'10875965',scope_key:'default',primary_capability_id:capId,backup_capability_id:cap2,compare_capability_id:cap2,priority_strategy:'primary_first',return_to:'/integrations/mapping'});
+    assert.match(p12Loc(routeSave).searchParams.get('p12_msg')||'',/主备与对比路由已保存/);
+    let route=p12row("SELECT * FROM ic_source_routes WHERE owner_id=1 AND metric_id='inventory.fba.sellable' AND customer_id='10875965' AND scope_key='default'"); assert.ok(route);
+    r=await postP12('/mapping',{action:'route_simulate',route_id:route.id,return_to:'/integrations/mapping'});
+    assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/不切换\/阻断/); assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/尚未验证/);
+    assert.equal(p12row("SELECT event_type FROM ic_route_events WHERE owner_id=1 AND route_id=? ORDER BY rowid DESC LIMIT 1",route.id).event_type,'blocked');
+    // 备用源通过四层测试后允许切换并标记对比冲突
+    const passCap=async cid=>{
+      const t1=await createTest({capability_id:cid,test_type:'read',params_json:JSON.stringify({toolId:'get_my_sids',params:{}})});await runTest(t1);
+      const t2=await createTest({capability_id:cid,test_type:'filter',target_scope_json:JSON.stringify({store_id:'6366'})});await runTest(t2,{observed_json:JSON.stringify([{store_id:'6366'}])});
+      const t3=await createTest({capability_id:cid,test_type:'fields'});await runTest(t3,{observed_json:JSON.stringify([{asin:'B0A',sku:'S1'}]),expected_fields:'asin,sku',missing_semantics:'缺失不填零'});
+      const t4=await createTest({capability_id:cid,test_type:'accuracy'});await runTest(t4,{expected_value:'10',actual_value:'10',tolerance:'0.01',independent_source:'独立后台'});
+    };
+    await passCap(cap2);
+    assert.equal(p12row("SELECT status FROM ic_capabilities WHERE id=?",cap2).status,'verified');
+    r=await postP12('/mapping',{action:'route_simulate',route_id:route.id,return_to:'/integrations/mapping'});
+    assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/允许切换至备用源/); assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/对比源可用/);
+    const latestRouteEv=p12row("SELECT * FROM ic_route_events WHERE owner_id=1 AND route_id=? ORDER BY rowid DESC LIMIT 1",route.id); assert.equal(latestRouteEv.event_type,'switch'); assert.ok(JSON.parse(latestRouteEv.evidence_json).conflict.includes('对比源'));
+    const reuse=await postP12('/mapping',{action:'reuse_policy_save',enabled:'1',ttl_seconds:'120',match_scope:'1',permission_recheck:'1',version_invalidate:'1',change_invalidate:'1',note:'测试共享策略',return_to:'/integrations/mapping'});
+    assert.match(p12Loc(reuse).searchParams.get('p12_msg')||'',/TTL 120 秒/);
+    assert.equal(p12row("SELECT ttl_seconds FROM ic_reuse_policies WHERE owner_id=1 AND policy_key='default'").ttl_seconds,120);
+    const scenario=await postP12('/mapping',{action:'resource_scenario',name:'100产品 x 6次/日',N:'100',K:'6',G:'5',B:'20',C:'4',return_to:'/integrations/mapping'});
+    assert.match(p12Loc(scenario).searchParams.get('p12_msg')||'',/共享 100 次\/日/);
+    const scenRow=p12row("SELECT * FROM ic_resource_scenarios WHERE owner_id=1 ORDER BY rowid DESC LIMIT 1"); const scenRes=JSON.parse(scenRow.result_json);
+    assert.equal(scenRes.sharedRequestsPerDay,100); assert.equal(scenRes.independentRequestsPerDay,600); assert.equal(scenRes.savedRequestsPerDay,500); assert.equal(scenRes.savedPct,83.3);
+    const gapRes=await postP12('/mapping',{action:'gap_create',feature_key:'p01.home.sales_trend',metric_id:'sales.units',gap_type:'unverified',priority:'2',impact:'销售趋势尚缺真实日粒度验证',candidate:'领星 query_product_performance_asin_lists',return_to:'/integrations/mapping'});
+    assert.match(p12Loc(gapRes).searchParams.get('p12_msg')||'',/缺口已登记/);
+    const gapId=p12row("SELECT id FROM ic_gaps WHERE owner_id=1 ORDER BY rowid DESC LIMIT 1").id;
+    const gapLink=await postP12('/mapping',{action:'gap_link_task',gap_id:gapId,return_to:'/integrations/mapping'});
+    assert.match(p12Loc(gapLink).searchParams.get('p12_msg')||'',/已关联统一任务/);
+    const gapRow=p12row("SELECT * FROM ic_gaps WHERE id=?",gapId); assert.equal(gapRow.status,'verifying'); assert.ok(gapRow.task_id); assert.ok(p12row("SELECT id FROM tasks WHERE owner_id=1 AND id=?",gapRow.task_id));
+
+    // 三方向权限、对外工具、令牌只存哈希、写能力 blocked
+    const readPerm=await postP12('/permissions',{action:'permission_save',direction:'read_external',subject:'AI-2',connection_id:mainConn.id,customer_id:'10875965',store_id:'all',site_code:'US',product_scope:'已准入商品',data_types:'listing,sales',tools:'erp_listing,get_my_sids',window_label:'近期窗口',rate_limit:'60',concurrency_limit:'2',expires_at:'2027-01-01',note:'只读',return_to:'/integrations/permissions'});
+    assert.match(p12Loc(readPerm).searchParams.get('p12_msg')||'',/只读数据权限已保存/);
+    const readPermRow=p12row("SELECT * FROM ic_permissions WHERE owner_id=1 AND direction='read_external' ORDER BY rowid DESC LIMIT 1");
+    assert.equal(readPermRow.status,'active'); assert.equal(JSON.parse(readPermRow.tools_json)[0],'erp_listing');
+    const writePerm=await postP12('/permissions',{action:'permission_save',direction:'write_external',subject:'AI-2',connection_id:mainConn.id,customer_id:'10875965',return_to:'/integrations/permissions'});
+    assert.match(p12Loc(writePerm).searchParams.get('p12_err')||'',/P09/);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_permissions WHERE owner_id=1 AND direction='write_external'").n,0);
+    await postP12('/permissions',{action:'permission_set_status',permission_id:readPermRow.id,status:'paused',return_to:'/integrations/permissions'});
+    assert.equal(p12row("SELECT status FROM ic_permissions WHERE id=?",readPermRow.id).status,'paused');
+    await postP12('/permissions',{action:'permission_set_status',permission_id:readPermRow.id,status:'active',return_to:'/integrations/permissions'});
+    await postP12('/permissions',{action:'permission_set_status',permission_id:readPermRow.id,status:'revoked',return_to:'/integrations/permissions'});
+    assert.equal(p12row("SELECT status FROM ic_permissions WHERE id=?",readPermRow.id).status,'revoked');
+    for(const action of ['grant','pause','resume','revoke']) assert.ok(p12row("SELECT id FROM ic_permission_audits WHERE owner_id=1 AND permission_id=? AND action=?",readPermRow.id,action));
+    const wcap=await postP12('/permissions',{action:'write_cap_save',connection_id:mainConn.id,tool_id:'erp_listing',name:'价格修改能力（仅登记）',params_json:'{}',objects:'授权店铺商品',limits:'需P09独立授权',tech_auth_status:'verified',return_to:'/integrations/permissions'});
+    assert.match(p12Loc(wcap).searchParams.get('p12_msg')||'',/受阻\/未验证/);
+    const wcapRow=p12row("SELECT * FROM ic_write_capabilities WHERE owner_id=1 ORDER BY rowid DESC LIMIT 1");
+    assert.equal(wcapRow.verification_status,'blocked'); assert.equal(wcapRow.tech_auth_status,'verified');
+    assert.ok(p12row("SELECT id FROM ic_permission_audits WHERE owner_id=1 AND action='write_cap_save' AND result='blocked'"));
+    const dupTool=await postP12('/permissions',{action:'external_tool_save',tool_key:'get_internal_products',name:'重复工具',schema_json:'{}',return_to:'/integrations/permissions'});
+    assert.match(p12Loc(dupTool).searchParams.get('p12_err')||'',/工具标识已存在/);
+    const extTool=await postP12('/permissions',{action:'external_tool_save',tool_key:'p12_health_check',name:'AI-2 健康检查',description:'仅返回AI-2内部状态',write_kind:'read',schema_json:'{"type":"object","properties":{}}',return_to:'/integrations/permissions'});
+    assert.match(p12Loc(extTool).searchParams.get('p12_msg')||'',/白名单仅开放内部工具/);
+    const extPerm=await postP12('/permissions',{action:'permission_save',direction:'external_to_ai2',subject:'外部AI助手A',customer_id:'10875965',store_id:'all',site_code:'US',product_scope:'已准入商品',data_types:'products,plans,tasks',tools:'get_internal_products,get_active_plans,get_task_exceptions,calculate_metric',window_label:'按次授权',rate_limit:'60',concurrency_limit:'2',expires_at:'2027-01-01',return_to:'/integrations/permissions'});
+    assert.match(p12Loc(extPerm).searchParams.get('p12_msg')||'',/外部 AI 调用 AI-2 的权限已保存/);
+    const extPermRow=p12row("SELECT * FROM ic_permissions WHERE owner_id=1 AND direction='external_to_ai2' ORDER BY rowid DESC LIMIT 1");
+    const tokenCreate=await postP12('/permissions',{action:'external_token_create',permission_id:extPermRow.id,external_ai_name:'外部AI助手A',expires_at:'2027-01-01',rate_limit:'60',concurrency_limit:'2',return_to:'/integrations/permissions'});
+    assert.equal(tokenCreate.status,200);
+    const tokenCreateHtml=await tokenCreate.text();
+    assert.match(tokenCreateHtml,/外部 AI 令牌已生成，前缀 ai2_/);
+    assert.match(tokenCreateHtml,/外部 AI 独立令牌（仅本次显示）/);
+    const rawToken=(tokenCreateHtml.match(/ai2_[A-Za-z0-9]+/g)||[]).sort((a,b)=>b.length-a.length)[0]; assert.ok(rawToken && rawToken.length>30);
+    const rawTokenHash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(rawToken))).toString('hex');
+    const tokenRow=p12row("SELECT * FROM ic_external_tokens WHERE owner_id=1 AND permission_id=? ORDER BY rowid DESC LIMIT 1",extPermRow.id);
+    assert.ok(tokenRow.token_prefix.startsWith('ai2_')); assert.match(tokenRow.token_hash,/^[a-f0-9]{64}$/); assert.equal(tokenRow.token_hash,rawTokenHash); assert.ok(!JSON.stringify(tokenRow).includes(rawToken));
+    assert.doesNotMatch(await getP12('/permissions'),new RegExp(rawToken));
+
+    // 外部 AI 网关：真实一次性令牌通过认证、白名单、客户范围校验、写能力不暴露、撤权立即失效、不代理上游
+    const gwFetch=(token,body)=>worker.fetch(new Request(origin+'/api/p12/gateway',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body)}),{DB,CONNECTION_MASTER_KEY:master});
+    let gw=await gwFetch(rawToken,{tool:'calculate_metric',arguments:{metric_id:'p12.custom.metric',inputs:{a:2,b:3}}});
+    assert.equal(gw.status,200); let gwJson=await gw.json(); assert.equal(gwJson.ok,true); assert.equal(gwJson.result.tool,'calculate_metric'); assert.equal(gwJson.result.expression,'a + b'); assert.equal(gwJson.result.value,5); assert.equal(gwJson.external_write,false);
+    gw=await gwFetch(rawToken,{tool:'get_internal_products',arguments:{}}); assert.equal(gw.status,200); gwJson=await gw.json(); assert.ok(Array.isArray(gwJson.result.products)); assert.ok(gwJson.result.products.some(p=>p.asin==='B0CHILD002')); assert.ok(gwJson.result.products.every(p=>p.customer_id==='10875965'));
+    gw=await gwFetch(rawToken,{tool:'get_verified_knowledge',arguments:{}}); assert.equal(gw.status,403); gwJson=await gw.json(); assert.match(gwJson.error,/未在白名单/);
+    gw=await gwFetch(rawToken,{tool:'erp_listing',arguments:{}}); assert.equal(gw.status,403);
+    gw=await gwFetch(rawToken,{tool:'calculate_metric',arguments:{customer_id:'999',inputs:{a:1,b:1}}}); assert.equal(gw.status,403); gwJson=await gw.json(); assert.match(gwJson.error,/客户范围超出授权/);
+    gw=await gwFetch('bad-token',{tool:'calculate_metric',arguments:{}}); assert.equal(gw.status,401);
+    // 单令牌撤销立即失效
+    const token2Create=await postP12('/permissions',{action:'external_token_create',permission_id:extPermRow.id,external_ai_name:'外部AI助手A-备用',expires_at:'2027-01-01',rate_limit:'60',concurrency_limit:'2',return_to:'/integrations/permissions'});
+    const token2Html=await token2Create.text(); const rawToken2=(token2Html.match(/ai2_[A-Za-z0-9]+/g)||[]).sort((a,b)=>b.length-a.length)[0]; assert.ok(rawToken2 && rawToken2!==rawToken);
+    const token2Row=p12row("SELECT * FROM ic_external_tokens WHERE owner_id=1 AND permission_id=? ORDER BY rowid DESC LIMIT 1",extPermRow.id);
+    await postP12('/permissions',{action:'external_token_revoke',token_id:token2Row.id,return_to:'/integrations/permissions'});
+    assert.equal(p12row("SELECT status FROM ic_external_tokens WHERE id=?",token2Row.id).status,'revoked');
+    gw=await gwFetch(rawToken2,{tool:'calculate_metric',arguments:{a:1,b:1}}); assert.equal(gw.status,401);
+    // 暂停立即阻断，恢复后可用；撤销权限级联撤销其余令牌并立即失效
+    await postP12('/permissions',{action:'permission_set_status',permission_id:extPermRow.id,status:'paused',return_to:'/integrations/permissions'});
+    gw=await gwFetch(rawToken,{tool:'calculate_metric',arguments:{a:1,b:1}}); assert.equal(gw.status,401);
+    await postP12('/permissions',{action:'permission_set_status',permission_id:extPermRow.id,status:'active',return_to:'/integrations/permissions'});
+    gw=await gwFetch(rawToken,{tool:'calculate_metric',arguments:{a:1,b:1}}); assert.equal(gw.status,200);
+    await postP12('/permissions',{action:'permission_set_status',permission_id:extPermRow.id,status:'revoked',return_to:'/integrations/permissions'});
+    assert.equal(p12row("SELECT status FROM ic_external_tokens WHERE id=?",tokenRow.id).status,'revoked');
+    gw=await gwFetch(rawToken,{tool:'calculate_metric',arguments:{a:1,b:1}}); assert.equal(gw.status,401);
+    // 独立限流验证（独立权限/令牌，每分钟上限 1 次 -> 第二次 429）
+    const rlRaw='ai2_rate_limit_fixture_token_1234567890';
+    const rlHash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(rlRaw))).toString('hex');
+    p12run("INSERT INTO ic_permissions(id,owner_id,direction,subject,customer_id,store_id,site_code,product_scope,data_types_json,tools_json,window_label,rate_limit,concurrency_limit,expires_at,status) VALUES('perm-rl-gw',1,'external_to_ai2','外部AI限流测试','10875965','all','US','已准入商品','[]','[\"calculate_metric\"]','窗口',1,2,'2027-01-01','active')");
+    p12run("INSERT INTO ic_external_tokens(id,owner_id,token_prefix,token_hash,external_ai_name,permission_id,expires_at,rate_limit,concurrency_limit,status) VALUES('tok-rl-gw',1,?,?,'外部AI限流测试','perm-rl-gw','2027-01-01',1,2,'active')",rlRaw.slice(0,12),rlHash);
+    assert.equal((await gwFetch(rlRaw,{tool:'calculate_metric',arguments:{a:1,b:1}})).status,200);
+    assert.equal((await gwFetch(rlRaw,{tool:'calculate_metric',arguments:{a:1,b:1}})).status,429);
+    assert.ok(p12row("SELECT id FROM ic_permission_audits WHERE owner_id=1 AND action='gateway_call' AND result='denied'"));
+
+    // 连接撤销后停止使用，恢复必须先重新验证凭证；
+    r=await postP12('/connections',{action:'connection_set_status',connection_id:mainConn.id,status:'revoked',return_to:'/integrations/connections'});
+    assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/恢复需重新验证/);
+    mainConn=p12row("SELECT * FROM ic_connections WHERE id=?",mainConn.id); assert.equal(mainConn.config_status,'revoked'); assert.equal(mainConn.auth_status,'pending');
+    r=await postP12('/connections',{action:'connection_set_status',connection_id:mainConn.id,status:'enabled',return_to:'/integrations/connections'});
+    assert.match(p12Loc(r).searchParams.get('p12_err')||'',/凭证已失效/);
+    assert.equal(p12row("SELECT config_status FROM ic_connections WHERE id=?",mainConn.id).config_status,'revoked');
+    r=await postP12('/connections',{action:'connection_verify',connection_id:mainConn.id,return_to:'/integrations/connections'});
+    assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/连接验证通过/);
+    assert.equal(p12row("SELECT auth_status FROM ic_connections WHERE id=?",mainConn.id).auth_status,'valid');
+    r=await postP12('/connections',{action:'connection_set_status',connection_id:mainConn.id,status:'enabled',return_to:'/integrations/connections'});
+    assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/连接已恢复启用/);
+    mainConn=p12row("SELECT * FROM ic_connections WHERE id=?",mainConn.id); assert.equal(mainConn.config_status,'enabled'); assert.equal(mainConn.auth_status,'valid');
+
+    // 运行质量/异常/重试/限流/费用
+    p12State.failAction=true;
+    const tReadFail=await createTest({test_type:'read',params_json:JSON.stringify({toolId:'get_my_sids',params:{}})});
+    r=await runTest(tReadFail); assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/failed/);
+    p12State.failAction=false;
+    const errRow=p12row("SELECT * FROM ic_errors WHERE owner_id=1 AND connection_id=? AND status='open' ORDER BY rowid DESC LIMIT 1",mainConn.id); assert.ok(errRow);
+    const errUpd=await postP12('/history',{action:'error_update',error_id:errRow.id,status:'recovering',recovery_action:'检查限流与网络',recovery_note:'正在复验',return_to:'/integrations/history'});
+    assert.match(p12Loc(errUpd).searchParams.get('p12_msg')||'',/异常恢复状态已更新/);
+    await postP12('/history',{action:'error_update',error_id:errRow.id,status:'recovered',recovery_action:'复验通过',recovery_note:'模拟已恢复',return_to:'/integrations/history'});
+    assert.equal(p12row("SELECT status FROM ic_errors WHERE id=?",errRow.id).status,'recovered');
+    const failedRun=p12row("SELECT * FROM ic_runs WHERE owner_id=1 AND connection_id=? AND status='error' ORDER BY rowid DESC LIMIT 1",mainConn.id); assert.ok(failedRun);
+    const retryRes2=await postP12('/history',{action:'run_retry',run_id:failedRun.id,return_to:'/integrations/history'});
+    assert.match(p12Loc(retryRes2).searchParams.get('p12_msg')||'',/已登记重试尝试/);
+    const retriedRun=p12row("SELECT * FROM ic_runs WHERE id=?",failedRun.id); assert.equal(retriedRun.retry_count,Number(failedRun.retry_count)+1); assert.equal(retriedRun.attempt_no,Number(failedRun.attempt_no)+1);
+    assert.ok(p12row("SELECT id FROM ic_run_attempts WHERE owner_id=1 AND run_id=? AND status='retry_requested'",failedRun.id));
+    const rl=await postP12('/history',{action:'rate_limit_save',connection_id:mainConn.id,tool_id:'erp_listing',limit_type:'rpm',limit_value:'30',concurrency_limit:'2',queue_priority:'风险优先',customer_fairness:'1',window_seconds:'60',return_to:'/integrations/history'});
+    assert.match(p12Loc(rl).searchParams.get('p12_msg')||'',/限流、并发/);
+    assert.equal(p12row("SELECT limit_value FROM ic_rate_limits WHERE owner_id=1 AND connection_id=? AND tool_id='erp_listing' AND limit_type='rpm'",mainConn.id).limit_value,30);
+    await postP12('/history',{action:'cost_add',connection_id:mainConn.id,billing_type:'per_call',billable_units:'100',unit_price:'0.002',amount:'0.2',currency:'USD',notes:'已知费用',return_to:'/integrations/history'});
+    await postP12('/history',{action:'cost_add',connection_id:mainConn.id,billing_type:'subscription',billable_units:'',unit_price:'',amount:'',currency:'USD',unknown_flag:'1',notes:'费用未知',return_to:'/integrations/history'});
+    const costRows=p12all("SELECT * FROM ic_costs WHERE owner_id=1 AND connection_id=?",mainConn.id); assert.equal(costRows.length,2); assert.equal(costRows.filter(c=>c.unknown_flag).length,1);
+    await postP12('/history',{action:'quality_snapshot',connection_id:mainConn.id,period_label:'2026-12-17',return_to:'/integrations/history'});
+    const qr=p12row("SELECT * FROM ic_quality_records WHERE owner_id=1 AND connection_id=? ORDER BY rowid DESC LIMIT 1",mainConn.id); const q=JSON.parse(qr.metrics_json); assert.ok(q.totalRequests>0); assert.ok(q.requestSuccessRate!==null); assert.ok(q.fieldsCompleteRate!==null); assert.ok(q.independentAccuracy!==null);
+    await postP12('/history',{action:'quality_snapshot',connection_id:spConn.id,period_label:'2026-12-17',return_to:'/integrations/history'});
+    const qr0=p12row("SELECT * FROM ic_quality_records WHERE owner_id=1 AND connection_id=? ORDER BY rowid DESC LIMIT 1",spConn.id); const q0=JSON.parse(qr0.metrics_json); assert.equal(q0.totalRequests,0); assert.equal(q0.requestSuccessRate,null); assert.equal(q0.fieldsCompleteRate,null);
+
+    // 页面与抽屉最终复验：全部窗口、筛选、抽屉详情、状态与数据展示
+    let finalAll='';
+    for(const p of ['/connections','/stores','/mapping','/permissions','/history']){const h=await getP12(p);assert.match(h,/id="p12-root"/);finalAll+=h;}
+    for(let i=1;i<=55;i++){const code='W'+String(i).padStart(2,'0');assert.ok(finalAll.includes('data-window="'+code+'"'),'final missing '+code);}
+    for(let i=1;i<=7;i++){const code='U0'+i;assert.ok(finalAll.includes('data-window="'+code+'"'),'final missing '+code);}
+    assert.ok(finalAll.includes('领星 P12 美国主账号-已备注'));
+    assert.ok(finalAll.includes('B0CHILD002'));
+    assert.ok(finalAll.includes('FBA可售库存 · P12主源'));
+    assert.ok(finalAll.includes('inventory.fba.sellable'));
+    assert.ok(finalAll.includes('已验证'));
+    assert.ok(finalAll.includes('B0PARENT01'));
+    assert.ok(finalAll.includes('外部AI助手A'));
+    for(const query of [
+      `/connections?p12_panel=software_detail&conn_id=${mainConn.id}`,
+      `/connections?p12_panel=tool_detail&tool_row=${toolRow.id}`,
+      `/connections?p12_panel=tool_ai&tool_row=${toolRow.id}`,
+      `/connections?p12_panel=connection_edit&conn_id=${mainConn.id}`,
+      `/stores?p12_panel=store_detail&store_id=${childD.store_id}`,
+      `/mapping?p12_panel=metric_edit&metric_id=p12.custom.metric`,
+      `/mapping?p12_panel=capability_detail&capability_id=${capId}`,
+      `/mapping?p12_panel=capability_sample&capability_id=${capId}`,
+      `/history?p12_panel=run_detail&run_id=${failedRun.id}`
+    ]){const h=await getP12(query.split('?')[0],'?'+query.split('?')[1]);assert.match(h,/id="p12-drawer"/,'drawer '+query);}
+    // scoped query from other owner must not leak: 未登录访问 P12 跳登录
+    assert.equal((await req('/integrations/stores')).status,303);
+  } finally { globalThis.fetch=prevFetchP12; }
 }
 
 assert.equal((await req('/logout',{},cookie)).status,303);

@@ -4,6 +4,10 @@ import {handleP05Action, renderKeywordsPage, KW_CSS} from "./keywords.mjs";
 import {handleP06Action, renderPricePage} from "./price.mjs";
 import {PP_CSS} from "./price_views.mjs";
 import {handleP07Action, renderInventoryPage, INV_CSS} from "./inventory.mjs";
+import {renderIntegrationPage, P12_CSS} from "./integration_views.mjs";
+import {handleP12Action, handleLegacyConnection} from "./integration_actions.mjs";
+import {handleExternalGateway} from "./integration_gateway.mjs";
+import {ensureIntegrationCatalog, migrateLegacyConnections, icAll, icOne, icRun, icJson} from "./integration_core.mjs";
 const home = `<!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
@@ -216,6 +220,7 @@ const shellStyle = `
 ${KW_CSS}
 ${PP_CSS}
 ${INV_CSS}
+${P12_CSS}
 .workspace-columns{display:grid;grid-template-columns:2fr 1fr;gap:16px}.workspace-columns section{min-width:0}@media(max-width:760px){.workspace-columns{grid-template-columns:1fr}}
 
 *{box-sizing:border-box}
@@ -1416,7 +1421,11 @@ async function loadWorkspaceScope(stmt, owner, master, force = false) {
   if (force) scopeCache.delete(owner);
   const cached = scopeCache.get(owner);
   if (!force && cached && Date.now() - cached.at < 300000) return cached.data;
-  const mcpRows = (await stmt("SELECT name,tool_count,verified_at,encrypted_config FROM mcp_connections WHERE owner_id=? ORDER BY verified_at DESC,name", owner).all()).results;
+  let mcpRows = (await stmt("SELECT name,tool_count,verified_at,encrypted_config FROM mcp_connections WHERE owner_id=? ORDER BY verified_at DESC,name", owner).all()).results;
+  try {
+    const inactive = (await stmt("SELECT remark_name FROM ic_connections WHERE owner_id=? AND source_type='lingxing_mcp' AND config_status IN ('paused','revoked','draft')", owner).all()).results;
+    if (inactive.length) { const blocked = new Set(inactive.map(row => row.remark_name)); mcpRows = mcpRows.filter(row => !blocked.has(row.name)); }
+  } catch {}
   const modelRows = (await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC", owner).all()).results;
   const publicMcp = mcpRows.map(({encrypted_config, ...row}) => row);
   const checkedAt = Math.floor(Date.now() / 1000);
@@ -1440,6 +1449,14 @@ async function loadWorkspaceScope(stmt, owner, master, force = false) {
   const info = {...base, connected:true, connectionName:chosen.name, verifiedAt:chosen.verified_at, toolCount:chosen.tool_count};
   try {
     const scope = await fetchLingxingScope(config.address, config.key);
+    try {
+      const admissionCount = await stmt("SELECT count(*) AS n FROM ic_product_admissions WHERE owner_id=? AND customer_id=?", owner, scope.customer.id).first();
+      if (admissionCount?.n) {
+        const allowedRows = (await stmt("SELECT i.store_key,i.asin FROM ic_product_admissions a JOIN ic_product_identities i ON i.id=a.product_identity_id AND i.owner_id=a.owner_id WHERE a.owner_id=? AND a.customer_id=? AND a.ops_enabled=1 AND a.status NOT IN ('disabled','blocked','auth_invalid') AND a.identity_verified=1", owner, scope.customer.id).all()).results;
+        const allowed = new Set(allowedRows.map(row => `${row.store_key}|${row.asin}`));
+        scope.products = scope.products.filter(product => allowed.has(`${product.storeId}|${product.asin}`));
+      }
+    } catch {}
     await attachProductProfiles(stmt, owner, scope.customer.id, scope.products);
     const data = {...info, customer:scope.customer, stores:scope.stores, products:scope.products, productsIncomplete:scope.productsIncomplete, totalListings:scope.totalListings, error:scope.stores.length ? null : "empty"};
     if (!data.error) scopeCache.set(owner, {at:Date.now(), data});
@@ -3026,6 +3043,49 @@ async function connectModel(request,stmt,owner,master) {
   return redirect("/ai/connections");
 }
 
+async function renderIntegrationRoute(request, url, stmt, owner, master, db, error = "", oneTimeToken = "", notice = "") {
+  let catalogError = "";
+  try {
+    if (db) {
+      await ensureIntegrationCatalog(db, owner);
+      if (master) await migrateLegacyConnections(db, owner, master);
+    }
+  } catch (catalogIssue) { catalogError = catalogIssue?.message || "Integration catalog error"; }
+  const modelRows = (await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC", owner).all()).results;
+  const pageData = await renderIntegrationPage({url, db, owner, master, modelRows});
+  const view = views.get(url.pathname) || views.get("/integrations");
+  const alert = (error || catalogError) ? `<p class="m5-alert error" role="alert">${escapeText(error || catalogError)}</p>` : "";
+  const noticeBanner = notice ? `<p class="m5-alert" role="status">${escapeText(notice)}</p>` : "";
+  const tokenBanner = oneTimeToken ? `<section class="card p12-token-once" role="status"><h2>外部 AI 独立令牌（仅本次显示）</h2><p>请立即复制并安全交付；完整令牌不落库、不写入 URL 或日志。</p><pre style="user-select:all;overflow-wrap:anywhere;white-space:pre-wrap"><code>${escapeText(oneTimeToken)}</code></pre></section>` : "";
+  return application(view, `${alert}${noticeBanner}${tokenBanner}${pageData.sections}${pageData.overlays}`, isNavCollapsed(request), url.pathname);
+}
+async function handleIntegrationPost(request, stmt, owner, master, url, db) {
+  if (request.headers.get("Origin") !== new URL(request.url).origin) return reply("请求来源无效", 403);
+  if (!(request.headers.get("content-type") || "").startsWith("application/x-www-form-urlencoded")) return reply("表单格式无效", 415);
+  const form = new URLSearchParams(await request.text());
+  const action = String(form.get("action") || "").trim();
+  if (url.pathname === "/integrations/connections" && !action) {
+    const legacy = await handleLegacyConnection(db, owner, master, form);
+    if (!legacy.ok) {
+      const page = await renderIntegrationRoute(request, url, stmt, owner, master, db, legacy.error);
+      return reply(page, legacy.status || 400);
+    }
+    scopeCache.delete(owner);
+    return redirect(legacy.redirect || "/integrations/connections");
+  }
+  if (!action) return reply("请求无效", 400);
+  const modelRows = (await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC", owner).all()).results;
+  const scope = {modelRows};
+  const result = await handleP12Action(db, owner, form, {master, modelRows, callModel:makeP03ModelCaller(stmt, owner, master, scope)});
+  scopeCache.delete(owner);
+  if (result.oneTimeToken) {
+    const page = await renderIntegrationRoute(request, url, stmt, owner, master, db, "", result.oneTimeToken, result.oneTimeMessage || "");
+    return reply(page, 200);
+  }
+  if (result.redirect) return redirect(result.redirect);
+  return reply(escapeText(result.error || "操作失败"), result.status || 400);
+}
+
 async function connectSource(request,stmt,owner,master) {
   if (request.headers.get("Origin")!==new URL(request.url).origin) return reply("请求来源无效",403);
   const fail=async message=>reply(application(views.get("/integrations/connections"),connectionPanel(await listConnections(stmt,owner),message),isNavCollapsed(request),new URL(request.url).pathname),400);
@@ -3049,6 +3109,7 @@ async function connectSource(request,stmt,owner,master) {
 async function handle(request, db, master) {
   const url = new URL(request.url);
   const path = url.pathname;
+  if (path==="/api/p12/gateway") return handleExternalGateway(request, db);
   const get = request.method==="GET" || request.method==="HEAD";
   const navCollapsed = isNavCollapsed(request);
   if (get && path==="/") return reply(home);
@@ -3062,7 +3123,8 @@ async function handle(request, db, master) {
   }
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
-  if ((request.method==="POST" && ["/products/plan","/products/market","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/nav/toggle"].includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
+  const integrationPaths = ["/integrations","/integrations/connections","/integrations/stores","/integrations/mapping","/integrations/permissions","/integrations/history"];
+  if ((request.method==="POST" && ["/products/plan","/products/market","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));
@@ -3070,8 +3132,8 @@ async function handle(request, db, master) {
     if (get && path==="/settings") return reply(application(settingsView,settingsPanel(navCollapsed),navCollapsed,path));
     if (request.method==="POST" && path==="/ai/connections") return connectModel(request,stmt,session.admin_id,master);
     if (get && ["/ai","/ai/connections"].includes(path)) return modelPage(stmt,session.admin_id,"",{},200,navCollapsed,path);
-    if (request.method==="POST" && path==="/integrations/connections") return connectSource(request,stmt,session.admin_id,master);
-    if (get && ["/integrations","/integrations/connections"].includes(path)) return reply(application(views.get(path),connectionPanel(await listConnections(stmt,session.admin_id)),navCollapsed,path));
+    if (request.method==="POST" && integrationPaths.includes(path)) return handleIntegrationPost(request, stmt, session.admin_id, master, url, db);
+    if (get && path.startsWith("/integrations") && views.has(path)) return reply(await renderIntegrationRoute(request, url, stmt, session.admin_id, master, db));
     if (request.method==="POST" && path==="/workspace/scope") return saveWorkspaceScope(request,stmt,session.admin_id,master,url);
     if (request.method==="POST" && path==="/workspace/scope/sync") return syncWorkspaceScope(request,stmt,session.admin_id,master,url);
     if (request.method==="POST" && path==="/workspace/products/mark") return saveProductMark(request,stmt,session.admin_id,master,url);

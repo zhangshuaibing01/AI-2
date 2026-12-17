@@ -31,6 +31,11 @@ const modules = [
   "inventory_ai.mjs",
   "inventory_actions.mjs",
   "inventory_views.mjs",
-  "inventory_overlays.mjs"
+  "inventory_overlays.mjs",
+  "integration_core.mjs",
+  "integration_ai.mjs",
+  "integration_actions.mjs",
+  "integration_views.mjs",
+  "integration_gateway.mjs"
 ];
 for (const file of modules) await copyFile(`src/${file}`, `dist/${file}`);

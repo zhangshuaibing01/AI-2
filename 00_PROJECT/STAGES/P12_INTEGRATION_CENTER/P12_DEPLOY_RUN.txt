@@ -1,0 +1,32 @@
+P12 软件对接中心 生产部署运行记录
+日期：2026-12-17T03:28:14Z
+生产站点：https://ai-2.sorilo-uk.com
+Cloudflare Account：bc7efad100a5eb6c7bf5c5b4363dce37
+Worker：ai-2
+D1 database：93b52431-259b-4df1-9d75-63c45e3471b8
+
+一、发布与生产 D1 迁移（临时 workflow：.github/workflows/p12_publish.yml，位于 p12-publish 分支，成功后删除）
+- 运行：https://github.com/zhangshuaibing01/AI-2/actions/runs/49967695187
+- 步骤 1 Download and extract P12 payload：下载 P12 打包归档，校验 SHA-256 与 22 张 PNG 魔数，输出 P12_FILES_OK。
+- 步骤 2 Verify P12 tests and build：npm ci；npm test（pass 1 / fail 0）；npm run build；dist/ 含 integration_*.mjs 与 worker.mjs。
+- 步骤 3 Apply migration 0017 to production D1 and verify tables：按语句逐条调用 D1 REST /query 应用 migrations/0017_p12_integration_center.sql（42 张 ic_* 表及索引，IF NOT EXISTS 幂等），校验 sqlite_master 中 ic_* 表 42 张，输出 P12_D1_OK。
+- 步骤 4 Deploy Worker and smoke：npm run deploy、npm run smoke（含 /integrations/connections|stores|mapping|permissions|history 未登录 303、POST /api/p12/gateway 无令牌 401 JSON）成功，输出 P12_DEPLOY_SMOKE_OK。
+- 步骤 5：写入本记录并提交 main（feat(P12): complete integration center stage）。
+
+二、P12 真实领星只读复验（隔离本地内存库，非生产写操作）
+- 使用真实授权凭据执行，不输出明文 Key，不调用领星写接口。
+- 工具目录 1347 个（协议 4 + 业务 1343）；美国站负责人张帅兵商品同步 total=171/fetched=171/partial=0，授权店铺 5、父 ASIN 15、子 ASIN 83、独立 ASIN 14、SKU 171、可经营 97、默认已接入 0、待核实 2。
+- 抽样开启 1 个真实子体成功创建唯一档案与初始诊断任务，本地未配置能力/模型时如实进入 needs_config；业务明细未入库/入仓。
+
+三、仓库与临时文件清理校验
+- 临时 workflow 仅存在于 p12-publish 分支，成功后删除；main 保留 .github/workflows/p00.yml。
+- P12 截图目录 22 张 PNG 随主提交归档。
+
+四、线上公开冒烟
+- 工作流 npm run smoke 已校验 /、/api/session 401、受保护路由未登录 303 跳转 /login 及外部网关无令牌 401。
+- 生产账号内 P12 全流程交互复验需用户本人登录态；未使用猜测凭据。
+
+五、边界说明
+- Amazon 商品筛选待后续确认，本轮仅 SP-API/Ads API 独立连接与状态管理。
+- P02 完整升级版待独立确认；当前复用 P02 工作空间/档案并接入 P12 准入过滤与诊断受阻反馈。
+- P10 知识库未接入；外部经营写入未授权，写能力仅登记 blocked。

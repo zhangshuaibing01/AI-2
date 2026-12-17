@@ -41,7 +41,12 @@ const modules = [
   "inventory_ai.mjs",
   "inventory_actions.mjs",
   "inventory_views.mjs",
-  "inventory_overlays.mjs"
+  "inventory_overlays.mjs",
+  "integration_core.mjs",
+  "integration_ai.mjs",
+  "integration_actions.mjs",
+  "integration_views.mjs",
+  "integration_gateway.mjs"
 ];
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
