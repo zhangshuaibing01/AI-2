@@ -28,9 +28,11 @@ function safeBack(form, fallback = "/integrations") {
 }
 function withQuery(back, msg = "", err = "") {
   const url = new URL(back, "https://local.invalid");
+  url.searchParams.delete("p12_msg");
+  url.searchParams.delete("p12_err");
   if (msg) url.searchParams.set("p12_msg", String(msg).slice(0, 500));
   if (err) url.searchParams.set("p12_err", String(err).slice(0, 500));
-  return url.pathname + (url.search ? url.search : "");
+  return url.pathname + (url.search ? url.search : "") + url.hash;
 }
 const okRedirect = (form, msg, fallback = "/integrations") => ({ok:true, redirect:withQuery(safeBack(form, fallback), msg)});
 const errRedirect = (form, err, fallback = "/integrations") => ({ok:false, redirect:withQuery(safeBack(form, fallback), "", err), error:err});
@@ -82,7 +84,9 @@ async function createLingxingConnectionInternal(db, owner, master, {remarkName, 
   const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=?", connId);
   await ensureCustomerDefault(db, owner, conn);
   await recordRun(db, owner, {connectionId:connId, toolId:"initialize/tools/list", featureKey:"p12.connection_verify", status:"success", durationMs:0, requestSummary:{tool:"tools/list"}, responseSummary:{tool_count:toolCount}, validObjects:toolCount, expectedObjects:toolCount});
-  return {ok:true, connection:conn, toolCount};
+  const sync = await syncLingxingProducts(db, owner, conn, {address,key}).catch(()=>({ok:false}));
+  const message = !sync.ok ? "店铺商品识别失败，请在店铺列表重试。" : sync.partial ? "识别不完整，请检查同步记录。" : `已识别 ${sync.summary.authorizedStores} 家店铺、${sync.summary.skuCount} 个 SKU。新商品默认关闭。`;
+  return {ok:true, connection:conn, toolCount, message};
 }
 
 export async function handleLegacyConnection(db, owner, master, form) {
@@ -119,7 +123,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       if (source === "lingxing_mcp") {
         const r = await createLingxingConnectionInternal(db, owner, master, {remarkName:remark, address:icText(fv(form,"address"),500), key:icText(fv(form,"key"),500), appId:fv(form,"app_id"), purpose:icText(fv(form,"purpose"),200) || "Amazon ERP 运营数据与身份来源", bindCustomer:fv(form,"customer_bind") || "10875965"});
         if (!r.ok) return errRedirect(form, r.error);
-        return okRedirect(form, "连接已启用并保存加密凭证。");
+        return okRedirect(null, "连接已启用并保存加密凭证。" + r.message, "/integrations/stores");
       }
       if (source === "amazon_api") {
         const subtype = fv(form, "subtype", "sp_api");

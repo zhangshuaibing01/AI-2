@@ -441,10 +441,22 @@ export async function syncLingxingProducts(db, owner, connection, creds) {
     for (const store of storeRows) {
       await ensureStore(db, owner, {connectionId:connection.id, customerId, storeKey:store.id, stableStoreKey:store.seller_id || store.id, name:store.name || `店铺 ${store.id}`, marketplaceId, siteCode, country:store.country || siteCode, currency:"USD", timezone:"America/Los_Angeles", externalAccountId:store.seller_id, authStatus:"valid", mappingStatus:"verified", extra:{source:"get_my_sids", country_code:store.country_code}});
     }
+    // Fetch indices once, then submit each group of writes in bounded D1 batches.
+    const identityByKey = new Map((await icAll(db,"SELECT id,stable_key,display_name FROM ic_product_identities WHERE owner_id=? AND customer_id=?",owner,customerId)).map(i=>[i.stable_key,i]));
+    const discoveryByKey = new Map((await icAll(db,"SELECT id,store_key,marketplace_id,asin FROM ic_discovered_products WHERE owner_id=? AND connection_id=?",owner,connection.id)).map(d=>[[d.store_key,d.marketplace_id,d.asin].join("|"),d]));
+    const admissionByIdentity = new Map((await icAll(db,"SELECT * FROM ic_product_admissions WHERE owner_id=? AND customer_id=?",owner,customerId)).map(a=>[a.product_identity_id,a]));
+    const skuByProduct = new Map();
+    for (const row of await icAll(db,"SELECT s.id,s.sku,s.discovery_product_id FROM ic_product_skus s JOIN ic_discovered_products d ON d.id=s.discovery_product_id WHERE s.owner_id=? AND d.connection_id=?",owner,connection.id)) {
+      if (!skuByProduct.has(row.discovery_product_id)) skuByProduct.set(row.discovery_product_id,new Map());
+      skuByProduct.get(row.discovery_product_id).set(row.sku,row);
+    }
+    const writes = [];
+    const queue = (sql,...args) => writes.push(db.prepare(sql).bind(...args));
+    const listingNumber = v => v != null && String(v).trim() && Number.isFinite(Number(v)) ? Number(v) : null;
     const now = icNow();
     for (const group of grouped.values()) {
       const store = storeMap.get(group.storeKey);
-      const storeRow = store?.row || await icOne(db, "SELECT * FROM ic_stores WHERE owner_id=? AND connection_id=? AND store_key=?", owner, connection.id, group.storeKey);
+      const storeRow = store?.row || store;
       const storeId = group.storeKey;
       const storeName = storeRow?.name || group.storeName;
       const parentList = Array.from(group.parentAsins);
@@ -459,24 +471,24 @@ export async function syncLingxingProducts(db, owner, connection, creds) {
         identityType = "child"; mappingStatus = "verified"; identityVerified = 1;
       }
       const stableKey = `${customerId}|${siteCode}|${group.storeKey}|${marketplaceId}|${group.asin}`;
-      let identity = await icOne(db, "SELECT * FROM ic_product_identities WHERE owner_id=? AND customer_id=? AND stable_key=?", owner, customerId, stableKey);
+      let identity = identityByKey.get(stableKey);
       if (!identity) {
         const id = icUid("prod");
-        await icRun(db, "INSERT INTO ic_product_identities(id,owner_id,customer_id,connection_id,connection_name,stable_key,store_key,marketplace_id,asin,parent_asin,display_name,identity_type,identity_verified,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,unixepoch())",
+        queue("INSERT INTO ic_product_identities(id,owner_id,customer_id,connection_id,connection_name,stable_key,store_key,marketplace_id,asin,parent_asin,display_name,identity_type,identity_verified,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,unixepoch())",
           id, owner, customerId, connection.id, connection.remark_name, stableKey, group.storeKey, marketplaceId, group.asin, parentAsin, group.title, identityType, identityVerified);
-        identity = await icOne(db, "SELECT * FROM ic_product_identities WHERE id=?", id);
+        identity = {id};
       } else {
-        await icRun(db, "UPDATE ic_product_identities SET connection_id=?, connection_name=?, parent_asin=?, display_name=?, identity_type=?, identity_verified=?, updated_at=unixepoch() WHERE id=? AND owner_id=?",
+        queue("UPDATE ic_product_identities SET connection_id=?, connection_name=?, parent_asin=?, display_name=?, identity_type=?, identity_verified=?, updated_at=unixepoch() WHERE id=? AND owner_id=?",
           connection.id, connection.remark_name, parentAsin, group.title || identity.display_name, identityType, identityVerified, identity.id, owner);
       }
-      let disc = await icOne(db, "SELECT * FROM ic_discovered_products WHERE owner_id=? AND connection_id=? AND store_key=? AND marketplace_id=? AND asin=?", owner, connection.id, group.storeKey, marketplaceId, group.asin);
+      let disc = discoveryByKey.get([group.storeKey,marketplaceId,group.asin].join("|"));
       if (!disc) {
         const id = icUid("disc");
-        await icRun(db, "INSERT INTO ic_discovered_products(id,owner_id,connection_id,product_identity_id,customer_id,store_id,store_key,store_name,marketplace_id,site_code,asin,parent_asin,product_name,identity_type,mapping_status,identity_verified,conflict_reason,sync_id,last_sync_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,unixepoch(),unixepoch())",
+        queue("INSERT INTO ic_discovered_products(id,owner_id,connection_id,product_identity_id,customer_id,store_id,store_key,store_name,marketplace_id,site_code,asin,parent_asin,product_name,identity_type,mapping_status,identity_verified,conflict_reason,sync_id,last_sync_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,unixepoch(),unixepoch())",
           id, owner, connection.id, identity.id, customerId, storeId, group.storeKey, storeName, marketplaceId, siteCode, group.asin, parentAsin, group.title, identityType, mappingStatus, identityVerified, conflictReason, syncId);
-        disc = await icOne(db, "SELECT * FROM ic_discovered_products WHERE id=?", id);
+        disc = {id};
       } else {
-        await icRun(db, "UPDATE ic_discovered_products SET product_identity_id=?, customer_id=?, store_id=?, store_name=?, parent_asin=?, product_name=?, identity_type=?, mapping_status=?, identity_verified=?, conflict_reason=?, sync_id=?, last_sync_at=unixepoch(), updated_at=unixepoch() WHERE id=? AND owner_id=?",
+        queue("UPDATE ic_discovered_products SET product_identity_id=?, customer_id=?, store_id=?, store_name=?, parent_asin=?, product_name=?, identity_type=?, mapping_status=?, identity_verified=?, conflict_reason=?, sync_id=?, last_sync_at=unixepoch(), updated_at=unixepoch() WHERE id=? AND owner_id=?",
           identity.id, customerId, storeId, storeName, parentAsin, group.title, identityType, mappingStatus, identityVerified, conflictReason, syncId, disc.id, owner);
       }
       // SKU rows (deduped)
@@ -484,28 +496,28 @@ export async function syncLingxingProducts(db, owner, connection, creds) {
       for (const row of group.rows) {
         const sku = String(row?.msku || row?.seller_sku || row?.local_sku || row?.sku || "").trim();
         const fnsku = String(row?.fnsku || "").trim();
-        if (skuSeen.has(sku + "|" + fnsku)) continue;
-        skuSeen.add(sku + "|" + fnsku);
-        const existingSku = await icOne(db, "SELECT id FROM ic_product_skus WHERE owner_id=? AND discovery_product_id=? AND sku=?", owner, disc.id, sku);
+        if (skuSeen.has(sku)) continue;
+        skuSeen.add(sku);
+        const existingSku = skuByProduct.get(disc.id)?.get(sku);
         if (existingSku) {
-          await icRun(db, "UPDATE ic_product_skus SET fnsku=?, title=?, listing_id=?, status_text=?, source_json=?, last_sync_at=unixepoch() WHERE id=? AND owner_id=?",
-            fnsku, String(row?.local_name || row?.item_name || row?.product_name || "").trim(), String(row?.id ?? row?.id_hash ?? ""), String(row?.status_text || row?.status || ""), icJson({parent_asin:row?.parent_asin || "", marketplace_id:row?.marketplace_id || marketplaceId}), existingSku.id, owner);
+          queue("UPDATE ic_product_skus SET fnsku=?, title=?, listing_id=?, status_text=?, source_json=?, last_sync_at=unixepoch() WHERE id=? AND owner_id=?",
+            fnsku, String(row?.local_name || row?.item_name || row?.product_name || "").trim(), String(row?.id ?? row?.id_hash ?? ""), String(row?.status_text || row?.status || ""), icJson({parent_asin:row?.parent_asin || "", marketplace_id:row?.marketplace_id || marketplaceId, price:listingNumber(row.listing_price), available:listingNumber(row.afn_fulfillable_quantity)}), existingSku.id, owner);
         } else {
-          await icRun(db, "INSERT INTO ic_product_skus(id,owner_id,discovery_product_id,asin,sku,fnsku,title,listing_id,status_text,source_json,last_sync_at) VALUES(?,?,?,?,?,?,?,?,?,?,unixepoch())",
-            icUid("sku"), owner, disc.id, group.asin, sku, fnsku, String(row?.local_name || row?.item_name || row?.product_name || "").trim(), String(row?.id ?? row?.id_hash ?? ""), String(row?.status_text || row?.status || ""), icJson({parent_asin:row?.parent_asin || "", marketplace_id:row?.marketplace_id || marketplaceId}));
+          queue("INSERT INTO ic_product_skus(id,owner_id,discovery_product_id,asin,sku,fnsku,title,listing_id,status_text,source_json,last_sync_at) VALUES(?,?,?,?,?,?,?,?,?,?,unixepoch())",
+            icUid("sku"), owner, disc.id, group.asin, sku, fnsku, String(row?.local_name || row?.item_name || row?.product_name || "").trim(), String(row?.id ?? row?.id_hash ?? ""), String(row?.status_text || row?.status || ""), icJson({parent_asin:row?.parent_asin || "", marketplace_id:row?.marketplace_id || marketplaceId, price:listingNumber(row.listing_price), available:listingNumber(row.afn_fulfillable_quantity)}));
         }
       }
       if (!partial) {
-        const keep = Array.from(skuSeen).map(x => x.split("|")[0]);
-        const existingSkus = await icAll(db, "SELECT id,sku FROM ic_product_skus WHERE owner_id=? AND discovery_product_id=?", owner, disc.id);
-        for (const skuRow of existingSkus) if (!keep.includes(skuRow.sku)) await icRun(db, "DELETE FROM ic_product_skus WHERE id=? AND owner_id=?", skuRow.id, owner);
+        const keep = Array.from(skuSeen);
+        const existingSkus = skuByProduct.get(disc.id)?.values() || [];
+        for (const skuRow of existingSkus) if (!keep.includes(skuRow.sku)) queue("DELETE FROM ic_product_skus WHERE id=? AND owner_id=?", skuRow.id, owner);
       }
-      await icRun(db, "INSERT INTO ic_product_sources(id,owner_id,product_identity_id,connection_id,discovery_product_id,source_type,external_store_id,asin,sku,fnsku,status,last_sync_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,unixepoch()) ON CONFLICT(owner_id,connection_id,discovery_product_id) DO UPDATE SET product_identity_id=excluded.product_identity_id,external_store_id=excluded.external_store_id,asin=excluded.asin,sku=excluded.sku,fnsku=excluded.fnsku,status=excluded.status,last_sync_at=excluded.last_sync_at",
+      queue("INSERT INTO ic_product_sources(id,owner_id,product_identity_id,connection_id,discovery_product_id,source_type,external_store_id,asin,sku,fnsku,status,last_sync_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,unixepoch()) ON CONFLICT(owner_id,connection_id,discovery_product_id) DO UPDATE SET product_identity_id=excluded.product_identity_id,external_store_id=excluded.external_store_id,asin=excluded.asin,sku=excluded.sku,fnsku=excluded.fnsku,status=excluded.status,last_sync_at=excluded.last_sync_at",
         icUid("src"), owner, identity.id, connection.id, disc.id, "lingxing_mcp", group.storeKey, group.asin, group.rows.map(r => String(r?.msku || r?.seller_sku || r?.local_sku || r?.sku || "").trim()).filter(Boolean)[0] || "", group.rows.map(r => String(r?.fnsku || "").trim()).filter(Boolean)[0] || "", "active");
       // admission row default closed / preserve existing
-      let admission = await icOne(db, "SELECT * FROM ic_product_admissions WHERE owner_id=? AND product_identity_id=?", owner, identity.id);
+      let admission = admissionByIdentity.get(identity.id);
       if (!admission) {
-        await icRun(db, "INSERT INTO ic_product_admissions(id,owner_id,product_identity_id,discovery_product_id,connection_id,connection_name,customer_id,store_id,store_name,asin,status,ops_enabled,automation_enabled,identity_verified,external_accessible,diagnosis_status,generation,reason,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,unixepoch())",
+        queue("INSERT INTO ic_product_admissions(id,owner_id,product_identity_id,discovery_product_id,connection_id,connection_name,customer_id,store_id,store_name,asin,status,ops_enabled,automation_enabled,identity_verified,external_accessible,diagnosis_status,generation,reason,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,unixepoch())",
           icUid("adm"), owner, identity.id, disc.id, connection.id, connection.remark_name, customerId, storeId, storeName, group.asin, identityType === "conflict" ? "blocked" : "pending", 0, 0, identityVerified, 1, "not_started", 1,
           identityType === "conflict" ? conflictReason : identityType === "unknown" ? conflictReason : "新发现商品默认关闭，待人工开启准入；开启前不进入 P02，不触发历史经营查询或 AI 诊断");
       } else {
@@ -514,10 +526,12 @@ export async function syncLingxingProducts(db, owner, connection, creds) {
         if (identityType === "conflict") { newStatus = "blocked"; reason = conflictReason; }
         else if (identityType === "unknown" && admission.ops_enabled) { newStatus = "blocked"; reason = conflictReason; }
         else if (newStatus === "blocked" && identityVerified) { newStatus = admission.ops_enabled ? "initializing" : "pending"; reason = admission.ops_enabled ? "身份复核通过，等待诊断" : "身份已核实，待人工开启"; }
-        await icRun(db, "UPDATE ic_product_admissions SET discovery_product_id=?, connection_id=?, connection_name=?, customer_id=?, store_id=?, store_name=?, asin=?, identity_verified=?, status=?, reason=?, updated_at=unixepoch() WHERE id=? AND owner_id=?",
+        queue("UPDATE ic_product_admissions SET discovery_product_id=?, connection_id=?, connection_name=?, customer_id=?, store_id=?, store_name=?, asin=?, identity_verified=?, status=?, reason=?, updated_at=unixepoch() WHERE id=? AND owner_id=?",
           disc.id, connection.id, connection.remark_name, customerId, storeId, storeName, group.asin, identityVerified, newStatus, reason, admission.id, owner);
       }
+      if (writes.length >= 60) await db.batch(writes.splice(0));
     }
+    if (writes.length) await db.batch(writes);
     const summary = await buildAdmissionSummary(db, owner, connection.id, customerId);
     summary.warnings = warnings;
     summary.partial = partial || summary.partial;
@@ -555,11 +569,16 @@ export async function buildAdmissionSummary(db, owner, connectionId = "", custom
   const admByPI = new Map(admissions.map(a => [a.product_identity_id, a]));
   const childAsins = new Set(), standaloneAsins = new Set(), parentGroups = new Set(), skuSet = new Set(), storeKeys = new Set();
   let operable = 0, admitted = 0, pendingVerify = 0, totalSkuRows = 0, unknownCount = 0, conflictCount = 0;
+  const byDiscovery = new Map();
+  for (const row of await icAll(db,"SELECT discovery_product_id,sku FROM ic_product_skus WHERE owner_id=?",owner)) {
+    if (!byDiscovery.has(row.discovery_product_id)) byDiscovery.set(row.discovery_product_id,[]);
+    byDiscovery.get(row.discovery_product_id).push(row);
+  }
   const countedIdentities = new Set();
   for (const p of products) {
     storeKeys.add(p.store_key);
-    const skus = await icAll(db, "SELECT * FROM ic_product_skus WHERE owner_id=? AND discovery_product_id=?", owner, p.id);
-    for (const s of skus) skuSet.add(`${p.store_key}|${p.asin}|${s.sku}`);
+    const skus = byDiscovery.get(p.id) || [];
+    for (const s of skus) if(s.sku) skuSet.add(`${p.store_key}|${p.asin}|${s.sku}`);
     if (countedIdentities.has(p.product_identity_id)) continue;
     countedIdentities.add(p.product_identity_id);
     totalSkuRows += skus.length;
@@ -587,6 +606,12 @@ export async function buildAdmissionSummary(db, owner, connectionId = "", custom
 }
 
 const ADMITTABLE_TYPES = new Set(["child","standalone"]);
+export function listingAssessment(row) {
+  const {price,available} = icParse(row.source_json,{}) || {};
+  const stock = available == null ? "FBA 可售量缺失" : available <= 0 ? "FBA 无可售库存，请核查补货" : `FBA 可售 ${available} 件`;
+  return [row.status_text, price == null ? "售价缺失" : `售价 USD ${price}`, stock].filter(Boolean).join(" · ");
+}
+
 export async function enableAdmission(db, owner, admissionId, {actor = "管理员"} = {}) {
   const admission = await icOne(db, "SELECT * FROM ic_product_admissions WHERE id=? AND owner_id=?", admissionId, owner);
   if (!admission) return {ok:false, error:"产品准入记录不存在或不在当前授权范围。"};
@@ -595,7 +620,7 @@ export async function enableAdmission(db, owner, admissionId, {actor = "管理�
   const connection = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=?", admission.connection_id, owner);
   if (!connection || connection.config_status !== "enabled" || connection.conn_status === "error" || connection.auth_status !== "valid") return {ok:false, error:"连接未启用、已暂停或授权失效，不能开启产品准入。"};
   const store = await icOne(db, "SELECT * FROM ic_stores WHERE owner_id=? AND connection_id=? AND store_key=?", owner, admission.connection_id, admission.store_id);
-  if (store && (store.auth_status !== "valid" || store.mapping_status === "conflict")) return {ok:false, error:"店铺授权失效或身份冲突，不能开启产品准入。"};
+  if (!store || store.auth_status !== "valid" || store.mapping_status === "conflict") return {ok:false, error:"店铺授权失效或身份冲突，不能开启产品准入。"};
   if (!ADMITTABLE_TYPES.has(identity.identity_type) || !identity.identity_verified) return {ok:false, error: identity.identity_type === "unknown" ? "商品身份未核实（缺失 Parent ASIN），已禁用开启并提示原因。" : identity.identity_type === "conflict" ? "商品身份冲突待核实，不能开启产品准入。" : "当前对象不是可经营商品身份，不能开启产品准入。"};
   if (admission.ops_enabled) {
     return {ok:true, already:true, admission, taskId:admission.diagnosis_task_id, message:"产品已准入，本次未重复建档或重复创建诊断任务。"};
@@ -619,6 +644,8 @@ export async function enableAdmission(db, owner, admissionId, {actor = "管理�
       await icRun(db, "INSERT INTO product_profile_history(id,owner_id,customer_id,product_key,field,old_value,new_value,reason,source,actor) VALUES(?,?,?,?,?,?,?,?,?,?)",
         icUid("hist"), owner, admission.customer_id, profileKey, "profile_initialized", "", "P12 产品准入初始化；保留人工档案字段，不覆盖已有内容", "P12 产品准入 W11", "P12 产品准入", actor);
     }
+    await icRun(db, "INSERT INTO product_profile_history(id,owner_id,customer_id,product_key,field,old_value,new_value,reason,source,actor) VALUES(?,?,?,?,?,?,?,?,?,?)",
+      icUid("hist"), owner, admission.customer_id, profileKey, "listing_snapshot", "", listingAssessment(s), "接入时商品快照 · " + (s.last_sync_at ? new Date(s.last_sync_at*1000).toISOString() : "时间未知"), "P12", actor);
     profiles.push(profileKey);
   }
   const generation = Number(admission.generation) || 1;
@@ -668,6 +695,8 @@ export async function reopenAdmission(db, owner, admissionId, {actor = "管理�
   const connection = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=?", admission.connection_id, owner);
   if (!connection || connection.config_status !== "enabled" || connection.auth_status !== "valid") return {ok:false, error:"连接或授权未恢复，不能重新开启。"};
   if (!identity || !ADMITTABLE_TYPES.has(identity.identity_type) || !identity.identity_verified) return {ok:false, error:"产品身份或权限复核未通过，不能重新开启。"};
+  const store = await icOne(db,"SELECT * FROM ic_stores WHERE owner_id=? AND connection_id=? AND store_key=?",owner,admission.connection_id,admission.store_id);
+  if (!store || store.auth_status !== "valid" || store.mapping_status === "conflict" || connection.conn_status === "error") return {ok:false,error:"请先复核店铺授权。"};
   const nextGen = (Number(admission.generation) || 1) + 1;
   await icRun(db, "UPDATE ic_product_admissions SET generation=?, status='initializing', diagnosis_status='queued', reason=?, updated_at=unixepoch() WHERE id=? AND owner_id=?", nextGen, "重新开启：复用历史产品档案并启动更新诊断", admission.id, owner);
   await icRun(db, "INSERT INTO ic_admission_events(id,owner_id,admission_id,product_identity_id,connection_id,event_type,from_status,to_status,reason,actor,task_id,idempotency_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -688,6 +717,8 @@ async function enableAdmissionFromDisabled(db, owner, admission, actor) {
   for (const s of (skus.length ? skus : [{sku:""}])) {
     const key = `${admission.store_id}|${admission.asin}|${s.sku || ""}`;
     await icRun(db, "INSERT INTO product_profiles(owner_id,customer_id,product_key,manual_name,tags,owner_name,positioning,updated_at) VALUES(?,?,?,?,?,?,?,unixepoch()) ON CONFLICT(owner_id,customer_id,product_key) DO NOTHING", owner, admission.customer_id, key, "", "[]", "", "");
+    await icRun(db, "INSERT INTO product_profile_history(id,owner_id,customer_id,product_key,field,old_value,new_value,reason,source,actor) VALUES(?,?,?,?,?,?,?,?,?,?)",
+      icUid("hist"), owner, admission.customer_id, key, "listing_snapshot", "", listingAssessment(s), "接入时商品快照 · " + (s.last_sync_at ? new Date(s.last_sync_at*1000).toISOString() : "时间未知"), "P12", actor);
     profiles.push(key);
   }
   const generation = Number(admission.generation) || 1;
@@ -763,11 +794,11 @@ export async function diagnosisProgress(db, owner, admissionId, {modelRows = [],
 export async function filterAdmittedScope(db, owner, customerId, products) {
   try {
     const count = await icOne(db, "SELECT count(*) AS n FROM ic_product_admissions WHERE owner_id=? AND customer_id=?", owner, customerId);
-    if (!count?.n) return products;
+    if (!count?.n) return [];
     const rows = await icAll(db, "SELECT i.store_key,i.asin FROM ic_product_admissions a JOIN ic_product_identities i ON i.id=a.product_identity_id AND i.owner_id=a.owner_id WHERE a.owner_id=? AND a.customer_id=? AND a.ops_enabled=1 AND a.status NOT IN ('disabled','blocked','auth_invalid')", owner, customerId);
     const allowed = new Set(rows.map(r => `${r.store_key}|${r.asin}`));
     return (products || []).filter(p => allowed.has(`${p.storeId}|${p.asin}`));
-  } catch { return products; }
+  } catch { return []; }
 }
 
 // ---- tools discovery ----

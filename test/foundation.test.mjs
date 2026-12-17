@@ -171,6 +171,11 @@ assert.match(doneDetail,/结果/);
 assert.match(doneDetail,/验证情况/);
 assert.match(doneDetail,/标记完成/);
 assert.match(await (await req('/tasks/queue?filter=done',null,cookie)).text(),/测试任务/);
+// Earlier workspace scenarios exercise products explicitly enrolled by their operator.
+for(const store of ["6366","11846"]) for(const asin of ["B012345678","B0CHILD001","B0CHILD002","B0NOPARENT","B0PARENT01","B0TESTARR1"]) {
+  const id = "workspace-fixture-"+store+asin;
+  db.prepare("INSERT INTO ic_product_admissions(id,owner_id,product_identity_id,customer_id,store_id,asin,status,ops_enabled,identity_verified) VALUES(?,1,?,'10875965',?,?,'completed',1,1)").run(id,id,store,asin);
+}
 const upstream=globalThis.fetch;
 const methods=[];
 globalThis.fetch=async (url,options)=>{
@@ -184,7 +189,7 @@ globalThis.fetch=async (url,options)=>{
 try {
   const fields={name:'接口测试',address:'https://mcp.lingxing.com/test',key:'fixture-mcp-key'};
   assert.equal((await req('/integrations/connections',fields,cookie)).status,303);
-  assert.deepEqual(methods,['initialize','notifications/initialized','tools/list']);
+  assert.deepEqual(methods,['initialize','notifications/initialized','tools/list','initialize','notifications/initialized','tools/call','initialize','notifications/initialized','tools/call']);
   const saved=db.prepare('SELECT * FROM mcp_connections').get();
   assert.equal(saved.tool_count,1);
   assert.ok(!saved.encrypted_config.includes(fields.key));
@@ -2615,6 +2620,7 @@ const p02Today=new Date().toISOString().slice(0,10);
   } finally { globalThis.fetch=p07PrevFetch; }
 }
 
+db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'");
 // ==== P12 软件对接中心：五页签 / 55窗口 + U01–U07 / 领星商品准入 / 权限与测试 ====
 {
   const p12all=(sql,...a)=>db.prepare(sql).all(...a);
@@ -2705,6 +2711,11 @@ const p02Today=new Date().toISOString().slice(0,10);
     assert.ok(cred1 && cred1.version===1); assert.ok(!cred1.encrypted_config.includes('fixture-p12-key')); assert.match(cred1.masked_hint,/^fix••••-key$/); assert.ok(p12row("SELECT name FROM mcp_connections WHERE owner_id=1 AND name=?",mainConn.remark_name));
     let page=await getP12('/connections'); assert.ok(page.includes('领星 P12 美国主账号')); assert.ok(!page.includes('fixture-p12-key'));
 
+    assert.equal(p12Loc(connRes).pathname,"/integrations/stores");
+    assert.match(page,/US-A Store · 6366<\/strong>　父 ASIN 1　子 ASIN 2　独立 1　待核实 2　SKU 7　已接入 0/);
+    assert.match(page,/US-B Store · 6367<\/strong>　父 ASIN 1　子 ASIN 1　独立 0　待核实 0　SKU 1　已接入 0/);
+    assert.match(page,/父 ASIN B0PARENT01 · 2 个商品 · 3 SKU/);
+    assert.equal(page.match(/aria-label="B0CHILD002 接入 AI-2" aria-checked="false"/g)?.length,2);
     // Amazon API SP-API 与 Ads API 分开独立配置
     const spRes=await postP12('/connections',{action:'connection_create',source_type:'amazon_api',subtype:'sp_api',remark_name:'Amazon SP 主账号',legal_owner:'张帅兵',client_id:'sp-client',client_secret:'sp-secret-123',refresh_token:'sp-refresh-123',return_to:'/integrations/connections'});
     assert.match(p12Loc(spRes).searchParams.get('p12_msg')||'',/SP-API 连接已独立保存/);
@@ -2864,6 +2875,10 @@ const p02Today=new Date().toISOString().slice(0,10);
     const diagTask=p12row("SELECT * FROM tasks WHERE owner_id=1 AND id=?",admAfter.diagnosis_task_id); assert.ok(diagTask); assert.equal(diagTask.executor,'ai'); assert.equal(diagTask.customer_id,'10875965'); assert.equal(diagTask.store_id,'6366');
     assert.ok(p12row("SELECT id FROM task_events WHERE owner_id=1 AND task_id=?",diagTask.id));
     assert.equal(p12row("SELECT count(*) AS n FROM ic_admission_events WHERE owner_id=1 AND admission_id=? AND event_type='enable'",admChild.id).n,1);
+    const enabledPage=await getP12("/stores");
+    assert.match(enabledPage,/aria-label="B0CHILD002 接入 AI-2" aria-checked="true"/);
+    assert.match(enabledPage,/售价 USD 19.99 · FBA 可售 50 件/);
+    assert.equal(p12row("SELECT count(*) n FROM product_profile_history WHERE field='listing_snapshot' AND product_key LIKE '6366|B0CHILD002|%'").n,2);
     const enableAgain=await postP12('/stores',{action:'admission_enable',admission_id:admChild.id,return_to:'/integrations/stores'});
     assert.match(p12Loc(enableAgain).searchParams.get('p12_msg')||'',/未重复建档|已准入/);
     assert.equal(p12row("SELECT count(*) AS n FROM product_profiles WHERE owner_id=1 AND customer_id='10875965' AND product_key LIKE '6366|B0CHILD002|%'").n,2);

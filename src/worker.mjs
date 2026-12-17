@@ -1419,8 +1419,11 @@ async function fetchLingxingScope(address, key) {
 
 async function loadWorkspaceScope(stmt, owner, master, force = false) {
   if (force) scopeCache.delete(owner);
+  // Check admission on every request, including cache hits on other Worker isolates.
+  const grants = (await stmt("SELECT store_id,asin,generation FROM ic_product_admissions WHERE owner_id=? AND customer_id=? AND ops_enabled=1 AND identity_verified=1 AND status NOT IN ('disabled','blocked','auth_invalid') ORDER BY id",owner,"10875965").all()).results;
+  const grantKey = JSON.stringify(grants);
   const cached = scopeCache.get(owner);
-  if (!force && cached && Date.now() - cached.at < 300000) return cached.data;
+  if (!force && cached && cached.grantKey===grantKey && Date.now() - cached.at < 300000) return cached.data;
   let mcpRows = (await stmt("SELECT name,tool_count,verified_at,encrypted_config FROM mcp_connections WHERE owner_id=? ORDER BY verified_at DESC,name", owner).all()).results;
   try {
     const inactive = (await stmt("SELECT remark_name FROM ic_connections WHERE owner_id=? AND source_type='lingxing_mcp' AND config_status IN ('paused','revoked','draft')", owner).all()).results;
@@ -1449,17 +1452,11 @@ async function loadWorkspaceScope(stmt, owner, master, force = false) {
   const info = {...base, connected:true, connectionName:chosen.name, verifiedAt:chosen.verified_at, toolCount:chosen.tool_count};
   try {
     const scope = await fetchLingxingScope(config.address, config.key);
-    try {
-      const admissionCount = await stmt("SELECT count(*) AS n FROM ic_product_admissions WHERE owner_id=? AND customer_id=?", owner, scope.customer.id).first();
-      if (admissionCount?.n) {
-        const allowedRows = (await stmt("SELECT i.store_key,i.asin FROM ic_product_admissions a JOIN ic_product_identities i ON i.id=a.product_identity_id AND i.owner_id=a.owner_id WHERE a.owner_id=? AND a.customer_id=? AND a.ops_enabled=1 AND a.status NOT IN ('disabled','blocked','auth_invalid') AND a.identity_verified=1", owner, scope.customer.id).all()).results;
-        const allowed = new Set(allowedRows.map(row => `${row.store_key}|${row.asin}`));
-        scope.products = scope.products.filter(product => allowed.has(`${product.storeId}|${product.asin}`));
-      }
-    } catch {}
+    const allowed = new Set(grants.map(row => `${row.store_id}|${row.asin}`));
+    scope.products = scope.products.filter(product => allowed.has(`${product.storeId}|${product.asin}`));
     await attachProductProfiles(stmt, owner, scope.customer.id, scope.products);
     const data = {...info, customer:scope.customer, stores:scope.stores, products:scope.products, productsIncomplete:scope.productsIncomplete, totalListings:scope.totalListings, error:scope.stores.length ? null : "empty"};
-    if (!data.error) scopeCache.set(owner, {at:Date.now(), data});
+    if (!data.error) scopeCache.set(owner, {grantKey,at:Date.now(), data});
     return data;
   } catch (error) {
     scopeCache.delete(owner);
