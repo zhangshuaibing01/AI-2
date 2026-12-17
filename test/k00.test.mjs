@@ -25,7 +25,8 @@ test('K00 authenticated page, source CRUD, research and records',async()=>{
  const origin='https://ai-2.example',path='/knowledge/organize';
  const request=(p=path,body,authenticated=true,from=origin)=>worker.fetch(new Request(origin+p,{method:body?'POST':'GET',headers:{Origin:from,Cookie:authenticated?'__Host-ai2_session='+token:''},body:body&&new URLSearchParams(body)}),{DB});
  assert.equal((await request(path,null,false)).status,303);
- assert.match(await (await request('/knowledge')).text(),/知识管理/);
+ const knowledgePage=await (await request('/knowledge')).text();
+ assert.match(knowledgePage,/知识管理/);assert.doesNotMatch(knowledgePage,/知识与规则统一管理/);assert.match(knowledgePage,/全选当前筛选结果/);
  assert.match(await (await request('/knowledge/questions')).text(),/问题管理/);
  const old=await request('/knowledge/rules');assert.equal(old.status,303);assert.equal(old.headers.get('Location'),'/knowledge/manage');
  assert.equal((await request('/knowledge/questions',{action:'question_create',question:'测试问题'})).status,303);

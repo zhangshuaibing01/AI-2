@@ -747,7 +747,6 @@ export async function renderK00Management(db,owner,url,error=""){
  try{
   const allRows=await applicabilityRows(db,owner,false,true);
   const rows=allRows.filter(r=>r.catalogState===catalog),scoped=rows.filter(r=>catalogMatches(r,scope)&&(!searchNo||knowledgeNo(r.knowledgeNumber)===searchNo));
-  const models=await modelList(db,owner);
   const counts={all:scoped.length,judged:scoped.filter(r=>r.judgment).length,unjudged:scoped.filter(r=>!r.judgment).length};
   const groups=new Map();
   for(const r of rows){
@@ -775,7 +774,7 @@ export async function renderK00Management(db,owner,url,error=""){
   if(url.searchParams.get("notice")==="disabled")message+='<p class="k00-note">已关闭分析开关，既有 AI 判定结果仍保留。</p>';
   if(url.searchParams.get("notice")==="nothing")message+='<p class="k00-note">没有需要继续判定的条目，既有判定结果保留。</p>';
   if(url.searchParams.get("notice")==="bulk")message+=`<p class="k00-note">已处理 ${E(url.searchParams.get("count")||"0")} 条知识。</p>`;
-  return `<div class="k00" data-ai-management data-ai-busy="${rows.some(r=>r.attempt?.status==="running"||r.attempt?.status==="waiting")?"1":"0"}"><section class="k00-hero"><div class="k00-head"><div><h2>知识管理</h2><p class="k00-muted">知识与规则统一管理；编号在版本更新后保持不变。AI 适用范围依据已判定结果。</p><p class="k00-muted">${models.length?"分析模型："+E(models[0].provider+" / "+models[0].model):"尚未配置已验证模型；请前往 AI 接入管理。"} · 每批最多16条；关闭不删除结果。组级分析针对整组，批量处理仅针对勾选项。</p></div><div class="k00-links"><a class="k00-secondary" href="/knowledge/questions">问题管理</a><a class="k00-secondary" href="/knowledge/organize?k00=ai">采集规则记录</a>${models.length?"":'<a class="k00-primary" href="/ai/connections">连接 AI 模型</a>'}</div></div>${message}</section>${filters}${bulk}${sections||`<section class="k00-section">${empty("暂无匹配记录","请切换筛选或从知识采集器采集资料。",link("ai"),"采集规则记录")}</section>`}</div>`;
+  return `<div class="k00" data-ai-management data-ai-busy="${rows.some(r=>r.attempt?.status==="running"||r.attempt?.status==="waiting")?"1":"0"}">${message}${filters}${bulk}${sections||`<section class="k00-section">${empty("暂无匹配记录","请切换筛选或从知识采集器采集资料。",link("ai"),"采集规则记录")}</section>`}</div>`;
  }catch{return '<div class="k00"><p class="k00-alert">知识适用性数据暂不可用，请检查部署及数据库迁移。</p></div>'}
 }
 export async function renderK00Review(db,owner,url,error=""){
