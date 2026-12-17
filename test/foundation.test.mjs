@@ -35,6 +35,7 @@ db.exec(readFileSync(new URL('../migrations/0016_p07_inventory_shipment.sql', im
 db.exec(readFileSync(new URL('../migrations/0017_p12_integration_center.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0018_p12_archive_numbers.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0028_ai_capability_versions.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0029_ai_request_limits.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -65,6 +66,8 @@ for (const path of ['/workspace','/products','/products/plan','/products/market'
 const capabilityPath='/ai/capabilities';
 assert.equal((await req(capabilityPath)).status,303);
 assert.match(await (await req(capabilityPath,null,cookie)).text(),/AI-P10-03/);
+assert.match(await (await req(capabilityPath,null,cookie)).text(),/全局 AI 调用上限/);
+assert.equal((await req(capabilityPath,{action:'save_request_limits',input_chars:'-1',output_tokens:'6000'},cookie)).status,400);
 const disabled=await req(capabilityPath,{id:'AI-P03-01',version:'1',enabled:'0',instruction:'测试补充规范'},cookie);
 assert.equal(disabled.status,303);
 assert.match(await (await req(capabilityPath+'?id=AI-P03-01',null,cookie)).text(),/已停用/);
@@ -389,6 +392,8 @@ try {
 } finally { globalThis.fetch=upstream; }
 try {
   let analyzeCalls=0;
+  assert.equal((await req(capabilityPath,{action:'save_request_limits',input_chars:'0',output_tokens:'20000'},cookie)).status,303);
+  assert.match(await (await req(capabilityPath,null,cookie)).text(),/value="20000"/);
   globalThis.fetch=async (address,opts)=>{
     analyzeCalls++;
     assert.equal(address,'https://ark.cn-beijing.volces.com/api/v3/responses');
@@ -396,7 +401,7 @@ try {
     const body=JSON.parse(opts.body);
     assert.equal(body.model,'ep-test-endpoint');
     assert.equal(body.stream,false);
-    assert.equal(body.max_output_tokens,1200);
+    assert.equal(body.max_output_tokens,20000);
     assert.match(body.input[0].content[0].text,/美国站运营任务/);
     return Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'```json\n{"goal":"检查美国站重点链接","breakdown":["核对链接状态","整理问题清单"],"data_needs":["领星美国站 Listing 数据（已接入）","广告数据（未接入）"],"knowledge":["亚马逊 Listing 运营基础"],"conditions":["仅限张帅兵负责的美国站链接"],"outputs":["问题链接清单"],"gaps":["未接入广告数据与外部写入权限"]}\n```'}]}]});
   };
@@ -408,6 +413,10 @@ try {
   assert.deepEqual(analysisBody.analysis.breakdown,['核对链接状态','整理问题清单']);
   assert.match(analysisBody.analysis.gaps[0],/外部写入权限/);
   assert.equal(analyzeCalls,1);
+  assert.equal((await req(capabilityPath,{action:'save_request_limits',input_chars:'1',output_tokens:'20000'},cookie)).status,303);
+  const blocked=await jsonReq('/workspace/tasks/analyze',{title:'美国站运营任务',instructions:'检查重点链接',priority:2,executor:'ai'},cookie);
+  const blockedBody=await blocked.json();assert.equal(blockedBody.ok,false);assert.match(blockedBody.message,/超过 P11 设置/);assert.equal(analyzeCalls,1);
+  assert.equal((await req(capabilityPath,{action:'save_request_limits',input_chars:'0',output_tokens:'6000'},cookie)).status,303);
 } finally { globalThis.fetch=upstream; }
 {
   const syncFetch=globalThis.fetch;

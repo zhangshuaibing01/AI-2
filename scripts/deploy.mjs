@@ -100,6 +100,10 @@ const capabilityMigration=await readFile("migrations/0028_ai_capability_versions
 const capabilityMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:capabilityMigration})});
 if(!capabilityMigrated.ok||!(await capabilityMigrated.json()).success)throw Error("AI capability migration failed");
 console.log("AI capability migration verified");
+const aiLimitsMigration=await readFile("migrations/0029_ai_request_limits.sql","utf8");
+const aiLimitsMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:aiLimitsMigration})});
+if(!aiLimitsMigrated.ok||!(await aiLimitsMigrated.json()).success)throw Error("AI request limits migration failed");
+console.log("AI request limits migration verified");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

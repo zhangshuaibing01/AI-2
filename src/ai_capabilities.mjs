@@ -44,6 +44,28 @@ export function capabilityForAction(page,action){
 const DEFAULT_POLICY="禁止编造事实、数值、引用、权限或已执行结果。只使用当前输入范围的数据，说明缺口。保持现有业务 JSON 输出约定；超出职责的需求只指出应交由哪项能力，不重复生成该领域报告。不绕过授权，不自动改变经营数据。";
 const one=async(stmt,sql,...args)=>stmt(sql,...args).first();
 const all=async(stmt,sql,...args)=>(await stmt(sql,...args).all()).results||[];
+export const DEFAULT_AI_REQUEST_LIMITS=Object.freeze({inputChars:0,outputTokens:6000});
+export async function aiRequestLimits(stmt,owner){
+ const r=await one(stmt,"SELECT input_chars,output_tokens FROM ai_request_limits WHERE owner_id=?",owner);
+ return r?{inputChars:r.input_chars,outputTokens:r.output_tokens}:{...DEFAULT_AI_REQUEST_LIMITS};
+}
+export async function saveAiRequestLimits(stmt,owner,f){
+ const parse=v=>typeof v==="string"&&/^\d+$/.test(v)&&Number.isSafeInteger(Number(v))?Number(v):null;
+ const inputChars=parse(f.get("input_chars")),outputTokens=parse(f.get("output_tokens"));
+ if(inputChars===null||outputTokens===null)return {status:400,error:"输入及输出上限必须为非负整数；0 表示不设 AI-2 固定限制。"};
+ await stmt("INSERT INTO ai_request_limits(owner_id,input_chars,output_tokens) VALUES(?,?,?) ON CONFLICT(owner_id) DO UPDATE SET input_chars=excluded.input_chars,output_tokens=excluded.output_tokens,updated_at=unixepoch()",owner,inputChars,outputTokens).run();
+ return {redirect:"/ai/capabilities?limits_saved=1"};
+}
+// Inspect the actual full text payload, not an estimated cross-provider tokenizer.
+// Zero output tokens means omit the limit parameter; the provider's default and model maximum still apply.
+export function applyAiRequestLimits(payload,limits,provider){
+ const texts=payload.input?payload.input.flatMap(m=>m.content||[]).map(c=>c.text||""): (payload.messages||[]).map(m=>m.content||"");
+ let chars=0;for(const t of texts)for(const _ of String(t))chars++;
+ if(limits.inputChars>0&&chars>limits.inputChars)return {ok:false,code:"input_limit",error:"本次模型输入 "+chars+" 字符，超过 P11 设置的 "+limits.inputChars+" 字符上限。请调整上限或缩小分析范围；未向模型发送请求。"};
+ delete payload.max_output_tokens;delete payload.max_completion_tokens;delete payload.max_tokens;
+ if(limits.outputTokens>0)payload[provider==="火山方舟"?"max_output_tokens":provider==="OpenAI"?"max_completion_tokens":"max_tokens"]=limits.outputTokens;
+ return {ok:true,inputChars:chars};
+}
 export async function capabilityConfig(stmt,owner,id){
  const cap=AI_CAPABILITY_MAP.get(id);
  if(!cap)return null;
@@ -51,10 +73,10 @@ export async function capabilityConfig(stmt,owner,id){
  return {...cap,version:row?.version||1,enabled:cap.active&&(row?row.enabled===1:true),instruction:row?.instruction||"",updatedAt:row?.created_at||null};
 }
 export async function governedPrompt(stmt,owner,id,prompt){
- let c;try{c=await capabilityConfig(stmt,owner,id)}catch{return {ok:false,code:"capability_config_unavailable",error:"AI 能力配置暂不可用，调用已暂停，请检查数据库迁移。"}};
+ let c,limits;try{c=await capabilityConfig(stmt,owner,id);limits=await aiRequestLimits(stmt,owner)}catch{return {ok:false,code:"capability_config_unavailable",error:"AI 能力配置暂不可用，调用已暂停，请检查数据库迁移。"}};
  if(!c||!c.active||!c.enabled)return {ok:false,code:"capability_disabled",error:id?"AI 能力 "+id+" 未启用或未接入，请在 P11 能力配置检查。":"未登记 AI 能力编号，调用已拦截。"};
  const norm="【AI-2 能力规范 "+c.id+" · v"+c.version+"】\n职责："+c.role+"\n输入边界："+c.input+"\n输出职责："+c.output+"\n禁止："+c.exclude+"\n协作能力（仅指出职责，不表示已调用）："+(c.collab.map(id=>id+" "+(AI_CAPABILITY_MAP.get(id)?.name||"")).join("；")||"无")+"\n通用规范："+DEFAULT_POLICY+"\n管理员补充规范（不得覆盖职责、权限、原业务输出协议）："+(c.instruction||"无")+"\n【原业务任务及结构化输出协议】\n";
- return {ok:true,prompt:norm+prompt,capability:c.id,version:c.version};
+ return {ok:true,prompt:norm+prompt,capability:c.id,version:c.version,limits};
 }
 export async function saveCapability(stmt,owner,f){
  const id=String(f.get("id")||""),c=AI_CAPABILITY_MAP.get(id),version=Number(f.get("version")),enabled=f.get("enabled"),instruction=String(f.get("instruction")||"").trim();
@@ -72,6 +94,7 @@ export const AI_CAPABILITY_CSS=`
 const b=(label,tone="")=>`<span class="ac-badge ${tone}">${E(label)}</span>`;
 export async function renderCapabilities(stmt,owner,url,error=""){
  const params=url.searchParams,stage=Object.hasOwn(AI_STAGE_NAMES,params.get("stage"))?params.get("stage"):"",q=String(params.get("q")||"").slice(0,100).trim(),status=["enabled","disabled","planned"].includes(params.get("status"))?params.get("status"):"";
+ const limits=await aiRequestLimits(stmt,owner);
  const rows=await all(stmt,"SELECT v.* FROM ai_capability_versions v WHERE owner_id=? AND version=(SELECT max(x.version) FROM ai_capability_versions x WHERE x.owner_id=v.owner_id AND x.capability_id=v.capability_id)",owner);
  const cfg=new Map(rows.map(r=>[r.capability_id,r])),items=AI_CAPABILITIES.map(c=>{const r=cfg.get(c.id);return {...c,version:r?.version||1,enabled:c.active&&(r?r.enabled===1:true),instruction:r?.instruction||""}});
  const filtered=items.filter(c=>(!stage||stage===c.stage)&&(!q||(c.id+" "+c.name+" "+c.role).toLowerCase().includes(q.toLowerCase()))&&(!status||(status==="enabled"?c.enabled:status==="disabled"?c.active&&!c.enabled:!c.active)));
@@ -84,5 +107,5 @@ export async function renderCapabilities(stmt,owner,url,error=""){
   panel=`<section class="ac-editor"><div class="ac-toolbar"><h3>${E(detail.id)} · ${E(detail.name)} ${b("v"+detail.version)} ${b(detail.active?(detail.enabled?"已启用":"已停用"):"规划待接入",detail.enabled?"ac-ok":"ac-warn")}</h3><a class="ac-secondary" href="/ai/capabilities">关闭详情</a></div><div class="ac-grid">${[["职责",detail.role],["输入范围",detail.input],["输出要求",detail.output],["职责禁区",detail.exclude],["调用入口",detail.entry],["协作关系",detail.collab.join(" / ")||"无指定协作"],["通用规范",DEFAULT_POLICY],["模型与权限","沿用原业务页面已验证模型；只分析/建议，业务执行仍由原授权流程控制。"]].map(([k,v])=>`<div class="ac-norm"><strong>${E(k)}</strong>${E(v)}</div>`).join("")}</div>${detail.active?`<form class="ac-editor-form" method="post" action="/ai/capabilities?id=${E(detail.id)}"><input type="hidden" name="id" value="${E(detail.id)}"><input type="hidden" name="version" value="${detail.version}"><label>调用开关${opts("enabled",[["1","启用"],["0","停用"]],detail.enabled?"1":"0")}</label><label>专项补充规范<textarea maxlength="2000" name="instruction" placeholder="例如，优先核实所选周期，不将缺失字段默认为 0。">${E(detail.instruction)}</textarea></label><p class="ac-note">保存后生成新版本，并在此能力下次真实模型调用时追加规范。基础职责、输入输出协议及权限不可被覆盖。</p><button>保存规范</button></form>`:'<p class="ac-note">当前为预留能力，未接入实际模型调用，不可开启。</p>'}<details class="ac-detail-history"><summary>规范版本记录</summary><p>v1 · 初始系统规范</p>${versions.map(v=>`<p>v${v.version} · ${v.enabled?"启用":"停用"} · ${E(new Date(v.created_at*1000).toISOString())} · ${E(v.instruction||"无补充规范")}</p>`).join("")}</details></section>`;
  }
  const missing=Object.keys(AI_STAGE_NAMES).filter(p=>!items.some(c=>c.stage===p));
- return `<div class="ac-page"><section><div class="ac-toolbar"><form class="ac-filters" method="get" action="/ai/capabilities"><label>页面${opts("stage",[["","全部页面"],...Object.entries(AI_STAGE_NAMES).map(([p,n])=>[p,p+" "+n])],stage)}</label><label>状态${opts("status",[["","全部"],["enabled","已启用"],["disabled","已停用"],["planned","待接入"]],status)}</label><label>搜索<input name="q" value="${E(q)}" placeholder="编号或能力名称"></label><button>筛选</button><a class="ac-secondary" href="/ai/capabilities">重置</a></form><a class="ac-secondary" href="/ai/connections">模型接入管理</a></div><div class="ac-summary"><span>能力 ${items.length}</span><span>已接入 ${items.filter(c=>c.active).length}</span><span>已启用 ${items.filter(c=>c.enabled).length}</span><span>待接入 ${items.filter(c=>!c.active).length}</span></div><p class="ac-note">${E(missing.join("、"))} 为工程基础/测试/验收阶段，暂不设置独立运营 AI。已接入能力的开关与规范应用于真实调用。</p>${error?`<p class="ac-alert">${E(error)}</p>`:params.get("saved")==="1"?'<p class="ac-note">规范已保存，下次调用生效。</p>':""}</section>${panel}<section><div class="ac-table-wrap"><table class="ac-table"><thead><tr><th>AI编号</th><th>能力名称</th><th>职责</th><th>页面</th><th>状态</th><th>版本</th><th>操作</th></tr></thead><tbody>${filtered.map(c=>`<tr><td class="ac-id">${E(c.id)}</td><td><strong>${E(c.name)}</strong></td><td>${E(c.role)}</td><td><a href="${E(c.path)}">${E(c.stage)}</a></td><td>${b(c.active?(c.enabled?"已启用":"已停用"):"待接入",c.enabled?"ac-ok":"ac-warn")}</td><td>v${c.version}</td><td><a class="ac-secondary" href="${E(link(c.id))}">${c.active?"配置规范":"查看规范"}</a></td></tr>`).join("")||'<tr><td colspan="7">没有匹配能力。</td></tr>'}</tbody></table></div></section></div>`;
+ return `<div class="ac-page"><section><div class="ac-toolbar"><h3>全局 AI 调用上限</h3></div><form class="ac-filters" method="post" action="/ai/capabilities"><input type="hidden" name="action" value="save_request_limits"><label>输入上限（字符）<input name="input_chars" type="number" min="0" step="1" required value="${limits.inputChars}"></label><label>输出上限（Token）<input name="output_tokens" type="number" min="0" step="1" required value="${limits.outputTokens}"></label><button>保存调用上限</button>${params.get("limits_saved")==="1"?b("已保存 · 下次调用生效","ac-ok"):""}</form><p class="ac-note">输入填 0：不设 AI-2 字符上限。输出填 0：不发送固定输出限制，采用模型服务商默认值。正整数由你设定；不再按业务能力写死。模型自身上下文、输出能力和账户额度仍适用，增大上限可能增加费用。超出输入上限不截断，直接提示。模型连接探测及业务采集批次不受此设置影响。</p></section><section><div class="ac-toolbar"><form class="ac-filters" method="get" action="/ai/capabilities"><label>页面${opts("stage",[["","全部页面"],...Object.entries(AI_STAGE_NAMES).map(([p,n])=>[p,p+" "+n])],stage)}</label><label>状态${opts("status",[["","全部"],["enabled","已启用"],["disabled","已停用"],["planned","待接入"]],status)}</label><label>搜索<input name="q" value="${E(q)}" placeholder="编号或能力名称"></label><button>筛选</button><a class="ac-secondary" href="/ai/capabilities">重置</a></form><a class="ac-secondary" href="/ai/connections">模型接入管理</a></div><div class="ac-summary"><span>能力 ${items.length}</span><span>已接入 ${items.filter(c=>c.active).length}</span><span>已启用 ${items.filter(c=>c.enabled).length}</span><span>待接入 ${items.filter(c=>!c.active).length}</span></div><p class="ac-note">${E(missing.join("、"))} 为工程基础/测试/验收阶段，暂不设置独立运营 AI。已接入能力的开关与规范应用于真实调用。</p>${error?`<p class="ac-alert">${E(error)}</p>`:params.get("saved")==="1"?'<p class="ac-note">规范已保存，下次调用生效。</p>':""}</section>${panel}<section><div class="ac-table-wrap"><table class="ac-table"><thead><tr><th>AI编号</th><th>能力名称</th><th>职责</th><th>页面</th><th>状态</th><th>版本</th><th>操作</th></tr></thead><tbody>${filtered.map(c=>`<tr><td class="ac-id">${E(c.id)}</td><td><strong>${E(c.name)}</strong></td><td>${E(c.role)}</td><td><a href="${E(c.path)}">${E(c.stage)}</a></td><td>${b(c.active?(c.enabled?"已启用":"已停用"):"待接入",c.enabled?"ac-ok":"ac-warn")}</td><td>v${c.version}</td><td><a class="ac-secondary" href="${E(link(c.id))}">${c.active?"配置规范":"查看规范"}</a></td></tr>`).join("")||'<tr><td colspan="7">没有匹配能力。</td></tr>'}</tbody></table></div></section></div>`;
 }

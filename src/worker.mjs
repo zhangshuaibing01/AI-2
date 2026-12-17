@@ -1,4 +1,4 @@
-import {AI_CAPABILITY_CSS,capabilityForAction,governedPrompt,renderCapabilities,saveCapability} from "./ai_capabilities.mjs";
+import {AI_CAPABILITY_CSS,capabilityForAction,governedPrompt,renderCapabilities,saveCapability,saveAiRequestLimits,applyAiRequestLimits} from "./ai_capabilities.mjs";
 import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,handleK00Action,K00_CSS} from "./k00.mjs";
 import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Data, handleP03Action, renderP03Page} from "./plans.mjs";
 import {handleP04Action, renderMarketPage} from "./market.mjs";
@@ -1111,8 +1111,9 @@ async function analyzeTask(request, stmt, owner, master, url) {
   const openai = row.provider === "OpenAI";
   const address = ark ? "https://ark.cn-beijing.volces.com/api/v3/responses" : openai ? "https://api.openai.com/v1/chat/completions" : "https://api.deepseek.com/chat/completions";
   const payload = ark
-    ? {model:row.model, stream:false, thinking:{type:"disabled"}, max_output_tokens:1200, input:[{role:"user", content:[{type:"input_text", text:prompt}]}]}
-    : {model:row.model, messages:[{role:"system", content:"你只输出合法 JSON，不要输出 Markdown。"},{role:"user", content:prompt}], [openai ? "max_completion_tokens" : "max_tokens"]:1200};
+    ? {model:row.model, stream:false, thinking:{type:"disabled"}, input:[{role:"user", content:[{type:"input_text", text:prompt}]}]}
+    : {model:row.model, messages:[{role:"system", content:"你只输出合法 JSON，不要输出 Markdown。"},{role:"user", content:prompt}]};
+  const budget=applyAiRequestLimits(payload,policy.limits,row.provider);if(!budget.ok)return jsonReply({ok:false,message:budget.error});
   let res;
   try {
     res = await fetch(address, {method:"POST", redirect:"error", signal:AbortSignal.timeout(45000), headers:{"Content-Type":"application/json", Authorization:"Bearer "+config.key}, body:JSON.stringify(payload)});
@@ -1802,13 +1803,14 @@ function buildProductPrompt({scope, product, profile, mark, activeTarget, stageT
 数据快照（JSON）：
 ${JSON.stringify(snapshot)}`;
 }
-async function callProductAnalysisModel(row, key, prompt) {
+async function callProductAnalysisModel(row, key, prompt, limits) {
   const ark = row.provider === "火山方舟";
   const openai = row.provider === "OpenAI";
   const address = ark ? "https://ark.cn-beijing.volces.com/api/v3/responses" : openai ? "https://api.openai.com/v1/chat/completions" : "https://api.deepseek.com/chat/completions";
   const payload = ark
-    ? {model:row.model, stream:false, thinking:{type:"disabled"}, max_output_tokens:2400, input:[{role:"user", content:[{type:"input_text", text:prompt}]}]}
-    : {model:row.model, messages:[{role:"system", content:"你只输出合法 JSON，不要输出 Markdown。"}, {role:"user", content:prompt}], [openai ? "max_completion_tokens" : "max_tokens"]:2400};
+    ? {model:row.model, stream:false, thinking:{type:"disabled"}, input:[{role:"user", content:[{type:"input_text", text:prompt}]}]}
+    : {model:row.model, messages:[{role:"system", content:"你只输出合法 JSON，不要输出 Markdown。"}, {role:"user", content:prompt}]};
+  const budget=applyAiRequestLimits(payload,limits,row.provider);if(!budget.ok)return budget;
   let res;
   try {
     res = await fetch(address, {method:"POST", redirect:"error", signal:AbortSignal.timeout(45000), headers:{"Content-Type":"application/json", Authorization:"Bearer " + key}, body:JSON.stringify(payload)});
@@ -1837,22 +1839,22 @@ async function callProductAnalysisModel(row, key, prompt) {
   if (!report) return {ok:false, error:"AI 返回内容无法解析为结构化运营报告，请重试。"};
   return {ok:true, report};
 }
-export async function callP03Model(row, key, prompt, maxTokens = 2800, webSearch = false) {
-  const limit = Math.min(6000, Math.max(800, Number(maxTokens) || 2800));
+export async function callP03Model(row, key, prompt, maxTokens = 6000, webSearch = false, limits = {inputChars:0,outputTokens:maxTokens}) {
   const ark = row.provider === "火山方舟";
   const openai = row.provider === "OpenAI";
   if(webSearch&&!ark)return {ok:false,code:"search_unavailable",error:"当前模型未接入联网搜索；请使用支持联网工具的火山方舟模型。"};
   const address = ark ? "https://ark.cn-beijing.volces.com/api/v3/responses" : openai ? "https://api.openai.com/v1/chat/completions" : "https://api.deepseek.com/chat/completions";
   const payload = ark
-    ? {model:row.model, stream:false, thinking:{type:"disabled"}, max_output_tokens:limit, input:[{role:"user", content:[{type:"input_text", text:prompt}]}]}
-    : {model:row.model, messages:[{role:"system", content:"你只输出合法 JSON，不要输出 Markdown。"}, {role:"user", content:prompt}], [openai ? "max_completion_tokens" : "max_tokens"]:limit};
+    ? {model:row.model, stream:false, thinking:{type:"disabled"}, input:[{role:"user", content:[{type:"input_text", text:prompt}]}]}
+    : {model:row.model, messages:[{role:"system", content:"你只输出合法 JSON，不要输出 Markdown。"}, {role:"user", content:prompt}]};
   if(webSearch){
     // Discovery requires a real search. Do not rely on the model's default auto tool selection.
     delete payload.thinking;
     payload.tools=[{type:"web_search",limit:10,max_keyword:2}];
-    payload.tool_choice="required";payload.max_tool_calls=2;payload.max_output_tokens=Math.max(limit,3000);
+    payload.tool_choice="required";payload.max_tool_calls=2;
     payload.input[0].content[0].text="必须调用 web_search 实际搜索公开网络，回答列出真实搜索引文及对应网址；不要用记忆中的网址代替搜索结果。\n"+prompt;
   }
+  const budget=applyAiRequestLimits(payload,limits,row.provider);if(!budget.ok)return budget;
   let res;
   try {
     res = await fetch(address, {method:"POST", redirect:"error", signal:AbortSignal.timeout(60000), headers:{"Content-Type":"application/json", Authorization:"Bearer " + key}, body:JSON.stringify(payload)});
@@ -1900,7 +1902,7 @@ const makeP03ModelCaller = (stmt, owner, master, scope, defaultCapability = "") 
   let config;
   try { config = await decryptConfig(master, [owner, "model", row.model], row.encrypted_config); } catch { return {ok:false, code:"decrypt", provider:row.provider, model:row.model, error:"模型配置无法读取，请重新连接模型。"}; }
   if (!config || typeof config.key !== "string" || !config.key) return {ok:false, code:"decrypt", provider:row.provider, model:row.model, error:"模型配置无法读取，请重新连接模型。"};
-  return await callP03Model(row, config.key, policy.prompt, maxTokens, webSearch);
+  return await callP03Model(row, config.key, policy.prompt, maxTokens, webSearch, policy.limits);
 };
 function buildProductProcess({histories, stageTargets, tasks, events, reports, drafts, today}) {
   const taskMap = new Map(tasks.map(task => [task.id, task]));
@@ -2922,7 +2924,7 @@ async function analyzeProduct(request, stmt, owner, master, url, db) {
   await stmt("INSERT INTO tasks(id,owner_id,title,instructions,priority,planned_day,status,customer_id,customer_name,store_id,store_name,product_ref,executor,analysis_json) VALUES(?,?,?,?,2,?,'pending',?,?,?,?,?,'ai','')",
     taskId, owner, title, instructions, today, customerId, scope.customer.name, product.storeId, product.storeName, ref).run();
   await addTaskEvent(stmt, owner, taskId, "created", `W09 发起专项分析（${productAnalysisTypes[analysisType]}）`);
-  const result = await callProductAnalysisModel(row, config.key, policy.prompt);
+  const result = await callProductAnalysisModel(row, config.key, policy.prompt, policy.limits);
   if (!result.ok) {
     await addTaskEvent(stmt, owner, taskId, "note", `专项分析调用失败：${result.error}`.slice(0, 500));
     return fail(result.error);
@@ -3336,7 +3338,7 @@ async function handle(request, db, master, browser) {
         if(request.headers.get("Origin")!==url.origin)return reply("请求来源无效",403);
         if(!request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded"))return reply("表单格式无效",415);
         const f=new URLSearchParams(await request.text());
-        const result=await saveCapability(stmt,session.admin_id,f);
+        const result=f.get("action")==="save_request_limits"?await saveAiRequestLimits(stmt,session.admin_id,f):await saveCapability(stmt,session.admin_id,f);
         if(result.redirect)return redirect(result.redirect);
         error=result.error;status=result.status||400;
         renderUrl=new URL(url);renderUrl.searchParams.set("id",f.get("id")||"");
