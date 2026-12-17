@@ -1,4 +1,4 @@
-import {renderK00,renderK00Review,renderK00Management,handleK00Action,K00_CSS} from "./k00.mjs";
+import {renderK00,renderK00Review,renderK00Management,renderK00Questions,handleK00Action,K00_CSS} from "./k00.mjs";
 import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Data, handleP03Action, renderP03Page} from "./plans.mjs";
 import {handleP04Action, renderMarketPage} from "./market.mjs";
 import {handleP05Action, renderKeywordsPage, KW_CSS} from "./keywords.mjs";
@@ -139,8 +139,8 @@ const modules = [
         "知识管理"
       ],
       [
-        "rules",
-        "规则管理"
+        "questions",
+        "问题管理"
       ],
       [
         "organize",
@@ -3139,7 +3139,10 @@ function knowledgeManagementReply(view,panel,navCollapsed,path,status=200){
     function replace(html){
       const incoming=new DOMParser().parseFromString(html,"text/html").querySelector("[data-ai-management]");
       const current=root();if(!incoming||!current)return false;
-      current.replaceWith(incoming);return true;
+      const selected=new Set([...current.querySelectorAll("[data-knowledge-check]:checked")].map(x=>x.value));
+      current.replaceWith(incoming);
+      for(const check of incoming.querySelectorAll("[data-knowledge-check]"))check.checked=selected.has(check.value);
+      updateSelection();return true;
     }
     function alert(message){
       const current=root();if(!current)return;
@@ -3154,7 +3157,33 @@ function knowledgeManagementReply(view,panel,navCollapsed,path,status=200){
         if(response.ok&&version===revision)replace(await response.text());
       }catch{}finally{polling=false}
     }
+    const checks=()=>[...(root()?.querySelectorAll("[data-knowledge-check]")||[])];
+    const grouped=(box,rows)=>rows.filter(r=>r.dataset.source===box.dataset.source&&(!box.dataset.scene||r.dataset.scene===box.dataset.scene));
+    function updateSelection(){
+      const rows=checks(),count=rows.filter(r=>r.checked).length,current=root();if(!current)return;
+      const master=current.querySelector("[data-select-all]");
+      if(master){master.checked=rows.length>0&&count===rows.length;master.indeterminate=count>0&&count<rows.length}
+      for(const box of current.querySelectorAll("[data-select-group]")){
+        const children=grouped(box,rows),n=children.filter(r=>r.checked).length;
+        box.checked=children.length>0&&n===children.length;box.indeterminate=n>0&&n<children.length;
+      }
+      const label=current.querySelector("[data-selection-count]");if(label)label.textContent="已选 "+count+" 条";
+      for(const b of current.querySelectorAll("[data-bulk-button]"))b.disabled=!count;
+    }
+    document.addEventListener("change",event=>{
+      const box=event.target;if(!root()?.contains(box)||!(box instanceof HTMLInputElement))return;
+      if(box.matches("[data-select-all]"))for(const r of checks())r.checked=box.checked;
+      else if(box.matches("[data-select-group]"))for(const r of grouped(box,checks()))r.checked=box.checked;
+      else if(!box.matches("[data-knowledge-check]"))return;
+      updateSelection();
+    });
     document.addEventListener("submit",async event=>{
+      if(event.target?.id==="k00-bulk"){
+        const count=checks().filter(r=>r.checked).length;
+        if(!count){event.preventDefault();return}
+        if(event.submitter?.value==="knowledge_delete"&&!confirm("删除已选 "+count+" 条知识？原文和编号保留，可从已删除列表恢复。"))event.preventDefault();
+        return;
+      }
       const form=event.target;
       if(!(form instanceof HTMLFormElement)||!form.matches("form.k00-ai-form")||!root()?.contains(form))return;
       event.preventDefault();
@@ -3172,7 +3201,7 @@ function knowledgeManagementReply(view,panel,navCollapsed,path,status=200){
       }catch{alert("请求连接中断，请刷新或等待状态更新；请勿重复提交。");}
       finally{pending--;if(button)button.disabled=false}
     });
-    setInterval(refresh,2500);
+    updateSelection();setInterval(refresh,2500);
   })();
   </script>`;
   const response=reply(application(view,panel+script,navCollapsed,path),status);
@@ -3185,6 +3214,7 @@ async function handle(request, db, master, browser) {
   const path = url.pathname;
   if (path==="/api/p12/gateway") return handleExternalGateway(request, db);
   const get = request.method==="GET" || request.method==="HEAD";
+  if(path==="/knowledge/rules"&&get)return redirect("/knowledge/manage"+url.search);
   const navCollapsed = isNavCollapsed(request);
   if (get && path==="/") return reply(home);
   if (path!=="/workspace/tasks" && path!=="/workspace/tasks/analyze" && path!=="/workspace/products/mark" && !["/products/profile","/products/stage-target","/products/analyze","/products/report-task"].includes(path) && !views.has(path) && !["/login","/activate","/workspace","/api/session","/logout","/settings","/nav/toggle","/workspace/scope","/workspace/scope/sync"].includes(path)) return reply("页面不存在",404);
@@ -3198,7 +3228,7 @@ async function handle(request, db, master, browser) {
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
   const integrationPaths = ["/integrations","/integrations/connections","/integrations/stores","/integrations/mapping","/integrations/permissions","/integrations/history"];
-  if ((request.method==="POST" && ["/products/plan","/products/market","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/rules","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
+  if ((request.method==="POST" && ["/products/plan","/products/market","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/questions","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));
@@ -3212,7 +3242,16 @@ async function handle(request, db, master, browser) {
       }
       if(get)return reply(application(views.get(path),await renderK00(db,session.admin_id,url),navCollapsed,path));
     }
-    if (["/knowledge/review","/knowledge/rules","/knowledge/manage","/knowledge"].includes(path)) {
+    if(path==="/knowledge/questions"){
+      if(request.method==="POST"){
+        const result=await handleK00Action(db,session.admin_id,request,browser);
+        if(result.redirect)return redirect(result.redirect);
+        if(result.status===403||result.status===415)return reply(escapeText(result.error),result.status);
+        return reply(application(views.get(path),await renderK00Questions(db,session.admin_id,url,result.error),navCollapsed,path),result.status||400);
+      }
+      if(get)return reply(application(views.get(path),await renderK00Questions(db,session.admin_id,url),navCollapsed,path));
+    }
+    if (["/knowledge/review","/knowledge/manage","/knowledge"].includes(path)) {
       if(request.method==="POST"){
         const result=await handleK00Action(db,session.admin_id,request,browser,async args=>makeP03ModelCaller(stmt,session.admin_id,master,{modelRows:(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC,model",session.admin_id).all()).results})(args));
         if(result.redirect)return redirect(result.redirect);

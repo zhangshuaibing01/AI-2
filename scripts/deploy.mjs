@@ -77,6 +77,11 @@ const applicabilityMigration=await readFile("migrations/0023_k00_applicability.s
 const applicabilityMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:applicabilityMigration})});
 if(!applicabilityMigrated.ok||!(await applicabilityMigrated.json()).success)throw Error("K00 applicability migration failed: HTTP "+applicabilityMigrated.status);
 console.log("K00 applicability migration verified");
+const catalogMigration=await readFile("migrations/0024_k00_knowledge_questions.sql","utf8");
+const catalogMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:catalogMigration})});
+const catalogResult=await catalogMigrated.json();
+if(!catalogMigrated.ok||!catalogResult.success)throw Error("K00 knowledge catalog migration failed: HTTP "+catalogMigrated.status+" "+JSON.stringify(catalogResult.errors||[]).slice(0,500));
+console.log("K00 knowledge catalog and question migration verified");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

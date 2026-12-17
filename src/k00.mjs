@@ -381,20 +381,100 @@ export function normalizeApplicability(item,row){
  }
  return {outcome:item.outcome,reason,quote,mappings:valid};
 }
-const managementPath=p=>p==="/knowledge/rules"?p:"/knowledge/manage";
+const managementPath=()=>"/knowledge/manage";
+const knowledgeNo=n=>"K"+String(n).padStart(6,"0");
+const questionNo=n=>"Q"+String(n).padStart(6,"0");
+const catalogStates={active:"正常",archived:"已归档",deleted:"已删除"};
+const catalogFilter=value=>Object.hasOwn(catalogStates,value)?value:"active";
+const pageFilter=value=>["applicable","not_applicable","uncertain",...Object.keys(stageCatalog)].includes(value)?value:"all";
+const jsonArray=value=>{try{const x=JSON.parse(value||"[]");return Array.isArray(x)?x:[]}catch{return []}};
+async function ensureCatalog(db,owner){
+ await run(db,"INSERT OR IGNORE INTO k00_knowledge_catalog(owner_id,rule_key,created_at) SELECT c.owner_id,c.rule_key,min(c.created_at) FROM k00_rule_candidates c WHERE c.owner_id=? AND c.state<>'rejected' AND NOT EXISTS(SELECT 1 FROM k00_knowledge_catalog k WHERE k.owner_id=c.owner_id AND k.rule_key=c.rule_key) GROUP BY c.owner_id,c.rule_key ORDER BY min(c.created_at),c.rule_key",owner);
+}
+function catalogQuery(params){
+ const p=new URLSearchParams();
+ for(const key of ["catalog","scope","knowledge_no"]){const value=params?.get(key);if(value)p.set(key,value)}
+ return p.toString()?"&"+p.toString():"";
+}
+function catalogMatches(r,scope){
+ if(scope==="all")return true;
+ if(scope.startsWith("P"))return r.judgment?.outcome==="applicable"&&r.judgment.mappings.some(m=>m.module===scope);
+ return r.judgment?.outcome===scope;
+}
+async function manageBulk(db,owner,f,request){
+ await ensureCatalog(db,owner);
+ const ids=[...new Set(f.getAll("knowledge_ids").map(Number))];
+ if(!ids.length||ids.length>1000||ids.some(n=>!Number.isSafeInteger(n)||n<1))return {status:400,error:"请选择要处理的知识（最多1000条）。"};
+ const state={knowledge_delete:"deleted",knowledge_archive:"archived",knowledge_restore:"active"}[f.get("action")];
+ const encoded=JSON.stringify(ids);
+ const available=await one(db,"SELECT count(*) n FROM k00_knowledge_catalog WHERE owner_id=? AND number IN (SELECT value FROM json_each(?))",owner,encoded);
+ if(available.n!==ids.length)return {status:409,error:"部分知识不存在或不属于当前账号，请刷新。"};
+ if(state){
+  const result=await run(db,"UPDATE k00_knowledge_catalog SET state=?,updated_at=unixepoch() WHERE owner_id=? AND number IN (SELECT value FROM json_each(?)) AND state<>?",state,owner,encoded,state);
+  return {redirect:appReturn("/knowledge/manage",appFilter(f.get("ai_status")),"&notice=bulk&count="+result.meta.changes,new URL(request.url).searchParams)};
+ }
+ if(f.get("action")==="knowledge_disable_ai"){
+  await run(db,"INSERT INTO k00_applicability_switches(candidate_id,owner_id,enabled) SELECT c.id,c.owner_id,0 FROM k00_rule_candidates c JOIN k00_knowledge_catalog k ON k.owner_id=c.owner_id AND k.rule_key=c.rule_key WHERE k.owner_id=? AND k.number IN (SELECT value FROM json_each(?)) ON CONFLICT(candidate_id) DO UPDATE SET enabled=0,updated_at=unixepoch() WHERE owner_id=excluded.owner_id",owner,encoded);
+  return {redirect:appReturn("/knowledge/manage",appFilter(f.get("ai_status")),"&notice=disabled",new URL(request.url).searchParams)};
+ }
+ return {status:400,error:"未知批量操作。"};
+}
+async function manageQuestion(db,owner,f){
+ const action=f.get("action"),id=Number(f.get("number"));
+ if(action==="question_delete"||action==="question_restore"){
+  if(!Number.isSafeInteger(id)||id<1)return {status:400,error:"问题编号无效。"};
+  const r=await run(db,"UPDATE k00_questions SET deleted_at="+(action==="question_delete"?"unixepoch()":"NULL")+",updated_at=unixepoch() WHERE owner_id=? AND number=?",owner,id);
+  return r.meta.changes?{redirect:"/knowledge/questions"}:{status:404,error:"问题不存在。"};
+ }
+ const question=String(f.get("question")||"").trim();
+ const modules=[...new Set(f.getAll("modules"))],knowledge=[...new Set(f.getAll("knowledge_ids").map(Number))];
+ if(!question||question.length>500||modules.some(m=>!Object.hasOwn(stageCatalog,m))||knowledge.length>1000||knowledge.some(n=>!Number.isSafeInteger(n)||n<1))return {status:400,error:"请填写有效问题、页面及知识编号。"};
+ await ensureCatalog(db,owner);
+ if(knowledge.length){
+  const k=await one(db,"SELECT count(*) n FROM k00_knowledge_catalog WHERE owner_id=? AND number IN (SELECT value FROM json_each(?))",owner,JSON.stringify(knowledge));
+  if(k.n!==knowledge.length)return {status:409,error:"存在无效的知识编号。"};
+ }
+ if(action==="question_create")await run(db,"INSERT INTO k00_questions(owner_id,question,modules_json,knowledge_json) VALUES(?,?,?,?)",owner,question,JSON.stringify(modules),JSON.stringify(knowledge));
+ else if(action==="question_update"){
+  const r=await run(db,"UPDATE k00_questions SET question=?,modules_json=?,knowledge_json=?,updated_at=unixepoch() WHERE owner_id=? AND number=? AND deleted_at IS NULL",question,JSON.stringify(modules),JSON.stringify(knowledge),owner,id);
+  if(!r.meta.changes)return {status:404,error:"问题不存在或已删除。"};
+ }else return {status:400,error:"未知问题操作。"};
+ return {redirect:"/knowledge/questions"};
+}
+export async function renderK00Questions(db,owner,url,error=""){
+ try{
+  await ensureCatalog(db,owner);
+  const [questions,rows,catalog]=await Promise.all([all(db,"SELECT * FROM k00_questions WHERE owner_id=? ORDER BY number",owner),applicabilityRows(db,owner,false,true),all(db,"SELECT * FROM k00_knowledge_catalog WHERE owner_id=? ORDER BY number",owner)]);
+  const edit=questions.find(q=>q.number===Number(url.searchParams.get("edit"))&&!q.deleted_at),deleted=url.searchParams.get("state")==="deleted";
+  const map=new Map(rows.map(r=>[r.knowledgeNumber,r])),catalogMap=new Map(catalog.map(r=>[r.number,r]));
+  const selectedModules=jsonArray(edit?.modules_json),selectedKnowledge=jsonArray(edit?.knowledge_json);
+  const knowledgeLinks=ids=>ids.length?ids.map(n=>{
+   const c=catalogMap.get(n),r=map.get(n),state=c?.state||"deleted";
+   return `<p><a href="/knowledge/manage?catalog=${state}&amp;knowledge_no=${knowledgeNo(n)}">${knowledgeNo(n)}</a> ${E(r?.title||"历史知识")} ${state!=="active"?badge(catalogStates[state],"warn"):!r?badge("暂无有效版本","warn"):""}</p>`
+  }).join(""):badge("待关联","warn");
+  const options=catalog.filter(c=>c.state==="active"&&map.has(c.number)||selectedKnowledge.includes(c.number)).map(c=>`<option value="${c.number}"${selectedKnowledge.includes(c.number)?" selected":""}>${knowledgeNo(c.number)} · ${E(map.get(c.number)?.title||"历史知识")}${c.state!=="active"?" · "+catalogStates[c.state]:""}</option>`).join("");
+  const editor=`<section class="k00-section"><div class="k00-head"><h3>${edit?"编辑 "+questionNo(edit.number):"新增问题"}</h3>${edit?'<a href="/knowledge/questions" class="k00-secondary">取消编辑</a>':""}</div><form class="k00-form" action="/knowledge/questions" method="post">${hidden("action",edit?"question_update":"question_create")}${edit?hidden("number",edit.number):""}<label class="k00-wide">问题内容<textarea name="question" required maxlength="500" rows="2" placeholder="例如：某某产品目前处于什么运营阶段？">${E(edit?.question||"")}</textarea></label><fieldset class="k00-wide k00-question-pages"><legend>需要调用的页面（可多选）</legend>${Object.entries(stageNames).map(([p,n])=>`<label><input type="checkbox" name="modules" value="${p}"${selectedModules.includes(p)?" checked":""}> ${p} ${E(n)}</label>`).join("")}</fieldset><label class="k00-wide">需要调用的知识编号（可多选，Ctrl/⌘ + 点击）<select name="knowledge_ids" multiple size="6">${options}</select></label><button type="submit">${edit?"保存修改":"新增问题"}</button></form></section>`;
+  const shown=questions.filter(q=>!!q.deleted_at===deleted);
+  const actions=q=>deleted?`<form method="post" action="/knowledge/questions">${hidden("action","question_restore")}${hidden("number",q.number)}<button>恢复</button></form>`:`<a class="k00-secondary" href="/knowledge/questions?edit=${q.number}">编辑</a><form method="post" action="/knowledge/questions" class="k00-inline">${hidden("action","question_delete")}${hidden("number",q.number)}<button class="k00-secondary">删除</button></form>`;
+  return `<div class="k00"><section class="k00-hero"><div class="k00-head"><div><h2>问题管理</h2><p class="k00-muted">登记运营问题及其所需调用的页面和知识编号，不生成答案。</p></div><a class="k00-secondary" href="/knowledge/manage">知识管理</a></div>${error?`<p class="k00-alert">${E(error)}</p>`:""}</section>${editor}<section class="k00-section"><div class="k00-head"><h3>问题列表</h3><div class="k00-links"><a class="${!deleted?"k00-primary":"k00-secondary"}" href="/knowledge/questions">正常 (${questions.filter(q=>!q.deleted_at).length})</a><a class="${deleted?"k00-primary":"k00-secondary"}" href="/knowledge/questions?state=deleted">已删除 (${questions.filter(q=>q.deleted_at).length})</a></div></div>${shown.length?table(["问题编号","问题内容","需调用页面","需调用知识编号","操作"],shown.map(q=>[questionNo(q.number),E(q.question),jsonArray(q.modules_json).map(p=>badge(p+" "+(stageNames[p]||""))).join(" ")||badge("待关联","warn"),knowledgeLinks(jsonArray(q.knowledge_json)),actions(q)])):empty("暂无问题","请登记问题并选择所需页面与知识编号。")}</section></div>`;
+ }catch{return '<div class="k00"><p class="k00-alert">问题管理数据暂不可用，请检查数据库迁移。</p></div>'}
+}
+
 const appFilter=f=>["judged","unjudged"].includes(f)?f:"all";
-const appReturn=(path,filter,more="")=>managementPath(path)+"?ai_status="+appFilter(filter)+more;
-async function applicabilityRows(db,owner,publishedOnly){
- const rows=(await ruleRows(db,owner,publishedOnly)).filter(r=>r.state!=="rejected");
+const appReturn=(path,filter,more="",params)=>managementPath(path)+"?ai_status="+appFilter(filter)+catalogQuery(params)+more;
+async function applicabilityRows(db,owner,publishedOnly=false,includeInactive=false){
+ await ensureCatalog(db,owner);
+ const rows=(await ruleRows(db,owner,publishedOnly,true)).filter(r=>r.state!=="rejected");
  // The knowledge view uses current approved records and pending candidates, without duplicating older published versions.
  const latest=new Map();
  for(const r of rows)if(r.state==="approved"&&(!latest.has(r.rule_key)||latest.get(r.rule_key)<r.version))latest.set(r.rule_key,r.version);
  const current=rows.filter(r=>r.state!=="approved"||r.version===latest.get(r.rule_key));
- const [groups,switches,results,runs]=await Promise.all([
+ const [groups,switches,results,runs,catalog]=await Promise.all([
   all(db,"SELECT * FROM k00_applicability_groups WHERE owner_id=?",owner),
   all(db,"SELECT * FROM k00_applicability_switches WHERE owner_id=?",owner),
   all(db,"SELECT * FROM k00_applicability_results WHERE owner_id=?",owner),
-  all(db,"SELECT id,target_id,state,created_at,finished_at,plan_json,result_json FROM k00_ai_runs WHERE owner_id=? AND kind='applicability' ORDER BY created_at DESC,id DESC LIMIT 1000",owner)
+  all(db,"SELECT id,target_id,state,created_at,finished_at,plan_json,result_json FROM k00_ai_runs WHERE owner_id=? AND kind='applicability' ORDER BY created_at DESC,id DESC LIMIT 1000",owner),
+  all(db,"SELECT * FROM k00_knowledge_catalog WHERE owner_id=?",owner)
  ]);
  const key=(s,c)=>s+"\n"+c;
  const gm=new Map(groups.map(g=>[key(g.source_id,g.scenario),g.enabled]));
@@ -417,10 +497,12 @@ async function applicabilityRows(db,owner,publishedOnly){
    attempts.set(id,{status,runId:a.id,at:a.created_at,legacy});
   }
  }
- return current.map(r=>{const cls=rowClassification(r),groupEnabled=!!gm.get(key(r.source_id,cls.scenario)),individual=sm.get(r.id),res=rm.get(r.id);let judgment=null;if(res&&res.content_hash===r.content_hash){try{judgment=JSON.parse(res.payload_json)}catch{}}return {...r,cls,groupEnabled,enabled:individual===undefined?groupEnabled:!!individual,judgment,judgmentAt:res?.analyzed_at,judgmentRun:res?.run_id,attempt:attempts.get(r.id)}});
+ const catalogMap=new Map(catalog.map(k=>[k.rule_key,k]));
+ const unique=new Map();for(const r of current){const old=unique.get(r.rule_key);if(!old||r.state==="approved"&&old.state!=="approved"||r.state===old.state&&(r.version||0)>(old.version||0))unique.set(r.rule_key,r)}
+ return [...unique.values()].filter(r=>includeInactive||catalogMap.get(r.rule_key)?.state==="active").map(r=>{const k=catalogMap.get(r.rule_key);const cls=rowClassification(r),groupEnabled=!!gm.get(key(r.source_id,cls.scenario)),individual=sm.get(r.id),res=rm.get(r.id);let judgment=null;if(res&&res.content_hash===r.content_hash){try{judgment=JSON.parse(res.payload_json)}catch{}}return {...r,knowledgeNumber:k?.number,catalogState:k?.state,cls,groupEnabled,enabled:individual===undefined?groupEnabled:!!individual,judgment,judgmentAt:res?.analyzed_at,judgmentRun:res?.run_id,attempt:attempts.get(r.id)}});
 }
 async function performApplicability(db,owner,request,f,callModel){
- const action=f.get("action"),path=managementPath(new URL(request.url).pathname),filter=appFilter(f.get("ai_status")),publishedOnly=path==="/knowledge/rules";
+ const action=f.get("action"),requestUrl=new URL(request.url),path=managementPath(requestUrl.pathname),filter=appFilter(f.get("ai_status")),publishedOnly=false;
  const rows=await applicabilityRows(db,owner,publishedOnly);
  const group=action==="app_group_toggle"||action==="app_group_continue",wholeSource=f.get("scope")==="source";
  const id=String(f.get("id")||"").slice(0,80),scenario=String(f.get("scenario")||"").slice(0,100);
@@ -434,12 +516,12 @@ async function performApplicability(db,owner,request,f,callModel){
    const ids=target.map(r=>r.id);
    await run(db,"DELETE FROM k00_applicability_switches WHERE owner_id=? AND candidate_id IN (SELECT value FROM json_each(?))",owner,JSON.stringify(ids));
   }else await run(db,"INSERT INTO k00_applicability_switches(candidate_id,owner_id,enabled) VALUES(?,?,?) ON CONFLICT(candidate_id) DO UPDATE SET enabled=excluded.enabled,updated_at=unixepoch() WHERE owner_id=excluded.owner_id",id,owner,on?1:0);
-  if(!on)return {redirect:appReturn(path,filter,"&notice=disabled")};
+  if(!on)return {redirect:appReturn(path,filter,"&notice=disabled",requestUrl.searchParams)};
  }
  // Group selection never crosses owner/source/current-version scope. Continue respects individual off overrides.
  let pending=target.filter(r=>!r.judgment&&(action==="app_group_continue"||action==="app_single_retry"?r.enabled:true));
  if(action==="app_single_retry"&&target[0].enabled)pending=target;
- if(!pending.length)return {redirect:appReturn(path,filter,"&notice=nothing")};
+ if(!pending.length)return {redirect:appReturn(path,filter,"&notice=nothing",requestUrl.searchParams)};
  const models=await modelList(db,owner),chosen=models[0];
  if(!chosen||typeof callModel!=="function")return {status:400,error:"AI 分析开关已保存，请先在 P11 连接并验证模型，再继续分析。"};
  const runId=crypto.randomUUID(),selected=pending.slice(0,16),saved=[],failed=[],issues=[];
@@ -461,20 +543,22 @@ async function performApplicability(db,owner,request,f,callModel){
     if(!payload||seen.has(row.id)){failed.push(row.id);continue}
     seen.add(row.id);
     // Re-read effective switches; disabling a group/item during model execution prevents storing a new judgment.
-    const r=await run(db,"INSERT INTO k00_applicability_results(candidate_id,owner_id,content_hash,run_id,outcome,payload_json) SELECT id,owner_id,content_hash,?,?,? FROM k00_rule_candidates c WHERE id=? AND owner_id=? AND content_hash=? AND state<>'rejected' AND coalesce((SELECT enabled FROM k00_applicability_switches x WHERE x.owner_id=c.owner_id AND x.candidate_id=c.id),(SELECT enabled FROM k00_applicability_groups g WHERE g.owner_id=c.owner_id AND g.source_id=c.source_id AND g.scenario=?),0)=1 ON CONFLICT(candidate_id) DO UPDATE SET content_hash=excluded.content_hash,run_id=excluded.run_id,outcome=excluded.outcome,payload_json=excluded.payload_json,analyzed_at=unixepoch() WHERE owner_id=excluded.owner_id",runId,payload.outcome,JSON.stringify(payload),row.id,owner,row.content_hash,row.cls.scenario);
+    const r=await run(db,"INSERT INTO k00_applicability_results(candidate_id,owner_id,content_hash,run_id,outcome,payload_json) SELECT id,owner_id,content_hash,?,?,? FROM k00_rule_candidates c WHERE id=? AND owner_id=? AND content_hash=? AND state<>'rejected' AND EXISTS(SELECT 1 FROM k00_knowledge_catalog k WHERE k.owner_id=c.owner_id AND k.rule_key=c.rule_key AND k.state='active') AND coalesce((SELECT enabled FROM k00_applicability_switches x WHERE x.owner_id=c.owner_id AND x.candidate_id=c.id),(SELECT enabled FROM k00_applicability_groups g WHERE g.owner_id=c.owner_id AND g.source_id=c.source_id AND g.scenario=?),0)=1 ON CONFLICT(candidate_id) DO UPDATE SET content_hash=excluded.content_hash,run_id=excluded.run_id,outcome=excluded.outcome,payload_json=excluded.payload_json,analyzed_at=unixepoch() WHERE owner_id=excluded.owner_id",runId,payload.outcome,JSON.stringify(payload),row.id,owner,row.content_hash,row.cls.scenario);
     if(r.meta.changes)saved.push({candidate_id:row.id,...payload});else failed.push(row.id);
    }
   }
  }catch{issues.push("分析批次中断，已保存的结果不会丢失。");for(const r of selected)if(!failed.includes(r.id)&&!saved.some(x=>x.candidate_id===r.id))failed.push(r.id)}
  const remaining=Math.max(0,pending.length-selected.length),state=saved.length?(failed.length||remaining||issues.length?"partial":"complete"):"failed";
  await run(db,"UPDATE k00_ai_runs SET state=?,note=?,result_json=?,finished_at=unixepoch() WHERE owner_id=? AND id=?",state,`适用性判定成功 ${saved.length} 条，未通过校验/失败 ${failed.length} 条，剩余待批量处理 ${remaining} 条。`,snapshot([]),owner,runId);
- return {redirect:appReturn(path,filter,"&app_run="+encodeURIComponent(runId))};
+ return {redirect:appReturn(path,filter,"&app_run="+encodeURIComponent(runId),requestUrl.searchParams)};
 }
 
 export async function handleK00Action(db,owner,request,browser=null,callModel=null){
  const u=new URL(request.url);if(request.headers.get("Origin")!==u.origin)return {status:403,error:"请求来源无效"};
  if(!(request.headers.get("content-type")||"").startsWith("application/x-www-form-urlencoded"))return {status:415,error:"表单格式无效"};
  const f=new URLSearchParams(await request.text()),a=f.get("action"),v=(n,max=500)=>String(f.get(n)||"").trim().slice(0,max+1),id=v("id",80);
+ if(["knowledge_delete","knowledge_archive","knowledge_restore","knowledge_disable_ai"].includes(a))return u.pathname==="/knowledge/manage"?manageBulk(db,owner,f,request):{status:400,error:"请在知识管理操作。"};
+ if(["question_create","question_update","question_delete","question_restore"].includes(a))return u.pathname==="/knowledge/questions"?manageQuestion(db,owner,f):{status:400,error:"请在问题管理操作。"};
  if(["app_group_toggle","app_group_continue","app_single_toggle","app_single_retry"].includes(a))return performApplicability(db,owner,request,f,callModel);
  if(["requirement_research","source_collect_ai","candidate_structure","batch_structure"].includes(a))return performAI(db,owner,a,id,v("model",200),callModel,browser,f.get("revision"));
  if(a==="source_create"||a==="source_edit"){
@@ -514,7 +598,7 @@ export async function handleK00Action(db,owner,request,browser=null,callModel=nu
    if((c.ai_run_id||"")!==v("ai_run_id",80))return {status:409,error:"规则结构已更新，请刷新审核后再通过。"};
    const r=await run(db,"UPDATE k00_rule_candidates SET state='approved',reviewed_at=unixepoch(),version=(SELECT coalesce(max(version),0)+1 FROM k00_rule_candidates WHERE owner_id=? AND rule_key=?) WHERE id=? AND owner_id=? AND state='pending' AND coalesce((SELECT run_id FROM k00_ai_structures WHERE candidate_id=k00_rule_candidates.id AND owner_id=k00_rule_candidates.owner_id),'')=?",owner,c.rule_key,id,owner,v("ai_run_id",80));
    if(!r.meta.changes)return {status:409,error:"规则已审核，请刷新。"};
-   return {redirect:"/knowledge/rules?published="+encodeURIComponent(id)};
+   return {redirect:"/knowledge/manage?published="+encodeURIComponent(id)};
   }
   await run(db,"UPDATE k00_rule_candidates SET state='rejected',reviewed_at=unixepoch() WHERE id=? AND owner_id=? AND state='pending'",id,owner);
   return {redirect:"/knowledge/review"};
@@ -535,6 +619,7 @@ export async function handleK00Action(db,owner,request,browser=null,callModel=nu
 export const K00_CSS=`
 .k00{display:grid;gap:16px;max-width:1500px;margin:auto;color:#1d2c43}.k00 h2,.k00 h3,.k00 p{margin:0}.k00 .k00-hero,.k00 .k00-section{background:white;border:1px solid #dbe3ee;border-radius:12px;padding:20px}.k00-hero{border-top:3px solid #31588d!important}.k00-head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;flex-wrap:wrap}.k00-head h2{font-size:24px;line-height:1.3;margin-bottom:5px}.k00-muted{color:#61738b;font-size:13px}.k00-links{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.k00 a.k00-primary,.k00 button{display:inline-flex;align-items:center;justify-content:center;padding:8px 12px;border:1px solid #31588d;background:#31588d;color:#fff;border-radius:6px;text-decoration:none;font-size:13px;cursor:pointer}.k00 button:disabled{cursor:not-allowed;background:#e7ecf2;color:#63748a;border-color:#d6dfe9}.k00 a.k00-secondary,.k00 button.k00-secondary{padding:7px 10px;border:1px solid #cbd8e8;border-radius:6px;color:#31588d;background:#fff;text-decoration:none;font-size:13px}.k00-tabbar{display:flex;gap:18px;overflow-x:auto;border-bottom:1px solid #dbe3ee;padding:0 4px}.k00-tabbar a{white-space:nowrap;text-decoration:none;padding:10px 2px;color:#536680;font-size:14px;border-bottom:2px solid transparent}.k00-tabbar a[aria-current=page]{color:#2858a2;border-color:#2858a2;font-weight:700}.k00-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.k00-metric{display:block;background:#fff;border:1px solid #dbe3ee;border-radius:10px;padding:15px;text-decoration:none}.k00-metric small{color:#63748a;display:block}.k00-metric b{font-size:25px;display:block;margin-top:6px;font-variant-numeric:tabular-nums}.k00-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:14px}.k00-note{border:1px solid #e5d3a9;background:#fffbef;color:#76501e;padding:12px;border-radius:8px;font-size:13px}.k00-badge{display:inline-block;padding:3px 8px;font-size:12px;line-height:1.5;border-radius:20px;color:#536680;background:#edf1f6;white-space:nowrap}.k00-badge.warn{background:#fff0d6;color:#8b5600}.k00-badge.ok{background:#e1f4ea;color:#176345}.k00-scroll{overflow:auto;margin-top:12px}.k00 table{width:100%;border-collapse:collapse;text-align:left;font-size:13px;min-width:670px}.k00 th{background:#f4f7fb;color:#526680;white-space:nowrap}.k00 th,.k00 td{padding:11px 9px;border-bottom:1px solid #e4eaf2;vertical-align:top}.k00 tr:last-child td{border-bottom:none}.k00 td a{color:#31588d;overflow-wrap:anywhere}.k00-empty{padding:34px 10px;text-align:center;color:#61738b}.k00-empty strong{color:#23344e}.k00-empty p{margin:6px 0 15px;font-size:13px}.k00-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}.k00-form label{display:grid;gap:5px;font-size:13px;color:#4d617b}.k00-form input,.k00-form select,.k00-form textarea{width:100%;box-sizing:border-box;padding:9px;border:1px solid #c6d2e3;border-radius:6px;background:#fff;color:#1d2c43;font:inherit}.k00-form textarea,.k00-wide{grid-column:1/-1}.k00-form button{justify-self:start}.k00-inline{display:inline-block;margin:2px}.k00-detail{background:#f7f9fc;border-radius:8px;padding:14px;margin-top:12px;overflow-wrap:anywhere}.k00-detail pre{white-space:pre-wrap;font:inherit;margin:8px 0}.k00-capability{display:grid;gap:9px;margin-top:12px}.k00-capability div{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid #e6ebf2;padding-bottom:8px;font-size:13px}.k00-filter{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.k00-filter input{border:1px solid #c6d2e3;border-radius:6px;padding:7px}.k00-alert{background:#fff0e8;padding:12px;border:1px solid #eac2a8;border-radius:8px;color:#8c3b12}.k00 .k00-title{font-size:16px;margin-bottom:3px}@media(max-width:850px){.k00-grid{grid-template-columns:1fr}.k00 .k00-hero,.k00 .k00-section{padding:14px}.k00-form{grid-template-columns:1fr}.k00-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .k00 .k00-switch-line{display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap;vertical-align:middle}.k00 .k00-ai-switch{display:inline-flex;align-items:center;gap:6px;border:1px solid #d5dbe2;border-radius:999px;background:#fff;color:#405268;font-size:12px;padding:5px 9px;white-space:nowrap;min-height:28px}.k00 .k00-ai-switch:hover{background:#f1f5f9}.k00 .k00-ai-switch:focus-visible{outline:2px solid #31588d;outline-offset:2px}.k00 .k00-switch-track{width:32px;height:18px;border-radius:999px;background:#8996a5;display:inline-flex;align-items:center;padding:2px;box-sizing:border-box;transition:background .16s ease;flex:none}.k00 .k00-switch-track:before{content:"";width:14px;height:14px;background:#fff;border-radius:50%;box-shadow:0 1px 2px #0003;transition:transform .16s ease}.k00 .k00-ai-switch[aria-checked="true"] .k00-switch-track{background:#249660}.k00 .k00-ai-switch[aria-checked="true"] .k00-switch-track:before{transform:translateX(14px)}.k00 .k00-ai-status{font-size:12px;white-space:nowrap;color:#64748b}.k00 .k00-ai-status.running{color:#2563a6}.k00 .k00-ai-status.complete{color:#18734b}.k00 .k00-ai-status.failed{color:#b44928}.k00 .k00-ai-switch:disabled{opacity:.7;cursor:wait}.k00 td:last-child{min-width:155px}
+.k00 .k00-check{width:15px;height:15px;accent-color:#31588d;vertical-align:middle;cursor:pointer}.k00 .k00-knowledge-no{white-space:nowrap;font-variant-numeric:tabular-nums;color:#31588d}.k00 .k00-filter{align-items:center;margin:0 0 14px}.k00 .k00-filter select{border:1px solid #c6d2e3;border-radius:6px;padding:7px;background:white;color:#1d2c43}.k00 .k00-filter label{font-size:13px;display:flex;align-items:center;gap:5px}.k00 .k00-bulk-bar{padding:12px 20px}.k00 .k00-bulk-bar [hidden]{display:none}.k00 .k00-question-pages{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:8px;border:1px solid #dbe3ee;border-radius:8px;padding:12px}.k00 .k00-question-pages label{display:flex;gap:7px;align-items:center}.k00 .k00-question-pages input{width:auto}.k00 .k00-question-pages legend{font-size:13px;color:#4d617b}
 `;
 export async function renderK00(db,owner,url,error="",forcedTab=""){
  const tab=tabs.some(([x])=>x===(forcedTab||url.searchParams.get("k00")))?(forcedTab||url.searchParams.get("k00")):"overview";
@@ -584,12 +669,12 @@ async function renderAIHistory(db,owner,url){
    let body=`<section class="k00-section"><div class="k00-head"><div><h3>AI 深度结构化</h3><p class="k00-muted">使用 P11 已验证模型，逐批整理最多 10 条未结构化待审核资料；仅供非官方候选的可选 AI 分析；不用于官方规则翻译。</p></div><div class="k00-links">${models.length?form("batch_structure",modelSelect(),"整理待审核资料","k00-inline"):'<a class="k00-primary" href="/ai/connections">连接 AI 模型</a>'}<a class="k00-secondary" href="/knowledge/organize?k00=ai">采集规则记录</a></div></div></section><section class="k00-section"><h3>AI 研究及整理记录</h3>${aiRuns.length?table(["类型","模型 / 站点","状态","执行时间","说明","操作"],aiRuns.map(r=>[E(r.kind==="applicability"?"AI 适用性判定":aiType[r.kind]||r.kind),E(r.provider+" / "+r.model)+"<br>"+E(r.marketplace),badge(r.state==="running"&&r.created_at<(Date.now()/1000-180)?"执行中断 · 可重试":aiState[r.state]||r.state,r.state==="complete"?"ok":"warn"),date(r.created_at),E(r.note),`<a href="${"/knowledge/review?ai_detail="+encodeURIComponent(r.id)}">查看结果</a>`])):empty("暂无 AI 执行记录","可从研究需求、官方来源或待审核资料发起。")}</section>`;
    if(detail&&detail.kind==="applicability"){
   const result=parse(detail.result_json);
-  body+=`<section class="k00-section"><h3>AI 适用性判定批次详情</h3><p>${E(detail.note)}</p><p>模型：${E(detail.model)} · ${E(date(detail.finished_at||detail.created_at))}</p>${(result.judgments||[]).map(j=>`<div class="k00-detail"><p>${E(j.candidate_id)} · ${E(outcomeLabels[j.outcome]||j.outcome)}</p><p>${E(j.reason)}</p>${(j.mappings||[]).map(m=>`<p>${E(m.module+" · "+m.feature)}：${E(m.scenario)}；${E(m.consideration)}</p>`).join("")}<p>依据：${E(j.quote)}</p></div>`).join("")}<p>${E((result.gaps||[]).join("；"))}</p><a href="/knowledge/rules">返回规则管理</a></section>`;
+  body+=`<section class="k00-section"><h3>AI 适用性判定批次详情</h3><p>${E(detail.note)}</p><p>模型：${E(detail.model)} · ${E(date(detail.finished_at||detail.created_at))}</p>${(result.judgments||[]).map(j=>`<div class="k00-detail"><p>${E(j.candidate_id)} · ${E(outcomeLabels[j.outcome]||j.outcome)}</p><p>${E(j.reason)}</p>${(j.mappings||[]).map(m=>`<p>${E(m.module+" · "+m.feature)}：${E(m.scenario)}；${E(m.consideration)}</p>`).join("")}<p>依据：${E(j.quote)}</p></div>`).join("")}<p>${E((result.gaps||[]).join("；"))}</p><a href="/knowledge/manage">返回知识管理</a></section>`;
  }else if(detail){const plan=parse(detail.plan_json),result=parse(detail.result_json);body+=`<section class="k00-section"><h3>AI 批次详情</h3><div class="k00-detail"><p>状态：${badge(aiState[detail.state]||detail.state)} · 模型：${E(detail.model)}</p><p>${E(detail.note)}</p><p>研究计划：${E(plan.reason||"—")}</p><p>${E((plan.research_points||[]).join("；"))}</p>${(plan.selected||[]).map(x=>`<p>${E(x.label)} · <a href="${E(x.url)}" target="_blank" rel="noopener noreferrer">${E(x.url)}</a></p>`).join("")}<p>证据片段：${E(result.total??0)} 条；新增结构化：${E(result.count??0)} 条；自动发布：${E(result.auto_published??0)} 条；无效输出：${E(result.invalid??0)} 条</p><p>待研究问题：${E((result.gaps||[]).join("；")||"—")}</p><p>${E(result.collection_note||"")}</p><a href="/knowledge/organize?k00=ai">查看采集规则记录</a></div></section>`;}
 
  return body;
 }
-const ruleRows=async(db,owner,publishedOnly=false)=>all(db,"SELECT c.*,s.title source_name,s.archived,s.revision source_revision,a.candidate_id auto_id,m.scenario,m.modules_json,m.language,m.evidence_url,z.payload_json,z.run_id ai_run_id,(SELECT p.id FROM k00_collection_pages p WHERE p.owner_id=c.owner_id AND p.source_id=c.source_id AND p.source_revision=s.revision AND p.url=c.source_url LIMIT 1) page_id FROM k00_rule_candidates c JOIN k00_sources s ON s.id=c.source_id AND s.owner_id=c.owner_id LEFT JOIN k00_auto_publications a ON a.candidate_id=c.id AND a.owner_id=c.owner_id LEFT JOIN k00_rule_metadata m ON m.candidate_id=c.id AND m.owner_id=c.owner_id LEFT JOIN k00_ai_structures z ON z.candidate_id=c.id AND z.owner_id=c.owner_id WHERE c.owner_id=? "+(publishedOnly?"AND c.state='approved' AND c.version=(SELECT max(v.version) FROM k00_rule_candidates v WHERE v.owner_id=c.owner_id AND v.rule_key=c.rule_key AND v.state='approved')":"")+" ORDER BY s.archived,s.title,c.created_at DESC,c.id LIMIT 1000",owner);
+const ruleRows=async(db,owner,publishedOnly=false,unbounded=false)=>all(db,"SELECT c.*,s.title source_name,s.archived,s.revision source_revision,a.candidate_id auto_id,m.scenario,m.modules_json,m.language,m.evidence_url,z.payload_json,z.run_id ai_run_id,(SELECT p.id FROM k00_collection_pages p WHERE p.owner_id=c.owner_id AND p.source_id=c.source_id AND p.source_revision=s.revision AND p.url=c.source_url LIMIT 1) page_id FROM k00_rule_candidates c JOIN k00_sources s ON s.id=c.source_id AND s.owner_id=c.owner_id LEFT JOIN k00_auto_publications a ON a.candidate_id=c.id AND a.owner_id=c.owner_id LEFT JOIN k00_rule_metadata m ON m.candidate_id=c.id AND m.owner_id=c.owner_id LEFT JOIN k00_ai_structures z ON z.candidate_id=c.id AND z.owner_id=c.owner_id WHERE c.owner_id=? "+(publishedOnly?"AND c.state='approved' AND c.version=(SELECT max(v.version) FROM k00_rule_candidates v WHERE v.owner_id=c.owner_id AND v.rule_key=c.rule_key AND v.state='approved')":"")+" ORDER BY s.archived,s.title,c.created_at DESC,c.id"+(unbounded?"":" LIMIT 1000"),owner);
 function rowClassification(r){
  const x=classifyRule(r.title,r.evidence);if(!r.scenario)return x;
  try{const modules=JSON.parse(r.modules_json);return {scenario:r.scenario,modules:Array.isArray(modules)&&modules.length?modules:x.modules}}catch{return x}
@@ -620,11 +705,11 @@ async function renderCollectedRules(db,owner,publishedOnly){
   if(!g.scenarios.has(cls.scenario))g.scenarios.set(cls.scenario,[]);
   g.scenarios.get(cls.scenario).push({...row,cls});
  }
- return `<section class="k00-section"><div class="k00-head"><div><h3>${publishedOnly?"正式规则":"采集规则记录"}</h3><p class="k00-muted">按登记来源 → 应用场景分类；官方规则自动发布。官方中文优先，未取得中文保留原文标记待翻译。</p></div><a class="k00-secondary" href="${publishedOnly?link("ai"):"/knowledge/rules"}">${publishedOnly?"采集规则记录":"规则管理"}</a></div></section>${[...groups.values()].map(g=>`<section class="k00-section"><details open><summary><strong>${E(g.name)}</strong> ${g.archived?badge("已归档"):""} ${badge(g.count+" 条")}</summary>${[...g.scenarios.entries()].map(([scene,items])=>`<details open class="k00-detail"><summary><strong>${E(scene)}</strong> ${badge(items.length+" 条")}</summary>${table(["规则内容","适用页面","官方来源","状态 / 版本","操作"],items.map(r=>[rowContent(r),r.cls.modules.map(m=>badge(m)).join(" ")+(r.cls.scenario.startsWith("通用政策")?"<br><small>业务场景待确认</small>":""),ruleSource(r),ruleState(r),ruleActions(r)]))}</details>`).join("")}</details></section>`).join("")}`;
+ return `<section class="k00-section"><div class="k00-head"><div><h3>${publishedOnly?"正式规则":"采集规则记录"}</h3><p class="k00-muted">按登记来源 → 应用场景分类；官方规则自动发布。官方中文优先，未取得中文保留原文标记待翻译。</p></div><a class="k00-secondary" href="${publishedOnly?link("ai"):"/knowledge/manage"}">${publishedOnly?"采集规则记录" :"知识管理"}</a></div></section>${[...groups.values()].map(g=>`<section class="k00-section"><details open><summary><strong>${E(g.name)}</strong> ${g.archived?badge("已归档"):""} ${badge(g.count+" 条")}</summary>${[...g.scenarios.entries()].map(([scene,items])=>`<details open class="k00-detail"><summary><strong>${E(scene)}</strong> ${badge(items.length+" 条")}</summary>${table(["规则内容","适用页面","官方来源","状态 / 版本","操作"],items.map(r=>[rowContent(r),r.cls.modules.map(m=>badge(m)).join(" ")+(r.cls.scenario.startsWith("通用政策")?"<br><small>业务场景待确认</small>":""),ruleSource(r),ruleState(r),ruleActions(r)]))}</details>`).join("")}</details></section>`).join("")}`;
 }
 
-const appSwitch=(path,filter,action,id,enabled,label,extra="",status="",tone="muted")=>`<div class="k00-switch-line"><form class="k00-inline k00-ai-form" method="post" action="${path}">${hidden("action",action)}${hidden("id",id)}${hidden("ai_status",filter)}${hidden("enabled",enabled?"0":"1")}${extra}<button type="submit" class="k00-ai-switch" role="switch" aria-checked="${enabled?"true":"false"}" aria-label="${E(label)}" title="${enabled?"点击关闭":"点击开启"}"><span class="k00-switch-track" aria-hidden="true"></span><span>${E(label)}</span></button></form><span class="k00-ai-status ${tone}" role="status">${E(status)}</span></div>`;
-const appContinue=(path,filter,action,id,label,extra="")=>`<form class="k00-inline k00-ai-form" method="post" action="${path}">${hidden("action",action)}${hidden("id",id)}${hidden("ai_status",filter)}${extra}<button type="submit">${E(label)}</button></form>`;
+const appSwitch=(path,filter,action,id,enabled,label,extra="",status="",tone="muted")=>`<div class="k00-switch-line"><form class="k00-inline k00-ai-form" method="post" action="${E(path)}">${hidden("action",action)}${hidden("id",id)}${hidden("ai_status",filter)}${hidden("enabled",enabled?"0":"1")}${extra}<button type="submit" class="k00-ai-switch" role="switch" aria-checked="${enabled?"true":"false"}" aria-label="${E(label)}" title="${enabled?"点击关闭":"点击开启"}"><span class="k00-switch-track" aria-hidden="true"></span><span>${E(label)}</span></button></form><span class="k00-ai-status ${tone}" role="status">${E(status)}</span></div>`;
+const appContinue=(path,filter,action,id,label,extra="")=>`<form class="k00-inline k00-ai-form" method="post" action="${E(path)}">${hidden("action",action)}${hidden("id",id)}${hidden("ai_status",filter)}${extra}<button type="submit">${E(label)}</button></form>`;
 function appStatus(r){
  const a=r.attempt;
  if(!r.enabled)return {key:"off",label:r.judgment?"已关闭 · 已完成":a?.status==="failed"?"已关闭 · 上次失败":a?.status==="timeout"?"已关闭 · 上次超时":"已关闭",tone:"muted"};
@@ -657,11 +742,13 @@ function applicationScenes(r){
  return r.judgment.mappings.map(m=>`<div class="k00-detail"><strong>${E(m.module+" · "+m.feature)}</strong><p>应用场景：${E(m.scenario)}</p><p>需考虑：${E(m.consideration)}</p></div>`).join("");
 }
 export async function renderK00Management(db,owner,url,error=""){
- const path=managementPath(url.pathname),rules=path==="/knowledge/rules",filter=appFilter(url.searchParams.get("ai_status"));
+ const path=managementPath(url.pathname),filter=appFilter(url.searchParams.get("ai_status")),scope=pageFilter(url.searchParams.get("scope")),catalog=catalogFilter(url.searchParams.get("catalog")),searchNo=String(url.searchParams.get("knowledge_no")||"").trim().toUpperCase();
+ const actionPath=path+"?ai_status="+filter+catalogQuery(url.searchParams);
  try{
-  const rows=await applicabilityRows(db,owner,rules);
+  const allRows=await applicabilityRows(db,owner,false,true);
+  const rows=allRows.filter(r=>r.catalogState===catalog),scoped=rows.filter(r=>catalogMatches(r,scope)&&(!searchNo||knowledgeNo(r.knowledgeNumber)===searchNo));
   const models=await modelList(db,owner);
-  const counts={all:rows.length,judged:rows.filter(r=>r.judgment).length,unjudged:rows.filter(r=>!r.judgment).length};
+  const counts={all:scoped.length,judged:scoped.filter(r=>r.judgment).length,unjudged:scoped.filter(r=>!r.judgment).length};
   const groups=new Map();
   for(const r of rows){
    if(!groups.has(r.source_id))groups.set(r.source_id,{id:r.source_id,name:r.source_name,archived:r.archived,rows:[],scenarios:new Map()});
@@ -669,26 +756,30 @@ export async function renderK00Management(db,owner,url,error=""){
    if(!g.scenarios.has(r.cls.scenario))g.scenarios.set(r.cls.scenario,[]);
    g.scenarios.get(r.cls.scenario).push(r);
   }
-  const shown=r=>filter==="all"||(filter==="judged"?!!r.judgment:!r.judgment);
+  const shown=r=>catalogMatches(r,scope)&&(!searchNo||knowledgeNo(r.knowledgeNumber)===searchNo)&&(filter==="all"||(filter==="judged"?!!r.judgment:!r.judgment));
   const groupControls=(source,items,scene="")=>{
    const active=items.filter(r=>r.enabled).length,remaining=items.filter(r=>r.enabled&&!r.judgment).length,status=groupStatus(items),busy=items.some(r=>appStatus(r).key==="running");
    const extra=hidden("scenario",scene)+hidden("scope",scene?"scenario":"source");
-   return appSwitch(path,filter,"app_group_toggle",source,active===items.length,scene?"本场景 AI":"整组 AI",extra,status.label,status.tone)+
-    (remaining&&!busy?appContinue(path,filter,"app_group_continue",source,"继续分析 "+remaining+" 条",extra):"")+
+   return appSwitch(actionPath,filter,"app_group_toggle",source,active===items.length,scene?"本场景 AI":"整组 AI",extra,status.label,status.tone)+
+    (remaining&&!busy?appContinue(actionPath,filter,"app_group_continue",source,"继续分析 "+remaining+" 条",extra):"")+
     `<span class="k00-muted">开启 ${active}/${items.length}</span>`;
   };
-  const itemControls=r=>{const st=appStatus(r);return appSwitch(path,filter,"app_single_toggle",r.id,r.enabled,"单条 AI","",st.label,st.tone)+(r.enabled&&st.key!=="running"?appContinue(path,filter,"app_single_retry",r.id,st.key==="failed"?"重试分析":r.judgment?"重新判定":"立即判定"):"")};
-  const sections=[...groups.values()].filter(g=>g.rows.some(shown)).map(g=>`<section class="k00-section"><div class="k00-head"><div><h3>${E(g.name)} ${g.archived?badge("已归档"):""} ${badge(g.rows.filter(shown).length+" 条")}</h3></div><div class="k00-links">${groupControls(g.id,g.rows)}</div></div>${[...g.scenarios].filter(([_,items])=>items.some(shown)).map(([scene,items])=>`<details open class="k00-detail"><summary><strong>${E(scene)}</strong> ${badge(items.filter(shown).length+" 条")}</summary><div class="k00-links">${groupControls(g.id,items,scene)}</div>${table(["知识 / 规则原文","AI判定适用页面","应用场景及注意事项","来源 / 状态","AI分析开关"],items.filter(shown).map(r=>[rowContent(r),judgmentContent(r),applicationScenes(r),ruleSource(r)+"<p>"+ruleState(r)+"</p>",itemControls(r)+'<div>'+ruleActions(r)+'</div>']))}</details>`).join("")}</section>`).join("");
+  const itemControls=r=>{const st=appStatus(r);return appSwitch(actionPath,filter,"app_single_toggle",r.id,r.enabled,"单条 AI","",st.label,st.tone)+(r.enabled&&st.key!=="running"?appContinue(actionPath,filter,"app_single_retry",r.id,st.key==="failed"?"重试分析":r.judgment?"重新判定":"立即判定"):"")};
+  const checkGroup=(source,scene="")=>`<input type="checkbox" class="k00-check" data-select-group data-source="${E(source)}" data-scene="${E(scene)}" aria-label="${scene?"选择本场景":"选择来源"}">`;
+  const sections=[...groups.values()].filter(g=>g.rows.some(shown)).map(g=>`<section class="k00-section"><div class="k00-head"><div><h3>${checkGroup(g.id)} ${E(g.name)} ${g.archived?badge("来源已归档"):""} ${badge(g.rows.filter(shown).length+" 条")}</h3></div><div class="k00-links">${catalog==="active"?groupControls(g.id,g.rows):badge(catalogStates[catalog])}</div></div>${[...g.scenarios].filter(([_,items])=>items.some(shown)).map(([scene,items])=>`<details open class="k00-detail"><summary>${checkGroup(g.id,scene)} <strong>${E(scene)}</strong> ${badge(items.filter(shown).length+" 条")}</summary><div class="k00-links">${catalog==="active"?groupControls(g.id,items,scene):""}</div>${table(["选择","知识编号","知识 / 规则原文","AI判定适用页面","应用场景及注意事项","来源 / 状态","AI分析开关"],items.filter(shown).map(r=>[`<input type="checkbox" class="k00-check" form="k00-bulk" name="knowledge_ids" value="${r.knowledgeNumber}" data-knowledge-check data-source="${E(r.source_id)}" data-scene="${E(scene)}" aria-label="选择 ${knowledgeNo(r.knowledgeNumber)}">`,`<strong class="k00-knowledge-no">${knowledgeNo(r.knowledgeNumber)}</strong>`,rowContent(r),judgmentContent(r),applicationScenes(r),ruleSource(r)+"<p>"+ruleState(r)+"</p>",catalog==="active"?itemControls(r)+'<div>'+ruleActions(r)+'</div>':badge(catalogStates[catalog])]))}</details>`).join("")}</section>`).join("");
+  const filters=`<section class="k00-section"><form method="get" action="/knowledge/manage" class="k00-filter"><label>适用范围 <select name="scope">${[["all","全部适用范围"],["applicable","适用于 AI-2"],["not_applicable","不适用于 AI-2"],["uncertain","适用性待核实"],...Object.entries(stageNames).map(([p,n])=>[p,p+" "+n])].map(([v,l])=>`<option value="${v}"${v===scope?" selected":""}>${E(l)}</option>`).join("")}</select></label><label>知识状态 <select name="catalog">${Object.entries(catalogStates).map(([v,l])=>`<option value="${v}"${v===catalog?" selected":""}>${l}</option>`).join("")}</select></label><label>知识编号 <input name="knowledge_no" placeholder="K000001" value="${E(searchNo)}"></label>${hidden("ai_status",filter)}<button>筛选</button><a class="k00-secondary" href="/knowledge/manage">重置</a></form><div class="k00-links">${[["all","全部"],["judged","已AI判定"],["unjudged","未AI判定"]].map(([k,l])=>`<a class="${filter===k?"k00-primary":"k00-secondary"}" href="${E(appReturn(path,k,"",url.searchParams))}"${filter===k?' aria-current="page"':""}>${l} (${counts[k]})</a>`).join("")}</div></section>`;
+  const bulk=`<section class="k00-section k00-bulk-bar"><form id="k00-bulk" action="${E(actionPath)}" method="post" class="k00-links">${hidden("ai_status",filter)}<label><input type="checkbox" class="k00-check" data-select-all> 全选当前筛选结果</label><span data-selection-count aria-live="polite">已选 0 条</span><button class="k00-secondary" name="action" value="knowledge_archive" data-bulk-button${catalog!=="active"?" hidden":""}>归档</button><button class="k00-secondary" name="action" value="knowledge_disable_ai" data-bulk-button${catalog!=="active"?" hidden":""}>关闭 AI 分析</button><button class="k00-secondary" name="action" value="knowledge_delete" data-bulk-button${catalog==="deleted"?" hidden":""}>删除</button><button class="k00-secondary" name="action" value="knowledge_restore" data-bulk-button${catalog==="active"?" hidden":""}>恢复</button></form></section>`;
   const latestId=url.searchParams.get("app_run"),last=latestId?await one(db,"SELECT * FROM k00_ai_runs WHERE id=? AND owner_id=? AND kind='applicability'",latestId,owner):null;
   let message=error?`<p class="k00-alert">${E(error)}</p>`:"";
   if(last)message+=`<p class="k00-note">${E(last.note)} <a href="/knowledge/review?ai_detail=${encodeURIComponent(last.id)}">查看分析记录</a></p>`;
   if(url.searchParams.get("notice")==="disabled")message+='<p class="k00-note">已关闭分析开关，既有 AI 判定结果仍保留。</p>';
   if(url.searchParams.get("notice")==="nothing")message+='<p class="k00-note">没有需要继续判定的条目，既有判定结果保留。</p>';
-  return `<div class="k00" data-ai-management data-ai-busy="${rows.some(r=>r.attempt?.status==="running"||r.attempt?.status==="waiting")?"1":"0"}"><section class="k00-hero"><div class="k00-head"><div><h2>${rules?"规则管理":"知识管理"}</h2><p class="k00-muted">AI 根据规则原文与 P00–P14 实际功能匹配，判定不适用的规则仍保留原文，不自动参与业务操作。</p><p class="k00-muted">${models.length?"分析模型："+E(models[0].provider+" / "+models[0].model):"尚未配置已验证模型；请前往 AI 接入管理。"} · 每批最多16条；关闭不删除结果。组操作针对整组，不受当前筛选限制。</p></div><div class="k00-links"><a class="k00-secondary" href="/knowledge/organize?k00=ai">采集规则记录</a>${models.length?"":'<a class="k00-primary" href="/ai/connections">连接 AI 模型</a>'}</div></div>${message}</section><section class="k00-section"><div class="k00-links">${[["all","全部"],["judged","已AI判定"],["unjudged","未AI判定"]].map(([k,l])=>`<a class="${filter===k?"k00-primary":"k00-secondary"}" href="${appReturn(path,k)}"${filter===k?' aria-current="page"':""}>${l} (${counts[k]})</a>`).join("")}</div></section>${sections||`<section class="k00-section">${empty("暂无匹配记录","请切换筛选或从知识采集器采集资料。",link("ai"),"采集规则记录")}</section>`}</div>`;
+  if(url.searchParams.get("notice")==="bulk")message+=`<p class="k00-note">已处理 ${E(url.searchParams.get("count")||"0")} 条知识。</p>`;
+  return `<div class="k00" data-ai-management data-ai-busy="${rows.some(r=>r.attempt?.status==="running"||r.attempt?.status==="waiting")?"1":"0"}"><section class="k00-hero"><div class="k00-head"><div><h2>知识管理</h2><p class="k00-muted">知识与规则统一管理；编号在版本更新后保持不变。AI 适用范围依据已判定结果。</p><p class="k00-muted">${models.length?"分析模型："+E(models[0].provider+" / "+models[0].model):"尚未配置已验证模型；请前往 AI 接入管理。"} · 每批最多16条；关闭不删除结果。组级分析针对整组，批量处理仅针对勾选项。</p></div><div class="k00-links"><a class="k00-secondary" href="/knowledge/questions">问题管理</a><a class="k00-secondary" href="/knowledge/organize?k00=ai">采集规则记录</a>${models.length?"":'<a class="k00-primary" href="/ai/connections">连接 AI 模型</a>'}</div></div>${message}</section>${filters}${bulk}${sections||`<section class="k00-section">${empty("暂无匹配记录","请切换筛选或从知识采集器采集资料。",link("ai"),"采集规则记录")}</section>`}</div>`;
  }catch{return '<div class="k00"><p class="k00-alert">知识适用性数据暂不可用，请检查部署及数据库迁移。</p></div>'}
 }
 export async function renderK00Review(db,owner,url,error=""){
- if(url.pathname==="/knowledge/rules")return renderK00Management(db,owner,url,error);
+ if(url.pathname==="/knowledge/rules"||url.pathname==="/knowledge/manage")return renderK00Management(db,owner,url,error);
  const rules=false;
  try{
   const content=rules?await renderCollectedRules(db,owner,true):await renderAIHistory(db,owner,url);
