@@ -1,10 +1,10 @@
 const E = value => String(value ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const ROOT="/knowledge/organize";
-const tabs=[["overview","采集概况"],["sources","官方来源"],["requirements","研究需求"],["ai","AI研究记录"],["changes","规则变更"],["runs","采集记录"]];
+const tabs=[["overview","采集概况"],["sources","官方来源"],["requirements","研究需求"],["ai","采集规则记录"],["changes","规则变更"],["runs","采集记录"]];
 const sites=["US","UK","JP","DE","FR","IT","ES","CA","MX","AU","其他/待核实"];
 const kinds=["政策文档","帮助中心","官方公告","广告官方资料","API 技术文档","官方运营指导"];
 const topics=["P01","P02","P03","P04","P05","P06","P07","P08","P09","P10","P11","P12","P00/P13/P14"];
-const states={initial:"首次获取 · 待核实",unchanged:"内容未变",changed:"资料变化 · 待核实",failed:"访问失败",incomplete:"证据不足",pending:"检查中"};
+const states={initial:"首次获取",unchanged:"内容未变",changed:"资料变化",failed:"访问失败",incomplete:"证据不足",pending:"检查中"};
 const link=(tab,more="")=>ROOT+"?k00="+tab+more;
 const date=t=>t?new Date(t*1000).toISOString().replace("T"," ").slice(0,16)+" UTC":"—";
 const opt=(values,current)=>values.map(x=>`<option${x===current?" selected":""}>${E(x)}</option>`).join("");
@@ -42,7 +42,7 @@ function childUrl(href,base){
  if(root.hostname.startsWith("sellercentral")&&!/\/(?:reference\/external|gp\/help\/external)\/[\w-]+\/?$/i.test(u.pathname))return null;
  if(root.hostname==="sell.amazon.com"&&!/^\/blog\/[^/]+\/?$/.test(u.pathname))return null;
  for(const k of [...u.searchParams.keys()])if(!["locale","language","lang"].includes(k))u.searchParams.delete(k);
- if(root.searchParams.has("locale"))u.searchParams.set("locale",root.searchParams.get("locale"));
+ if(root.searchParams.has("locale"))u.searchParams.set("locale",root.searchParams.get("locale"));else if(u.searchParams.get("locale")==="zh-CN")u.searchParams.delete("locale");
  if(u.pathname===root.pathname&&u.search===root.search)return null;
  return officialUrl(u.href);
  }catch{return null}
@@ -71,7 +71,7 @@ function parsePage(html,url,type){
   const article=content.split(/<h[2-4]\b[^>]*>\s*(?:See also|Related articles|Need more help\?)\s*<\/h[2-4]>/i)[0];
   for(const m of article.matchAll(/<(h[1-4]|p|li)\b[^>]*>([\s\S]*?)<\/\1>/gi)){
    const t=plain(m[2]); if(/^h/.test(m[1])){if(t&&t.length<200)heading=t;continue}
-   if(t.length<65||/^(sign up|log in|learn more|read more|select your preferred language|subscribe|cookie|©)/i.test(t)||(/^<a\b/i.test(m[2].trim())&&t.length<160))continue;
+   if((t.length<65&&!(t.length>=25&&isChinese(t)))||/^(sign up|log in|learn more|read more|select your preferred language|subscribe|cookie|©)/i.test(t)||(/^<a\b/i.test(m[2].trim())&&t.length<160))continue;
    if(!semantic&&!h1)continue;
    points.push({title:heading,evidence:t.slice(0,420)});
    if(points.length>=15)break;
@@ -103,9 +103,47 @@ export async function checkPublicSource(source,fetcher=fetch,render=null){
    }
    if(parsed.blocked||parsed.shell||(!parsed.points?.length&&!parsed.links?.length))return {state:"incomplete",http_status:response.status,note:"未取得真实正文或可采集目录；可能需要登录、JavaScript 或授权"+renderNote};
    const text=parsed.text||"",hash=await hashText(text+"\n"+parsed.links.join("\n"));
-   return {state:"initial",http_status:response.status,content_hash:hash,excerpt:text.slice(0,600),links:parsed.links,labels:parsed.labels||{},points:parsed.points,note:"取得公开资料"+renderNote};
+   return {state:"initial",http_status:response.status,content_hash:hash,excerpt:text.slice(0,600),links:parsed.links,labels:parsed.labels||{},points:parsed.points,evidence_url:final,note:"取得公开资料"+renderNote};
  }catch{return {state:"failed",http_status:response?.status??null,note:"公开资料访问超时、网络失败或超过读取限制"}}
 }
+const scenarios=[
+ ["参考价与促销",["P03","P06","P09"],/reference pric|was price|list price|discount|coupon|promotion|deal|参考价|促销|优惠券|折扣|划线价/i],
+ ["价格与费用利润",["P06","P02"],/pricing|price|fee|profit|cost|售价|价格|费用|利润|成本/i],
+ ["广告与关键词",["P05","P03"],/advertis|sponsored|keyword|search term|campaign|广告|关键词|竞价/i],
+ ["库存与配送货件",["P07","P09"],/fulfill|shipment|inventory|stock|storage|shipping|fba|配送|库存|货件|仓储/i],
+ ["商品刊登及合规",["P02","P09"],/listing|product detail|asin|restricted product|intellectual property|product compliance|商品|刊登|知识产权|合规/i],
+ ["买家沟通与售后",["P02","P08","P09"],/communication|messag|buyer|customer service|return|refund|沟通|消息|买家|售后|退货|退款/i],
+ ["市场与竞品",["P04","P02"],/competit|market demand|sales rank|best seller|市场|竞品|排名/i],
+ ["接口与数据接入",["P12","P11"],/api|developer|access token|接口|授权|数据接入/i],
+ ["账户与经营合规",["P01","P02","P09"],/account health|seller account|tax|policy violation|账户|账号|税务|违规/i]
+];
+export function classifyRule(title,evidence){
+ const h=String(title||""),t=h+" "+String(evidence||"");
+ const hit=scenarios.find(x=>x[2].test(h))||scenarios.find(x=>x[2].test(t));
+ return hit?{scenario:hit[0],modules:hit[1]}:{scenario:"通用政策 · 待细分",modules:["P10"]};
+}
+const isChinese=t=>{const s=String(t||""),han=(s.match(/[\u3400-\u9fff]/g)||[]).length,latin=(s.match(/[a-z]/gi)||[]).length;return han>=12&&han/(han+latin)>=0.25};
+function localizedUrl(url){
+ const u=new URL(url);
+ if(u.hostname.startsWith("sellercentral")&&/\/(?:reference\/external|gp\/help\/external)\//i.test(u.pathname)){
+  u.searchParams.delete("language");u.searchParams.delete("lang");u.searchParams.set("locale","zh-CN");
+ }
+ return u.href;
+}
+async function readLocalized(sourceUrl,render,fetcher=fetch){
+ // Request the official Chinese language directly; no P11 call or unofficial translation proxy.
+ const target=localizedUrl(sourceUrl);
+ let r=await checkPublicSource({url:target},fetcher,render);
+ if(r.state!=="initial"&&target!==sourceUrl)r=await checkPublicSource({url:sourceUrl},fetcher,render);
+ if(r.state==="initial"){
+  const actual=r.evidence_url||target;
+  const labels={},links=[];
+  for(const l of r.links||[]){const canonical=childUrl(l,sourceUrl);if(canonical&&!links.includes(canonical)){links.push(canonical);labels[canonical]=r.labels?.[l]||""}}
+  r={...r,links,labels,evidence_url:actual,language:isChinese(r.points?.map(p=>p.evidence).join(" ")||r.excerpt)?"zh-CN":"original"};
+ }
+ return r;
+}
+
 async function collect(db,owner,source,checkId,browser,preferred=[]){
  const root=source.url;
  const enqueue=async(url,depth)=>run(db,"INSERT OR IGNORE INTO k00_collection_pages(id,owner_id,source_id,source_revision,url,depth) SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM k00_collection_pages WHERE owner_id=? AND source_id=? AND source_revision=?)<500",crypto.randomUUID(),owner,source.id,source.revision,url,depth,owner,source.id,source.revision);
@@ -127,7 +165,7 @@ async function collect(db,owner,source,checkId,browser,preferred=[]){
  for(let index=0;index<pages.length&&index<4;index++){
   if(index>0&&usedBrowser>=2)break;
   const p=pages[index];
-  const r=await checkPublicSource({url:p.url},fetch,render);results.push(r);
+  const r=await readLocalized(p.url,render);results.push(r);
   if(r.state==="initial"){
    read++;if(!p.content_hash)fresh++;else if(p.content_hash!==r.content_hash)changed++;
    if(p.depth<3){
@@ -153,7 +191,10 @@ async function collect(db,owner,source,checkId,browser,preferred=[]){
    if(inserts.length){
     const matching=await all(db,"SELECT id,rule_key,content_hash FROM k00_rule_candidates WHERE owner_id=? AND marketplace=? AND source_url=? AND rule_key IN ("+inserts.map(()=>"?").join(",")+")",owner,source.marketplace,p.url,...inserts.map(x=>x[7]));
     const keys=new Set(inserts.map(x=>x[7]+":"+x[8]));
-    candidateIds.push(...matching.filter(x=>keys.has(x.rule_key+":"+x.content_hash)).map(x=>x.id));
+    const actual=matching.filter(x=>keys.has(x.rule_key+":"+x.content_hash));
+    candidateIds.push(...actual.map(x=>x.id));
+    const metadata=actual.map(x=>{const row=inserts.find(y=>y[7]===x.rule_key&&y[8]===x.content_hash),cls=classifyRule(row[9],row[10]);return {id:x.id,scenario:cls.scenario,modules:JSON.stringify(cls.modules),url:r.evidence_url||p.url,language:isChinese(row[10])?"zh-CN":"original"}});
+    if(metadata.length)await run(db,"INSERT OR IGNORE INTO k00_rule_metadata(candidate_id,owner_id,scenario,modules_json,evidence_url,language) SELECT json_extract(value,'$.id'),?,json_extract(value,'$.scenario'),json_extract(value,'$.modules'),json_extract(value,'$.url'),json_extract(value,'$.language') FROM json_each(?)",owner,JSON.stringify(metadata));
    }
   }else failed++;
   await run(db,"UPDATE k00_collection_pages SET state=?,note=?,content_hash=coalesce(?,content_hash),checked_at=unixepoch(),check_id=? WHERE id=? AND owner_id=?",r.state==="initial"?"read":"failed",r.note,r.content_hash||null,checkId,p.id,owner);
@@ -161,7 +202,7 @@ async function collect(db,owner,source,checkId,browser,preferred=[]){
  }
  const queued=await one(db,"SELECT count(*) n FROM k00_collection_pages WHERE owner_id=? AND source_id=? AND source_revision=? AND state='queued'",owner,source.id,source.revision);
  const first=results[0]||{};
- return {candidateIds,state:read?(changed?"changed":fresh?"initial":"unchanged"):first.state||"failed",http_status:first.http_status,content_hash:read?await hashText(results.map(r=>r.content_hash||"").join("|")):null,excerpt:results.find(r=>r.excerpt)?.excerpt,note:`本批读取 ${read} 页，新增待审 ${created} 条，发现 ${discovered} 个链接，剩余待采集 ${queued.n} 页，失败 ${failed} 页。`+(failed?" "+results.find(r=>r.state!=="initial")?.note:"")};
+ return {candidateIds,state:read?(changed?"changed":fresh?"initial":"unchanged"):first.state||"failed",http_status:read?results.find(r=>r.state==="initial")?.http_status:first.http_status,content_hash:read?await hashText(results.map(r=>r.content_hash||"").join("|")):null,excerpt:results.find(r=>r.excerpt)?.excerpt,note:`本批读取 ${read} 页，新增采集规则 ${created} 条，发现 ${discovered} 个链接，剩余待采集 ${queued.n} 页，失败 ${failed} 页。`+(failed?" "+results.find(r=>r.state!=="initial")?.note:"")};
 }
 const modelList=async(db,owner)=>all(db,"SELECT model,provider FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC,model",owner);
 const short=(v,n)=>typeof v==="string"?v.trim().slice(0,n):"";
@@ -194,7 +235,7 @@ export function normalizeK00Structure(item,candidate,context=[candidate]){
 }
 async function completeAi(db,owner,id,state,note,data={}){
  await run(db,"UPDATE k00_ai_runs SET state=?,note=?,result_json=?,finished_at=unixepoch() WHERE id=? AND owner_id=?",state,note,JSON.stringify(data),id,owner);
- return {redirect:link("ai","&ai_detail="+encodeURIComponent(id))};
+ return {redirect:"/knowledge/review?ai_detail="+encodeURIComponent(id)};
 }
 async function startAi(db,owner,kind,target,site,requested){
  const models=await modelList(db,owner),model=requested?models.find(m=>m.model===requested):models[0];
@@ -213,6 +254,10 @@ async function collectForAI(db,owner,source,browser,preferred=[]){
  let result;
  try{result=await collect(db,owner,source,checkId,browser,preferred)}catch{result={state:"failed",note:"采集批次中断"}}
  await run(db,"UPDATE k00_checks SET state=?,http_status=?,content_hash=?,excerpt=?,note=? WHERE id=? AND owner_id=?",result.state,result.http_status??null,result.content_hash??null,result.excerpt??null,result.note,checkId,owner);
+ const auto=await one(db,"SELECT count(*) n FROM k00_auto_publications a JOIN k00_rule_candidates c ON c.id=a.candidate_id AND c.owner_id=a.owner_id WHERE c.owner_id=? AND c.check_id=?",owner,checkId);
+ result.autoPublished=auto?.n||0;
+ if(result.autoPublished){result.note+=" 官方规则自动发布 "+result.autoPublished+" 条。";await run(db,"UPDATE k00_checks SET note=? WHERE id=? AND owner_id=?",result.note,checkId,owner);}
+
  return {...result,checkId};
 }
 async function structureCandidates(db,owner,ai,callModel,ids,question="",site=""){
@@ -284,11 +329,11 @@ async function performAI(db,owner,a,id,model,callModel,browser,requestedRevision
    const pending=await all(db,"SELECT c.id FROM k00_rule_candidates c LEFT JOIN k00_ai_structures s ON s.candidate_id=c.id AND s.owner_id=c.owner_id WHERE c.owner_id=? AND c.state='pending' AND s.candidate_id IS NULL ORDER BY c.created_at DESC,c.id LIMIT 10",owner);
    ids=pending.map(c=>c.id);
   }
-  const structured=await structureCandidates(db,owner,ai,callModel,ids,req?.question,site);
-  const data={...structured,check_id:collected.checkId||null,collection_note:collected.note||""};
+  const structured=(req||source)?{count:0,total:ids.length,invalid:0,gaps:ids.length?[]:["本批未取得规则正文，可继续采集。"]}:await structureCandidates(db,owner,ai,callModel,ids,req?.question,site);
+  const data={...structured,auto_published:collected.autoPublished||0,check_id:collected.checkId||null,collection_note:collected.note||""};
   if(structured.error)return completeAi(db,owner,ai.id,"failed",structured.error+"；已取得的原文仍保留，可重试整理。",data);
-  const state=structured.count?(structured.invalid||structured.gaps.length?"partial":"complete"):"no_evidence";
-  return completeAi(db,owner,ai.id,state,"新增 "+structured.count+" 条 AI 结构化待审核规则；"+(collected.note||"")+(structured.invalid?" 拒绝 "+structured.invalid+" 条无效输出。":""),data);
+  const state=(structured.count||collected.autoPublished)?(structured.invalid||structured.gaps.length?"partial":"complete"):"no_evidence";
+  return completeAi(db,owner,ai.id,state,(req||source?"本批采集 "+ids.length+" 条原文；自动通过 "+(collected.autoPublished||0)+" 条。 ":"新增 "+structured.count+" 条 AI 结构化待审核规则；")+(collected.note||"")+(structured.invalid?" 拒绝 "+structured.invalid+" 条无效输出。":""),data);
  }catch{return completeAi(db,owner,ai.id,"failed","AI 批次中断或存储失败；已保存的原文和结构化候选仍可审核。")}
 }
 
@@ -310,15 +355,20 @@ export async function handleK00Action(db,owner,request,browser=null,callModel=nu
   const r=await run(db,"UPDATE k00_sources SET archived=?,revision=revision+1,updated_at=unixepoch() WHERE id=? AND owner_id=? AND revision=? AND archived=?",a==="source_archive"?1:0,id,owner,Number(f.get("revision")),a==="source_archive"?0:1);
   return r.meta.changes?{redirect:link("sources")}:{status:409,error:"来源状态已变更，请刷新。",tab:"sources"};
  }
- if(a==="source_check"||a==="source_collect"){
+ if(a==="source_check"||a==="source_collect"||a==="source_collect_cn"){
   const source=await one(db,"SELECT * FROM k00_sources WHERE id=? AND owner_id=? AND archived=0",id,owner);
   if(!source||source.revision!==Number(f.get("revision")))return {status:409,error:"来源不可用或版本变化。",tab:"sources"};
   const checkId=crypto.randomUUID();
   const inserted=await run(db,"INSERT INTO k00_checks(id,owner_id,source_id,source_revision,source_url,state,note) SELECT ?,?,?,?,?,'pending','正在采集公开资料' WHERE NOT EXISTS (SELECT 1 FROM k00_checks WHERE owner_id=? AND source_id=? AND created_at>unixepoch()-30)",checkId,owner,id,source.revision,source.url,owner,id);
   if(!inserted.meta.changes)return {status:429,error:"该来源刚刚采集过，请稍后再试。",tab:"sources"};
-  let result;try{result=await collect(db,owner,source,checkId,browser)}catch{result={state:"failed",note:"采集批次中断；已保存的候选及目录可继续审核和采集。"}}
+  let preferred=[];if(a==="source_collect_cn"){const page=await one(db,"SELECT url FROM k00_collection_pages WHERE owner_id=? AND source_id=? AND source_revision=? AND id=?",owner,id,source.revision,v("page_id",80));if(page)preferred=[page.url];else{await run(db,"UPDATE k00_checks SET state='failed',note='指定文档不存在或来源配置已变化' WHERE id=? AND owner_id=?",checkId,owner);return {redirect:link("runs","&detail="+encodeURIComponent(checkId))};}}
+  let result;try{result=await collect(db,owner,source,checkId,browser,preferred)}catch{result={state:"failed",note:"采集批次中断；已保存的候选及目录可继续审核和采集。"}}
 
   await run(db,"UPDATE k00_checks SET state=?,http_status=?,content_hash=?,excerpt=?,note=? WHERE id=? AND owner_id=?",result.state,result.http_status??null,result.content_hash??null,result.excerpt??null,result.note,checkId,owner);
+ const auto=await one(db,"SELECT count(*) n FROM k00_auto_publications a JOIN k00_rule_candidates c ON c.id=a.candidate_id AND c.owner_id=a.owner_id WHERE c.owner_id=? AND c.check_id=?",owner,checkId);
+ result.autoPublished=auto?.n||0;
+ if(result.autoPublished){result.note+=" 官方规则自动发布 "+result.autoPublished+" 条。";await run(db,"UPDATE k00_checks SET note=? WHERE id=? AND owner_id=?",result.note,checkId,owner);}
+
   return {redirect:link("runs","&detail="+encodeURIComponent(checkId))};
  }
  if(a==="candidate_approve"||a==="candidate_reject"){
@@ -370,33 +420,74 @@ export async function renderK00(db,owner,url,error="",forcedTab=""){
  const recentTable=()=>recentSources.length?table(["来源名称","最近采集时间","结果","说明","操作"],recentSources.map(s=>[E(s.title)+(s.archived?" "+badge("已归档"):""),date(s.created_at),s.check_id?statusBadge(s.state):badge("未采集"),E(s.note||"—"),s.check_id?`<a href="${link("overview","&detail="+encodeURIComponent(s.check_id))}">查看证据</a>`:"—"])):empty("暂无登记来源","登记来源后，系统按来源汇总最新采集记录。",link("sources"),"管理官方来源");
  let body="";
  if(tab==="overview"){
-   body=`<div class="k00-metrics">${[["登记来源",totals.sources,"sources"],["待研究需求",totals.requirements,"requirements"],["待核实资料变化",totals.changes,"changes"],["访问异常",totals.failures,"runs"]].map(([l,n,t])=>`<a class="k00-metric" href="${link(t)}"><small>${l}</small><b>${n}</b></a>`).join("")}</div><div class="k00-grid"><section class="k00-section"><div class="k00-head"><h3 class="k00-title">最近采集记录</h3><a class="k00-secondary" href="${link("runs")}">全部记录</a></div>${recentTable()}</section><section class="k00-section"><h3 class="k00-title">执行能力</h3><div class="k00-capability"><div>官方来源登记 ${badge("可用","ok")}</div><div>公开资料立即采集 ${badge("可用 · 需真实访问","ok")}</div><div>正文变化识别 ${badge("可用 · 待人工核实","ok")}</div><div>周期自动检查（P09） ${badge("待接入","warn")}</div><div>AI 主动研究及深度结构化（P11） ${badge(models.length?"已接入 · "+models[0].provider:"请连接模型",models.length?"ok":"warn")}</div><div>规则审核与发布（P10） ${badge("可用","ok")}</div></div></section></div><section class="k00-section"><h3 class="k00-title">全软件研究需求</h3><p class="k00-muted">支持登记 P00–P14 相关知识需求。可由 AI 主动选择官方资料、采集和提取规则，不会自动创建经营操作。</p><a class="k00-secondary" href="${link("requirements")}">查看研究需求</a></section>`;
+   body=`<div class="k00-metrics">${[["登记来源",totals.sources,"sources"],["待研究需求",totals.requirements,"requirements"],["待核实资料变化",totals.changes,"changes"],["访问异常",totals.failures,"runs"]].map(([l,n,t])=>`<a class="k00-metric" href="${link(t)}"><small>${l}</small><b>${n}</b></a>`).join("")}</div><div class="k00-grid"><section class="k00-section"><div class="k00-head"><h3 class="k00-title">最近采集记录</h3><a class="k00-secondary" href="${link("runs")}">全部记录</a></div>${recentTable()}</section><section class="k00-section"><h3 class="k00-title">执行能力</h3><div class="k00-capability"><div>官方来源登记 ${badge("可用","ok")}</div><div>公开资料立即采集 ${badge("可用 · 需真实访问","ok")}</div><div>正文变化识别 ${badge("可用 · 待人工核实","ok")}</div><div>周期自动检查（P09） ${badge("待接入","warn")}</div><div>AI 主动研究及深度结构化（P11） ${badge(models.length?"已接入 · "+models[0].provider:"请连接模型",models.length?"ok":"warn")}</div><div>官方规则自动发布（P10） ${badge("可用","ok")}</div></div></section></div><section class="k00-section"><h3 class="k00-title">全软件研究需求</h3><p class="k00-muted">支持登记 P00–P14 相关知识需求。可由 AI 主动选择官方资料、采集和提取规则，不会自动创建经营操作。</p><a class="k00-secondary" href="${link("requirements")}">查看研究需求</a></section>`;
  }else if(tab==="sources"){
    const edit=sources.find(s=>s.id===url.searchParams.get("edit")&&!s.archived);
-   body=`<section class="k00-section"><div class="k00-head"><div><h3 class="k00-title">${edit?"编辑官方来源":"新增官方来源"}</h3><p class="k00-muted">仅支持白名单中的公开官方文档；登记不等于政策验证，也不会自动启动定时任务。</p></div>${edit?`<a class="k00-secondary" href="${link("sources")}">取消编辑</a>`:""}</div>${sourceForm(edit)}</section><section class="k00-section"><h3 class="k00-title">官方来源列表</h3>${sources.length?table(["来源","站点 / 类型","拟定复核周期","最近采集","操作"],sources.map(s=>[`<strong>${E(s.title)}</strong><br><small>${E(s.url)}</small>`,E(s.marketplace)+" / "+E(s.kind),s.interval_hours/24+" 天 · 未自动启用",s.archived?badge("已归档"):statusBadge(s.last_state||"待采集"),s.archived?actionForm("source_restore",s,"恢复"):`<div class="k00-links"><a href="${link("sources","&edit="+encodeURIComponent(s.id))}">编辑</a>${actionForm("source_collect",s,"立即采集")}${models.length?form("source_collect_ai",hidden("id",s.id)+hidden("revision",s.revision)+modelSelect(),"采集并 AI 整理","k00-inline"):""}${actionForm("source_archive",s,"归档")}</div>`])):empty("尚未登记官方来源","请新增具体 Seller Central 或其他支持的官方资料网址。")}</section>`;
+   body=`<section class="k00-section"><div class="k00-head"><div><h3 class="k00-title">${edit?"编辑官方来源":"新增官方来源"}</h3><p class="k00-muted">仅支持白名单中的公开官方文档；登记不等于政策验证，也不会自动启动定时任务。</p></div>${edit?`<a class="k00-secondary" href="${link("sources")}">取消编辑</a>`:""}</div>${sourceForm(edit)}</section><section class="k00-section"><h3 class="k00-title">官方来源列表</h3>${sources.length?table(["来源","站点 / 类型","拟定复核周期","最近采集","操作"],sources.map(s=>[`<strong>${E(s.title)}</strong><br><small>${E(s.url)}</small>`,E(s.marketplace)+" / "+E(s.kind),s.interval_hours/24+" 天 · 未自动启用",s.archived?badge("已归档"):statusBadge(s.last_state||"待采集"),s.archived?actionForm("source_restore",s,"恢复"):`<div class="k00-links"><a href="${link("sources","&edit="+encodeURIComponent(s.id))}">编辑</a>${actionForm("source_collect",s,"立即采集")}${actionForm("source_archive",s,"归档")}</div>`])):empty("尚未登记官方来源","请新增具体 Seller Central 或其他支持的官方资料网址。")}</section>`;
  }else if(tab==="requirements"){
-   body=`<section class="k00-section"><h3 class="k00-title">新增研究需求</h3>${form("requirement_create",inp("title","需求名称","","text","required maxlength=100")+sel("marketplace","目标站点",sites,"US")+sel("module","关联阶段 / 页面",topics,"P06")+sel("priority","优先级",["普通","重要","紧急"],"重要")+'<label class="k00-wide">具体研究问题<textarea name="question" required maxlength="2000" rows="4" placeholder="例如：参考价的统计周期、促销纳入条件和例外。"></textarea></label>',"保存研究需求","k00-form")}<p class="k00-muted">保存后点击 AI 主动研究；模型仅选择真实登记或已发现的官方文章。每批最多选择同一来源的两个入口，结果进入审核与版本。</p></section><section class="k00-section"><h3 class="k00-title">研究需求列表</h3>${reqs.length?table(["需求及问题","站点","关联","优先级","状态","操作"],reqs.map(r=>[`<strong>${E(r.title)}</strong><br>${E(r.question)}`,E(r.marketplace),E(r.module),E(r.priority),badge(r.state==="closed"?"已关闭":"待研究"),r.state==="draft"?(models.length?form("requirement_research",hidden("id",r.id)+modelSelect(),"AI 主动研究","k00-inline"):`<a href="/ai/connections">连接 AI 模型</a>`)+form("requirement_close",hidden("id",r.id),"关闭","k00-inline"):"—"])):empty("暂无研究需求","从具体运营问题出发，建立待核实的官方规则需求。")}</section>`;
+   body=`<section class="k00-section"><h3 class="k00-title">新增研究需求</h3>${form("requirement_create",inp("title","需求名称","","text","required maxlength=100")+sel("marketplace","目标站点",sites,"US")+sel("module","关联阶段 / 页面",topics,"P06")+sel("priority","优先级",["普通","重要","紧急"],"重要")+'<label class="k00-wide">具体研究问题<textarea name="question" required maxlength="2000" rows="4" placeholder="例如：参考价的统计周期、促销纳入条件和例外。"></textarea></label>',"保存研究需求","k00-form")}<p class="k00-muted">保存后点击 AI 主动研究；模型仅选择真实登记或已发现的官方文章。每批最多选择同一来源的两个入口，符合官方来源校验的规则自动进入规则管理。</p></section><section class="k00-section"><h3 class="k00-title">研究需求列表</h3>${reqs.length?table(["需求及问题","站点","关联","优先级","状态","操作"],reqs.map(r=>[`<strong>${E(r.title)}</strong><br>${E(r.question)}`,E(r.marketplace),E(r.module),E(r.priority),badge(r.state==="closed"?"已关闭":"待研究"),r.state==="draft"?(models.length?form("requirement_research",hidden("id",r.id)+modelSelect(),"AI 主动研究","k00-inline"):`<a href="/ai/connections">连接 AI 模型</a>`)+form("requirement_close",hidden("id",r.id),"关闭","k00-inline"):"—"])):empty("暂无研究需求","从具体运营问题出发，建立待核实的官方规则需求。")}</section>`;
  }else if(tab==="ai"){
-   const detail=aiRuns.find(r=>r.id===url.searchParams.get("ai_detail"));
-   const parse=t=>{try{return JSON.parse(t||"{}")}catch{return {}}};
-   body=`<section class="k00-section"><div class="k00-head"><div><h3>AI 深度结构化</h3><p class="k00-muted">使用 P11 已验证模型，逐批整理最多 10 条未结构化待审核资料；实际触发模型调用，结果不会自动审核。</p></div><div class="k00-links">${models.length?form("batch_structure",modelSelect(),"整理待审核资料","k00-inline"):'<a class="k00-primary" href="/ai/connections">连接 AI 模型</a>'}<a class="k00-secondary" href="/knowledge/review">审核与版本</a></div></div></section><section class="k00-section"><h3>AI 研究及整理记录</h3>${aiRuns.length?table(["类型","模型 / 站点","状态","执行时间","说明","操作"],aiRuns.map(r=>[E(aiType[r.kind]||r.kind),E(r.provider+" / "+r.model)+"<br>"+E(r.marketplace),badge(r.state==="running"&&r.created_at<(Date.now()/1000-180)?"执行中断 · 可重试":aiState[r.state]||r.state,r.state==="complete"?"ok":"warn"),date(r.created_at),E(r.note),`<a href="${link("ai","&ai_detail="+encodeURIComponent(r.id))}">查看结果</a>`])):empty("暂无 AI 执行记录","可从研究需求、官方来源或待审核资料发起。")}</section>`;
-   if(detail){const plan=parse(detail.plan_json),result=parse(detail.result_json);body+=`<section class="k00-section"><h3>AI 批次详情</h3><div class="k00-detail"><p>状态：${badge(aiState[detail.state]||detail.state)} · 模型：${E(detail.model)}</p><p>${E(detail.note)}</p><p>研究计划：${E(plan.reason||"—")}</p><p>${E((plan.research_points||[]).join("；"))}</p>${(plan.selected||[]).map(x=>`<p>${E(x.label)} · <a href="${E(x.url)}" target="_blank" rel="noopener noreferrer">${E(x.url)}</a></p>`).join("")}<p>证据片段：${E(result.total??0)} 条；新增结构化：${E(result.count??0)} 条；无效输出：${E(result.invalid??0)} 条</p><p>待研究问题：${E((result.gaps||[]).join("；")||"—")}</p><p>${E(result.collection_note||"")}</p><a href="/knowledge/review">前往审核与版本</a></div></section>`;}
+   body=await renderCollectedRules(db,owner,false);if(url.searchParams.has("ai_detail"))body+=`<section class="k00-section"><a href="/knowledge/review?ai_detail=${encodeURIComponent(url.searchParams.get("ai_detail"))}">查看原 AI 研究记录</a></section>`;
  }else if(tab==="changes"){
-   body=`<section class="k00-section"><h3 class="k00-title">资料变化待核实</h3><p class="k00-note">内容指纹不同只代表资料变化，不代表政策已变更；审核通过后发布新版本；暂未接入 AI 语义对比。</p>${runTable(checks.filter(c=>c.state==="changed"))}</section>`;
+   body=`<section class="k00-section"><h3 class="k00-title">资料变化待核实</h3><p class="k00-note">内容指纹不同只代表资料变化，不代表政策已变更；官方资料自动保留新版本；资料变化不等于政策语义变化。</p>${runTable(checks.filter(c=>c.state==="changed"))}</section>`;
  }else body=`<section class="k00-section"><h3 class="k00-title">公开资料采集记录</h3>${runTable(checks)}</section>`;
  const detailId=url.searchParams.get("detail");
  if(detailId){
-   const c=checks.find(c=>c.id===detailId)||await one(db,"SELECT c.*,s.title,s.marketplace FROM k00_checks c JOIN k00_sources s ON s.id=c.source_id AND s.owner_id=c.owner_id WHERE c.id=? AND c.owner_id=?",detailId,owner);const pages=c?await all(db,"SELECT url,state,note FROM k00_collection_pages WHERE owner_id=? AND check_id=? ORDER BY depth,url LIMIT 20",owner,c.id):[];if(c)body+=`<section class="k00-section"><div class="k00-head"><h3>采集证据 · ${E(c.title)}</h3><a class="k00-secondary" href="${link(tab)}">关闭详情</a></div><div class="k00-detail"><p>状态：${statusBadge(c.state)} · HTTP ${E(c.http_status||"—")}</p><p>获取时间：${date(c.created_at)}</p><p>来源网址：${E(c.source_url)}</p><p>来源配置版本：${c.source_revision}</p><p>正文指纹：${E(c.content_hash||"—")}</p><p>${E(c.note)}</p><p><a href="/knowledge/review">查看待审核规则</a> · <a href="${link("sources")}">继续采集</a></p>${pages.length?table(["本批文档","状态","结果"],pages.map(p=>[E(p.url),badge(p.state==="read"?"已读取":"未取得证据"),E(p.note)])):""}<h3 class="k00-title">必要资料片段（未审核）</h3><pre>${E(c.excerpt||"无可用正文证据")}</pre></div></section>`;
+   const c=checks.find(c=>c.id===detailId)||await one(db,"SELECT c.*,s.title,s.marketplace FROM k00_checks c JOIN k00_sources s ON s.id=c.source_id AND s.owner_id=c.owner_id WHERE c.id=? AND c.owner_id=?",detailId,owner);const pages=c?await all(db,"SELECT url,state,note FROM k00_collection_pages WHERE owner_id=? AND check_id=? ORDER BY depth,url LIMIT 20",owner,c.id):[];if(c)body+=`<section class="k00-section"><div class="k00-head"><h3>采集证据 · ${E(c.title)}</h3><a class="k00-secondary" href="${link(tab)}">关闭详情</a></div><div class="k00-detail"><p>状态：${statusBadge(c.state)} · HTTP ${E(c.http_status||"—")}</p><p>获取时间：${date(c.created_at)}</p><p>来源网址：${E(c.source_url)}</p><p>来源配置版本：${c.source_revision}</p><p>正文指纹：${E(c.content_hash||"—")}</p><p>${E(c.note)}</p><p><a href="/knowledge/organize?k00=ai">查看采集规则</a> · <a href="${link("sources")}">继续采集</a></p>${pages.length?table(["本批文档","状态","结果"],pages.map(p=>[E(p.url),badge(p.state==="read"?"已读取":"未取得证据"),E(p.note)])):""}<h3 class="k00-title">必要资料片段（未审核）</h3><pre>${E(c.excerpt||"无可用正文证据")}</pre></div></section>`;
  }
- return `<div class="k00"><section class="k00-hero"><div class="k00-head"><div><h2>知识采集器</h2><p class="k00-muted">K00 · 亚马逊官方政策来源、研究需求与变化监控</p></div><div class="k00-links"><a class="k00-primary" href="${link("sources")}">登记官方来源</a><a class="k00-secondary" href="${link("requirements")}">新增研究需求</a></div></div><p class="k00-note" style="margin-top:14px">当前提供来源管理、研究需求登记、公开资料立即采集及内容变化记录。采集真实正文后生成待审核条目；目录分批追踪，首次动态页面可能需要约 30 秒。审核通过直接发布至规则管理。AI 主动研究与深度结构化已接入 P11；周期自动调度尚未接入。</p></section><nav class="k00-tabbar" aria-label="K00 工作区">${tabs.map(([id,label])=>`<a href="${link(id)}"${tab===id?' aria-current="page"':""}>${label}</a>`).join("")}</nav>${error?`<p role="alert" class="k00-alert">${E(error)}</p>`:""}${body}</div>`;
+ return `<div class="k00"><section class="k00-hero"><div class="k00-head"><div><h2>知识采集器</h2><p class="k00-muted">K00 · 亚马逊官方政策来源、研究需求与变化监控</p></div><div class="k00-links"><a class="k00-primary" href="${link("sources")}">登记官方来源</a><a class="k00-secondary" href="${link("requirements")}">新增研究需求</a></div></div><p class="k00-note" style="margin-top:14px">当前提供来源管理、研究需求登记、公开资料立即采集及内容变化记录。官方文档正文校验通过后自动发布；按来源和应用场景归类。优先读取官方中文，未取得中文时保留原文并标记。AI 主动研究仅用于选择官方资料；周期自动调度尚未接入。</p></section><nav class="k00-tabbar" aria-label="K00 工作区">${tabs.map(([id,label])=>`<a href="${link(id)}"${tab===id?' aria-current="page"':""}>${label}</a>`).join("")}</nav>${error?`<p role="alert" class="k00-alert">${E(error)}</p>`:""}${body}</div>`;
 }
 
+
+async function renderAIHistory(db,owner,url){
+ const [models,aiRuns]=await Promise.all([modelList(db,owner),all(db,"SELECT * FROM k00_ai_runs WHERE owner_id=? ORDER BY created_at DESC,id LIMIT 100",owner)]);
+ const modelSelect=()=>models.length?'<select aria-label="AI 模型" name="model">'+models.map(m=>'<option value="'+E(m.model)+'">'+E(m.provider+" / "+m.model)+'</option>').join("")+'</select>':"";
+   const detail=aiRuns.find(r=>r.id===url.searchParams.get("ai_detail"));
+   const parse=t=>{try{return JSON.parse(t||"{}")}catch{return {}}};
+   let body=`<section class="k00-section"><div class="k00-head"><div><h3>AI 深度结构化</h3><p class="k00-muted">使用 P11 已验证模型，逐批整理最多 10 条未结构化待审核资料；仅供非官方候选的可选 AI 分析；不用于官方规则翻译。</p></div><div class="k00-links">${models.length?form("batch_structure",modelSelect(),"整理待审核资料","k00-inline"):'<a class="k00-primary" href="/ai/connections">连接 AI 模型</a>'}<a class="k00-secondary" href="/knowledge/organize?k00=ai">采集规则记录</a></div></div></section><section class="k00-section"><h3>AI 研究及整理记录</h3>${aiRuns.length?table(["类型","模型 / 站点","状态","执行时间","说明","操作"],aiRuns.map(r=>[E(aiType[r.kind]||r.kind),E(r.provider+" / "+r.model)+"<br>"+E(r.marketplace),badge(r.state==="running"&&r.created_at<(Date.now()/1000-180)?"执行中断 · 可重试":aiState[r.state]||r.state,r.state==="complete"?"ok":"warn"),date(r.created_at),E(r.note),`<a href="${"/knowledge/review?ai_detail="+encodeURIComponent(r.id)}">查看结果</a>`])):empty("暂无 AI 执行记录","可从研究需求、官方来源或待审核资料发起。")}</section>`;
+   if(detail){const plan=parse(detail.plan_json),result=parse(detail.result_json);body+=`<section class="k00-section"><h3>AI 批次详情</h3><div class="k00-detail"><p>状态：${badge(aiState[detail.state]||detail.state)} · 模型：${E(detail.model)}</p><p>${E(detail.note)}</p><p>研究计划：${E(plan.reason||"—")}</p><p>${E((plan.research_points||[]).join("；"))}</p>${(plan.selected||[]).map(x=>`<p>${E(x.label)} · <a href="${E(x.url)}" target="_blank" rel="noopener noreferrer">${E(x.url)}</a></p>`).join("")}<p>证据片段：${E(result.total??0)} 条；新增结构化：${E(result.count??0)} 条；自动发布：${E(result.auto_published??0)} 条；无效输出：${E(result.invalid??0)} 条</p><p>待研究问题：${E((result.gaps||[]).join("；")||"—")}</p><p>${E(result.collection_note||"")}</p><a href="/knowledge/organize?k00=ai">查看采集规则记录</a></div></section>`;}
+
+ return body;
+}
+const ruleRows=async(db,owner,publishedOnly=false)=>all(db,"SELECT c.*,s.title source_name,s.archived,s.revision source_revision,a.candidate_id auto_id,m.scenario,m.modules_json,m.language,m.evidence_url,z.payload_json,z.run_id ai_run_id,(SELECT p.id FROM k00_collection_pages p WHERE p.owner_id=c.owner_id AND p.source_id=c.source_id AND p.source_revision=s.revision AND p.url=c.source_url LIMIT 1) page_id FROM k00_rule_candidates c JOIN k00_sources s ON s.id=c.source_id AND s.owner_id=c.owner_id LEFT JOIN k00_auto_publications a ON a.candidate_id=c.id AND a.owner_id=c.owner_id LEFT JOIN k00_rule_metadata m ON m.candidate_id=c.id AND m.owner_id=c.owner_id LEFT JOIN k00_ai_structures z ON z.candidate_id=c.id AND z.owner_id=c.owner_id WHERE c.owner_id=? "+(publishedOnly?"AND c.state='approved' AND c.version=(SELECT max(v.version) FROM k00_rule_candidates v WHERE v.owner_id=c.owner_id AND v.rule_key=c.rule_key AND v.state='approved')":"")+" ORDER BY s.archived,s.title,c.created_at DESC,c.id LIMIT 1000",owner);
+function rowClassification(r){
+ const x=classifyRule(r.title,r.evidence);if(!r.scenario)return x;
+ try{const modules=JSON.parse(r.modules_json);return {scenario:r.scenario,modules:Array.isArray(modules)&&modules.length?modules:x.modules}}catch{return x}
+}
+function ruleState(r){return r.state==="approved"?badge((r.auto_id?"自动通过":"已发布")+" V"+r.version,"ok"):r.state==="rejected"?badge("已驳回","warn"):badge("非自动发布 · 待处理","warn")}
+function rowContent(r){
+ const chinese=r.language==="zh-CN"||isChinese(r.evidence);
+ let ai=null;try{if(r.payload_json)ai=JSON.parse(r.payload_json)}catch{}
+ return `<strong>${E(r.title)}</strong> ${badge(chinese?"官方中文":"待翻译",chinese?"ok":"warn")}<div class="k00-detail">${E(r.evidence)}</div>${ai?`<details><summary>历史 AI 分析（非官方原文）</summary><p>${E(ai.title)}</p><p>${E(ai.summary)}</p></details>`:""}`;
+}
+function ruleSource(r){
+ const evidence=officialUrl(r.evidence_url)||officialUrl(r.source_url);
+ return `<a href="${E(evidence||"#")}" target="_blank" rel="noopener noreferrer">查看官方原文</a><br><small>${E(r.marketplace)} · ${E(r.kind)} · ${date(r.created_at)}</small>`;
+}
+function ruleActions(r){
+ const act=(a,label)=>`<form class="k00-inline" method="post" action="/knowledge/review"><input type="hidden" name="id" value="${E(r.id)}"><input type="hidden" name="action" value="${a}"><input type="hidden" name="ai_run_id" value="${E(r.ai_run_id||"")}"><button>${label}</button></form>`;
+ const cn=(!r.archived&&r.page_id&& !isChinese(r.evidence))?form("source_collect_cn",hidden("id",r.source_id)+hidden("revision",r.source_revision)+hidden("page_id",r.page_id),"补采官方中文","k00-inline"):"";
+ return cn+(r.state==="pending"?act("candidate_approve","人工通过")+act("candidate_reject","驳回"):"")||"—";
+}
+async function renderCollectedRules(db,owner,publishedOnly){
+ const rows=await ruleRows(db,owner,publishedOnly);
+ if(!rows.length)return `<section class="k00-section">${empty("暂无采集规则","登记官方来源并点击立即采集，符合官方文档校验的规则将自动发布。",link("sources"),"管理官方来源")}</section>`;
+ const groups=new Map();
+ for(const row of rows){
+  const cls=rowClassification(row);
+  if(!groups.has(row.source_id))groups.set(row.source_id,{name:row.source_name,archived:row.archived,scenarios:new Map(),count:0});
+  const g=groups.get(row.source_id);g.count++;
+  if(!g.scenarios.has(cls.scenario))g.scenarios.set(cls.scenario,[]);
+  g.scenarios.get(cls.scenario).push({...row,cls});
+ }
+ return `<section class="k00-section"><div class="k00-head"><div><h3>${publishedOnly?"正式规则":"采集规则记录"}</h3><p class="k00-muted">按登记来源 → 应用场景分类；官方规则自动发布。官方中文优先，未取得中文保留原文标记待翻译。</p></div><a class="k00-secondary" href="${publishedOnly?link("ai"):"/knowledge/rules"}">${publishedOnly?"采集规则记录":"规则管理"}</a></div></section>${[...groups.values()].map(g=>`<section class="k00-section"><details open><summary><strong>${E(g.name)}</strong> ${g.archived?badge("已归档"):""} ${badge(g.count+" 条")}</summary>${[...g.scenarios.entries()].map(([scene,items])=>`<details open class="k00-detail"><summary><strong>${E(scene)}</strong> ${badge(items.length+" 条")}</summary>${table(["规则内容","适用页面","官方来源","状态 / 版本","操作"],items.map(r=>[rowContent(r),r.cls.modules.map(m=>badge(m)).join(" ")+(r.cls.scenario.startsWith("通用政策")?"<br><small>业务场景待确认</small>":""),ruleSource(r),ruleState(r),ruleActions(r)]))}</details>`).join("")}</details></section>`).join("")}`;
+}
 export async function renderK00Review(db,owner,url,error=""){
  const rules=url.pathname==="/knowledge/rules";
- let rows;
- try{rows=await all(db,rules?"SELECT c.*,s.payload_json,s.run_id ai_run_id FROM k00_rule_candidates c LEFT JOIN k00_ai_structures s ON s.candidate_id=c.id AND s.owner_id=c.owner_id WHERE c.owner_id=? AND c.state='approved' AND version=(SELECT max(v.version) FROM k00_rule_candidates v WHERE v.owner_id=c.owner_id AND v.rule_key=c.rule_key AND v.state='approved') ORDER BY c.reviewed_at DESC,c.id LIMIT 500":"SELECT c.*,s.payload_json,s.run_id ai_run_id FROM k00_rule_candidates c LEFT JOIN k00_ai_structures s ON s.candidate_id=c.id AND s.owner_id=c.owner_id WHERE c.owner_id=? ORDER BY CASE c.state WHEN 'pending' THEN 0 ELSE 1 END,c.created_at DESC,c.id LIMIT 500",owner)}catch{return '<div class="k00"><p class="k00-alert">规则数据存储未就绪，请联系管理员。</p></div>'}
- const src=r=>`<a href="${E(r.source_url)}" target="_blank" rel="noopener noreferrer">${E(r.source_url)}</a><br><small>${E(r.marketplace)} / ${E(r.kind)} · ${date(r.created_at)}</small>`;
- const structure=r=>{if(!r.payload_json)return `<strong>${E(r.title)}</strong><p>${badge("原文候选 · 未经 AI 整理","warn")}</p><div class="k00-detail">${E(r.evidence)}</div>`;let p;try{p=JSON.parse(r.payload_json)}catch{return E(r.title)}return `<strong>${E(p.title)}</strong> ${badge("AI 结构化","ok")} ${badge(p.module)}<p>${E(p.summary)}</p><details class="k00-detail" open><summary>结构化规则及官方依据</summary>${structureFields.filter(([key])=>key!=="summary").map(([key,label])=>{const val=p[key];const display=key==="parameters"&&Array.isArray(val)?val.map(x=>x.name+"："+x.value+" "+x.unit+" / "+x.window+"；原文："+x.basis).join("；"):Array.isArray(val)?val.join("；"):val;return `<p><strong>${label}：</strong>${E(display||"原文未明确")}</p>`}).join("")}<p><strong>核验原文：</strong>${E(p.quote)}</p>${(p.citations||[]).slice(1).map(c=>`<p><a href="${E(c.source_url)}" target="_blank" rel="noopener noreferrer">补充官方证据</a>：${E(c.quote)}</p>`).join("")}<details><summary>完整采集片段</summary>${E(r.evidence)}</details></details>`;};
- const act=(r,a,label)=>`<form class="k00-inline" method="post" action="/knowledge/review"><input type="hidden" name="id" value="${E(r.id)}"><input type="hidden" name="action" value="${a}"><input type="hidden" name="ai_run_id" value="${E(r.ai_run_id||"")}"><button>${label}</button></form>`;
- return `<div class="k00"><section class="k00-hero"><div class="k00-head"><div><h2>${rules?"规则管理":"审核与版本"}</h2><p class="k00-muted">${rules?"已审核发布的当前版本；原始来源与旧版本在审核与版本保留。":"采集所得候选规则与历史版本。点击审核通过即发布至规则管理。"}</p></div><div class="k00-links"><a class="k00-primary" href="${rules?"/knowledge/review":"/knowledge/rules"}">${rules?"审核与版本":"规则管理"}</a><a class="k00-secondary" href="/knowledge/organize?k00=sources">官方来源</a></div></div>${error?`<p class="k00-alert">${E(error)}</p>`:""}${rules&&rows.some(r=>r.id===url.searchParams.get("published"))?'<p class="k00-note">审核通过，规则已发布。</p>':""}</section><section class="k00-section"><h3>${rules?"已发布规则":"待审核及版本记录"}</h3><p class="k00-muted">AI 结构化内容须对照官方原文审核，未明确的条件与生效日期不得推定；发布后属于参考规则，不自动触发经营操作。</p>${rows.length?table(["规则 / 证据片段","官方来源","状态 / 版本","操作"],rows.map(r=>[structure(r),src(r),badge(r.state==="approved"?"已发布 V"+r.version:r.state==="rejected"?"已驳回":"待审核",r.state==="approved"?"ok":"warn"),r.state==="pending"?(!r.payload_json?act(r,"candidate_structure","AI 深度结构化"):"")+act(r,"candidate_approve","审核通过")+act(r,"candidate_reject","驳回"):"—"])):empty(rules?"暂无已发布规则":"暂无待审核内容",rules?"审核通过后自动进入此处。":"请先从官方来源点击立即采集。",rules?"/knowledge/review":link("sources"),rules?"前往审核":"立即采集")}</section></div>`;
+ try{
+  const content=rules?await renderCollectedRules(db,owner,true):await renderAIHistory(db,owner,url);
+  const versions=rules?[]:await ruleRows(db,owner,false);
+  const audit=rules?"":`<section class="k00-section"><h3>规则发布与版本记录</h3><p class="k00-muted">官方文档已按来源及正文校验自动发布；非官方候选仍可人工处理。原文和历史版本保留。</p>${versions.length?table(["来源名称","规则标题","状态","时间"],versions.map(r=>[E(r.source_name),E(r.title),ruleState(r),date(r.reviewed_at||r.created_at)])):empty("暂无版本记录","采集后自动生成。")}</section>`;
+  return `<div class="k00"><section class="k00-hero"><div class="k00-head"><div><h2>${rules?"规则管理":"审核与版本"}</h2><p class="k00-muted">${rules?"正式发布的当前版本":"AI 研究执行记录、自动发布及历史版本"}</p></div><div class="k00-links"><a class="k00-primary" href="/knowledge/organize?k00=ai">采集规则记录</a></div></div>${error?`<p class="k00-alert">${E(error)}</p>`:""}</section>${content}${audit}</div>`;
+ }catch{return '<div class="k00"><p class="k00-alert">规则数据存储未就绪，请联系管理员。</p></div>'}
 }

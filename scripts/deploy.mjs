@@ -68,6 +68,10 @@ const k00AiMigration=await readFile("migrations/0021_k00_ai_research.sql","utf8"
 const aiMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:k00AiMigration})});
 if(!aiMigrated.ok||!(await aiMigrated.json()).success)throw Error("K00 AI migration failed: HTTP "+aiMigrated.status);
 console.log("K00 AI research migration verified");
+const k00AutoMigration=await readFile("migrations/0022_k00_official_auto_publish.sql","utf8");
+const autoMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:k00AutoMigration})});
+if(!autoMigrated.ok||!(await autoMigrated.json()).success)throw Error("K00 automatic publication migration failed: HTTP "+autoMigrated.status);
+console.log("K00 automatic rule publication migration verified");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {
