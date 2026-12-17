@@ -144,7 +144,7 @@ const modules = [
       ],
       [
         "organize",
-        "AI知识整理"
+        "知识采集器"
       ],
       [
         "review",
@@ -3171,7 +3171,7 @@ async function handle(request, db, master, browser) {
       }
       if(get)return reply(application(views.get(path),await renderK00Review(db,session.admin_id,url),navCollapsed,path));
     }
-    if(get && ["/knowledge","/knowledge/manage"].includes(path))return reply(application(views.get(path),'<div class="k00"><section class="k00-hero"><div class="k00-head"><div><h2>运营知识库</h2><p class="k00-muted">知识管理待接入；可先登记官方来源、研究需求及检查公开资料。</p></div><a class="k00-primary" href="/knowledge/organize">进入官方规则持续采集</a></div></section></div>',navCollapsed,path));
+    if(get && ["/knowledge","/knowledge/manage"].includes(path))return reply(application(views.get(path),'<div class="k00"><section class="k00-hero"><div class="k00-head"><div><h2>运营知识库</h2><p class="k00-muted">知识管理待接入；可先登记官方来源、研究需求及检查公开资料。</p></div><a class="k00-primary" href="/knowledge/organize">进入知识采集器</a></div></section></div>',navCollapsed,path));
     if (get && path==="/settings") return reply(application(settingsView,settingsPanel(navCollapsed),navCollapsed,path));
     if (request.method==="POST" && path==="/ai/connections") return connectModel(request,stmt,session.admin_id,master);
     if (get && ["/ai","/ai/connections"].includes(path)) return modelPage(stmt,session.admin_id,"",{},200,navCollapsed,path);

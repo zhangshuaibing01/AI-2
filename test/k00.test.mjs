@@ -25,8 +25,8 @@ test('K00 authenticated page, source CRUD, research and records',async()=>{
  const origin='https://ai-2.example',path='/knowledge/organize';
  const request=(p=path,body,authenticated=true,from=origin)=>worker.fetch(new Request(origin+p,{method:body?'POST':'GET',headers:{Origin:from,Cookie:authenticated?'__Host-ai2_session='+token:''},body:body&&new URLSearchParams(body)}),{DB});
  assert.equal((await request(path,null,false)).status,303);
- assert.match(await (await request('/knowledge')).text(),/进入官方规则持续采集/);
- assert.match(await (await request()).text(),/官方规则持续采集/);
+ assert.match(await (await request('/knowledge')).text(),/进入知识采集器/);
+ assert.match(await (await request()).text(),/知识采集器/);
  assert.match(await (await request()).text(),/周期自动检查/);
  const fields={action:'source_create',title:'参考价测试',url:sourceUrl,marketplace:'US',kind:'政策文档',interval_hours:'168'};
  assert.equal((await request(path,fields,true,'https://evil.example')).status,403);
@@ -79,6 +79,21 @@ test('K00 authenticated page, source CRUD, research and records',async()=>{
  assert.equal((await request(path,{action:'requirement_create',title:'参考价研究',question:'研究价格规则',marketplace:'US',module:'P06',priority:'重要'})).status,303);
  assert.match(await (await request(path+'?k00=requirements')).text(),/参考价研究/);
  assert.equal(db.prepare('SELECT state FROM k00_requirements').get().state,'draft');
+ // Overview has one row per source, preserves last check across archival/source revision changes,
+ // and keeps the complete log separately accessible.
+ const overview=await (await request()).text();
+ assert.match(overview,/<h2>知识采集器<\/h2>/);
+ assert.doesNotMatch(overview,/AI知识整理/);
+ assert.match(overview,/来源名称/);
+ assert.match(overview,/最近采集时间/);
+ assert.equal((overview.match(/已编辑/g)||[]).length,1);
+ assert.match(overview,/已编辑 <span[^>]*>已归档<\/span>/);
+ const last=db.prepare('SELECT id FROM k00_checks WHERE source_id=? ORDER BY created_at DESC,id DESC LIMIT 1').get(source.id);
+ assert.match(overview,new RegExp('detail='+last.id));
+ assert.match(await (await request(path+'?k00=overview&detail='+last.id)).text(),/采集证据/);
+ const fullLog=await (await request(path+'?k00=runs')).text();
+ assert.equal((fullLog.match(/已编辑/g)||[]).length,3);
+
  db.close();
 });
 test('K00 directory shell needs rendered evidence; links stay in official document scope',async()=>{
