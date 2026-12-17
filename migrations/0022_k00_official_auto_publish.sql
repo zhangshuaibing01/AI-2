@@ -60,17 +60,3 @@ INSERT OR IGNORE INTO k00_auto_publications(candidate_id,owner_id,version,reason
 UPDATE k00_rule_candidates SET state='approved', reviewed_at=unixepoch(),
  version=(SELECT a.version FROM k00_auto_publications a WHERE a.candidate_id=k00_rule_candidates.id AND a.owner_id=k00_rule_candidates.owner_id)
  WHERE state='pending' AND EXISTS(SELECT 1 FROM k00_auto_publications a WHERE a.candidate_id=k00_rule_candidates.id AND a.owner_id=k00_rule_candidates.owner_id);
-CREATE TRIGGER IF NOT EXISTS k00_auto_publish_after_verified_check
- AFTER UPDATE OF state ON k00_checks
- WHEN NEW.state IN ('initial','changed','unchanged') AND NEW.http_status=200
- BEGIN
- INSERT OR IGNORE INTO k00_auto_publications(candidate_id,owner_id,version,reason)
- SELECT e.id,e.owner_id,coalesce((SELECT max(v.version) FROM k00_rule_candidates v WHERE v.owner_id=e.owner_id AND v.rule_key=e.rule_key),0)
- + row_number() OVER (PARTITION BY e.owner_id,e.rule_key ORDER BY e.created_at,e.id),
- '官方文档来源及采集正文校验通过'
- FROM k00_verified_official_rules e WHERE e.check_id=NEW.id AND e.owner_id=NEW.owner_id;
- UPDATE k00_rule_candidates SET state='approved',reviewed_at=unixepoch(),
- version=(SELECT a.version FROM k00_auto_publications a WHERE a.candidate_id=k00_rule_candidates.id AND a.owner_id=k00_rule_candidates.owner_id)
- WHERE state='pending' AND check_id=NEW.id AND owner_id=NEW.owner_id
- AND EXISTS(SELECT 1 FROM k00_auto_publications a WHERE a.candidate_id=k00_rule_candidates.id AND a.owner_id=k00_rule_candidates.owner_id);
- END;

@@ -70,7 +70,8 @@ if(!aiMigrated.ok||!(await aiMigrated.json()).success)throw Error("K00 AI migrat
 console.log("K00 AI research migration verified");
 const k00AutoMigration=await readFile("migrations/0022_k00_official_auto_publish.sql","utf8");
 const autoMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:k00AutoMigration})});
-if(!autoMigrated.ok||!(await autoMigrated.json()).success)throw Error("K00 automatic publication migration failed: HTTP "+autoMigrated.status);
+const autoResult=await autoMigrated.json();
+if(!autoMigrated.ok||!autoResult.success)throw Error("K00 automatic publication migration failed: HTTP "+autoMigrated.status+" "+JSON.stringify(autoResult.errors||[]).slice(0,500));
 console.log("K00 automatic rule publication migration verified");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));

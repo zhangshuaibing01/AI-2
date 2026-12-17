@@ -245,6 +245,11 @@ async function startAi(db,owner,kind,target,site,requested){
  if(!inserted.meta.changes)return {error:"已有 AI 批次正在执行或刚刚提交，请稍后查看记录。",status:429,tab:"ai"};
  return {id,model:model.model};
 }
+async function publishVerifiedCheck(db,owner,checkId){
+ const insert=db.prepare("INSERT OR IGNORE INTO k00_auto_publications(candidate_id,owner_id,version,reason) SELECT e.id,e.owner_id,coalesce((SELECT max(v.version) FROM k00_rule_candidates v WHERE v.owner_id=e.owner_id AND v.rule_key=e.rule_key),0)+row_number() OVER(PARTITION BY e.owner_id,e.rule_key ORDER BY e.created_at,e.id),'官方文档来源及采集正文校验通过' FROM k00_verified_official_rules e WHERE e.owner_id=? AND e.check_id=?").bind(owner,checkId);
+ const update=db.prepare("UPDATE k00_rule_candidates SET state='approved',reviewed_at=unixepoch(),version=(SELECT a.version FROM k00_auto_publications a WHERE a.candidate_id=k00_rule_candidates.id AND a.owner_id=k00_rule_candidates.owner_id) WHERE state='pending' AND owner_id=? AND check_id=? AND EXISTS(SELECT 1 FROM k00_auto_publications a WHERE a.candidate_id=k00_rule_candidates.id AND a.owner_id=k00_rule_candidates.owner_id)").bind(owner,checkId);
+ if(typeof db.batch==="function")await db.batch([insert,update]);else{await insert.run();await update.run()}
+}
 async function collectForAI(db,owner,source,browser,preferred=[]){
  const current=await one(db,"SELECT id FROM k00_sources WHERE owner_id=? AND id=? AND revision=? AND archived=0",owner,source.id,source.revision);
  if(!current)return {candidateIds:[],note:"研究期间来源配置已变化，请重新研究。"};
@@ -254,6 +259,7 @@ async function collectForAI(db,owner,source,browser,preferred=[]){
  let result;
  try{result=await collect(db,owner,source,checkId,browser,preferred)}catch{result={state:"failed",note:"采集批次中断"}}
  await run(db,"UPDATE k00_checks SET state=?,http_status=?,content_hash=?,excerpt=?,note=? WHERE id=? AND owner_id=?",result.state,result.http_status??null,result.content_hash??null,result.excerpt??null,result.note,checkId,owner);
+ await publishVerifiedCheck(db,owner,checkId);
  const auto=await one(db,"SELECT count(*) n FROM k00_auto_publications a JOIN k00_rule_candidates c ON c.id=a.candidate_id AND c.owner_id=a.owner_id WHERE c.owner_id=? AND c.check_id=?",owner,checkId);
  result.autoPublished=auto?.n||0;
  if(result.autoPublished){result.note+=" 官方规则自动发布 "+result.autoPublished+" 条。";await run(db,"UPDATE k00_checks SET note=? WHERE id=? AND owner_id=?",result.note,checkId,owner);}
@@ -365,6 +371,7 @@ export async function handleK00Action(db,owner,request,browser=null,callModel=nu
   let result;try{result=await collect(db,owner,source,checkId,browser,preferred)}catch{result={state:"failed",note:"采集批次中断；已保存的候选及目录可继续审核和采集。"}}
 
   await run(db,"UPDATE k00_checks SET state=?,http_status=?,content_hash=?,excerpt=?,note=? WHERE id=? AND owner_id=?",result.state,result.http_status??null,result.content_hash??null,result.excerpt??null,result.note,checkId,owner);
+ await publishVerifiedCheck(db,owner,checkId);
  const auto=await one(db,"SELECT count(*) n FROM k00_auto_publications a JOIN k00_rule_candidates c ON c.id=a.candidate_id AND c.owner_id=a.owner_id WHERE c.owner_id=? AND c.check_id=?",owner,checkId);
  result.autoPublished=auto?.n||0;
  if(result.autoPublished){result.note+=" 官方规则自动发布 "+result.autoPublished+" 条。";await run(db,"UPDATE k00_checks SET note=? WHERE id=? AND owner_id=?",result.note,checkId,owner);}
