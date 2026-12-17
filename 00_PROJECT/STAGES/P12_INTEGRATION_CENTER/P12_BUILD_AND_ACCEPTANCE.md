@@ -212,3 +212,5 @@
 - W03–W07、W15–W20 原有连接、凭证、接口和工具管理保留，进入已接入列表内「连接管理与工具设置」抽屉访问，不再平铺在主页。原权限和数据保存逻辑不变。
 - 本条覆盖本文件第四节后方“P12 前台商品准入改版”及 OPT-001 中关于软件接入首页展示、手动识别入口的描述；手动识别统一在客户与店铺页执行。OPT-001 的已启用连接筛选仍适用于该页 U05，OPT-002 继续适用。
 - 验收：软件接入主页面 W02 在 W01 上方，仅这两个业务窗口；有实际商品时也不渲染商品板块；客户与店铺页保留原准入功能；原详细管理窗口通过抽屉可访问；自动化回归与生产登录态验收以真实结果为准。
+
+- 实施及验证记录：代码提交 [d9fbe45](https://github.com/zhangshuaibing01/AI-2/commit/d9fbe454bcbdeed6be6375be03391cb1155e41a0)；首轮旧测试因仍要求软件接入页显示店铺汇总而失败，测试迁移至客户与店铺页 [012c2c4](https://github.com/zhangshuaibing01/AI-2/commit/012c2c436de94778cd42bf72b0eefcc2a61ca4ea)。[自动交付 Run 30](https://github.com/zhangshuaibing01/AI-2/actions/runs/49979949294) verify（npm test/build/smoke）与 deploy（build/deploy/smoke）均成功。生产登录态视觉复验待确认。
