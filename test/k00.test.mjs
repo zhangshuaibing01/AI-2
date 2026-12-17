@@ -527,5 +527,24 @@ test('question AI assistance maps verified live knowledge, identifies gaps and p
  await post({action:'question_ai_analyze',number:'3'},gap);
  assert.equal(db.prepare('SELECT state FROM k00_question_ai WHERE question_no=3').get().state,'gap');
  assert.deepEqual(JSON.parse(db.prepare('SELECT knowledge_json FROM k00_questions WHERE number=3').get().knowledge_json),[]);
+ // A broken evidence match must never erase the independently generated analysis.
+ await post({action:'question_create',question:'如何判断促销阶段？'});
+ let count=0;
+ const retry=async({prompt,maxTokens})=>{
+  count++;assert.equal(maxTokens,6000);
+  if(count===1){assert.match(prompt,/先独立使用/);return {ok:false,code:'output_truncated'}}
+  if(count===2){assert.match(prompt,/上一次输出未通过格式校验/);return {ok:true,data:{modules:['P06'],terms:['promotion'],data_needs:['历史售价'],knowledge_needs:['促销判断依据'],dimensions:[{title:'价格趋势',module:'P06',mode:'judge',fields:[{name:'历史售价',period:'最近可比周期',grain:'ASIN/站点',purpose:'比较价格变化'}],method:'比较可比周期价格变化方向',proposed_criterion:'价格趋势与促销目标一致时为候选判断条件',standard_need:'验证促销标准',output:'阶段候选'}],workflow:['比较价格趋势后给出候选判断']}}}
+  return {ok:false,code:'bad_json'};
+ };
+ await post({action:'question_ai_analyze',number:'4'},retry);
+ const failedMatch=db.prepare('SELECT state,payload_json FROM k00_question_ai WHERE question_no=4').get();
+ assert.equal(count,3);assert.equal(failedMatch.state,'gap');const retryPayload=JSON.parse(failedMatch.payload_json);assert.equal(retryPayload.attempts,2);assert.equal(retryPayload.dimensions.length,1);assert.match(retryPayload.matchWarning,/自主分析逻辑已保留/);assert.match(retryPayload.dimensions[0].proposedCriterion,/候选判断条件/);
+ const retryPanel=await renderK00Questions(DB,1,new URL(base+'?assist=4'));assert.match(retryPanel,/AI 拟定 · 待验证/);assert.match(retryPanel,/价格趋势与促销目标一致/);assert.match(retryPanel,/知识依据匹配未完成/);assert.doesNotMatch(retryPanel,/逻辑生成失败/);
+ // Empty catalog must not block an autonomous judgment framework.
+ db.prepare("UPDATE k00_knowledge_catalog SET state='archived'").run();
+ await post({action:'question_create',question:'当前产品处在什么阶段'});
+ let noKnowledgeCalls=0;
+ await post({action:'question_ai_analyze',number:'5'},async({prompt})=>{noKnowledgeCalls++;assert.match(prompt,/不要求知识库已有答案/);return {ok:true,data:{modules:['P02'],terms:['产品阶段'],data_needs:['销量趋势'],knowledge_needs:['阶段边界待验证'],dimensions:[{title:'生命周期',module:'P02',mode:'judge',fields:[{name:'销量趋势',period:'可比周期',grain:'ASIN',purpose:'趋势判断'}],method:'比较销量变化及阶段目标',proposed_criterion:'持续增长与阶段目标共同支持增长阶段候选',standard_need:'需校准增长阶段标准',output:'阶段候选'}],workflow:['先比较趋势再判断阶段']}}});
+ assert.equal(noKnowledgeCalls,1);const noK=db.prepare('SELECT state,payload_json FROM k00_question_ai WHERE question_no=5').get();assert.equal(noK.state,'gap');assert.equal(JSON.parse(noK.payload_json).candidates,0);assert.match(await renderK00Questions(DB,1,new URL(base+'?assist=5')),/持续增长与阶段目标/);
  db.close();
 });

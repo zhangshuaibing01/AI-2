@@ -1884,7 +1884,7 @@ export async function callP03Model(row, key, prompt, maxTokens = 2800, webSearch
     const start = clean.indexOf("{"), end = clean.lastIndexOf("}");
     if (start >= 0 && end > start) { try { parsed = JSON.parse(clean.slice(start, end + 1)); } catch {} }
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {ok:false, code:"bad_json", provider:row.provider, model:row.model, error:"AI 返回内容无法解析为结构化 JSON，请重试。"};
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {const truncated=data.status==="incomplete"||data.choices?.[0]?.finish_reason==="length";return {ok:false,code:truncated?"output_truncated":"bad_json",provider:row.provider,model:row.model,error:truncated?"模型输出未完成或达到长度限制。":"AI 返回内容无法解析为结构化 JSON，请重试。"};}
   return {ok:true, data:parsed, provider:row.provider, model:row.model};
 }
 const makeP03ModelCaller = (stmt, owner, master, scope, defaultCapability = "") => async ({prompt, model = "", maxTokens = 2800, webSearch = false, capability = "", purpose = ""}) => {
