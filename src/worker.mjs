@@ -1811,8 +1811,8 @@ async function callProductAnalysisModel(row, key, prompt) {
     return {ok:false, error:error?.name === "TimeoutError" ? "模型请求超时，请稍后重试。" : "模型请求失败或响应无效，请稍后重试。"};
   }
   if (!res.ok) {
-    let detail = "";
-    try { const problem = await res.json(); if (typeof problem?.error?.message === "string" && problem.error.message) detail = "：" + problem.error.message.slice(0, 160); } catch {}
+    let detail = "",providerCode="";
+    try { const problem = await res.json(); if (typeof problem?.error?.message === "string" && problem.error.message) detail = "：" + problem.error.message.slice(0, 160); if(/^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$/.test(problem?.error?.code||""))providerCode=problem.error.code; } catch {}
     const errors = {400:"模型或请求参数不受支持", 401:"API Key 无效", 402:"账户余额不足", 403:"模型权限不足", 404:"模型不可用", 429:"额度或请求频率受限"};
     return {ok:false, error:"模型调用失败：" + (errors[res.status] || "服务暂不可用") + "（HTTP " + res.status + "）" + detail + "。"};
   }
@@ -1832,7 +1832,7 @@ async function callProductAnalysisModel(row, key, prompt) {
   if (!report) return {ok:false, error:"AI 返回内容无法解析为结构化运营报告，请重试。"};
   return {ok:true, report};
 }
-async function callP03Model(row, key, prompt, maxTokens = 2800, webSearch = false) {
+export async function callP03Model(row, key, prompt, maxTokens = 2800, webSearch = false) {
   const limit = Math.min(6000, Math.max(800, Number(maxTokens) || 2800));
   const ark = row.provider === "火山方舟";
   const openai = row.provider === "OpenAI";
@@ -1841,7 +1841,13 @@ async function callP03Model(row, key, prompt, maxTokens = 2800, webSearch = fals
   const payload = ark
     ? {model:row.model, stream:false, thinking:{type:"disabled"}, max_output_tokens:limit, input:[{role:"user", content:[{type:"input_text", text:prompt}]}]}
     : {model:row.model, messages:[{role:"system", content:"你只输出合法 JSON，不要输出 Markdown。"}, {role:"user", content:prompt}], [openai ? "max_completion_tokens" : "max_tokens"]:limit};
-  if(webSearch){payload.tools=[{type:"web_search",limit:10,max_keyword:2}];payload.max_tool_calls=2;}
+  if(webSearch){
+    // Discovery requires a real search. Do not rely on the model's default auto tool selection.
+    delete payload.thinking;
+    payload.tools=[{type:"web_search",limit:10,max_keyword:2}];
+    payload.tool_choice="required";payload.max_tool_calls=2;payload.max_output_tokens=Math.max(limit,3000);
+    payload.input[0].content[0].text="必须调用 web_search 实际搜索公开网络，回答列出真实搜索引文及对应网址；不要用记忆中的网址代替搜索结果。\n"+prompt;
+  }
   let res;
   try {
     res = await fetch(address, {method:"POST", redirect:"error", signal:AbortSignal.timeout(60000), headers:{"Content-Type":"application/json", Authorization:"Bearer " + key}, body:JSON.stringify(payload)});
@@ -1849,17 +1855,19 @@ async function callP03Model(row, key, prompt, maxTokens = 2800, webSearch = fals
     return {ok:false, code:"network", provider:row.provider, model:row.model, error:error?.name === "TimeoutError" ? "模型请求超时，请稍后重试。" : "模型请求失败或响应无效，请稍后重试。"};
   }
   if (!res.ok) {
-    let detail = "";
-    try { const problem = await res.json(); if (typeof problem?.error?.message === "string" && problem.error.message) detail = "：" + problem.error.message.slice(0, 160); } catch {}
+    let detail = "",providerCode="";
+    try { const problem = await res.json(); if (typeof problem?.error?.message === "string" && problem.error.message) detail = "：" + problem.error.message.slice(0, 160); if(/^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$/.test(problem?.error?.code||""))providerCode=problem.error.code; } catch {}
     const errors = {400:"模型或请求参数不受支持", 401:"API Key 无效", 402:"账户余额不足", 403:"模型权限不足", 404:"模型不可用", 429:"额度或请求频率受限"};
-    return {ok:false, code:"http_" + res.status, provider:row.provider, model:row.model, error:"模型调用失败：" + (errors[res.status] || "服务暂不可用") + "（HTTP " + res.status + "）" + detail + "。"};
+    return {ok:false, code:"http_" + res.status, providerCode, provider:row.provider, model:row.model, error:"模型调用失败：" + (errors[res.status] || "服务暂不可用") + "（HTTP " + res.status + "）" + detail + "。"};
   }
   let data;
   try { data = await res.json(); } catch { return {ok:false, code:"bad_response", provider:row.provider, model:row.model, error:"模型服务返回了无法识别的内容，请稍后重试。"}; }
   if(webSearch){
     const messages=Array.isArray(data.output)?data.output.filter(x=>x.type==="message").flatMap(x=>x.content||[]):[];
-    const citations=messages.flatMap(x=>x.annotations||[]).filter(x=>x.type==="url_citation"&&typeof x.url==="string").map(x=>({url:x.url,title:x.title||""}));
-    return citations.length?{ok:true,data:{citations},provider:row.provider,model:row.model}:{ok:false,code:"no_citations",error:"联网搜索未返回可核实的来源引用。"};
+    const citations=messages.flatMap(x=>Array.isArray(x.annotations)?x.annotations:[]).filter(x=>x.type==="url_citation").map(x=>x.url_citation||x).filter(x=>typeof x.url==="string"&&x.url.startsWith("https://")).map(x=>({url:x.url,title:x.title||""}));
+    const unique=[...new Map(citations.map(x=>[x.url,x])).values()];
+    const searched=Number(data.usage?.tool_usage?.web_search)||0;
+    return unique.length?{ok:true,data:{citations:unique},provider:row.provider,model:row.model}:{ok:false,code:"no_citations",searched,error:"联网搜索未返回可核实的来源引用。"};
   }
   const text = ark
     ? (typeof data.output_text === "string" ? data.output_text : Array.isArray(data.output) ? data.output.filter(item => item.type === "message").flatMap(item => Array.isArray(item.content) ? item.content : []).filter(part => part.type === "output_text").map(part => part.text || "").join("") : "")
@@ -3218,7 +3226,30 @@ function knowledgeManagementReply(view,panel,navCollapsed,path,status=200){
 
 function knowledgeCollectorReply(view,panel,navCollapsed,path,status=200){
  const nonce=crypto.randomUUID();
- const script=`<script nonce="${nonce}">(()=>{let busy=false;setInterval(async()=>{const root=document.querySelector("[data-ai-management]");if(!root||root.dataset.aiBusy!=="1"||busy)return;busy=true;try{const r=await fetch(location.href,{credentials:"same-origin",cache:"no-store"});if(!r.ok)return;const d=new DOMParser().parseFromString(await r.text(),"text/html");const next=d.querySelector("[data-ai-management]");if(!next)return;for(const selector of ["[data-research-progress]","[data-research-detail]"]){const a=root.querySelector(selector),b=next.querySelector(selector);if(a&&b)a.replaceWith(b)}root.dataset.aiBusy=next.dataset.aiBusy;}catch{}finally{busy=false}},5000)})();</script>`;
+ const script=`<script nonce="${nonce}">(()=>{
+ let busy=false,submitting=false,interacting=false;
+ const root=()=>document.querySelector("[data-collector-page=tasks]");
+ document.addEventListener("pointerdown",e=>{if(e.target.closest("[data-research-progress]"))interacting=true});
+ document.addEventListener("pointerup",()=>setTimeout(()=>{interacting=false},400));
+ document.addEventListener("pointercancel",()=>{interacting=false});
+ document.addEventListener("submit",e=>{
+  const f=e.target;if(!root()?.contains(f))return;
+  if(submitting){e.preventDefault();return}
+  submitting=true;
+  const action=f.querySelector('[name=action]')?.value||"",button=e.submitter||f.querySelector("button[type=submit],button");
+  if(button){button.disabled=true;button.classList.add("k00-pending");button.setAttribute("aria-busy","true");
+   const label=button.querySelector("[data-switch-state]");
+   if(label)label.textContent="保存中…";else button.textContent=action==="research_generate"?"正在生成研究方向…":action==="research_step"?"正在推进…":"正在处理…";}
+  const notice=root().querySelector("[data-research-feedback]");if(notice){notice.hidden=false;notice.textContent=action==="research_generate"?"AI 正在生成研究方向，请等待返回结果。":action==="research_step"?"已提交本批执行请求，正在等待服务器结果。":action==="research_setting_toggle"?"正在保存设置…":"正在提交操作…";}
+ });
+ window.addEventListener("pageshow",e=>{if(e.persisted)location.reload()});
+ setInterval(async()=>{const r0=root();if(!r0||r0.dataset.aiBusy!=="1"||busy||submitting||interacting)return;busy=true;try{
+  const r=await fetch(location.href,{credentials:"same-origin",cache:"no-store"});if(!r.ok||submitting||interacting)return;
+  const d=new DOMParser().parseFromString(await r.text(),"text/html"),next=d.querySelector("[data-collector-page=tasks]");if(!next)return;
+  for(const selector of ["[data-research-summary]","[data-research-progress]","[data-research-detail]"]){const a=r0.querySelector(selector),b=next.querySelector(selector);if(a&&b&&a.innerHTML!==b.innerHTML&&!a.contains(document.activeElement))a.replaceWith(b)}
+  r0.dataset.aiBusy=next.dataset.aiBusy;
+ }catch{}finally{busy=false}},5000);
+ })();</script>`;
  const response=reply(application(view,panel+script,navCollapsed,path),status);
  response.headers.set("Content-Security-Policy",response.headers.get("Content-Security-Policy")+"; script-src 'nonce-"+nonce+"'; connect-src 'self'");
  return response;

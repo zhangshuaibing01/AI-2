@@ -33,7 +33,14 @@ test('K00 authenticated page, source CRUD, research and records',async()=>{
  assert.match(await (await request('/knowledge/questions')).text(),/Q000001/);
  assert.equal((await request('/knowledge/questions',null,false)).status,303);
  assert.match(await (await request()).text(),/自主知识研究/);
- assert.match(await (await request()).text(),/持续复核来源更新/);
+ assert.match(await (await request()).text(),/来源更新复核/);
+ assert.match(await (await request()).text(),/aria-checked="false" aria-label="AI 自主研究"/);
+ assert.equal((await request(path,{action:'research_setting_toggle',setting:'auto',enabled:'1'})).status,303);
+ assert.match(await (await request(path+'?notice=settings')).text(),/aria-checked="true" aria-label="AI 自主研究"/);
+ assert.equal((await request(path,{action:'research_setting_toggle',setting:'monitor',enabled:'1'})).status,303);
+ assert.equal(db.prepare('SELECT auto_enabled,monitor_enabled FROM k00_research_settings').get().auto_enabled,1);
+ assert.equal((await request(path,{action:'research_setting_toggle',setting:'auto',enabled:'0'})).status,303);
+ assert.equal(db.prepare('SELECT monitor_enabled FROM k00_research_settings').get().monitor_enabled,1);
  const fields={action:'source_create',title:'参考价测试',url:sourceUrl,marketplace:'US',kind:'政策文档',interval_hours:'168'};
  assert.equal((await request(path,fields,true,'https://evil.example')).status,403);
  assert.equal((await request(path,{...fields,url:'https://evil.example/help'})).status,400);
@@ -354,5 +361,30 @@ test('K00 V2 autonomous research runs bounded discovery, real evidence, dedup an
   await tick();await tick();await tick();await tick();
   assert.equal(reads,2);assert.equal(db.prepare('SELECT count(*) n FROM k00_rule_candidates').get().n,2);
   assert.equal(db.prepare('SELECT useful FROM k00_research_tasks WHERE number=?').get(t2.number).useful,0);
+  const noSearch=async args=>args.webSearch?{ok:false,code:'no_citations',searched:0}:model(args);
+  await post({action:'research_create',title:'联网失败回退测试',marketplace:'US'});
+  const t3=db.prepare("SELECT number FROM k00_research_tasks WHERE title='联网失败回退测试'").get();
+  await post({action:'research_start',number:String(t3.number)});
+  const manualStep=await handleK00Action(DB,1,new Request(path,{method:'POST',headers:{Origin:origin},body:new URLSearchParams({action:'research_step',number:String(t3.number)})}),null,noSearch);
+  assert.match(manualStep.redirect,/notice=step#research-detail/);
+  assert.match(db.prepare('SELECT note FROM k00_research_tasks WHERE number=?').get(t3.number).note,/已改用/);
+  const page=await renderK00(DB,1,new URL(path+'?k00=tasks&task='+t3.number));assert.match(page,/id="research-detail"/);assert.match(page,/真实正文/);assert.ok(page.indexOf('id="research-detail"')<page.indexOf('data-research-progress'));
+  db.prepare("UPDATE k00_research_tasks SET lease_until=unixepoch()+60 WHERE number=?").run(t3.number);
+  const busy=await post({action:'research_step',number:String(t3.number)});assert.match(busy.redirect,/notice=busy#research-detail/);
+
  }finally{globalThis.fetch=original;db.close()}
+});
+
+
+test('K00 search request requires a real tool and only accepts provider citations',async()=>{
+ const {callP03Model}=await import('../src/worker.mjs');
+ const original=globalThis.fetch,row={model:'fixture',provider:'火山方舟'};
+ try{
+  globalThis.fetch=async(_url,init)=>{const body=JSON.parse(init.body);assert.equal(body.tool_choice,'required');assert.equal(body.tools[0].type,'web_search');assert.ok(body.max_output_tokens>=3000);return Response.json({output:[{type:'message',content:[{type:'output_text',text:'unverified https://example.com/',annotations:[{type:'url_citation',url:'https://developer-docs.amazon.com/sp-api/docs/onboarding-overview',title:'Official'}, {type:'url_citation',url_citation:{url:'https://github.com/fixture/project',title:'GitHub'}}]}]}]})};
+  const found=await callP03Model(row,'fixture-key','test',1500,true);assert.equal(found.ok,true);assert.equal(found.data.citations.length,2);
+  globalThis.fetch=async()=>Response.json({output:[{type:'message',content:[{type:'output_text',text:'https://example.com/'}]}],usage:{tool_usage:{web_search:0}}});
+  const absent=await callP03Model(row,'fixture-key','test',1500,true);assert.equal(absent.code,'no_citations');assert.equal(absent.searched,0);
+  globalThis.fetch=async()=>Response.json({error:{code:'InvalidParameter',message:'do not store raw provider error'}},{status:400});
+  const bad=await callP03Model(row,'fixture-key','test',1500,true);assert.equal(bad.code,'http_400');assert.equal(bad.providerCode,'InvalidParameter');
+ }finally{globalThis.fetch=original}
 });
