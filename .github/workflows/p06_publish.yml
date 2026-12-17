@@ -1,0 +1,102 @@
+name: P06 publish
+on:
+  push:
+    branches: [p06-publish]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Download P06 files
+        run: |
+          node <<'NODE'
+          const fs=require('fs'), path=require('path');
+          const files=[
+            ['src/worker.mjs','https://aka.doubaocdn.com/s/4DmebhuR1s'],
+            ['src/price.mjs','https://aka.doubaocdn.com/s/TmFBNRBuhP'],
+            ['src/price_core.mjs','https://aka.doubaocdn.com/s/32Bxy6rUC9'],
+            ['src/price_ai.mjs','https://aka.doubaocdn.com/s/EY3UYOj7GY'],
+            ['src/price_actions.mjs','https://aka.doubaocdn.com/s/0LBVm7fRTV'],
+            ['src/price_views.mjs','https://aka.doubaocdn.com/s/Mk8kCUqICA'],
+            ['src/price_overlays.mjs','https://aka.doubaocdn.com/s/3aFO7ocAtJ'],
+            ['scripts/build.mjs','https://aka.doubaocdn.com/s/0CuV2gyzkI'],
+            ['scripts/deploy.mjs','https://aka.doubaocdn.com/s/xULD3nCo62'],
+            ['scripts/smoke.mjs','https://aka.doubaocdn.com/s/N9LgAjeB0U'],
+            ['test/foundation.test.mjs','https://aka.doubaocdn.com/s/chbvImKHAT'],
+            ['migrations/0015_p06_price_profit.sql','https://aka.doubaocdn.com/s/SOSo98A4Vq'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT.md','https://aka.doubaocdn.com/s/OaU5i8ixhz'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/P06_BUILD_AND_ACCEPTANCE.md','https://aka.doubaocdn.com/s/Z0rtORwofL'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-activities-1440.png','https://aka.doubaocdn.com/s/xlr4NmR1bD'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-ads-1440.png','https://aka.doubaocdn.com/s/FkTv6i8AVt'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-alerts-1440.png','https://aka.doubaocdn.com/s/HpieHs4lsL'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-calc-1440.png','https://aka.doubaocdn.com/s/pgmuurqoqP'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-competition-1440.png','https://aka.doubaocdn.com/s/yYVf5VARfP'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-overview-1440.png','https://aka.doubaocdn.com/s/3cRUyfxqAB'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-overview-390.png','https://aka.doubaocdn.com/s/Y7qc2Jc6Xu'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-plan-step3-1440.png','https://aka.doubaocdn.com/s/0pTD8xu4Z3'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-plan-step4-1440.png','https://aka.doubaocdn.com/s/SAqbJbkX05'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-plan-step6-1440.png','https://aka.doubaocdn.com/s/pwkCjZA74W'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-plans-1440.png','https://aka.doubaocdn.com/s/Yf0Rol3uS9'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-profit-1440.png','https://aka.doubaocdn.com/s/6aVfW6xINq'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-reference-1440.png','https://aka.doubaocdn.com/s/dE7w20kumY'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w02-metric-1440.png','https://aka.doubaocdn.com/s/LJy6FWu9FY'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w03-analysis-1440.png','https://aka.doubaocdn.com/s/pHOIysJarn'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w03-recommendations-1440.png','https://aka.doubaocdn.com/s/ErmVz2kco2'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w05-competitors-1440.png','https://aka.doubaocdn.com/s/PlY74P6S7c'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w06-competitor-1440.png','https://aka.doubaocdn.com/s/19LXomdlML'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w12-activity-1440.png','https://aka.doubaocdn.com/s/YKxAvGSdwf'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w15-cost-1440.png','https://aka.doubaocdn.com/s/QWSYXnjXfK'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w19-calc-1440.png','https://aka.doubaocdn.com/s/UOwV8UtzSw'],
+            ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w22-alert-1440.png','https://aka.doubaocdn.com/s/gN2hl4M04s']
+          ];
+          (async()=>{ for(const [rel,url] of files){ const res=await fetch(url); if(!res.ok) throw Error('download '+rel+' '+res.status); const buf=Buffer.from(await res.arrayBuffer()); fs.mkdirSync(path.dirname(rel),{recursive:true}); fs.writeFileSync(rel,buf); if(rel.endsWith('.png')){ if(buf[0]!==0x89||buf[1]!==0x50||buf[2]!==0x4e||buf[3]!==0x47) throw Error('bad png '+rel); } else { const t=buf.toString('utf8'); if(/^<!doctype html/i.test(t.trim())) throw Error('html placeholder '+rel); } console.log('downloaded',rel,buf.length); } console.log('P06_FILES_OK'); })();
+          NODE
+      - name: Verify P06 tests and build
+        run: |
+          node --check src/worker.mjs
+          for f in src/price.mjs src/price_core.mjs src/price_ai.mjs src/price_actions.mjs src/price_views.mjs src/price_overlays.mjs; do node --check "$f"; done
+          npm ci
+          npm test
+          npm run build
+          test -f dist/price.mjs
+          test -f dist/price_overlays.mjs
+          echo P06_VERIFY_OK
+      - name: Apply migration 0015 to production D1 and verify tables
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node <<'NODE'
+          const fs=require('fs');
+          const token=process.env.CLOUDFLARE_API_TOKEN;
+          if(!token) throw Error('missing CLOUDFLARE_API_TOKEN');
+          const account='bc7efad100a5eb6c7bf5c5b4363dce37';
+          const db='93b52431-259b-4df1-9d75-63c45e3471b8';
+          const endpoint='https://api.cloudflare.com/client/v4/accounts/'+account+'/d1/database/'+db+'/query';
+          async function q(sql){ const r=await fetch(endpoint,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({sql})}); const j=await r.json().catch(()=>({})); if(!r.ok||!j.success) throw Error('D1 failed '+r.status+': '+JSON.stringify(j).slice(0,800)+' SQL: '+sql.slice(0,160)); return j; }
+          function splitSql(text){ const out=[]; let cur='',inStr=false; for(let i=0;i<text.length;i++){ const c=text[i], n=text[i+1]; if(!inStr && c==='-' && n==='-'){ while(i<text.length && text[i]!=='\n') i++; continue; } if(c==="'"){ if(inStr){ if(text[i+1]==="'"){cur+="''"; i++; continue;} inStr=false; } else inStr=true; cur+=c; continue; } if(c===';' && !inStr){ if(cur.trim()) out.push(cur.trim()); cur=''; continue; } cur+=c; } if(cur.trim()) out.push(cur.trim()); return out; }
+          (async()=>{ const stmts=splitSql(fs.readFileSync('migrations/0015_p06_price_profit.sql','utf8')); console.log('statements',stmts.length); for(let i=0;i<stmts.length;i++){ await q(stmts[i]); if((i+1)%10===0||i===stmts.length-1) console.log('applied',i+1); } const res=await q("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'pp_%' ORDER BY name"); const names=(res.result&&res.result[0]&&res.result[0].results||[]).map(r=>r.name); console.log('P06 tables',names.length,names.join(',')); const expected=['pp_price_records','pp_price_history','pp_business_daily','pp_cost_versions','pp_promo_activities','pp_ref_price_plans','pp_price_simulations','pp_price_plans','pp_price_plan_items','pp_price_plan_reviews','pp_price_plan_task_links','pp_ai_reports','pp_ai_runs','pp_alerts','pp_alert_events','pp_execution_reviews']; for(const t of expected){ if(!names.includes(t)) throw Error('missing table '+t); } console.log('P06_D1_OK'); })().catch(e=>{console.error(e);process.exit(1)});
+          NODE
+      - name: Deploy Worker and smoke
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          npm run deploy
+          npm run smoke
+          echo P06_DEPLOY_SMOKE_OK
+      - name: Commit P06 source migration docs and screenshots
+        run: |
+          git config user.name "AI-2 delivery"
+          git config user.email "actions@users.noreply.github.com"
+          git add src/worker.mjs src/price.mjs src/price_core.mjs src/price_ai.mjs src/price_actions.mjs src/price_views.mjs src/price_overlays.mjs scripts/build.mjs scripts/deploy.mjs scripts/smoke.mjs test/foundation.test.mjs migrations/0015_p06_price_profit.sql 00_PROJECT/STAGES/P06_PRICE_PROFIT.md 00_PROJECT/STAGES/P06_PRICE_PROFIT
+          git status --short
+          if git diff --cached --quiet; then echo "No changes to commit"; else git commit -m "feat(P06): complete price and profit stage"; git push origin main; fi
+          git rev-parse HEAD
+          echo P06_COMMIT_OK
