@@ -1,6 +1,6 @@
 import {
   icUid, icNow, icToday, icAll, icOne, icRun, icJson, icParse, icText, icBool, icHash, icPct,
-  icMcpOpen, discoverTools, encryptConfig, decryptConfig, isSafeHttpsUrl, maskSecret,
+  icMcpOpen, discoverTools, encryptConfig, decryptConfig, isSafeHttpsUrl, maskSecret, normalizeMcpHeaderName,
   ensureIntegrationCatalog, migrateLegacyConnections, ensureStore, syncLingxingProducts, syncConnectionTools,
   enableAdmission, disableAdmission, reopenAdmission, batchAdmissions, retryAdmissionDiagnosis,
   diagnosisProgress, recordRun, openError, computeQualityMetrics, computeResourceScenario, computeCostSummary,
@@ -43,7 +43,7 @@ async function audit(db, owner, {permissionId = "", subject = "管理员", actio
 }
 
 async function upsertLegacyMcp(db, owner, master, remarkName, creds, toolCount) {
-  const legacySealed = await encryptConfig(master, [owner, remarkName], {address:creds.address, key:creds.key});
+  const legacySealed = await encryptConfig(master, [owner, remarkName], {address:creds.address, key:creds.key, header_name:creds.header_name || "X-Mcp-Key"});
   await icRun(db, "INSERT INTO mcp_connections(owner_id,name,encrypted_config,tool_count,verified_at) VALUES(?,?,?,?,unixepoch()) ON CONFLICT(owner_id,name) DO UPDATE SET encrypted_config=excluded.encrypted_config, tool_count=excluded.tool_count, verified_at=unixepoch()",
     owner, remarkName, legacySealed, toolCount);
 }
@@ -55,12 +55,13 @@ async function ensureCustomerDefault(db, owner, connection) {
   await icRun(db, "INSERT INTO ic_customer_connections(owner_id,customer_id,connection_id,binding_status,verified_at) VALUES(?,?,?,?,unixepoch()) ON CONFLICT(owner_id,customer_id,connection_id) DO UPDATE SET binding_status='verified',verified_at=unixepoch()", owner, customerId, connection.id, "verified");
 }
 
-async function createLingxingConnectionInternal(db, owner, master, {remarkName, address, key, appId = "", purpose = "Amazon ERP 运营数据与身份来源", bindCustomer = "10875965"}) {
+async function createLingxingConnectionInternal(db, owner, master, {remarkName, address, key, headerName = "X-Mcp-Key", appId = "", purpose = "Amazon ERP 运营数据与身份来源", bindCustomer = "10875965"}) {
   if (!remarkName) return {ok:false, error:"请输入账号备注名称。"};
   if (!isSafeHttpsUrl(address, "lingxing_mcp")) return {ok:false, error:"请输入合法 HTTPS 领星 MCP 地址。"};
   if (!key) return {ok:false, error:"请输入 MCP Key。"};
+  headerName = normalizeMcpHeaderName(headerName);
   let toolCount;
-  try { toolCount = await discoverTools(address, key); }
+  try { toolCount = await discoverTools(address, key, headerName); }
   catch (error) {
     const msg = error?.message === "auth" ? "认证失败（401/403）" : error?.message === "timeout" ? "请求超时" : error?.message === "protocol" ? "协议握手校验失败" : "连接失败";
     return {ok:false, error:`连接验证失败：${msg}；原配置未被修改。`};
@@ -77,14 +78,14 @@ async function createLingxingConnectionInternal(db, owner, master, {remarkName, 
   const scope = icJson({principal_uid:"10875965", principal_name:"张帅兵", mid:"1", marketplace_id:"ATVPDKIKX0DER", site_code:"US"});
   await icRun(db, "INSERT INTO ic_connections(id,owner_id,app_id,source_type,subtype,remark_name,legal_owner,customer_bind,address,auth_type,adapter_status,config_status,conn_status,auth_status,tools_status,capability_status,tool_count,scope_json,last_verified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,unixepoch())",
     connId, owner, appId, "lingxing_mcp", "mcp", remarkName, "张帅兵", bindCustomer, address, "x_mcp_key", "supported", "enabled", "connected", "valid", "discovered", "pending", toolCount, scope);
-  const sealed = await encryptConfig(master, [owner, connId], {address, key});
+  const sealed = await encryptConfig(master, [owner, connId], {address, key, header_name:headerName});
   await icRun(db, "INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,masked_hint,status,impact_note,verified_at,activated_at) VALUES(?,?,?,?,?,?,?,?,?,unixepoch())",
     icUid("cred"), owner, connId, 1, sealed, maskSecret(key), "active", "首次接入配置", icNow());
-  await upsertLegacyMcp(db, owner, master, remarkName, {address, key}, toolCount);
+  await upsertLegacyMcp(db, owner, master, remarkName, {address, key, header_name:headerName}, toolCount);
   const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=?", connId);
   await ensureCustomerDefault(db, owner, conn);
   await recordRun(db, owner, {connectionId:connId, toolId:"initialize/tools/list", featureKey:"p12.connection_verify", status:"success", durationMs:0, requestSummary:{tool:"tools/list"}, responseSummary:{tool_count:toolCount}, validObjects:toolCount, expectedObjects:toolCount});
-  const sync = await syncLingxingProducts(db, owner, conn, {address,key}).catch(()=>({ok:false}));
+  const sync = await syncLingxingProducts(db, owner, conn, {address,key,header_name:headerName}).catch(()=>({ok:false}));
   const message = !sync.ok ? "店铺商品识别失败，请在店铺列表重试。" : sync.partial ? "识别不完整，请检查同步记录。" : `已识别 ${sync.summary.authorizedStores} 家店铺、${sync.summary.skuCount} 个 SKU。新商品默认关闭。`;
   return {ok:true, connection:conn, toolCount, message};
 }
@@ -94,7 +95,7 @@ export async function handleLegacyConnection(db, owner, master, form) {
   const name = icText(fv(form, "name") || fv(form, "remark_name"), 80);
   const address = icText(fv(form, "address"), 500);
   const key = icText(fv(form, "key"), 500);
-  const result = await createLingxingConnectionInternal(db, owner, master, {remarkName:name, address, key});
+  const result = await createLingxingConnectionInternal(db, owner, master, {remarkName:name, address, key, headerName:fv(form,"header_name") || "X-Mcp-Key"});
   if (!result.ok) return {ok:false, error:result.error, status:400};
   return {ok:true, redirect:"/integrations/connections"};
 }
@@ -121,35 +122,43 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       const remark = icText(fv(form, "remark_name") || fv(form, "name"), 80);
       if (!remark) return errRedirect(form, "请输入账号备注名称。");
       if (source === "lingxing_mcp") {
-        const r = await createLingxingConnectionInternal(db, owner, master, {remarkName:remark, address:icText(fv(form,"address"),500), key:icText(fv(form,"key"),500), appId:fv(form,"app_id"), purpose:icText(fv(form,"purpose"),200) || "Amazon ERP 运营数据与身份来源", bindCustomer:fv(form,"customer_bind") || "10875965"});
+        const r = await createLingxingConnectionInternal(db, owner, master, {remarkName:remark, address:icText(fv(form,"address"),500), key:icText(fv(form,"key"),500), headerName:fv(form,"header_name") || "X-Mcp-Key", appId:fv(form,"app_id"), purpose:icText(fv(form,"purpose"),200) || "Amazon ERP 运营数据与身份来源", bindCustomer:fv(form,"customer_bind") || "10875965"});
         if (!r.ok) return errRedirect(form, r.error);
         return okRedirect(null, "连接已启用并保存加密凭证。" + r.message, "/integrations/stores");
       }
       if (source === "amazon_api") {
-        const subtype = fv(form, "subtype", "sp_api");
-        if (!["sp_api","ads_api"].includes(subtype)) return errRedirect(form, "Amazon API 必须区分 SP-API 或 Ads API。");
-        const existing = await icOne(db, "SELECT id FROM ic_connections WHERE owner_id=? AND remark_name=? AND source_type='amazon_api' AND subtype=?", owner, remark, subtype);
-        if (existing) return errRedirect(form, "该 Amazon API 子类型的同备注连接已存在。");
-        let app = fv(form,"app_id") ? await icOne(db, "SELECT * FROM ic_apps WHERE id=? AND owner_id=?", fv(form,"app_id"), owner) : await icOne(db, "SELECT * FROM ic_apps WHERE owner_id=? AND software_type='amazon_api' ORDER BY created_at,id LIMIT 1", owner);
-        let appId = app?.id;
-        if (!app) { appId = icUid("app"); await icRun(db, "INSERT INTO ic_apps(id,owner_id,name,software_type,purpose,protocol,adapter_status,config_status,note) VALUES(?,?,?,?,?,?,?,?,?)", appId, owner, "Amazon API", "amazon_api", "Amazon 商品/广告官方接口", subtype === "sp_api" ? "SP-API" : "Ads API", "pending", "draft", "SP-API 与 Ads API 分别认证与启停"); }
-        const connId = icUid("conn");
-        const address = subtype === "sp_api" ? "https://sellingpartnerapi-na.amazon.com" : "https://advertising-api.amazon.com";
-        await icRun(db, "INSERT INTO ic_connections(id,owner_id,app_id,source_type,subtype,remark_name,legal_owner,address,auth_type,adapter_status,config_status,conn_status,auth_status,tools_status,capability_status,tool_count,scope_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-          connId, owner, appId, "amazon_api", subtype, remark, icText(fv(form,"legal_owner"),80), address, subtype === "sp_api" ? "lwa_aws" : "lwa_ads", "pending", "draft", "pending", "pending", "pending", "pending", 0, icJson({site_code:"US", marketplace_id:"ATVPDKIKX0DER", scope:"待授权验证"}));
-        const creds = subtype === "sp_api"
-          ? {client_id:icText(fv(form,"client_id"),200), client_secret:icText(fv(form,"client_secret"),500), refresh_token:icText(fv(form,"refresh_token"),1000), access_key:icText(fv(form,"access_key"),300), secret_key:icText(fv(form,"secret_key"),500), role_arn:icText(fv(form,"role_arn"),500)}
-          : {client_id:icText(fv(form,"client_id"),200), client_secret:icText(fv(form,"client_secret"),500), refresh_token:icText(fv(form,"refresh_token"),1000), profile_id:icText(fv(form,"profile_id"),120)};
-        if (!creds.client_id || !creds.client_secret || !creds.refresh_token) return errRedirect(form, "请完整填写客户端凭证与 Refresh Token；凭证只加密保存，不回显。");
-        const sealed = await encryptConfig(master, [owner, connId], creds);
-        await icRun(db, "INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,masked_hint,status,impact_note) VALUES(?,?,?,?,?,?,?,?)", icUid("cred"), owner, connId, 1, sealed, maskSecret(creds.refresh_token), "active", "Amazon API 初始配置（待真实授权验证）");
-        return okRedirect(form, subtype === "sp_api" ? "SP-API 连接已独立保存，状态待验证；不代替 Ads API。" : "Ads API 连接已独立保存，状态待验证；不代替 SP-API。");
+        const subtype=fv(form,"subtype","both");
+        if (!["both","sp_api","ads_api"].includes(subtype)) return errRedirect(form,"Amazon API 类型无效。");
+        const entries = subtype==="both" ? [
+          ["sp_api",{client_id:icText(fv(form,"sp_client_id"),200),client_secret:icText(fv(form,"sp_client_secret"),500)}],
+          ["ads_api",{client_id:icText(fv(form,"ads_client_id"),200),client_secret:icText(fv(form,"ads_client_secret"),500)}]
+        ].filter(([,c])=>c.client_id||c.client_secret) : [[subtype,{client_id:icText(fv(form,"client_id"),200),client_secret:icText(fv(form,"client_secret"),500),refresh_token:icText(fv(form,"refresh_token"),1000),access_key:icText(fv(form,"access_key"),300),secret_key:icText(fv(form,"secret_key"),500),role_arn:icText(fv(form,"role_arn"),500),profile_id:icText(fv(form,"profile_id"),120)}]];
+        if (!entries.length||entries.some(([,c])=>!c.client_id||!c.client_secret)) return errRedirect(form,"请至少完整填写一组 API 的 Client ID 和 Client Secret。");
+        for(const [type] of entries) {
+          if(await icOne(db,"SELECT id FROM ic_connections WHERE owner_id=? AND remark_name=? AND source_type='amazon_api' AND subtype=?",owner,remark,type)) return errRedirect(form,"该店铺备注的 API 子连接已存在，请勿重复登记。");
+        }
+        const app=await icOne(db,"SELECT * FROM ic_apps WHERE owner_id=? AND software_type='amazon_api' ORDER BY created_at,id LIMIT 1",owner);
+        const appId=app?.id||icUid("app"), ops=[];
+        if(!app) ops.push(db.prepare("INSERT INTO ic_apps(id,owner_id,name,software_type,purpose,protocol,adapter_status,config_status,note) VALUES(?,?,?,?,?,?,?,?,?)").bind(appId,owner,"Amazon API","amazon_api","Amazon 商品/广告官方接口","SP-API / Ads API","pending","draft","分别认证与启停"));
+        for(const [type,creds] of entries) {
+          const connId=icUid("conn"), address=type==="sp_api"?"https://sellingpartnerapi-na.amazon.com":"https://advertising-api.amazon.com";
+          const sealed=await encryptConfig(master,[owner,connId],creds);
+          ops.push(db.prepare("INSERT INTO ic_connections(id,owner_id,app_id,source_type,subtype,remark_name,legal_owner,address,auth_type,adapter_status,config_status,conn_status,auth_status,tools_status,capability_status,tool_count,scope_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(connId,owner,appId,"amazon_api",type,remark,icText(fv(form,"legal_owner"),80),address,type==="sp_api"?"lwa_aws":"lwa_ads","pending","draft","pending","pending","pending","pending",0,icJson({site_code:"US",marketplace_id:"ATVPDKIKX0DER",scope:"待补充授权及真实验证"})));
+          ops.push(db.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,masked_hint,status,impact_note) VALUES(?,?,?,?,?,?,?,?)").bind(icUid("cred"),owner,connId,1,sealed,maskSecret(creds.refresh_token||creds.client_secret),"active","Amazon API 配置（待补充授权及验证）"));
+        }
+        await db.batch(ops);
+        return okRedirect(form,entries.length===2?"SP-API 和 Ads API 已独立保存，状态待授权验证。":entries[0][0]==="sp_api"?"SP-API 连接已独立保存，状态待验证；不代替 Ads API。":"Ads API 连接已独立保存，状态待验证；不代替 SP-API。");
       }
-      if (!["other"].includes(source)) return errRedirect(form, "数据来源无效。");
-      if (fv(form,"address") && !isSafeHttpsUrl(fv(form,"address"), "other")) return errRedirect(form, "请输入合法 HTTPS 地址。");
-      const connId = icUid("conn");
-      await icRun(db, "INSERT INTO ic_connections(id,owner_id,source_type,subtype,remark_name,address,auth_type,adapter_status,config_status,conn_status,auth_status,tools_status,capability_status,scope_json) VALUES(?,?,?,?,?,?,?,?, 'draft','pending','pending','pending','pending',?)", connId, owner, source, "generic", remark, icText(fv(form,"address"),500), "generic", "pending", icJson({purpose:icText(fv(form,"purpose"),200)}));
-      return okRedirect(form, "已登记其他来源连接；不假定开放能力和字段可用，需单独验证。");
+      if(source!=="other") return errRedirect(form,"数据来源无效。");
+      const address=icText(fv(form,"address"),500),id=icText(fv(form,"client_id"),300),key=icText(fv(form,"key"),1000);
+      if(address&&!isSafeHttpsUrl(address,"other")) return errRedirect(form,"请输入合法 HTTPS 地址。");
+      if(!id||!key) return errRedirect(form,"请填写 ID 和 Key。");
+      const connId=icUid("conn"),sealed=await encryptConfig(master,[owner,connId],{address,client_id:id,key});
+      await db.batch([
+        db.prepare("INSERT INTO ic_connections(id,owner_id,source_type,subtype,remark_name,address,auth_type,adapter_status,config_status,conn_status,auth_status,tools_status,capability_status,scope_json) VALUES(?,?,?,?,?,?,?,?, 'draft','pending','pending','pending','pending',?)").bind(connId,owner,source,"generic",remark,address,"generic","pending",icJson({purpose:"其他来源"})),
+        db.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,masked_hint,status,impact_note) VALUES(?,?,?,?,?,?,?,?)").bind(icUid("cred"),owner,connId,1,sealed,maskSecret(key),"active","其他来源配置（待适配验证）")
+      ]);
+      return okRedirect(form,"已登记其他来源连接；不假定开放能力和字段可用，需单独验证。");
     });
     case "connection_rename": return guard(async () => {
       const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=?", fv(form,"connection_id"), owner);
@@ -163,7 +172,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
         if (conflict || legacyConflict) return errRedirect(form, "新备注与已有连接重复。");
         const creds = await icCredentialPlain(db, owner, master, conn);
         await icRun(db, "DELETE FROM mcp_connections WHERE owner_id=? AND name=?", owner, conn.remark_name);
-        await upsertLegacyMcp(db, owner, master, remark, {address:conn.address || creds.address, key:creds.key}, conn.tool_count || 0);
+        await upsertLegacyMcp(db, owner, master, remark, {address:conn.address || creds.address, key:creds.key, header_name:creds.header_name}, conn.tool_count || 0);
       }
       await icRun(db, "UPDATE ic_connections SET remark_name=?, updated_at=unixepoch() WHERE id=? AND owner_id=?", remark, conn.id, owner);
       await icRun(db, "UPDATE ic_stores SET updated_at=unixepoch() WHERE connection_id=? AND owner_id=?", conn.id, owner);
@@ -179,21 +188,23 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       if (conn.source_type !== "lingxing_mcp") return errRedirect(form, "其他来源凭证轮换暂需先完成对应适配；原配置保持不变。");
       if (!key) return errRedirect(form, "请输入新凭证；原配置保持不变。");
       if (!isSafeHttpsUrl(address, "lingxing_mcp")) return errRedirect(form, "地址不安全；原配置保持不变。");
+      const oldCreds = await icCredentialPlain(db, owner, master, conn);
+      const headerName = normalizeMcpHeaderName(fv(form,"header_name") || oldCreds.header_name);
       let toolCount;
-      try { toolCount = await discoverTools(address, key); } catch (error) {
+      try { toolCount = await discoverTools(address, key, headerName); } catch (error) {
         const max = await icOne(db, "SELECT COALESCE(MAX(version),0) AS v FROM ic_credential_versions WHERE owner_id=? AND connection_id=?", owner, conn.id);
-        const sealedFail = await encryptConfig(master, [owner, conn.id], {address, key});
+        const sealedFail = await encryptConfig(master, [owner, conn.id], {address, key, header_name:headerName});
         await icRun(db, "INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,masked_hint,status,error_note) VALUES(?,?,?,?,?,?, 'failed',?)", icUid("cred"), owner, conn.id, Number(max?.v || 0) + 1, sealedFail, maskSecret(key), "新凭证验证失败：" + (error?.message || "connection"));
         return errRedirect(form, "新凭证验证失败，原凭证与连接不受影响。");
       }
       const max = await icOne(db, "SELECT COALESCE(MAX(version),0) AS v FROM ic_credential_versions WHERE owner_id=? AND connection_id=?", owner, conn.id);
       const version = Number(max?.v || 0) + 1;
       await icRun(db, "UPDATE ic_credential_versions SET status='superseded' WHERE owner_id=? AND connection_id=? AND status='active'", owner, conn.id);
-      const sealed = await encryptConfig(master, [owner, conn.id], {address, key});
+      const sealed = await encryptConfig(master, [owner, conn.id], {address, key, header_name:headerName});
       await icRun(db, "INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,masked_hint,status,impact_note,verified_at,activated_at) VALUES(?,?,?,?,?,?, 'active',?,unixepoch(),unixepoch())",
         icUid("cred"), owner, conn.id, version, sealed, maskSecret(key), "凭证轮换，不改变连接ID与历史");
       await icRun(db, "UPDATE ic_connections SET address=?, conn_status='connected', auth_status='valid', tools_status='discovered', tool_count=?, last_verified_at=unixepoch(), last_error='', updated_at=unixepoch() WHERE id=? AND owner_id=?", address, toolCount, conn.id, owner);
-      await upsertLegacyMcp(db, owner, master, conn.remark_name, {address, key}, toolCount);
+      await upsertLegacyMcp(db, owner, master, conn.remark_name, {address, key, header_name:headerName}, toolCount);
       return okRedirect(form, `凭证已替换为 v${version}，原配置已标记被替代。`);
     });
     case "connection_set_status": return guard(async () => {
@@ -201,6 +212,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       if (!conn) return errRedirect(form, "连接不存在。");
       const target = fv(form,"status");
       if (!["enabled","paused","revoked"].includes(target)) return errRedirect(form, "状态值无效。");
+      if (target === "enabled" && conn.source_type !== "lingxing_mcp" && conn.auth_status !== "valid") return errRedirect(form, "该来源待完成真实授权验证，不能启用。");
       if (target === "enabled" && conn.config_status === "revoked") {
         // restore requires authorization verification
         if (conn.auth_status !== "valid" && conn.source_type === "lingxing_mcp") return errRedirect(form, "凭证已失效，请先验证或替换凭证再恢复。");
@@ -219,7 +231,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       const creds = await icCredentialPlain(db, owner, master, conn);
       const started = Date.now();
       try {
-        const count = await discoverTools(conn.address || creds.address, creds.key);
+        const count = await discoverTools(conn.address || creds.address, creds.key, creds.header_name);
         await icRun(db, "UPDATE ic_connections SET tool_count=?, conn_status='connected', auth_status='valid', tools_status='discovered', last_verified_at=unixepoch(), last_error='', updated_at=unixepoch() WHERE id=? AND owner_id=?", count, conn.id, owner);
         await recordRun(db, owner, {connectionId:conn.id, toolId:"tools/list", featureKey:"p12.connection_verify", status:"success", durationMs:Date.now()-started, requestSummary:{method:"initialize+tools/list"}, responseSummary:{tool_count:count}, validObjects:count, expectedObjects:count});
         return okRedirect(form, `连接验证通过：发现 ${count} 个协议工具（业务能力仍需独立验证）。`);
@@ -596,7 +608,7 @@ async function icCredentialPlain(db, owner, master, conn) {
   const cred = await icOne(db, "SELECT * FROM ic_credential_versions WHERE owner_id=? AND connection_id=? AND status='active' ORDER BY version DESC,created_at DESC LIMIT 1", owner, conn.id);
   if (!cred) throw Error("未找到有效凭证版本");
   const data = await decryptConfig(master, [owner, conn.id], cred.encrypted_config);
-  if (conn.source_type === "lingxing_mcp") return {address:conn.address || data.address || "", key:data.key || ""};
+  if (conn.source_type === "lingxing_mcp") return {address:conn.address || data.address || "", key:data.key || "", header_name:data.header_name || "X-Mcp-Key"};
   return data;
 }
 
@@ -637,7 +649,7 @@ async function executeTest(db, owner, master, test, form, ctx) {
         let params = paramsIn.params || icParse(cap?.request_params_json, {}) || {};
         if (!toolId) { toolId = "get_my_sids"; params = {}; }
         if (!params || typeof params !== "object") params = {};
-        const mcp = await icMcpOpen(creds.address, creds.key, 20000);
+        const mcp = await icMcpOpen(creds.address, creds.key, 20000, creds.header_name);
         const payload = await mcp.call("action", {toolId, params});
         const count = countObjects(payload);
         status = "passed";

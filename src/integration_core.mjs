@@ -112,8 +112,13 @@ export async function icReadRpc(response, id) {
     }
   } finally { await reader.cancel(); }
 }
-export async function icMcpOpen(address, key, timeoutMs = 18000) {
-  const headers = {"Accept":"application/json, text/event-stream","Content-Type":"application/json","X-Mcp-Key":key};
+export function normalizeMcpHeaderName(value = "X-Mcp-Key") {
+  const name = String(value || "X-Mcp-Key").trim();
+  if (!/^(?:X-[A-Za-z0-9-]{1,76}|Authorization|Api-Key)$/i.test(name) || /^(?:X-Forwarded-|X-Real-IP$|X-HTTP-Method|X-Original-|X-Host$)/i.test(name)) throw Error("请求头名称无效");
+  return /^x-mcp-key$/i.test(name) ? "X-Mcp-Key" : name;
+}
+export async function icMcpOpen(address, key, timeoutMs = 18000, headerName = "X-Mcp-Key") {
+  const headers = {"Accept":"application/json, text/event-stream","Content-Type":"application/json",[normalizeMcpHeaderName(headerName)]:key};
   const signal = AbortSignal.timeout(timeoutMs);
   async function send(message) {
     let res;
@@ -161,13 +166,13 @@ export async function icMcpOpen(address, key, timeoutMs = 18000) {
   }
   return {protocolVersion:init.protocolVersion, sessionId:session || "", call, listTools};
 }
-export async function discoverTools(address, key) {
-  const mcp = await icMcpOpen(address, key);
+export async function discoverTools(address, key, headerName) {
+  const mcp = await icMcpOpen(address, key, 18000, headerName);
   const tools = await mcp.listTools();
   return tools.length;
 }
-export async function callMcpTool(address, key, name, args) {
-  const mcp = await icMcpOpen(address, key);
+export async function callMcpTool(address, key, name, args, headerName) {
+  const mcp = await icMcpOpen(address, key, 18000, headerName);
   return await mcp.call(name, args);
 }
 
@@ -366,7 +371,7 @@ export async function syncLingxingProducts(db, owner, connection, creds) {
     const customerId = connection.customer_bind || (principalUid === "10875965" ? "10875965" : principalUid);
     // 1) real shop list (best effort, fallback to listing-derived stores)
     try {
-      const shopPayload = await callMcpTool(creds.address, creds.key, "action", {toolId:"get_my_sids", params:{}});
+      const shopPayload = await callMcpTool(creds.address, creds.key, "action", {toolId:"get_my_sids", params:{}}, creds.header_name);
       const rawList = shopPayload?.data?.list || shopPayload?.data?.data?.list || shopPayload?.data || [];
       storeRows = (Array.isArray(rawList) ? rawList : []).filter(row => String(row?.country_code || "").toUpperCase() === siteCode || String(row?.country || "") === "美国").map(row => ({
         id:String(row.id ?? row.sid ?? ""), name:String(row.name || row.shop_name || ""), seller_id:String(row.seller_id || ""), country:String(row.country || ""), country_code:String(row.country_code || "")
@@ -380,7 +385,7 @@ export async function syncLingxingProducts(db, owner, connection, creds) {
     for (let offset = 0, pageNo = 0; offset < 20000 && pageNo < 100; pageNo++) {
       let payload;
       try {
-        payload = await callMcpTool(creds.address, creds.key, "action", {toolId:"erp_listing", params:{offset, length:200, pvi_ids:"", principal_uids:principalUid, mids:mid}});
+        payload = await callMcpTool(creds.address, creds.key, "action", {toolId:"erp_listing", params:{offset, length:200, pvi_ids:"", principal_uids:principalUid, mids:mid}}, creds.header_name);
       } catch (error) {
         if (pageNo === 0) throw error;
         partial = true;
@@ -815,7 +820,7 @@ export async function syncConnectionTools(db, owner, connection, creds) {
   const runId = icUid("run");
   let mcp, defs = [], business = [], partial = false, errorNote = "";
   try {
-    mcp = await icMcpOpen(creds.address, creds.key);
+    mcp = await icMcpOpen(creds.address, creds.key, 18000, creds.header_name);
     defs = await mcp.listTools();
     if (connection.source_type === "lingxing_mcp") {
       let offset = 0, total = 0;

@@ -214,3 +214,7 @@
 - 验收：软件接入主页面 W02 在 W01 上方，仅这两个业务窗口；有实际商品时也不渲染商品板块；客户与店铺页保留原准入功能；原详细管理窗口通过抽屉可访问；自动化回归与生产登录态验收以真实结果为准。
 
 - 实施及验证记录：代码提交 [d9fbe45](https://github.com/zhangshuaibing01/AI-2/commit/d9fbe454bcbdeed6be6375be03391cb1155e41a0)；首轮旧测试因仍要求软件接入页显示店铺汇总而失败，测试迁移至客户与店铺页 [012c2c4](https://github.com/zhangshuaibing01/AI-2/commit/012c2c436de94778cd42bf72b0eefcc2a61ca4ea)。[自动交付 Run 30](https://github.com/zhangshuaibing01/AI-2/actions/runs/49979949294) verify（npm test/build/smoke）与 deploy（build/deploy/smoke）均成功。生产登录态视觉复验待确认。
+
+### P12-OPT-004：新增接入表单 4/5/4 字段精简
+
+按 V1.2 第26节执行：领星四字段、Amazon 五字段、其他四字段；三卡统一布局，密钥加密保存，Amazon 双子连接独立登记并保持待授权状态，其他来源待适配。回归检查 4/5/4 可见输入数量、请求头实际传递、双 API 独立登记、半组拒绝、其他 ID/Key 加密及历史连接兼容。生产验证以实际交付记录为准。

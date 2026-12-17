@@ -2656,7 +2656,7 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
       return Response.json({output_text:JSON.stringify(report)});
     }
     const h=opts.headers||{};
-    const key=h['X-Mcp-Key']||h['x-mcp-key']||'';
+    const key=h['X-Mcp-Key']||h['x-mcp-key']||h['X-Test-Mcp-Key']||h['x-test-mcp-key']||'';
     if(p12State.badKey || !String(key).startsWith('fixture-p12-key')) return new Response('unauthorized',{status:401});
     const rpc=JSON.parse(opts.body||'{}');
     if(!rpc.id) return new Response(null,{status:202});
@@ -2692,10 +2692,15 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     for(const p of paths){const h=await getP12(p||'/connections');assert.match(h,/id="p12-root"/);allP12+=h;}
     const mainIntegrationPage = await getP12('/connections');
     assert.ok(mainIntegrationPage.indexOf('data-window="W02"') < mainIntegrationPage.indexOf('data-window="W01"'));
-    assert.match(mainIntegrationPage, /领星 MCP 连接/);
-    assert.match(mainIntegrationPage, /Amazon API（SP-API \/ Ads API 独立认证）/);
+    assert.match(mainIntegrationPage, /领星 MCP 接入/);
+    assert.match(mainIntegrationPage, /亚马逊 API 接入/);
     assert.match(mainIntegrationPage, /其他来源/);
     assert.match(mainIntegrationPage, /已接入的软件/);
+    const connectCards=[...mainIntegrationPage.matchAll(/<section class="p12-connect-card">([\s\S]*?)<\/section>/g)].map(m=>m[1]);
+    assert.equal(connectCards.length,3);
+    assert.deepEqual(connectCards.map(card=>[...card.matchAll(/<input\b[^>]*>/g)].filter(m=>!m[0].includes('type="hidden"')).length),[4,5,4]);
+    assert.match(connectCards[0],/name="header_name"/);
+    assert.doesNotMatch(connectCards[1],/name="refresh_token"|name="legal_owner"/);
     assert.doesNotMatch(mainIntegrationPage, /<h3>店铺与商品接入<\/h3>|data-window="U0[1-7]"|data-window="W0[3-7]"|data-window="W1[5-9]"|data-window="W20"/);
     assert.match(await getP12('/stores'), /<h3>店铺与商品接入<\/h3>/);
     const managementPage = await getP12('/connections','?p12_panel=connection_management');
@@ -2715,7 +2720,7 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     assert.match(p12Loc(badConn2).searchParams.get('p12_err')||'',/认证失败/);
     assert.equal(p12row("SELECT count(*) AS n FROM ic_connections WHERE owner_id=1 AND remark_name LIKE '领星 P12 失败连接%'").n,0);
     p12State.badKey=false;
-    const connRes=await postP12('/connections',{action:'connection_create',source_type:'lingxing_mcp',remark_name:'领星 P12 美国主账号',address:'https://openmcp.lingxing.com/mcp-servers/lingxing-mcp',key:'fixture-p12-key',customer_bind:'10875965',return_to:'/integrations/connections'});
+    const connRes=await postP12('/connections',{action:'connection_create',source_type:'lingxing_mcp',remark_name:'领星 P12 美国主账号',address:'https://openmcp.lingxing.com/mcp-servers/lingxing-mcp',key:'fixture-p12-key',header_name:'X-Test-Mcp-Key',customer_bind:'10875965',return_to:'/integrations/connections'});
     assert.equal(connRes.status,303); assert.match(p12Loc(connRes).searchParams.get('p12_msg')||'',/连接已启用并保存加密凭证/);
     let mainConn=p12row("SELECT * FROM ic_connections WHERE owner_id=1 AND remark_name='领星 P12 美国主账号'"); assert.ok(mainConn); assert.equal(mainConn.config_status,'enabled'); assert.equal(mainConn.auth_status,'valid');
     const cred1=p12row("SELECT * FROM ic_credential_versions WHERE owner_id=1 AND connection_id=? AND status='active'",mainConn.id);
@@ -2738,9 +2743,19 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     const adsConn=p12row("SELECT * FROM ic_connections WHERE owner_id=1 AND source_type='amazon_api' AND subtype='ads_api' AND remark_name='Amazon Ads 主账号'");
     assert.ok(spConn&&adsConn&&spConn.id!==adsConn.id); assert.notEqual(spConn.config_status,'enabled'); assert.notEqual(adsConn.config_status,'enabled');
     assert.ok(!JSON.stringify(p12all("SELECT * FROM ic_credential_versions WHERE owner_id=1 AND connection_id IN (?,?)",spConn.id,adsConn.id)).includes('sp-secret-123'));
-    const otherRes=await postP12('/connections',{action:'connection_create',source_type:'other',remark_name:'自定义来源待适配',address:'https://example.com/api',purpose:'专项数据',return_to:'/integrations/connections'});
+    const grouped=await postP12('/connections',{action:'connection_create',source_type:'amazon_api',subtype:'both',remark_name:'同店铺双API',sp_client_id:'sp-id',sp_client_secret:'sp-key',ads_client_id:'ads-id',ads_client_secret:'ads-key',return_to:'/integrations/connections'});
+    assert.match(p12Loc(grouped).searchParams.get('p12_msg')||'',/SP-API 和 Ads API 已独立保存/);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_connections WHERE owner_id=1 AND remark_name='同店铺双API' AND auth_status='pending' AND config_status='draft'").n,2);
+    const incomplete=await postP12('/connections',{action:'connection_create',source_type:'amazon_api',subtype:'both',remark_name:'不完整双API',sp_client_id:'id',return_to:'/integrations/connections'});
+    assert.match(p12Loc(incomplete).searchParams.get('p12_err')||'',/完整填写/);
+    assert.equal(p12row("SELECT count(*) AS n FROM ic_connections WHERE owner_id=1 AND remark_name='不完整双API'").n,0);
+    const otherRes=await postP12('/connections',{action:'connection_create',source_type:'other',remark_name:'自定义来源待适配',address:'https://example.com/api',client_id:'other-client',key:'other-test-secret',return_to:'/integrations/connections'});
     assert.match(p12Loc(otherRes).searchParams.get('p12_msg')||'',/已登记其他来源连接/);
-    assert.ok(p12row("SELECT id FROM ic_connections WHERE owner_id=1 AND source_type='other' AND remark_name='自定义来源待适配'"));
+    const otherConn=p12row("SELECT id FROM ic_connections WHERE owner_id=1 AND remark_name='自定义来源待适配'");
+    assert.ok(otherConn);
+    const otherCred=p12row("SELECT encrypted_config FROM ic_credential_versions WHERE connection_id=?",otherConn.id);
+    assert.ok(otherCred && !otherCred.encrypted_config.includes("other-test-secret"));
+    assert.doesNotMatch(await getP12('/connections'),/other-test-secret/);
 
     // 备注修改稳定连接ID不改变历史；凭证轮换失败保留旧配置，成功则旧版被替代
     const renameRes=await postP12('/connections',{action:'connection_rename',connection_id:mainConn.id,remark_name:'领星 P12 美国主账号-已备注',return_to:'/integrations/connections'});

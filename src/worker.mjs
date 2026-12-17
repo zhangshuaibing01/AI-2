@@ -7,7 +7,7 @@ import {handleP07Action, renderInventoryPage, INV_CSS} from "./inventory.mjs";
 import {renderIntegrationPage, P12_CSS} from "./integration_views.mjs";
 import {handleP12Action, handleLegacyConnection} from "./integration_actions.mjs";
 import {handleExternalGateway} from "./integration_gateway.mjs";
-import {ensureIntegrationCatalog, migrateLegacyConnections, icAll, icOne, icRun, icJson} from "./integration_core.mjs";
+import {ensureIntegrationCatalog, migrateLegacyConnections, icAll, icOne, icRun, icJson, normalizeMcpHeaderName} from "./integration_core.mjs";
 const home = `<!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
@@ -1336,8 +1336,8 @@ async function decryptConfig(master, context, sealed) {
   return JSON.parse(new TextDecoder().decode(plain));
 }
 
-async function callMcpTool(address, key, name, args) {
-  const headers = {"Accept":"application/json, text/event-stream","Content-Type":"application/json","X-Mcp-Key":key};
+async function callMcpTool(address, key, name, args, headerName) {
+  const headers = {"Accept":"application/json, text/event-stream","Content-Type":"application/json",[normalizeMcpHeaderName(headerName)]:key};
   const signal = AbortSignal.timeout(18000);
   async function send(message) {
     let res;
@@ -1367,11 +1367,11 @@ async function callMcpTool(address, key, name, args) {
   return payload;
 }
 
-async function fetchLingxingScope(address, key) {
+async function fetchLingxingScope(address, key, headerName) {
   const rows = [];
   let total = 0;
   for (let offset = 0; offset < 600; offset += 200) {
-    const payload = await callMcpTool(address, key, "action", {toolId:"erp_listing", params:{offset, length:200, pvi_ids:"", principal_uids:"10875965", mids:"1"}});
+    const payload = await callMcpTool(address, key, "action", {toolId:"erp_listing", params:{offset, length:200, pvi_ids:"", principal_uids:"10875965", mids:"1"}}, headerName);
     const page = payload?.data?.data || payload?.data || {};
     const list = Array.isArray(page.list) ? page.list : [];
     total = Number(page.total ?? payload?.total ?? list.length) || list.length;
@@ -1451,7 +1451,7 @@ async function loadWorkspaceScope(stmt, owner, master, force = false) {
   if (!config) return {...base, connected:true, error:"config"};
   const info = {...base, connected:true, connectionName:chosen.name, verifiedAt:chosen.verified_at, toolCount:chosen.tool_count};
   try {
-    const scope = await fetchLingxingScope(config.address, config.key);
+    const scope = await fetchLingxingScope(config.address, config.key, config.header_name);
     const allowed = new Set(grants.map(row => `${row.store_id}|${row.asin}`));
     scope.products = scope.products.filter(product => allowed.has(`${product.storeId}|${product.asin}`));
     await attachProductProfiles(stmt, owner, scope.customer.id, scope.products);
