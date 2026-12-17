@@ -1,0 +1,30 @@
+P07 库存与货件 生产部署运行记录
+日期：2026-12-17T02:38:52Z
+生产站点：https://ai-2.sorilo-uk.com
+Cloudflare Account：bc7efad100a5eb6c7bf5c5b4363dce37
+Worker：ai-2
+D1 database：93b52431-259b-4df1-9d75-63c45e3471b8
+
+一、发布与生产 D1 迁移（临时 workflow：.github/workflows/p07_publish.yml，位于 p07-publish 分支，成功后删除）
+- 运行：https://github.com/zhangshuaibing01/AI-2/actions/runs/49960939037
+- 步骤 1 Download and extract P07 files：从 6 个分卷归档下载并合并，校验 SHA-256 与 48 个文件（含 32 张 PNG 魔数），输出 P07_FILES_OK。
+- 步骤 2 Verify P07 tests and build：node --check 全部 P07 模块；npm ci；npm test；npm run build；确认 dist/inventory*.mjs 存在，输出 P07_VERIFY_OK。
+- 步骤 3 Apply migration 0016 to production D1 and verify tables：按语句逐条调用 D1 REST /query 应用 migrations/0016_p07_inventory_shipment.sql（20 张表及索引，IF NOT EXISTS 幂等）；校验 sqlite_master 中 iv_* 表 20 张且 iv_ai_reports.task_id 存在，输出 P07_D1_OK。
+- 步骤 4 Deploy Worker and smoke：npm run deploy、npm run smoke（含 /products/inventory 未登录 303）成功，输出 P07_DEPLOY_SMOKE_OK。
+- 步骤 5：写入本记录并提交 main（feat(P07): complete inventory and shipment stage）。
+
+二、P00 delivery 生产验证与部署
+- 发布工作流 push main 使用 GITHUB_TOKEN 不触发 P00，已通过 GitHub Actions workflow_dispatch 触发 P00 delivery；实际运行号与结果以 GitHub Actions 页面为准；发布流程内的 npm test、npm run build、npm run smoke 已在本工作流独立通过。
+
+三、仓库与临时文件清理校验
+- 临时 workflow 文件 .github/workflows/p07_publish.yml 仅存在于 p07-publish 分支，成功后删除；main 分支 .github/workflows 仅保留 p00.yml。
+- P07 截图目录含 32 张 PNG，已随主提交归档。
+
+四、线上公开冒烟
+- 工作流 npm run smoke 已校验 /、/api/session 401 及各受保护路由（含 /products/inventory）未登录 303 跳转 /login。
+- 生产账号内 P07 全流程交互复验需用户本人登录态；未使用猜测凭据。
+
+五、边界说明
+- 真实领星库存/货件接口尚未按 P07 字段验证接入：当前为人工核实/录入，缺失按缺失呈现，不伪造接口数据。
+- AI 分析/计划复用已验证模型，不保存 API Key；所有 AI 输出、候选与计划需人工审核。
+- 外部采购/Amazon货件/物流写入未授权，plan_external_execute 明确拒绝；P10 未接入时复盘保持 pending_kb_review。

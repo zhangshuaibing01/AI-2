@@ -1,6 +1,6 @@
 # AI-2 P07 库存与货件阶段规划入口
 
-状态：用户已确认详细业务设计，尚未实施或验收。先完成P00–P06必要基础，再按界面顺序建设P07。
+状态：**P07 已完成代码、迁移（0016）、自动化测试、本地构建、截图验收与文档归档；生产部署与冒烟见 [P07_DEPLOY_RUN.txt](P07_INVENTORY_SHIPMENT/P07_DEPLOY_RUN.txt)。** 建设与验收记录见 [P07_BUILD_AND_ACCEPTANCE.md](P07_INVENTORY_SHIPMENT/P07_BUILD_AND_ACCEPTANCE.md)。
 
 唯一完整详细设计依据：[第07页 inventory-shipment-spec.md V1.1](P07_INVENTORY_SHIPMENT/inventory-shipment-spec.md)，尤其第15–19节，同时保留V1.0原始业务基线。八个规划区域（四个主区域、四个统一工作区内部页签、统一新建补货入口）、所需数据、来源、处理、功能、知识、问题、跨页联动、28项窗口及20项最低验收。原HTML、SVG及studio保留为视觉参考。
 

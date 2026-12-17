@@ -1,0 +1,36 @@
+P06 价格与利润 生产部署运行记录
+日期：2026-12-17（UTC）
+生产站点：https://ai-2.sorilo-uk.com
+Cloudflare Account：bc7efad100a5eb6c7bf5c5b4363dce37
+Worker：ai-2
+D1 database：93b52431-259b-4df1-9d75-63c45e3471b8
+
+一、发布与生产 D1 迁移（临时 workflow：.github/workflows/p06_publish.yml，位于 p06-publish 分支，已删除）
+- 成功运行：49954608241（P06 publish；runNumber=3；event=push；created 2026-12-17T01:53:50Z；duration 46s；completed / success）
+- 成功步骤：
+  1) Download and extract P06 files：从打包归档下载并解压 36 个文件（14 个文本 + 22 张 PNG），校验 P06 迁移/验收文档/截图数量 22 与 PNG 魔数，输出 P06_FILES_OK。
+  2) Verify P06 tests and build：node --check src/worker.mjs 与全部 P06 模块；npm ci；npm test；npm run build；确认 dist/price.mjs、dist/price_overlays.mjs 存在，输出 P06_VERIFY_OK。
+  3) Apply migration 0015 to production D1 and verify tables：按语句逐条调用 D1 REST /query 应用 migrations/0015_p06_price_profit.sql（34 条语句，16 张表 + 15 个索引），查询 sqlite_master 校验 16 张 pp_* 表全部存在，输出 P06_D1_OK。
+  4) Deploy Worker and smoke：npm run deploy、npm run smoke 成功，输出 P06_DEPLOY_SMOKE_OK。
+  5) Commit P06 source migration docs and screenshots：提交并推送 feat 提交 9b53e25b7339d083cba2d8dadedf7014aeb701cd（feat(P06): complete price and profit stage）。
+- 调试记录：前两次临时运行（49945785831、49946099425）在下载步骤失败（CDN 直链在 Actions Node fetch 场景未返回有效文件），改为打包归档经 temp.sh 下载后第 3 次成功；生产迁移和 Worker 部署只在成功运行中执行一次，未重复写入。
+
+二、P00 delivery 生产验证与部署
+- 待 P00 delivery 运行后补充运行号与结果。
+
+三、仓库与临时文件清理校验
+- 临时 workflow 文件 .github/workflows/p06_publish.yml 已从 p06-publish 分支删除（提交 850954f5144ca1279344a30b15af854ba752b4f4）；main 分支 .github/workflows 仅保留 p00.yml。
+- P06 截图目录含 22 张 PNG，已随主提交归档。
+
+四、线上公开冒烟（2026-12-17 UTC）
+- GET https://ai-2.sorilo-uk.com/ -> 200
+- GET https://ai-2.sorilo-uk.com/login -> 200
+- GET https://ai-2.sorilo-uk.com/api/session -> 401
+- GET https://ai-2.sorilo-uk.com/products/price-profit?store=6366&asin=B0CHILD002&sku=SKU-CHILD-WHITE -> 303，Location: /login?next=%2Fproducts%2Fprice-profit
+- 本地执行 npm run smoke 成功：Public HTTPS and protected routes passed（包含 /products/keywords-ads 与 /products/price-profit 的未登录 303 校验）。
+- 生产账号内 P06 全流程交互复验需用户本人登录态；未使用猜测凭据。
+
+五、边界说明
+- P06 成本/费用/库存等未验证接口字段以页面数据缺口提示为准，需人工录入真实数据或后续接口验证；成本缺失不以 0 冒充。
+- AI 分析/计划复用“AI 与集成”中已验证模型，P06 不保存 API Key；所有 AI 输出与调整候选需人工审核确认。
+- 外部改价/活动报名/广告写入未获授权，external_execute 明确拒绝；P10 知识库未接入时效果复核保持 pending_kb_review。

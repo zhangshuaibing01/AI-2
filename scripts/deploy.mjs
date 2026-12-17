@@ -35,7 +35,13 @@ const modules = [
   "price_ai.mjs",
   "price_actions.mjs",
   "price_views.mjs",
-  "price_overlays.mjs"
+  "price_overlays.mjs",
+  "inventory.mjs",
+  "inventory_core.mjs",
+  "inventory_ai.mjs",
+  "inventory_actions.mjs",
+  "inventory_views.mjs",
+  "inventory_overlays.mjs"
 ];
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));

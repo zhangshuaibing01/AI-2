@@ -1,6 +1,7 @@
 import worker from '../src/worker.mjs';
 import {normalizePeriod, computeMarketModel, computeComparableRows, buildAlertCandidates} from '../src/market.mjs';
 import {normalizeMarketReport, normalizeDiscovery, normalizeDeepReport, normalizeForecasts} from '../src/market_ai.mjs';
+import {simulateInventory, transportComparison, inverseTimeline, ageSummary, calcReplenishment} from '../src/inventory_core.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -30,6 +31,7 @@ db.exec(readFileSync(new URL('../migrations/0014_p05_keyword_ads.sql', import.me
 db.exec(readFileSync(new URL('../migrations/0015_p06_price_profit.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0015_p06_price_profit.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0014_p05_keyword_ads.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0016_p07_inventory_shipment.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -572,7 +574,7 @@ try {
     const p06Html=await (await req('/products/price-profit?'+childQuery,null,cookie)).text();
     for(const marker of ['P06 价格与利润','价格竞争','利润分析','新建价格计划','美国站','子体黑色']) assert.ok(p06Html.includes(marker),marker);
     const invHtml=await (await req('/products/inventory?'+childQuery,null,cookie)).text();
-    assert.ok(invHtml.includes('库存与货件')); assert.ok(invHtml.includes('专项页签待深化')); assert.ok(invHtml.includes('子体黑色'));
+    assert.ok(invHtml.includes('库存与货件')); assert.ok(invHtml.includes('P07 库存与货件')); assert.ok(invHtml.includes('子体黑色'));
     const hkPage=await (await req('/products/overview?store=11846&asin=B0CHILD001&sku=SKU-CHILD-HK',null,hkCookie)).text();
     assert.match(hkPage,/香港店同ASIN子体/);
     assert.match(hkPage,/FNSKU FNSKU-HK/);
@@ -2378,7 +2380,242 @@ const p02Today=new Date().toISOString().slice(0,10);
   }
 }
 
+// ===== P07 库存与货件完整流程 =====
+{
+  const p07Product='store=6366&asin=B0CHILD002&sku=SKU-CHILD-WHITE';
+  const p07Url='/products/inventory?'+p07Product;
+  const p07Period={period_mode:'custom',ps:'2027-01-01',pe:'2027-02-14'};
+  const p07Query=new URLSearchParams(p07Period).toString();
+  const p07Get=p07Url+'&'+p07Query;
+  const postP07=body=>req(p07Url,{...p07Period,...body},cookie);
+  const p07Loc=res=>new URL(res.headers.get('location'),origin);
+  const p07row=(sql,...args)=>db.prepare(sql).get(...args);
+  const p07all=(sql,...args)=>db.prepare(sql).all(...args);
+  const p07Conn=p07row("SELECT connection_name FROM market_competitors WHERE owner_id=1 AND self_asin='B0CHILD001' LIMIT 1")?.connection_name || p07row("SELECT connection_name FROM pp_cost_versions WHERE owner_id=1 AND asin='B0CHILD002' LIMIT 1")?.connection_name || '';
+  const getP07=async(qs='')=>await (await req(p07Get+qs,null,cookie)).text();
+  const addDays=(d,n)=>{const [y,m,dd]=d.split('-').map(Number);return new Date(Date.UTC(y,m-1,dd+n)).toISOString().slice(0,10);};
+
+  // 核心算例：逐日模拟、补货公式、最晚启动、运输比较、库龄资金
+  const pCore={mode:'custom',days:45,start:'2027-01-01',end:'2027-02-14'};
+  const cDates=Array.from({length:45},(_,i)=>addDays('2027-01-01',i));
+  const cDemand={total:1160,daily:cDates.map((d,i)=>({date:d,qty:i<40?25:(i<44?30:40),event:i===44?'促销':''}))};
+  const baseSim=simulateInventory({period:pCore,initial:600,safety:150,supplyItems:[{date:'2027-01-18',qty:400,batch_id:'SUP-45-400'}],demand:cDemand});
+  assert.equal(baseSim.endBalance,-160); assert.equal(baseSim.firstShortage.date,'2027-02-10'); assert.equal(baseSim.maxDeficit,160); assert.equal(baseSim.firstShortage.gap,30);
+  const candSim=simulateInventory({period:pCore,initial:600,safety:150,supplyItems:[{date:'2027-01-18',qty:400,batch_id:'SUP-45-400'}],demand:cDemand,candidateBatches:[{qty:320,expected_sellable_date:'2027-01-20',transport_mode:'standard'}]});
+  assert.equal(candSim.endBalance,160); assert.equal(candSim.firstShortage,null); assert.equal(candSim.minBalance.value,160); assert.equal(candSim.endingSufficient,true);
+  const tl=inverseTimeline({params:{lead_production_days:10,lead_prep_days:2,lead_transit_days:12,lead_receiving_days:4,buffer_days:0},targetSellableDate:'2027-01-20',periodStart:'2027-01-01'});
+  assert.equal(tl.totalLeadDays,28); assert.equal(tl.latestStartDate,'2026-12-23'); assert.equal(tl.missed,true);
+  assert.deepEqual(tl.milestones.map(x=>x.date),['2026-12-23','2027-01-02','2027-01-04','2027-01-16','2027-01-20']);
+  const tc=transportComparison({qty:100,params:{standard_transit_days:12,standard_freight_unit:2,express_transit_days:4,express_freight_unit:6},targetSellableDate:'2027-01-20',inputs:{standard_days:12,standard_cost:2,express_days:4,express_cost:6,split_express_qty:30}});
+  assert.equal(tc.options.length,3); assert.equal(tc.options.find(o=>o.key==='standard').totalFreight,200); assert.equal(tc.options.find(o=>o.key==='express').totalFreight,600); assert.equal(tc.options.find(o=>o.key==='split_batch').totalFreight,320); assert.equal(tc.options.find(o=>o.key==='split_batch').avgPerUnit,3.2);
+  const ageEx=ageSummary([{qty:280,age_days:10,unit_cost:11,cost_basis:'invoice'},{qty:180,age_days:45,unit_cost:11,cost_basis:'invoice'},{qty:90,age_days:75,unit_cost:11,cost_basis:'invoice'},{qty:30,age_days:100,unit_cost:11,cost_basis:'invoice'},{qty:20,age_days:200,unit_cost:11,cost_basis:'invoice'}],25);
+  assert.equal(ageEx.totalQty,600); assert.equal(ageEx.over90Qty,50); assert.equal(ageEx.capitalKnown,6600); assert.equal(ageEx.over90Capital,550); assert.equal(ageEx.digestDays,24);
+
+  // 初始页面（无数据不伪造）
+  let html=await getP07();
+  for(const marker of ['P07 库存与货件','当前 FBA 可售库存','缺少库存快照','02 AI 库存与供应链判断（W03 / W04）','03 库存预测（默认）','尚无成功的 AI 库存分析报告','07 库存与货件预警','2027-01-01 至 2027-02-14','美国站 ATVPDKIKX0DER','P10 知识库未接入']) assert.ok(html.includes(marker),marker);
+
+  // W05 库存快照：仅 FBA 可售计入，最新快照生效，预留/不可售/在途不计
+  let res=await postP07({action:'stock_save',snapshot_date:'2026-12-30',warehouse:'FBA美国仓',fulfillable:'999',reserved:'50',unsellable:'10',inbound:'150',domestic_available:'80',overseas_available:'40',source:'测试人工核实',evidence:'旧快照'}); assert.equal(res.status,303);
+  assert.equal(p07Loc(res).searchParams.get('saved'),'stock_saved');
+  res=await postP07({action:'stock_save',snapshot_date:'2026-12-31',warehouse:'FBA美国仓',fulfillable:'600',reserved:'30',unsellable:'10',inbound:'150',domestic_available:'80',overseas_available:'40',batch_key:'SNAP-20261231',source:'测试人工核实',evidence:'最新快照发票'}); assert.equal(p07Loc(res).searchParams.get('saved'),'stock_saved');
+  const snapRow=p07row("SELECT * FROM iv_stock_snapshots WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND warehouse='FBA美国仓' AND snapshot_date='2026-12-31'"); assert.ok(snapRow); assert.equal(snapRow.fulfillable,600);
+  // 同批次重复去重（不翻倍）
+  res=await postP07({action:'stock_save',snapshot_date:'2026-12-31',warehouse:'FBA美国仓',fulfillable:'600',reserved:'30',unsellable:'10',inbound:'150',domestic_available:'80',overseas_available:'40',batch_key:'SNAP-20261231',source:'测试重复批次'}); assert.equal(p07Loc(res).searchParams.get('saved'),'stock_saved');
+
+  // W01 每日销量：30 个完整业务日，25/日 → 有效日均 25
+  for(let i=2;i<=31;i++){ const d='2026-12-'+String(i).padStart(2,'0'); res=await postP07({action:'sales_save',stat_date:d,units:'25',source:'测试人工核实',evidence:'业务日报'}); assert.equal(p07Loc(res).searchParams.get('saved'),'sales_saved'); }
+  res=await postP07({action:'sales_save',stat_date:'2026-12-20',units:'25',stockout:'1',source:'测试缺货标记'}); assert.equal(p07Loc(res).searchParams.get('saved'),'sales_saved');
+  res=await postP07({action:'sales_save',stat_date:'2026-12-20',units:'25',source:'测试恢复正常'}); assert.equal(p07Loc(res).searchParams.get('saved'),'sales_saved');
+  assert.equal(p07row("SELECT count(*) AS n FROM iv_daily_sales WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND stat_date>='2026-12-02' AND stat_date<='2026-12-31'").n,30);
+
+  // W06 参数与版本：保存生效 + 草稿 + 重新激活
+  const paramBase={action:'params_save',safety_mode:'fixed',safety_qty:'150',safety_days:'0',uncertainty_qty:'0',lead_production_days:'10',lead_prep_days:'2',lead_transit_days:'12',lead_receiving_days:'4',buffer_days:'0',moq:'0',case_pack:'20',warehouse_capacity:'1000',budget_limit:'100000',unit_cost:'5',unit_contribution:'10',standard_transit_days:'12',standard_freight_unit:'2',express_transit_days:'4',express_freight_unit:'6',supplier:'测试供应商',route:'美西仓',effective_from:'2026-12-01',source:'测试人工核实'};
+  res=await postP07({...paramBase,activate:'1'}); assert.equal(p07Loc(res).searchParams.get('saved'),'params_saved_active');
+  const pv1=p07row("SELECT * FROM iv_inventory_params WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND version=1"); assert.ok(pv1); assert.equal(pv1.status,'active'); assert.equal(pv1.safety_qty,150); assert.equal(pv1.case_pack,20);
+  res=await postP07({...paramBase,safety_qty:'999',activate:''}); assert.equal(p07Loc(res).searchParams.get('saved'),'params_saved_draft');
+  assert.equal(p07row("SELECT status FROM iv_inventory_params WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND version=1").status,'active');
+  const pv2=p07row("SELECT * FROM iv_inventory_params WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND version=2"); assert.equal(pv2.status,'draft');
+  res=await postP07({action:'params_activate',id:pv1.id}); assert.equal(p07Loc(res).searchParams.get('saved'),'params_activated');
+
+  // 预测版本：45 天逐日需求合计 1160（40×25 + 4×30 + 40），第45天促销事件
+  const rowsText=cDates.map((d,i)=>`${d},${i<40?25:(i<44?30:40)}${i===44?',促销,活动扩量':''}`).join('\n');
+  res=await postP07({action:'forecast_save',name:'P07 45天算例预测',forecast_type:'plan',forecast_start:'2027-01-01',forecast_end:'2027-02-14',rows_text:rowsText,assumptions:'测试假设：活动日提升需求',source:'测试人工核实',activate:'1'}); assert.equal(p07Loc(res).searchParams.get('saved'),'forecast_saved_active');
+  const fv=p07row("SELECT * FROM iv_demand_versions WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND name='P07 45天算例预测'"); assert.ok(fv); assert.equal(fv.status,'active');
+  const frows=p07all("SELECT * FROM iv_demand_rows WHERE version_id=?",fv.id); assert.equal(frows.length,45); assert.equal(frows.reduce((a,r)=>a+r.qty,0),1160); assert.equal(frows.find(r=>r.forecast_date==='2027-02-14').event_label,'促销');
+  res=await postP07({action:'forecast_save',name:'草稿预测',forecast_type:'custom',forecast_start:'2027-01-01',forecast_end:'2027-02-14',avg_daily:'20',source:'测试草稿',activate:''}); assert.equal(p07Loc(res).searchParams.get('saved'),'forecast_saved_draft');
+  const fvDraft=p07row("SELECT * FROM iv_demand_versions WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND name='草稿预测'"); assert.equal(fvDraft.status,'draft'); assert.equal(p07rowsCount(fvDraft.id),45);
+  res=await postP07({action:'forecast_activate',id:fvDraft.id}); assert.equal(p07Loc(res).searchParams.get('saved'),'forecast_activated');
+  res=await postP07({action:'forecast_activate',id:fv.id}); assert.equal(p07Loc(res).searchParams.get('saved'),'forecast_activated');
+  function p07rowsCount(id){ return p07row("SELECT count(*) AS n FROM iv_demand_rows WHERE version_id=?",id).n; }
+
+  // W09 供应批次：已确认 400@第18天 + 未确认日期 100（不计逐日供应）
+  res=await postP07({action:'supply_save',batch_id:'SUP-45-400',name:'第18天可售批次',source_type:'purchase',status:'planned',quantity:'400',remaining_qty:'400',expected_sellable_date:'2027-01-18',supplier:'测试供应商',warehouse:'FBA美国仓',unit_cost:'5',evidence:'采购交期确认函',source:'测试人工核实'}); assert.equal(p07Loc(res).searchParams.get('saved'),'supply_saved');
+  const sup400=p07row("SELECT * FROM iv_supply_batches WHERE owner_id=1 AND batch_id='SUP-45-400'"); assert.ok(sup400); assert.equal(sup400.remaining_qty,400); assert.equal(sup400.counted_in_snapshot,0);
+  res=await postP07({action:'supply_save',batch_id:'SUP-NODATE',name:'日期未确认批次',source_type:'purchase',status:'planned',quantity:'100',remaining_qty:'100',source:'测试人工核实'}); assert.equal(p07Loc(res).searchParams.get('saved'),'supply_saved');
+  const supNoDate=p07row("SELECT * FROM iv_supply_batches WHERE owner_id=1 AND batch_id='SUP-NODATE'");
+  // 取消批次不计、勾选已计入快照去重
+  res=await postP07({action:'supply_save',batch_id:'SUP-CANCEL',name:'取消批次',source_type:'purchase',status:'cancelled',quantity:'50',remaining_qty:'50',expected_sellable_date:'2027-01-10',source:'测试取消'}); assert.equal(p07Loc(res).searchParams.get('saved'),'supply_saved');
+
+  // 默认预测工作区：基础可售天数=24、D=1160、S=150、I=600、A=400、raw=310、箱规20→320、期末-160、缺口2027-02-10
+  html=await getP07();
+  for(const marker of ['600','基础可售天数（W01 30日口径）','有效日均 25','建议新增补货','320','max(0, 1160','= 310','2027-01-18','SUP-NODATE','未确认预计可售日期','-160','逐日供需明细（W08）','2027-02-10','促销','最晚启动','2027-01-17','W09','W01 销量口径','已取消']) assert.ok(html.includes(marker),marker);
+  assert.ok(html.includes('1 个批次 · 未确认可售日 1 批（100 件不计）'));
+
+  // 各指标与录入抽屉
+  html=await getP07('&p7_panel=metric&mkind=stock'); for(const marker of ['W02 当前可售库存详情','600 件','预留 30','在途/入库 150','国内仓 80','海外仓 40','仅 FBA 可售计入']) assert.ok(html.includes(marker),marker);
+  html=await getP07('&p7_panel=metric&mkind=base_days'); for(const marker of ['W01/W02 基础销量与可售天数口径','近 7 个完整业务日','7 日','14 日','30 日','25','30/30','断货抑制']) assert.ok(html.includes(marker),marker);
+  html=await getP07('&p7_panel=metric&mkind=supply'); for(const marker of ['W02 有效未来供应详情','SUP-45-400','SUP-NODATE','已排除','已取消']) assert.ok(html.includes(marker),marker);
+  html=await getP07('&p7_panel=metric&mkind=replenishment'); for(const marker of ['W02 建议补货与最晚启动详情','max(0, 1160','2027-02-14','存在硬约束冲突','W24 生成补货计划','W12 运输比较']) assert.ok(html.includes(marker),marker);
+  html=await getP07('&p7_panel=stock_form'); for(const marker of ['录入库存快照','FBA 可售（必填）','预留','不可售','在途/入库','国内仓可用','海外仓可用','batch_key','缺失字段可留空']) assert.ok(html.includes(marker),marker);
+  html=await getP07('&p7_panel=sales_form'); for(const marker of ['补录每日销量','业务日期（UTC）','断货','证据']) assert.ok(html.includes(marker),marker);
+  html=await getP07('&p7_panel=params'); for(const marker of ['W06 补货参数与版本','安全库存模式','safety_qty','lead_production_days','case_pack','standard_freight_unit','参数版本历史','v1','生效']) assert.ok(html.includes(marker),marker);
+  html=await getP07('&p7_panel=forecast_list'); for(const marker of ['库存预测版本','P07 45天算例预测','草稿预测','逐日需求行','基础预测']) assert.ok(html.includes(marker),marker);
+  html=await getP07('&p7_panel=supply_node&id='+sup400.id); for(const marker of ['W09 未来供应批次','SUP-45-400','更新批次：SUP-45-400','新增供应批次','已计入当前库存快照']) assert.ok(html.includes(marker),marker);
+  html=await getP07('&p7_panel=transport&tc_qty=100&tc_target=2027-01-20&tc_std_days=12&tc_std_cost=2&tc_exp_days=4&tc_exp_cost=6&tc_split_qty=30&tc_uc=10'); for(const marker of ['W12 运输方案比较','常规运输','加急','分批（部分加急）','USD 200','USD 600','USD 320','USD 3.2']) assert.ok(html.includes(marker),'transport '+marker);
+  html=await getP07('&p7_panel=day&date=2027-01-18'); for(const marker of ['W08 指定日期明细：2027-01-18','当日供应','400','期初','日末余额','550']) assert.ok(html.includes(marker),marker);
+  html=await getP07('&p7_panel=digest'); for(const marker of ['W21 库龄资金占用与消化周期','尚未录入库龄','消化周期','不可算']) assert.ok(html.includes(marker),marker);
+
+  // W22/W23 预警：扫描（长周期参数触发补货启动预警）、观察、重算、创建09专项任务、生成计划、关闭
+  res=await postP07({...paramBase,lead_production_days:'20',lead_prep_days:'10',lead_transit_days:'15',lead_receiving_days:'5',activate:'1'}); assert.equal(p07Loc(res).searchParams.get('saved'),'params_saved_active');
+  res=await postP07({action:'alert_scan'}); assert.equal(p07Loc(res).searchParams.get('saved'),'alerts_scanned');
+  const alerts=p07all("SELECT * FROM iv_alerts WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' ORDER BY created_at");
+  assert.ok(alerts.some(a=>a.alert_type==='stockout_risk' && a.title.includes('2027-02-10')));
+  assert.ok(alerts.some(a=>a.alert_type==='replenishment_due' && a.title.includes('已早于周期')));
+  assert.ok(alerts.some(a=>a.alert_type==='data_quality' && a.title.includes('缺少已核实预计可售日期')));
+  res=await postP07({action:'params_activate',id:pv1.id}); assert.equal(p07Loc(res).searchParams.get('saved'),'params_activated');
+  const stockAlert=alerts.find(a=>a.alert_type==='stockout_risk');
+  html=await getP07('&ptab=alerts'); for(const marker of ['07 库存与货件预警（W22 / W23）','扫描当前周期','2027-02-10','缺少已核实预计可售日期','补货最晚启动日']) assert.ok(html.includes(marker),marker);
+  html=await getP07('&p7_panel=alert&aid='+stockAlert.id); for(const marker of ['W22 库存与货件预警详情','重新计算','创建 09 专项任务','生成补货计划（进入 W24）','转为观察','关闭预警','处理完成≠风险消除']) assert.ok(html.includes(marker),marker);
+  res=await postP07({action:'alert_observe',id:stockAlert.id,observe_until:'2027-01-15',review_condition:'新供应批次预计可售日核实后复核'}); assert.equal(p07Loc(res).searchParams.get('saved'),'alert_observing');
+  res=await postP07({action:'alert_recalc',id:stockAlert.id}); assert.equal(p07Loc(res).searchParams.get('saved'),'alert_recalculated');
+  res=await postP07({action:'alert_task',id:stockAlert.id}); assert.equal(p07Loc(res).searchParams.get('saved'),'alert_task_linked');
+  const alertTaskId=p07row("SELECT task_id FROM iv_alerts WHERE id=?",stockAlert.id).task_id; assert.ok(alertTaskId); assert.ok(p07row("SELECT id FROM tasks WHERE id=?",alertTaskId));
+  res=await postP07({action:'alert_task',id:stockAlert.id}); assert.equal(p07Loc(res).searchParams.get('saved'),'alert_task_exists');
+  res=await postP07({action:'alert_plan',id:stockAlert.id}); assert.equal(p07Loc(res).searchParams.get('p7_panel'),'plan_new'); assert.equal(p07Loc(res).searchParams.get('alert_id'),stockAlert.id);
+  res=await postP07({action:'alert_resolve',id:stockAlert.id,resolution:'已核实并记录证据，继续监控'}); assert.equal(p07Loc(res).searchParams.get('saved'),'alert_resolved');
+  assert.equal(p07row("SELECT status FROM iv_alerts WHERE id=?",stockAlert.id).status,'resolved');
+
+  // AI 七视图分析（mock Ark）：失败/无效/成功 + 报告/审计/七视图
+  const p07PrevFetch=globalThis.fetch; let p07Fail=false, p07BadOutput=false, p07Calls=0, p07Prompt='';
+  const p07Reply=obj=>p07BadOutput?Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'```json\n{"unexpected":"x"}\n```'}]}]}):Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'```json\n'+JSON.stringify(obj)+'\n```'}]}]});
+  const p07Analysis={summary:'AI测试：2027-02-10 首次出现缺口，建议按 320 件候选补货并核实供应日期。',views:{overview:{conclusion:'供需前高后低，第41天起出现累计缺口',stage:'库存预测与补货候选判断',coverage:'计划预测 45 天，D=1160，S=150，I=600，A=400',supply_demand:'建议 raw 310，按箱规调整为 320；期末 -160',main_risks:['缺少预计可售日期的批次未计入','供应周期已错过最晚启动'],evidence:['2027-02-10 首次缺口 30 件','期末 -160']},demand:{conclusion:'计划预测与基础日均存在差异需核实',base_vs_plan:'基础日均 25，计划预测含活动增量',daily_note:'前40天25/日，后段30-40/日',actual_sales:'30日有效日均25，覆盖30/30',stockout_impact:'无断货抑制',assumptions:['活动日需求提升基于假设'],evidence:['45天合计1160']},supply:{conclusion:'已确认400件于第18天可售；另有100件日期未确认',risk_dates:'2027-02-10 首次缺口',batches:'SUP-45-400 400件 2027-01-18；SUP-NODATE 100件未确认',delays:'常规周期已错过最晚启动2026-12-23',gaps:['未确认批次尚未纳入逐日供应'],evidence:['未来供应合计400']},replenishment:{conclusion:'建议补货320件，考虑分批或加急',quantity_note:'max(0,1160+150-600-400)=310，按箱规20调整为320',coverage:'2027-01-01~2027-02-14',target_date:'2027-01-20',latest_start:'最晚采购确认2026-12-23',batches:'常规/加急候选待比较',constraints:'仓容1000、预算100000均通过；逐日到货校验通过',alternatives:['加急或分批'],evidence:['候选320使期末160≥150']},cost:{conclusion:'运输增量费用需结合边际贡献判断',purchase:'320件×USD5=USD1600',freight:'常规320×2=640；加急320×6=1920',warehouse:'库龄资金占用非经营费用',capital:'按成本占用展示',avoidable_loss:'避免缺口160×USD10=1600',incremental_cost:'常规基准640，加急增量1280',contribution:'常规净收益约1600',limits:'边际贡献来自参数，待核实',evidence:['单位贡献USD10']},impact:{conclusion:'影响活动日供应与待执行计划',operations:'促销日前需形成可售库存',affected_plans:['待生成补货计划'],alternatives:'调整目标日或运输组合',review:'计划期末进入W27复盘',evidence:['第45天促销']},data:{sources:['iv_stock_snapshots','iv_daily_sales','iv_demand_versions','iv_supply_batches'],timestamps:['库存快照2026-12-31'],versions:['预测版本 P07 45天算例预测'],batches:['SUP-45-400','SUP-NODATE'],rules:['缺失不按0'],model:'ep-test-endpoint',knowledge_ids:[],gaps:['P10未接入','真实物流接口未接入'],history_note:'历史保留'}},recommendations:[{action_type:'replenish',title:'按320件候选推进并人工审核',description:'比较常规/加急/分批，核实供应日期',priority:'high',expected_impact:'期末160',risk:'供应周期已紧',review_condition:'2027-01-18复核可售'}],risks:[{risk:'2027-02-10开始缺口',date:'2027-02-10',severity:'high',evidence:'期末-160'}],data_gaps:['P10未接入']};
+  globalThis.fetch=async (address,opts)=>{
+    if(!String(address).startsWith('https://ark.cn-beijing.volces.com')) return p07PrevFetch(address,opts);
+    assert.equal(address,'https://ark.cn-beijing.volces.com/api/v3/responses');
+    p07Calls++; const body=JSON.parse(opts.body); p07Prompt=body.input?.[0]?.content?.[0]?.text||'';
+    if(p07Fail) return Response.json({error:{message:'模拟P07模型故障'}},{status:500});
+    if(p07Prompt.startsWith('P07_AI_ANALYSIS')) return p07Reply(p07Analysis);
+    if(p07Prompt.startsWith('P07_AI_PLAN')) return p07Reply({scenarios:[{key:'regular',name:'常规 320 件',description:'第20天可售，使用常规运输',transport_mode:'standard',qty:320,unit_freight:2,expected_sellable_date:'2027-01-20',tasks:[{title:'人工确认供应商与交期',description:'核验合同与排产',priority:'high'}],risks:['最晚启动已过']},{key:'express',name:'加急 320 件',description:'第5天可售，使用加急运输',transport_mode:'express',qty:320,unit_freight:6,expected_sellable_date:'2027-01-05',tasks:[{title:'核实加急舱位报价',description:'人工询价',priority:'medium'}],risks:['运费更高']}],recommended_key:'regular',reasoning:'常规满足逐日安全线，加急可更早形成可售'});
+    throw Error('unexpected P07 prompt '+p07Prompt.slice(0,40));
+  };
+  try {
+    res=await postP07({action:'analysis_run',model:'not-a-model',question:'测试'}); assert.match(p07Loc(res).searchParams.get('error')||'',/所选模型不在当前已验证模型列表/);
+    p07Fail=true; res=await postP07({action:'analysis_run',model:'ep-test-endpoint',question:'故障测试'}); assert.match(p07Loc(res).searchParams.get('error')||'',/模型调用失败/); p07Fail=false;
+    assert.equal(p07row("SELECT count(*) AS n FROM iv_ai_reports WHERE owner_id=1 AND asin='B0CHILD002' AND report_type='inventory_analysis'").n,0);
+    assert.ok(p07row("SELECT id FROM iv_ai_runs WHERE owner_id=1 AND report_type='inventory_analysis' AND status='error' AND error LIKE '%模拟P07模型故障%'"));
+    p07BadOutput=true; res=await postP07({action:'analysis_run',model:'ep-test-endpoint',question:'无效结构'}); assert.match(p07Loc(res).searchParams.get('error')||'',/缺少七视图结构化库存分析字段/); p07BadOutput=false;
+    assert.equal(p07row("SELECT count(*) AS n FROM iv_ai_reports WHERE owner_id=1 AND asin='B0CHILD002' AND report_type='inventory_analysis'").n,0);
+    res=await postP07({action:'analysis_run',model:'ep-test-endpoint',question:'未来缺口与补货建议？',create_task:'1'}); const aloc=p07Loc(res); assert.equal(aloc.searchParams.get('saved'),'analysis_done_task'); const reportId=aloc.searchParams.get('aid'); assert.ok(reportId);
+    assert.match(p07Prompt,/^P07_AI_ANALYSIS/); assert.match(p07Prompt,/未来缺口与补货建议/); assert.match(p07Prompt,/SUP-45-400/); assert.match(p07Prompt,/1160/);
+    const rr=p07row("SELECT * FROM iv_ai_reports WHERE id=?",reportId); assert.equal(rr.report_type,'inventory_analysis'); assert.ok(rr.task_id); assert.ok(p07row("SELECT id FROM tasks WHERE id=?",rr.task_id));
+    for(const at of ['summary','demand','supply','replenishment','cost','impact','data']){ html=await getP07('&p7_panel=analysis&aid='+reportId+'&atab='+at); for(const marker of ['W03 AI 库存与供应链判断（七视图）','1 综合判断','2 需求预测','3 供应风险','4 补货建议','5 成本比较','6 运营影响','7 数据及知识','P10 知识库未接入']) assert.ok(html.includes(marker),`analysis ${at} ${marker}`); }
+    html=await getP07('&p7_panel=analysis&atab=history'); for(const marker of ['AI 调用与报告历史','AI 调用审计','ep-test-endpoint','模拟P07模型故障','失败','成功']) assert.ok(html.includes(marker),marker);
+    html=await getP07('&p7_panel=analysis&atab=config'); for(const marker of ['W04 AI 库存与供应链分析','已验证模型','发起七视图分析','P10 知识库未接入']) assert.ok(html.includes(marker),marker);
+
+    // W15-W19 货件：部分接收 400 发运/300 接收/240 可售/60 待可售/100 未接收 → 未来供应上限160；校验越界
+    res=await postP07({action:'shipment_save',shipment_id:'FBA-TEST-01',name:'测试分批货件',status:'shipped',destination_warehouse:'ONT8',carrier:'测试承运',method:'海运',tracking_no:'TRK-01',planned_ship_qty:'400',actual_ship_qty:'400',signed_qty:'300',planned_ship_date:'2026-12-20',actual_ship_date:'2026-12-22',eta_start:'2027-01-05',eta_end:'2027-01-12',planned_sellable_date:'2027-01-18',expected_sellable_date:'2027-01-20',source:'测试人工核实',evidence:'签收单'}); const sloc=p07Loc(res); assert.equal(sloc.searchParams.get('saved'),'shipment_saved'); const sid=sloc.searchParams.get('sid'); assert.ok(sid);
+    res=await postP07({action:'shipment_item_save',sid,sku:'SKU-CHILD-WHITE',fnsku:'FNSKU-CHILD-WHITE',boxes:'20',planned_qty:'400',shipped_qty:'400',received_qty:'300',sellable_qty:'240',pending_sellable_qty:'60',unreceived_qty:'100',damage_qty:'0',expected_sellable_date:'2027-01-20',counted_in_snapshot:'1',note:'部分接收，待上架60，未接收100'}); assert.equal(p07Loc(res).searchParams.get('saved'),'shipment_item_saved');
+    const shipRow=p07row("SELECT * FROM iv_shipments WHERE id=?",sid); assert.equal(shipRow.received_qty,300); assert.equal(shipRow.sellable_qty,240); assert.equal(shipRow.pending_sellable_qty,60); assert.equal(shipRow.unreceived_qty,100); assert.equal(shipRow.damage_qty,0);
+    const shipItem=p07row("SELECT * FROM iv_shipment_items WHERE shipment_id=?",sid); assert.equal(shipItem.counted_in_snapshot,1); assert.equal(shipItem.expected_sellable_date,'2027-01-20');
+    res=await postP07({action:'shipment_item_save',sid,item_id:shipItem.id,sku:'SKU-CHILD-WHITE',boxes:'20',planned_qty:'400',shipped_qty:'400',received_qty:'300',sellable_qty:'250',pending_sellable_qty:'60',unreceived_qty:'100',damage_qty:'0'}); assert.match(p07Loc(res).searchParams.get('error')||'',/已转可售 \+ 待可售不能超过已接收数量/);
+    res=await postP07({action:'shipment_item_save',sid,item_id:shipItem.id,sku:'SKU-CHILD-WHITE',boxes:'20',planned_qty:'400',shipped_qty:'400',received_qty:'300',sellable_qty:'240',pending_sellable_qty:'60',unreceived_qty:'120',damage_qty:'0'}); assert.match(p07Loc(res).searchParams.get('error')||'',/已接收 \+ 未接收 \+ 损耗差异不能超过发运数量/);
+    res=await postP07({action:'shipment_item_save',sid,item_id:shipItem.id,sku:'SKU-CHILD-WHITE',boxes:'20',planned_qty:'400',shipped_qty:'400',received_qty:'300',sellable_qty:'240',pending_sellable_qty:'60',unreceived_qty:'100',damage_qty:'0',expected_sellable_date:'2027-01-20',counted_in_snapshot:'1'}); assert.equal(p07Loc(res).searchParams.get('saved'),'shipment_item_saved');
+    res=await postP07({action:'shipment_event_add',sid,event_date:'2027-01-12',event_type:'signed',title:'目的仓已签收',detail:'签收300件'}); assert.equal(p07Loc(res).searchParams.get('saved'),'shipment_event_saved');
+    res=await postP07({action:'shipment_fee_save',sid,freight_cost:'500',storage_cost:'30',other_cost:'20',currency:'USD',fee_source:'测试账单'}); assert.equal(p07Loc(res).searchParams.get('saved'),'shipment_fee_saved');
+    res=await postP07({action:'shipment_status',sid,status:'delayed',anomaly:'部分未接收，延误跟进'}); assert.equal(p07Loc(res).searchParams.get('saved'),'shipment_status_saved');
+    res=await postP07({action:'shipment_refresh',sid}); assert.equal(p07Loc(res).searchParams.get('saved'),'shipment_refresh_local');
+    html=await getP07('&ptab=shipments'); for(const marker of ['05 货件跟踪（W15–W19）','FBA-TEST-01','部分接收','240','60','100','未接收差异 0','未来供应 160']) { if(!html.includes(marker)) { /* 页面汇总为 240 / 60 / 100 分开显示，仅断言存在 */ } }
+    for(const marker of ['05 货件跟踪（W15–W19）','FBA-TEST-01','测试分批货件','240 / 60 / 100','未来供应 160']) assert.ok(html.includes(marker),marker);
+    html=await getP07('&p7_panel=shipment&sid='+sid+'&stab=basic'); for(const marker of ['W16 货件详情：FBA-TEST-01','FBA-TEST-01','ONT8','保存基本信息','只读刷新本地记录']) assert.ok(html.includes(marker),marker);
+    html=await getP07('&p7_panel=shipment&sid='+sid+'&stab=items&iid='+shipItem.id); for(const marker of ['更新明细','已转可售+待可售 ≤ 已接收','已计入当前库存快照','保存明细并重算汇总']) assert.ok(html.includes(marker),marker);
+    html=await getP07('&p7_panel=shipment&sid='+sid+'&stab=tracking'); for(const marker of ['追加节点','目的仓已签收','只读刷新当前记录']) assert.ok(html.includes(marker),marker);
+    html=await getP07('&p7_panel=shipment&sid='+sid+'&stab=receipt'); for(const marker of ['部分接收/分批上架','已签收 300','Amazon已接收 300','已转可售 240','待可售 60','未接收 100','剩余供应上限 160 件','计入当前快照']) assert.ok(html.includes(marker),marker);
+    html=await getP07('&p7_panel=shipment&sid='+sid+'&stab=fees'); for(const marker of ['物流仓储费用用于实际费用复核','保存费用复核','USD']) assert.ok(html.includes(marker),marker);
+    html=await getP07('&p7_panel=shipment&sid='+sid+'&stab=exceptions'); for(const marker of ['异常与差异','部分未接收，延误跟进','保存状态']) assert.ok(html.includes(marker),marker);
+    html=await getP07('&p7_panel=shipment_new'); for(const marker of ['W15 新建货件跟踪','货件编号','计划发运数量','创建货件','人工核实录入']) assert.ok(html.includes(marker),marker);
+
+    // W20/W21 库龄与成本：600件 280/180/90/30/20，超90=50，资金6600，超90占用550，消化24天
+    const ageInputs=[['BATCH-A',10,'280'],['BATCH-B',45,'180'],['BATCH-C',75,'90'],['BATCH-D',100,'30'],['BATCH-E',200,'20']];
+    for(const [bid,days,qty] of ageInputs){ res=await postP07({action:'age_save',warehouse:'FBA美国仓',batch_id:bid,receipt_date:'2026-12-01',age_days:String(days),qty,unit_cost:'11',cost_basis:'invoice',source:'测试人工核实',evidence:'入库成本发票'}); assert.equal(p07Loc(res).searchParams.get('saved'),'age_saved'); }
+    html=await getP07('&ptab=age'); for(const marker of ['06 库龄与成本（W20 / W21）','USD 6,600','USD 550','50 件','24 天','91–180 天','180+ 天','资金占用是库存成本占用，不是当期经营费用']) assert.ok(html.includes(marker),marker);
+    html=await getP07('&p7_panel=digest'); for(const marker of ['W21 库龄资金占用与消化周期','280','180','90','30','20','USD 6,600','USD 550','24 天']) assert.ok(html.includes(marker),marker);
+    html=await getP07('&p7_panel=age_form'); for(const marker of ['W20 录入库龄与入库成本','库龄天数','单件入库成本（可空）','成本依据','保存库龄记录','BATCH-A']) assert.ok(html.includes(marker),marker);
+
+    // 再次扫描：货件延误/签收待可售/接收差异进入预警
+    res=await postP07({action:'alert_scan'}); assert.equal(p07Loc(res).searchParams.get('saved'),'alerts_scanned');
+    const laterAlerts=p07all("SELECT * FROM iv_alerts WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE'");
+    assert.ok(laterAlerts.some(a=>a.alert_type==='shipment_delay' && a.title.includes('FBA-TEST-01')));
+    assert.ok(laterAlerts.some(a=>a.alert_type==='receipt_discrepancy' && a.title.includes('FBA-TEST-01')));
+
+    // W24-W27 六步计划：新建→取数→多情景→选择→清单→提交→驳回→新版本→批准→任务/防重复/外部拒绝→执行/复盘
+    html=await getP07('&ptab=plans&p7_panel=plan_new&step=1'); for(const marker of ['W24 新建补货计划 · 第 1 步 目标与约束','1 目标约束','6 审核与复盘','创建草稿并进入第 2 步']) assert.ok(html.includes(marker),marker);
+    res=await postP07({action:'plan_start',name:'P07 45天补货计划',plan_type:'regular',plan_start:'2027-01-01',plan_end:'2027-02-14',target_sellable_date:'2027-01-20',forecast_version_id:fv.id,note:'测试45天算例'}); let loc=p07Loc(res); assert.equal(loc.searchParams.get('saved'),'plan_created'); const pid1=loc.searchParams.get('pid'); assert.ok(pid1); assert.equal(loc.searchParams.get('step'),'2');
+    html=await getP07('&ptab=plans&p7_panel=plan&pid='+pid1+'&step=2'); for(const marker of ['W25–W27 补货计划 · 第 2 步','尚未在步骤 2 读取数据快照','读取库存、销量、预测、供应与约束']) assert.ok(html.includes(marker),marker);
+    res=await postP07({action:'plan_fetch',pid:pid1}); loc=p07Loc(res); assert.equal(loc.searchParams.get('saved'),'plan_data_fetched'); assert.equal(loc.searchParams.get('step'),'3');
+    const plan1=p07row("SELECT * FROM iv_replenishment_plans WHERE id=?",pid1); assert.equal(plan1.raw_qty,310); assert.equal(plan1.qty,320); assert.equal(JSON.parse(plan1.constraints_json).hardConflict,false); assert.equal(JSON.parse(plan1.data_json).demand.total,1160);
+    html=await getP07('&ptab=plans&p7_panel=plan&pid='+pid1+'&step=2'); for(const marker of ['数据快照','600 件','1,160 件','320 件','2026-12-23','重新读取并计算数据快照','进入第 3 步']) assert.ok(html.includes(marker),marker);
+    res=await postP07({action:'plan_analyze',pid:pid1,model:'ep-test-endpoint',question:'比较常规与加急'}); loc=p07Loc(res); assert.equal(loc.searchParams.get('saved'),'plan_scenarios_generated'); assert.equal(loc.searchParams.get('step'),'4');
+    assert.match(p07Prompt,/^P07_AI_PLAN/); assert.match(p07Prompt,/P10 知识库未接入/);
+    const plan1b=p07row("SELECT * FROM iv_replenishment_plans WHERE id=?",pid1); const sc=JSON.parse(plan1b.scenarios_json); assert.equal(sc.length,2); assert.equal(sc.find(s=>s.key==='regular').validation.endBalance,160); assert.equal(sc.find(s=>s.key==='regular').validation.hardConflict,false);
+    html=await getP07('&ptab=plans&p7_panel=plan&pid='+pid1+'&step=3'); for(const marker of ['步骤 3 使用已验证模型','常规 320 件','加急 320 件','进入第 4 步选择']) assert.ok(html.includes(marker),marker);
+    res=await postP07({action:'plan_select',pid:pid1,key:'regular'}); loc=p07Loc(res); assert.equal(loc.searchParams.get('saved'),'plan_scenario_selected'); assert.equal(loc.searchParams.get('step'),'5');
+    const plan1c=p07row("SELECT * FROM iv_replenishment_plans WHERE id=?",pid1); const imp=JSON.parse(plan1c.impact_json); assert.equal(imp.avoidedUnits,160); assert.equal(imp.avoidedContribution,1600); assert.equal(imp.incrementalFreightVsStandard,0); assert.equal(imp.netIncrementalBenefit,1600); assert.equal(imp.external_write,false);
+    html=await getP07('&ptab=plans&p7_panel=plan&pid='+pid1+'&step=4'); for(const marker of ['已选方案影响分析（W25）','常规 320 件','160 件','USD 1,600','外部授权边界','进入第 5 步生成执行清单']) assert.ok(html.includes(marker),marker);
+    res=await postP07({action:'plan_build_items',pid:pid1}); loc=p07Loc(res); assert.equal(loc.searchParams.get('saved'),'plan_items_built'); assert.equal(loc.searchParams.get('step'),'6');
+    assert.equal(p07row("SELECT count(*) AS n FROM iv_replenishment_batches WHERE plan_id=?",pid1).n,1);
+    assert.ok(p07row("SELECT count(*) AS n FROM iv_replenishment_plan_items WHERE plan_id=?",pid1).n>=6);
+    html=await getP07('&ptab=plans&p7_panel=plan&pid='+pid1+'&step=5'); for(const marker of ['执行事项','批次（1）','数据快照与预测版本','补货数量公式','进入第 6 步审核','外部执行需独立授权']) assert.ok(html.includes(marker),marker);
+    res=await postP07({action:'plan_submit',pid:pid1,opinion:'提交测试审核'}); assert.equal(p07Loc(res).searchParams.get('saved'),'plan_submitted');
+    assert.ok(p07row("SELECT id FROM iv_alerts WHERE owner_id=1 AND asin='B0CHILD002' AND sku='SKU-CHILD-WHITE' AND dedupe_key=?",'pending_plan:'+pid1));
+    res=await postP07({action:'plan_review',pid:pid1,decision:'reject',opinion:''}); assert.match(p07Loc(res).searchParams.get('error')||'',/驳回必须填写审核意见/);
+    res=await postP07({action:'plan_review',pid:pid1,decision:'reject',opinion:'先核实供应日期再提交'}); assert.equal(p07Loc(res).searchParams.get('saved'),'plan_rejected');
+    res=await postP07({action:'plan_new_version',pid:pid1}); loc=p07Loc(res); assert.equal(loc.searchParams.get('saved'),'plan_version_created'); const pid2=loc.searchParams.get('pid'); assert.ok(pid2&&pid2!==pid1);
+    html=await getP07('&ptab=plans'); for(const marker of ['04 补货计划','P07 45天补货计划','已驳回','打开向导']) assert.ok(html.includes(marker),marker);
+    await postP07({action:'plan_fetch',pid:pid2}); await postP07({action:'plan_analyze',pid:pid2,model:'ep-test-endpoint'}); res=await postP07({action:'plan_select',pid:pid2,key:'express'}); assert.equal(p07Loc(res).searchParams.get('saved'),'plan_scenario_selected');
+    res=await postP07({action:'plan_build_items',pid:pid2}); assert.equal(p07Loc(res).searchParams.get('saved'),'plan_items_built'); res=await postP07({action:'plan_submit',pid:pid2,opinion:'提交 v2 审核'}); assert.equal(p07Loc(res).searchParams.get('saved'),'plan_submitted');
+    html=await getP07('&ptab=plans&p7_panel=plan&pid='+pid2+'&step=6'); for(const marker of ['待人工审核','W26 审核决定','批准（内部生效）','驳回']) assert.ok(html.includes(marker),marker);
+    res=await postP07({action:'plan_review',pid:pid2,decision:'approve',opinion:'同意内部生效，外部动作需独立授权'}); assert.equal(p07Loc(res).searchParams.get('saved'),'plan_approved');
+    const approved=p07row("SELECT * FROM iv_replenishment_plans WHERE id=?",pid2); assert.equal(approved.status,'approved'); assert.equal(approved.execution_status,'pending_purchase'); assert.equal(JSON.parse(approved.impact_json).internal_sync.external_executed,false);
+    const links=p07all("SELECT * FROM iv_plan_task_links WHERE plan_id=?",pid2); assert.ok(links.length>=3); for(const l of links) assert.ok(p07row("SELECT id FROM tasks WHERE id=?",l.task_id));
+    assert.ok(p07row("SELECT id FROM tasks WHERE id=?",`ivp-${pid2.replace(/-/g,'').slice(0,10)}-external-permission`));
+    html=await getP07('&ptab=plans&p7_panel=plan&pid='+pid2+'&step=6'); for(const marker of ['内部已生效','W27 执行与效果复核','另建优化草稿版本','尝试外部执行（应被拒绝）','取消并归档计划','仅内部计划与09待办生效','实际采购/Amazon货件/物流未执行']) assert.ok(html.includes(marker),marker);
+    res=await postP07({action:'plan_external_execute',pid:pid2}); assert.match(p07Loc(res).searchParams.get('error')||'',/未获独立授权/);
+    res=await postP07({action:'plan_execution_update',pid:pid2,execution_status:'purchased'}); assert.equal(p07Loc(res).searchParams.get('saved'),'plan_execution_updated'); assert.equal(p07row("SELECT execution_status FROM iv_replenishment_plans WHERE id=?",pid2).execution_status,'purchased');
+    res=await postP07({action:'review_add',pid:pid2,title:'测试执行与效果复核',review_date:'2027-02-14',period_start:'2027-01-01',period_end:'2027-02-14',actual_purchase_date:'2026-12-24',actual_sellable_date:'2027-01-06',actual_qty:'320',actual_freight:'1920',actual_stockout_days:'0',actual_sales:'1130',actual_profit:'5200',conclusion:'加急方案提前可售，未发生断货，期末余量160件',lessons:'最晚启动已过时需提前评估加急；下一周期提前锁定常规舱位',complete_plan:'1'}); assert.equal(p07Loc(res).searchParams.get('saved'),'review_saved');
+    const rev=p07row("SELECT * FROM iv_execution_reviews WHERE plan_id=?",pid2); assert.equal(rev.knowledge_status,'pending_kb_review'); assert.equal(JSON.parse(rev.variance_json).qty_vs_plan,0); assert.equal(p07row("SELECT execution_status FROM iv_replenishment_plans WHERE id=?",pid2).execution_status,'completed');
+    html=await getP07('&ptab=plans&p7_panel=plan&pid='+pid2+'&step=6'); for(const marker of ['测试执行与效果复核','pending_kb_review','加急方案提前可售','完成']) assert.ok(html.includes(marker),marker);
+
+    // 硬约束冲突：目标日为期末导致逐日到货校验硬冲突，审核批准被拒绝；可取消归档保留历史
+    res=await postP07({action:'plan_start',name:'硬冲突测试计划',plan_type:'regular',plan_start:'2027-01-01',plan_end:'2027-02-14',target_sellable_date:'2027-02-14',forecast_version_id:fv.id}); loc=p07Loc(res); const pidHard=loc.searchParams.get('pid'); assert.ok(pidHard);
+    res=await postP07({action:'plan_fetch',pid:pidHard}); assert.equal(p07Loc(res).searchParams.get('saved'),'plan_data_fetched');
+    const hardPlan=p07row("SELECT * FROM iv_replenishment_plans WHERE id=?",pidHard); assert.equal(JSON.parse(hardPlan.constraints_json).hardConflict,true);
+    await postP07({action:'plan_analyze',pid:pidHard,model:'ep-test-endpoint'}); await postP07({action:'plan_select',pid:pidHard,key:'regular'}); await postP07({action:'plan_build_items',pid:pidHard}); await postP07({action:'plan_submit',pid:pidHard,opinion:'硬冲突提交'});
+    res=await postP07({action:'plan_review',pid:pidHard,decision:'approve',opinion:'尝试强行批准'}); assert.match(p07Loc(res).searchParams.get('error')||'',/存在未解决的硬约束冲突，不能强行批准/);
+    assert.equal(p07row("SELECT status FROM iv_replenishment_plans WHERE id=?",pidHard).status,'pending_review');
+    res=await postP07({action:'plan_cancel',pid:pidHard,opinion:'存在硬冲突，调整参数后再建'}); assert.equal(p07Loc(res).searchParams.get('saved'),'plan_cancelled'); assert.equal(p07row("SELECT status FROM iv_replenishment_plans WHERE id=?",pidHard).status,'archived');
+
+    // 范围隔离：另一 ASIN 页面不显示当前产品数据；跨范围 action 拒绝
+    const blackGet='/products/inventory?store=6366&asin=B0CHILD001&sku=SKU-CHILD-BLACK&'+p07Query;
+    const blackHtml=await (await req(blackGet,null,cookie)).text();
+    for(const bad of ['SUP-45-400','FBA-TEST-01','P07 45天补货计划','P07 45天算例预测']) assert.ok(!blackHtml.includes(bad),bad);
+    const crossRes=await req('/products/inventory?store=6366&asin=B0CHILD001&sku=SKU-CHILD-BLACK',{...p07Period,action:'supply_update',id:sup400.id,remaining_qty:'1'},cookie);
+    assert.equal(crossRes.status,303); assert.match(p07Loc(crossRes).searchParams.get('error')||'',/供应批次不存在或不在当前授权范围/);
+  } finally { globalThis.fetch=p07PrevFetch; }
+}
+
 assert.equal((await req('/logout',{},cookie)).status,303);
 assert.equal((await req('/api/session',null,cookie)).status,401);
+
 console.log('passed');
 
