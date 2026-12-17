@@ -12,6 +12,7 @@ const metadata = {
 };
 const modules = [
   "worker.mjs",
+  "k00.mjs",
   "plans.mjs",
   "p03_phase2.mjs",
   "market.mjs",
@@ -54,6 +55,11 @@ const migrated = await fetch("https://api.cloudflare.com/client/v4/accounts/"+ac
 const migrationResult=await migrated.json();
 if(!migrated.ok||!migrationResult.success) throw Error("P12 archive migration failed: HTTP "+migrated.status);
 console.log("P12 archive migration verified");
+const k00Migration = await readFile("migrations/0019_k00_official_rules.sql","utf8");
+const k00Migrated = await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:k00Migration})});
+const k00Result=await k00Migrated.json();
+if(!k00Migrated.ok||!k00Result.success)throw Error("K00 migration failed: HTTP "+k00Migrated.status);
+console.log("K00 migration verified");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import worker from '../src/worker.mjs';
+import {officialUrl,checkPublicSource} from '../src/k00.mjs';
+
+const sourceUrl='https://sellercentral.amazon.com/help/hub/reference/external/GFQCDTDE2HV9NMVV';
+test('K00 public URL validation and evidence extraction',async()=>{
+ assert.equal(officialUrl(sourceUrl),sourceUrl);
+ for(const url of ['http://sellercentral.amazon.com/help','https://sellercentral.amazon.com.evil.com/help','https://sellercentral.amazon.com/orders','https://127.0.0.1/help','https://evil@sellercentral.amazon.com/help','https://sellercentral.amazon.com:444/help'])assert.equal(officialUrl(url),null);
+ const good=await checkPublicSource({url:sourceUrl},async()=>new Response('<main><h1>Policy fixture</h1><p>'+('Example policy test only. '.repeat(15))+'</p></main>',{headers:{'Content-Type':'text/html'}}));
+ assert.equal(good.state,'initial'); assert.equal(good.content_hash.length,64);assert.match(good.excerpt,/Policy fixture/);
+ const redirected=await checkPublicSource({url:sourceUrl},async()=>new Response(null,{status:302,headers:{Location:'https://evil.com'}}));assert.equal(redirected.state,'incomplete');
+ const login=await checkPublicSource({url:sourceUrl},async()=>new Response('<title>Sign in</title><main>'+('test '.repeat(100))+'</main>',{headers:{'Content-Type':'text/html'}}));assert.equal(login.state,'incomplete');
+});
+test('K00 authenticated page, source CRUD, research and records',async()=>{
+ const db=new DatabaseSync(':memory:');
+ for(const name of ['0001_admin.sql','0019_k00_official_rules.sql'])db.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('../migrations/0019_k00_official_rules.sql',import.meta.url),'utf8'));
+ db.prepare('INSERT INTO admin(id) VALUES(1)').run();
+ const token='a'.repeat(64),hash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))).toString('hex');
+ db.prepare('INSERT INTO sessions VALUES(?,1,unixepoch()+3600)').run(hash);
+ const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}}};
+ const origin='https://ai-2.example',path='/knowledge/organize';
+ const request=(p=path,body,authenticated=true,from=origin)=>worker.fetch(new Request(origin+p,{method:body?'POST':'GET',headers:{Origin:from,Cookie:authenticated?'__Host-ai2_session='+token:''},body:body&&new URLSearchParams(body)}),{DB});
+ assert.equal((await request(path,null,false)).status,303);
+ assert.match(await (await request('/knowledge')).text(),/进入官方规则持续采集/);
+ assert.match(await (await request()).text(),/官方规则持续采集/);
+ assert.match(await (await request()).text(),/周期自动检查/);
+ const fields={action:'source_create',title:'参考价测试',url:sourceUrl,marketplace:'US',kind:'政策文档',interval_hours:'168'};
+ assert.equal((await request(path,fields,true,'https://evil.example')).status,403);
+ assert.equal((await request(path,{...fields,url:'https://evil.example/help'})).status,400);
+ assert.equal((await request(path,fields)).status,303);
+ assert.equal((await request(path,fields)).status,409);
+ let source=db.prepare('SELECT * FROM k00_sources').get();
+ assert.equal(source.marketplace,'US');
+ assert.match(await (await request(path+'?k00=sources')).text(),/参考价测试/);
+ assert.equal((await request(path,{...fields,action:'source_edit',id:source.id,revision:'1',title:'已编辑'})).status,303);
+ assert.equal((await request(path,{...fields,action:'source_edit',id:source.id,revision:'1'})).status,409);
+ source=db.prepare('SELECT * FROM k00_sources').get();
+ const original=globalThis.fetch;
+ try{
+ globalThis.fetch=async()=>new Response('<article>'+('Example evidence only. '.repeat(20))+'</article>',{headers:{'Content-Type':'text/html'}});
+ assert.equal((await request(path,{action:'source_check',id:source.id,revision:String(source.revision)})).status,303);
+ assert.equal(db.prepare('SELECT state FROM k00_checks').get().state,'initial');
+ assert.match(await (await request(path+'?k00=runs')).text(),/首次获取/);
+ assert.equal((await request(path,{action:'source_check',id:source.id,revision:String(source.revision)})).status,429);
+ db.prepare('UPDATE k00_checks SET created_at=created_at-60').run();
+ assert.equal((await request(path,{action:'source_check',id:source.id,revision:String(source.revision)})).status,303);
+ assert.equal(db.prepare("SELECT count(*) n FROM k00_checks WHERE state='unchanged'").get().n,1);
+ db.prepare('UPDATE k00_checks SET created_at=created_at-60').run();
+ globalThis.fetch=async()=>new Response('<article>'+('Changed example evidence. '.repeat(20))+'</article>',{headers:{'Content-Type':'text/html'}});
+ assert.equal((await request(path,{action:'source_check',id:source.id,revision:String(source.revision)})).status,303);
+ assert.match(await (await request(path+'?k00=changes')).text(),/资料变化 · 待核实/);
+ }finally{globalThis.fetch=original}
+ assert.equal((await request(path,{action:'source_archive',id:source.id,revision:String(source.revision)})).status,303);
+ assert.equal((await request(path,{action:'requirement_create',title:'参考价研究',question:'研究价格规则',marketplace:'US',module:'P06',priority:'重要'})).status,303);
+ assert.match(await (await request(path+'?k00=requirements')).text(),/参考价研究/);
+ assert.equal(db.prepare('SELECT state FROM k00_requirements').get().state,'draft');
+ db.close();
+});
