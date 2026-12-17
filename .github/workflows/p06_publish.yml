@@ -57,7 +57,7 @@ jobs:
             ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w19-calc-1440.png','https://aka.doubaocdn.com/s/UOwV8UtzSw'],
             ['00_PROJECT/STAGES/P06_PRICE_PROFIT/screenshots/p06-w22-alert-1440.png','https://aka.doubaocdn.com/s/gN2hl4M04s']
           ];
-          (async()=>{ for(const [rel,url] of files){ const res=await fetch(url); if(!res.ok) throw Error('download '+rel+' '+res.status); const buf=Buffer.from(await res.arrayBuffer()); fs.mkdirSync(path.dirname(rel),{recursive:true}); fs.writeFileSync(rel,buf); if(rel.endsWith('.png')){ if(buf[0]!==0x89||buf[1]!==0x50||buf[2]!==0x4e||buf[3]!==0x47) throw Error('bad png '+rel); } else { const t=buf.toString('utf8'); if(/^<!doctype html/i.test(t.trim())) throw Error('html placeholder '+rel); } console.log('downloaded',rel,buf.length); } console.log('P06_FILES_OK'); })();
+          (async()=>{ for(const [rel,url] of files){ const res=await fetch(url,{headers:{'User-Agent':'Mozilla/5.0'}}); if(!res.ok) throw Error('download '+rel+' '+res.status); const buf=Buffer.from(await res.arrayBuffer()); fs.mkdirSync(path.dirname(rel),{recursive:true}); fs.writeFileSync(rel,buf); if(rel.endsWith('.png')){ if(buf[0]!==0x89||buf[1]!==0x50||buf[2]!==0x4e||buf[3]!==0x47) throw Error('bad png '+rel); } else { const t=buf.toString('utf8'); if(/^<!doctype html/i.test(t.trim())) throw Error('html placeholder '+rel); } console.log('downloaded',rel,buf.length); } console.log('P06_FILES_OK'); })();
           NODE
       - name: Verify P06 tests and build
         run: |
