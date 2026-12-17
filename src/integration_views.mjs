@@ -65,13 +65,13 @@ function renderConnectionsTabBase(ctx, q) {
   const connErrors = id => errors.filter(r => r.connection_id === id && ["open","recovering"].includes(r.status));
   const connSyncTools = id => syncs.find(s => s.connection_id === id && s.kind === "tools");
 
-  const w01 = win("W01", "软件接入列表", connections.length ? `<div class="p12-table-wrap"><table class="m5-table"><thead><tr><th>连接名称/软件</th><th>来源类型</th><th>状态</th><th>工具 / 能力</th><th>凭证</th><th>最近验证/错误</th><th>操作</th></tr></thead><tbody>${connections.map(c => {
+  const w01 = win("W01", "已接入的软件", connections.length ? `<div class="p12-table-wrap"><table class="m5-table"><thead><tr><th>连接名称/软件</th><th>来源类型</th><th>状态</th><th>工具 / 能力</th><th>凭证</th><th>最近验证/错误</th><th>操作</th></tr></thead><tbody>${connections.map(c => {
     const cred = activeCred(c), ct = connTools(c.id), cc = connCaps(c.id), ce = connErrors(c.id);
     return `<tr><td><strong>${e(c.remark_name)}</strong><small>${e(c.app_name || label(IC_SOURCE_LABELS, c.source_type))} · ID ${e(c.id)}</small></td><td>${e(label(IC_SOURCE_LABELS, c.source_type))}<small>${e(label(IC_SUBTYPE_LABELS, c.subtype))} · ${e(c.adapter_status || "pending")}</small></td><td>${badge(label(IC_STATUS_LABELS, c.config_status), statusTone(c.config_status))} ${badge(label(IC_STATUS_LABELS, c.conn_status), statusTone(c.conn_status))}<small>授权：${e(label(IC_STATUS_LABELS, c.auth_status))} · 工具：${e(label(IC_STATUS_LABELS, c.tools_status))}</small></td><td>${ct.length} 工具 / ${cc.length} 映射<small>已验证 ${cc.filter(x => x.status === "verified").length} · 待验证 ${cc.filter(x => x.status === "pending").length}</small></td><td>${cred ? `v${e(cred.version)} · ${e(cred.masked_hint)}<small>${e(label(IC_STATUS_LABELS, cred.status))}</small>` : "未配置"}</td><td>${dt(c.last_verified_at)}<small>${ce.length ? `<span style="color:#b44b43">未恢复异常 ${ce.length} 个</span>` : (c.last_error || "无未恢复异常")}</small></td><td><a class="p12-mini" href="${val(addQuery(q, {p12_panel:"software_detail", conn_id:c.id}))}#p12-drawer">W03 详情</a> · <a class="p12-mini" href="${val(addQuery(q, {p12_panel:"connection_edit", conn_id:c.id}))}#p12-drawer">W04/W05</a></td></tr>`;
-  }).join("")}</tbody></table></div>` : `<p class="p12-callout warn">尚无软件连接。请使用 W02 新增领星 MCP 或 Amazon API 连接；支持先验证凭证再启用。</p>`, "五页签内默认列表；名称/类型/用途/状态/能力/连接展开与真实配置检测。连接成功不等于数据能力可用。");
+  }).join("")}</tbody></table></div>` : `<p class="p12-callout warn">尚无软件连接。请使用 W02 新增领星 MCP 或 Amazon API 连接；支持先验证凭证再启用。</p>`, `<a href="/integrations/connections?p12_panel=connection_management#p12-drawer">连接管理与工具设置</a> · 暂停、撤销及待验证的历史连接也保留在此列表。`);
 
-  const w02 = win("W02", "新增软件对接", `<div class="p12-grid">
-    <details class="p12-details" open><summary><strong>领星 MCP 连接（真实 MCP 验证）</strong></summary><form method="post" action="${fa}" class="m5-form">${back}<input type="hidden" name="action" value="connection_create"><input type="hidden" name="source_type" value="lingxing_mcp"><div class="p12-form-grid"><label>账号备注（稳定，可后续修改备注不改ID）<input name="remark_name" required maxlength="80" placeholder="例如：领星 MCP · 张帅兵"></label><label>MCP 地址<input name="address" required value="https://openmcp.lingxing.com/mcp-servers/lingxing-mcp"></label><label>MCP Key（加密保存，不回显）<input name="key" type="password" required autocomplete="off"></label><label>用途<input name="purpose" value="Amazon ERP 运营数据与身份来源"></label><label>绑定客户ID<input name="customer_bind" value="10875965"></label></div><p class="p12-mini">服务端仅接受 HTTPS 领星域名；校验真实握手/协议/工具列表；失败保留原配置不覆盖。成功后可刷新业务工具并同步美国站/负责人张帅兵（UID 10875965）商品。</p><button class="primary" type="submit">验证并保存领星连接</button></form></details>
+  const w02 = win("W02", "新增软件接入", `<div class="p12-grid">
+    <details class="p12-details" open><summary><strong>领星 MCP 连接（真实 MCP 验证）</strong></summary><form method="post" action="${fa}" class="m5-form">${back}<input type="hidden" name="action" value="connection_create"><input type="hidden" name="source_type" value="lingxing_mcp"><div class="p12-form-grid"><label>账号备注（稳定，可后续修改备注不改ID）<input name="remark_name" required maxlength="80" placeholder="例如：领星 MCP · 张帅兵"></label><label>MCP 地址<input name="address" required value="https://openmcp.lingxing.com/mcp-servers/lingxing-mcp"></label><label>MCP Key（加密保存，不回显）<input name="key" type="password" required autocomplete="off"></label><label>用途<input name="purpose" value="Amazon ERP 运营数据与身份来源"></label><label>绑定客户ID<input name="customer_bind" value="10875965"></label></div><p class="p12-mini">服务端仅接受 HTTPS 领星域名；校验真实握手/协议/工具列表；失败保留原配置不覆盖。成功后自动识别授权范围内店铺及商品，结果在客户与店铺页查看。</p><button class="primary" type="submit">验证并保存领星连接</button></form></details>
     <details class="p12-details"><summary><strong>Amazon API（SP-API / Ads API 独立认证）</strong></summary><form method="post" action="${fa}" class="m5-form">${back}<input type="hidden" name="action" value="connection_create"><input type="hidden" name="source_type" value="amazon_api"><div class="p12-form-grid"><label>API 子类型（独立凭证/状态/启停）<select name="subtype"><option value="sp_api">SP-API（商品/订单/库存）</option><option value="ads_api">Ads API（广告）</option></select></label><label>账号备注<input name="remark_name" required></label><label>权属/责任人<input name="legal_owner"></label><label>LWA Client ID<input name="client_id" required></label><label>LWA Client Secret<input name="client_secret" type="password" required autocomplete="off"></label><label>Refresh Token<input name="refresh_token" type="password" required autocomplete="off"></label><label>SP AWS Access Key（SP）/ Ads Profile ID（Ads）<input name="access_key" placeholder="SP: access key；Ads 可填 profile_id 于下行"></label><label>AWS Secret Key（SP）<input name="secret_key" type="password" autocomplete="off"></label><label>Role ARN（SP）<input name="role_arn"></label><label>Ads Profile ID<input name="profile_id"></label></div><p class="p12-mini">SP-API 与 Ads API 分别保存独立账号、凭证版本、授权状态、测试与暂停/撤销；Amazon 商品准入筛选本轮不做，不套用领星逻辑。凭证只加密保存。保存后为待验证状态，需单独完成真实授权测试。</p><button type="submit">保存 Amazon API 连接（待验证）</button></form></details>
     <details class="p12-details"><summary><strong>其他来源</strong></summary><form method="post" action="${fa}" class="m5-form">${back}<input type="hidden" name="action" value="connection_create"><input type="hidden" name="source_type" value="other"><div class="p12-form-grid"><label>来源备注<input name="remark_name" required></label><label>用途<input name="purpose"></label><label>HTTPS 地址（可空）<input name="address"></label></div><p class="p12-mini">其他来源不假定开放能力和字段可用，需单独验证。</p><button type="submit">登记其他来源</button></form></details></div>`);
 
@@ -165,7 +165,7 @@ function productBoard(ctx, q, products = ctx.products) {
             <strong>${e(shop.name)} · ${e(shop.store_key)}</strong>　父 ASIN ${parents}　子 ASIN ${children}　独立 ${singles}　待核实 ${rows.length-children-singles}　SKU ${count(rows)}　已接入 ${rows.filter(p=>admissions.get(p.product_identity_id)?.ops_enabled).length}</summary>
             ${[...groups].map(([title,list])=>`<h4>${e(title)} · ${list.length} 个商品 · ${count(list)} SKU</h4>${list.map(p=>product(p,shop,conn)).join("")}`).join("")||"暂无符合条件的商品"}</details>`;
         }).join("")}`;
-    }).join("")||'<p class="p12-mini">暂无已启用的领星 MCP 连接。<a href="/integrations/connections#w04">前往软件接入启用或添加连接</a></p>'}</div>`;
+    }).join("")||'<p class="p12-mini">暂无已启用的领星 MCP 连接。<a href="/integrations/connections#w02">前往软件接入启用或添加连接</a></p>'}</div>`;
 }
 
 function renderStoresTabBase(ctx, q) {
@@ -368,7 +368,11 @@ function renderOverlay(tab, ctx, q) {
   const close = addQuery(q, {p12_panel:"", conn_id:"", tool_row:"", store_id:"", capability_id:"", metric_id:"", run_id:"", analysis_id:""});
   const {connections, credentials, tools, toolChanges, toolAnalyses, modelRows, stores, products, skus, admissions, metrics, capabilities, capabilityVersions, routes, routeEvents, features, gaps} = ctx;
   let title = "", body = "";
-  if (panel === "software_detail") {
+  if (panel === "connection_management") {
+    title = "连接管理与工具设置";
+    const parts = renderConnectionsTabBase(ctx, q);
+    body = `${parts.w03}${parts.w04}${parts.w05}${parts.w06}${parts.w07}${parts.w15}${parts.w16}${parts.w17}${parts.w18}${parts.w19}${parts.w20}`;
+  } else if (panel === "software_detail") {
     const c = connections.find(x=>x.id===q.get("conn_id"));
     if (!c) body = `<p class="p12-mini">连接不存在。</p>`;
     else {
@@ -464,7 +468,7 @@ export async function renderIntegrationPage({url, db, owner, master, modelRows})
   let content = "", overlay = "";
   if (tab === "connections") {
     const parts = renderConnectionsTabBase(ctx, q);
-    content = pageHead(tab,q,"P12 软件对接中心 · 软件接入","V1.2 五页签 / 55 窗口 + U01–U07。当前页签：W01–W07 软件/连接/凭证与状态，W15–W20 协议/工具发现/AI 接口分析/变更影响。真实领星 MCP 适配，Amazon API 独立认证，其他来源不假设能力。") + `<div class="m5-page" id="p12-root"><section class="p12-window">${productBoard(ctx,q)}<a href="/integrations/stores#u05">按 ASIN、SKU 或接入状态筛选</a></section>${parts.w01}${parts.w02}${parts.w03}${parts.w04}${parts.w05}${parts.w06}${parts.w07}${parts.w15}${parts.w16}${parts.w17}${parts.w18}${parts.w19}${parts.w20}</div>`;
+    content = pageHead(tab,q,"P12 软件对接中心 · 软件接入","新增及管理外部软件连接。") + `<div class="m5-page" id="p12-root">${parts.w02}${parts.w01}</div>`;
   } else if (tab === "stores") {
     const parts = renderStoresTabBase(ctx, q);
     content = pageHead(tab,q,"P12 软件对接中心 · 客户与店铺","V1.2 新增 U01–U07：数据源分类及多账号、领星店铺/商品自动识别、商品准入主视图（默认关闭、身份核实、父体系列批量）、P02 档案与初始诊断联动。") + `<div class="m5-page" id="p12-root">${parts.u05}<div class="p12-callout"><strong>商品准入主视图</strong>位于本页签内（不新增一级导航）；本轮只按美国站 + 负责人张帅兵 UID 10875965 的真实领星 MCP 数据同步，其他范围不自动扩大。</div>${parts.u01}${parts.u02}${parts.u03}${parts.u04}${parts.u06}${parts.u07}${parts.w08}${parts.w09}${parts.w10}${parts.w11}${parts.w12}${parts.w13}${parts.w14}</div>`;

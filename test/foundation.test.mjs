@@ -2690,6 +2690,17 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     const paths=['','/connections','/stores','/mapping','/permissions','/history'];
     let allP12='';
     for(const p of paths){const h=await getP12(p||'/connections');assert.match(h,/id="p12-root"/);allP12+=h;}
+    const mainIntegrationPage = await getP12('/connections');
+    assert.ok(mainIntegrationPage.indexOf('data-window="W02"') < mainIntegrationPage.indexOf('data-window="W01"'));
+    assert.match(mainIntegrationPage, /领星 MCP 连接/);
+    assert.match(mainIntegrationPage, /Amazon API（SP-API \/ Ads API 独立认证）/);
+    assert.match(mainIntegrationPage, /其他来源/);
+    assert.match(mainIntegrationPage, /已接入的软件/);
+    assert.doesNotMatch(mainIntegrationPage, /<h3>店铺与商品接入<\/h3>|data-window="U0[1-7]"|data-window="W0[3-7]"|data-window="W1[5-9]"|data-window="W20"/);
+    assert.match(await getP12('/stores'), /<h3>店铺与商品接入<\/h3>/);
+    const managementPage = await getP12('/connections','?p12_panel=connection_management');
+    assert.match(managementPage,/id="p12-drawer"/);
+    allP12 += managementPage;
     for(let i=1;i<=55;i++){const code='W'+String(i).padStart(2,'0');assert.ok(allP12.includes('data-window="'+code+'"'),'missing '+code);}
     for(let i=1;i<=7;i++){const code='U0'+i;assert.ok(allP12.includes('data-window="'+code+'"'),'missing '+code);}
     assert.ok(p12row("SELECT count(*) AS n FROM ic_metrics WHERE owner_id=1").n>=20);
@@ -2801,6 +2812,8 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     assert.equal(p12row("SELECT count(*) AS n FROM ic_product_admissions WHERE owner_id=1 AND connection_id=? AND ops_enabled=0",mainConn.id).n,6);
     assert.equal(p12row("SELECT count(*) AS n FROM ic_product_admissions WHERE owner_id=1 AND connection_id=?",mainConn.id).n,6);
     assert.equal(p12row("SELECT count(*) AS n FROM ic_discovered_products WHERE owner_id=1 AND connection_id=? AND asin IN ('B0FORBIDDEN','B0UKONLY')",mainConn.id).n,0);
+    assert.doesNotMatch(await getP12('/connections'), /<h3>店铺与商品接入<\/h3>|B0CHILD002|US-A Store/);
+    assert.match(await getP12('/stores'), /B0CHILD002/);
     const childD=p12row("SELECT * FROM ic_discovered_products WHERE owner_id=1 AND connection_id=? AND store_key='6366' AND asin='B0CHILD002'",mainConn.id);
     assert.equal(childD.identity_type,'child'); assert.equal(childD.identity_verified,1); assert.equal(childD.parent_asin,'B0PARENT01');
     assert.equal(p12row("SELECT count(*) AS n FROM ic_product_skus WHERE owner_id=1 AND discovery_product_id=?",childD.id).n,2);
@@ -3137,6 +3150,7 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     // 页面与抽屉最终复验：全部窗口、筛选、抽屉详情、状态与数据展示
     let finalAll='';
     for(const p of ['/connections','/stores','/mapping','/permissions','/history']){const h=await getP12(p);assert.match(h,/id="p12-root"/);finalAll+=h;}
+    finalAll += await getP12('/connections','?p12_panel=connection_management');
     for(let i=1;i<=55;i++){const code='W'+String(i).padStart(2,'0');assert.ok(finalAll.includes('data-window="'+code+'"'),'final missing '+code);}
     for(let i=1;i<=7;i++){const code='U0'+i;assert.ok(finalAll.includes('data-window="'+code+'"'),'final missing '+code);}
     assert.ok(finalAll.includes('领星 P12 美国主账号-已备注'));
