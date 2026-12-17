@@ -218,3 +218,5 @@
 ### P12-OPT-004：新增接入表单 4/5/4 字段精简
 
 按 V1.2 第26节执行：领星四字段、Amazon 五字段、其他四字段；三卡统一布局，密钥加密保存，Amazon 双子连接独立登记并保持待授权状态，其他来源待适配。回归检查 4/5/4 可见输入数量、请求头实际传递、双 API 独立登记、半组拒绝、其他 ID/Key 加密及历史连接兼容。生产验证以实际交付记录为准。
+
+- [自动交付 Run 31](https://github.com/zhangshuaibing01/AI-2/actions/runs/49982406991)：提交 `4b45365b50b63482c6f179a7d971b9250ad5af4e`，verify 及 deploy 均成功（npm test/build/smoke、Worker 部署及生产冒烟通过）。真实登录态视觉复验、Amazon/其他来源实际授权适配仍待验证。
