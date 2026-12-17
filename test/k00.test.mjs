@@ -283,6 +283,23 @@ test('knowledge stable identifiers, applicability filters, recoverable bulk acti
  const questions=()=>renderK00Questions(DB,1,new URL(qb));
  const html=await questions();assert.match(html,/Q000001/);assert.match(html,/产品处于什么阶段/);assert.match(html,/P02/);assert.match(html,/K000001/);
  assert.equal((await post(qb,[['action','question_create'],['question','无效'],['knowledge_ids','999']])).status,409);
+ // The question list no longer loads a catalog-wide select or persistent editor.
+ assert.doesNotMatch(html,/name="question"|<select name="knowledge_ids"|需要调用的页面（可多选）/);
+ assert.match(await renderK00Questions(DB,1,new URL(qb+'?new=1')),/name="question"/);
+ assert.match(await renderK00Questions(DB,1,new URL(qb+'?link=1&kq=促销')),/促销测试新版本/);
+ assert.equal((await post(qb,[['action','question_rename'],['number','1'],['question','产品运营阶段如何判断？']])).redirect,qb.replace(origin,''));
+ assert.match(await questions(),/产品运营阶段如何判断/);
+ assert.match(await questions(),/K000001/);
+ assert.equal((await post(qb,[['action','question_links'],['number','1'],['module_codes','P02、P06'],['knowledge_codes','K000001，K000002']])).redirect,'/knowledge/questions?link=1&notice=linked');
+ assert.match(await renderK00Questions(DB,1,new URL(qb+'?module=P06&mapping=ready')),/Q000001/);
+ assert.doesNotMatch(await renderK00Questions(DB,1,new URL(qb+'?module=P03')),/产品运营阶段如何判断/);
+ assert.equal((await post(qb,[['action','question_links'],['number','1'],['module_codes','P99'],['knowledge_codes','K000001']])).status,400);
+ assert.equal((await post(qb,[['action','question_links'],['number','1'],['module_codes','P02'],['knowledge_codes','K000001']],2)).status,404);
+ assert.equal((await post(qb,[['action','question_link_add'],['number','1'],['knowledge_id','999']])).status,409);
+ for(let i=0;i<65;i++)db.prepare("INSERT INTO k00_questions(owner_id,question) VALUES(1,?)").run("其他问题"+i);
+ const questionPage2=await renderK00Questions(DB,1,new URL(qb+'?page=2'));
+ assert.match(questionPage2,/共 66 条/);assert.match(questionPage2,/第 2\/2 页/);assert.doesNotMatch(questionPage2,/产品运营阶段如何判断/);
+
  assert.equal((await post(base,[['action','knowledge_delete'],['knowledge_ids',String(no)],['knowledge_ids','999']])).status,409);
  assert.match(await page(''),/促销测试新版本/);
  assert.match((await post(base,[['action','knowledge_delete'],['knowledge_ids',String(no)]])).redirect,/notice=bulk/);
