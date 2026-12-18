@@ -103,17 +103,59 @@ test("P04 renders 20/50/100 page sizes and keeps full-scope relation evidence",(
  const esc=v=>String(v).replaceAll("&","&amp;");
  const render=(page,pageSize)=>renderCompetitorWorkspace({competitors:rows,snapshots:[],scope,product:source,esc,href:extra=>"/products/competitors?"+new URLSearchParams(extra),periodHidden:()=>"",page,pageSize});
  const first=render(1,20);assert.equal((first.match(/data-mc-row name="ids"/g)||[]).length,20);assert.match(first,/第 1–20 条，共 125 条/);assert.match(first,/父体<\/strong>/);
- const second=render(2,50);assert.equal((second.match(/data-mc-row name="ids"/g)||[]).length,50);assert.match(second,/第 51–100 条，共 125 条/);assert.match(second,/value="c51" form="mc-selected-form"[^>]* disabled/);assert.match(second,/aria-label="上一页"/);assert.match(second,/aria-label="下一页"/);assert.match(second,/一键更新全部/);
+ const second=render(2,50);assert.equal((second.match(/data-mc-row name="ids"/g)||[]).length,50);assert.match(second,/第 51–100 条，共 125 条/);assert.match(second,/value="c51" form="mc-selected-form"[^>]* data-mc-active="false"/);assert.match(second,/competitor_delete_all/);assert.match(second,/expected_count" value="125"/);assert.match(second,/competitor_delete_selected/);assert.equal((second.match(/value="competitor_delete_single"/g)||[]).length,50);assert.match(second,/aria-label="上一页"/);assert.match(second,/aria-label="下一页"/);assert.match(second,/一键更新全部/);
  assert.match(second,/mc_page=1&amp;mc_size=100#mc-list/);
  const last=render(99,100);assert.equal((last.match(/data-mc-row name="ids"/g)||[]).length,25);assert.match(last,/第 101–125 条，共 125 条/);assert.match(last,/子体<\/strong>/);assert.doesNotMatch(last,/aria-label="下一页"/);
 });
-test("P04 select-all, partial selection, clear and empty submits are wired to the page",()=>{
- const element=()=>({checked:false,disabled:false,indeterminate:false,textContent:"",listeners:{},addEventListener(k,fn){this.listeners[k]=fn},closest(){return {classList:{toggle(){}}}}});
- const all=element(),form=element(),count=element(),submit=element(),clear=element(),a=element(),b=element(),paused=element();paused.disabled=true;
- form.querySelector=()=>submit;const workspace={querySelector:selector=>({"[data-mc-select-all]":all,"#mc-selected-form":form,"[data-mc-select-count]":count,"[data-mc-clear]":clear}[selector]),querySelectorAll:()=>[a,b]};
- installCompetitorSelection({querySelector:()=>workspace});assert.equal(submit.disabled,true);
- let blocked=false;form.listeners.submit({preventDefault(){blocked=true}});assert.equal(blocked,true);
- all.checked=true;all.listeners.change();assert.equal(a.checked,true);assert.equal(b.checked,true);assert.equal(paused.checked,false);assert.equal(count.textContent,"已选 2 项");assert.equal(submit.disabled,false);
- b.checked=false;b.listeners.change();assert.equal(all.checked,false);assert.equal(all.indeterminate,true);assert.equal(count.textContent,"已选 1 项");
- clear.listeners.click();assert.equal(a.checked,false);assert.equal(b.checked,false);assert.equal(all.indeterminate,false);assert.equal(submit.disabled,true);
+test("P04 select-all, paused selection, confirmation and clear are wired to the page",()=>{
+ const element=(active=true)=>({checked:false,disabled:false,indeterminate:false,textContent:"",dataset:{mcActive:String(active)},listeners:{},addEventListener(k,fn){this.listeners[k]=fn},closest(){return {classList:{toggle(){}}}}});
+ const all=element(),form=element(),count=element(),submit=element(),remove=element(),clear=element(),a=element(),b=element(),paused=element(false),confirmField={value:""},allDelete=element();
+ allDelete.dataset.mcDelete="确认删除全部";const allConfirm={value:""};allDelete.querySelector=()=>allConfirm;
+ form.querySelector=s=>({"[data-mc-submit-selected]":submit,"[data-mc-delete-selected]":remove,'input[name="confirm_delete"]':confirmField}[s]);
+ const workspace={querySelector:selector=>({"[data-mc-select-all]":all,"#mc-selected-form":form,"[data-mc-select-count]":count,"[data-mc-clear]":clear}[selector]),querySelectorAll:s=>s==="form[data-mc-delete]"?[allDelete]:[a,b,paused]};
+ installCompetitorSelection({querySelector:()=>workspace});assert.equal(submit.disabled,true);assert.equal(remove.disabled,true);
+ let blocked=false;const event=submitter=>({submitter,preventDefault(){blocked=true}});
+ form.listeners.submit(event(submit));assert.equal(blocked,true);
+ all.checked=true;all.listeners.change();assert.equal(a.checked,true);assert.equal(b.checked,true);assert.equal(paused.checked,true);assert.equal(count.textContent,"已选 3 项（2 项可更新）");assert.equal(submit.disabled,false);assert.equal(remove.disabled,false);
+ b.checked=false;b.listeners.change();assert.equal(all.checked,false);assert.equal(all.indeterminate,true);
+ a.checked=false;a.listeners.change();assert.equal(submit.disabled,true);assert.equal(remove.disabled,false);
+ const prior=globalThis.confirm;try{
+ globalThis.confirm=()=>false;blocked=false;form.listeners.submit(event(remove));assert.equal(blocked,true);assert.equal(confirmField.value,"");
+ globalThis.confirm=()=>true;blocked=false;form.listeners.submit(event(remove));assert.equal(blocked,false);assert.equal(confirmField.value,"yes");
+ allDelete.listeners.submit(event(null));assert.equal(allConfirm.value,"yes");
+ }finally{if(prior===undefined)delete globalThis.confirm;else globalThis.confirm=prior;}
+ clear.listeners.click();assert.equal(a.checked,false);assert.equal(b.checked,false);assert.equal(paused.checked,false);assert.equal(all.indeterminate,false);assert.equal(submit.disabled,true);assert.equal(remove.disabled,true);
+});
+
+test("P04 deletion is confirmed, scoped, audited, and all pages include paused competitors",async()=>{
+ const sqlite=new DatabaseSync(":memory:");
+ for(const name of ["0001_admin.sql","0002_tasks.sql","0003_connections.sql","0004_models.sql","0005_task_fields.sql","0006_plan_drafts.sql","0007_plan_dimension.sql","0009_p02_product_space.sql","0010_p03_operation_plan.sql","0011_p03_phase2.sql","0012_p04_market_competition.sql","0013_p04_phase2_ai.sql","0033_p04_competitor_snapshot.sql"])sqlite.exec(readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8"));
+ const db={prepare(sql){return {bind(...a){const s=sqlite.prepare(sql);return {all(){return {results:s.all(...a)}},run(){return {meta:s.run(...a)}},first(){return s.get(...a)}}}}},async batch(statements){sqlite.exec("BEGIN");try{const r=statements.map(s=>s.run());sqlite.exec("COMMIT");return r}catch(e){sqlite.exec("ROLLBACK");throw e}}};
+ sqlite.exec("INSERT INTO admin(id) VALUES(1)");
+ const seed=sqlite.prepare("INSERT INTO market_competitors(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,asin,category,watch_level,monitor_status) VALUES(?,1,'lingxing','cust',?,'ATVPDKIKX0DER',?,'',?,'direct','normal',?)");
+ for(let i=0;i<125;i++)seed.run("c"+i,"store",scope.asin,"B"+String(i).padStart(9,"0"),i%2===0?"active":"paused");
+ seed.run("other-store","other",scope.asin,"B999999999","active");seed.run("other-parent","store","B0ANOTHER1","B999999998","active");
+ sqlite.exec("INSERT INTO market_competitor_snapshots(competitor_id,owner_id,profile_json) VALUES('c0',1,'{}')");
+ sqlite.exec("INSERT INTO market_alerts(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,competitor_id,subject_type,alert_type,title,dedupe_key) VALUES('alert',1,'lingxing','cust','store','ATVPDKIKX0DER','B0PARENT01','','c0','competitor','price_change','Test','test')");
+ const status=id=>sqlite.prepare("SELECT monitor_status FROM market_competitors WHERE id=?").get(id).monitor_status;
+ const call=(fields,ids=[])=>{const form=new URLSearchParams({mc_page:"3",mc_size:"50",...fields});for(const id of ids)form.append("ids",id);return handleP04Action({db,owner:1,scope,product:source,form});};
+ assert.match((await call({action:"competitor_delete_single",id:"c0"})).params.error,/确认/);assert.equal(status("c0"),"active");
+ assert.match((await call({action:"competitor_delete_single",id:"other-parent",confirm_delete:"yes"})).params.error,/授权范围/);
+ assert.match((await call({action:"competitor_delete_selected",confirm_delete:"yes"},["c0","other-store"])).params.error,/授权范围/);assert.equal(status("c0"),"active");
+ assert.match((await call({action:"competitor_delete_selected",confirm_delete:"yes"},[])).params.error,/请选择/);
+ const one=await call({action:"competitor_delete_single",id:"c0",confirm_delete:"yes"});assert.match(one.params.mc_notice,/已删除 1/);assert.equal(one.params.mc_page,3);assert.equal(status("c0"),"removed");
+ assert.equal(sqlite.prepare("SELECT status FROM market_alerts WHERE id='alert'").get().status,"resolved");
+ assert.equal(sqlite.prepare("SELECT count(*) n FROM market_competitor_snapshots WHERE competitor_id='c0'").get().n,1);
+ assert.match((await call({action:"competitor_delete_selected",confirm_delete:"yes"},["c1","c2","c2"])).params.mc_notice,/已删除 2/);assert.equal(status("c1"),"removed");assert.equal(status("c2"),"removed");
+ assert.match((await call({action:"competitor_delete_all",confirm_delete:"yes",expected_count:"125"})).params.error,/列表已变化/);
+ assert.equal(status("c124"),"active");
+ const result=await call({action:"competitor_delete_all",confirm_delete:"yes",expected_count:"122"});assert.match(result.params.mc_notice,/已删除 122/);
+ assert.equal(sqlite.prepare("SELECT count(*) n FROM market_competitors WHERE store_id='store' AND self_asin=? AND monitor_status!='removed'").get(scope.asin).n,0);
+ assert.equal(status("other-store"),"active");assert.equal(status("other-parent"),"active");
+ assert.equal(sqlite.prepare("SELECT count(*) n FROM market_competitor_history WHERE action='cancel'").get().n,125);
+ const version=sqlite.prepare("SELECT version,sample_snapshot_json FROM market_scopes ORDER BY version DESC LIMIT 1").get();assert.equal(version.version,3);assert.deepEqual(JSON.parse(version.sample_snapshot_json),[]);
+ assert.equal((await renderParentCompetitorDocument({db,owner:1,scope:source,product:{parentAsin:scope.asin},esc:String,href:"/products/competitors"})).includes("暂无竞品"),true);
+ assert.match((await call({action:"competitor_delete_all",confirm_delete:"yes",expected_count:"0"})).params.error,/没有可删除/);
+ assert.equal((await call({action:"competitor_add",asin:"B000000000",internal_name:"Readded"})).params.saved,"competitor_added");
+ sqlite.close();
 });

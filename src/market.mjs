@@ -623,22 +623,23 @@ async function latestScope(db, owner, scope) {
   return await oneRow(db, "SELECT * FROM market_scopes WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND asin=? AND sku=? ORDER BY version DESC LIMIT 1", ...scopeArgs(owner, scope));
 }
 
-async function appendScopeVersion(db, owner, scope, product, changeType, changeSummary, changeReason, definition = null) {
+async function appendScopeVersion(db, owner, scope, product, changeType, changeSummary, changeReason, definition = null, mutation = null) {
   const latest = await latestScope(db, owner, scope);
   const version = (latest?.version || 0) + 1;
   const snapshotRows = await allRows(db, "SELECT id,asin,parent_asin,internal_name,category,watch_level,monitor_status,title,brand,category_name,category_id FROM market_competitors WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND monitor_status!='removed' ORDER BY created_at, id", ...selfArgs(owner, scope));
-  const snapshot = snapshotRows.map(row => ({id:row.id, asin:row.asin, parent_asin:row.parent_asin, name:row.internal_name || row.asin, category:row.category, watch_level:row.watch_level, monitor_status:row.monitor_status}));
+  const snapshot = snapshotRows.filter(row=>!mutation?.exclude.has(row.id)).map(row => ({id:row.id, asin:row.asin, parent_asin:row.parent_asin, name:row.internal_name || row.asin, category:row.category, watch_level:row.watch_level, monitor_status:row.monitor_status}));
   const base = definition || latest || {
     name:productLabel(product), category_name:"", category_id:"", keywords:"", product_type:"",
     price_min:null, price_max:null, price_currency:"USD", audience:"", comp_scope:"", default_period_mode:"month",
     stat_caliber_json:JSON.stringify({formula:"市场需求 D = 当前产品有效关联且监控中的竞品销量之和（不含自身）", notes:["不含自身","缺失不补零","同站点+ASIN去重","父子重叠无凭证待核实","实际/估算与来源分组不混算","环比/同比优先固定可比样本"]})
   };
   const id = crypto.randomUUID();
-  await runDb(db, `INSERT INTO market_scopes(id,owner_id,connection_name,customer_id,store_id,marketplace_id,asin,sku,version,name,category_name,category_id,keywords,product_type,price_min,price_max,price_currency,audience,comp_scope,default_period_mode,stat_caliber_json,sample_snapshot_json,change_type,change_summary,change_reason,created_by,created_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,unixepoch())`,
+  const versionStatement=db.prepare(`INSERT INTO market_scopes(id,owner_id,connection_name,customer_id,store_id,marketplace_id,asin,sku,version,name,category_name,category_id,keywords,product_type,price_min,price_max,price_currency,audience,comp_scope,default_period_mode,stat_caliber_json,sample_snapshot_json,change_type,change_summary,change_reason,created_by,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,unixepoch())`).bind(
     id, ...scopeArgs(owner, scope), version, base.name, base.category_name || "", base.category_id || "", base.keywords || "", base.product_type || "",
     base.price_min === "" ? null : base.price_min, base.price_max === "" ? null : base.price_max, base.price_currency || "USD", base.audience || "", base.comp_scope || "",
     base.default_period_mode || "month", base.stat_caliber_json || "", JSON.stringify(snapshot), changeType, changeSummary.slice(0, 300), changeReason.slice(0, 300), "管理员");
+  if(mutation)await db.batch([...mutation.statements,versionStatement]);else await versionStatement.run();
   return {id, version, snapshot};
 }
 
@@ -763,14 +764,17 @@ export async function handleP04Action({db, owner, scope, product, customerName =
   }
   if(action==="competitor_refresh"||action==="competitor_refresh_selected"){
     const id=trimField(form,"id",80);
-    let ids=id?[id]:null;
+    let ids=id?[id]:null, skipped=0;
     if(action==="competitor_refresh_selected"){
       const raw=form.getAll("ids");
       if(raw.length===0||raw.length>100||raw.some(v=>!v||v.length>80||v.trim()!==v))return fail("请选择 1–100 个有效的监控中竞品。");
       ids=[...new Set(raw)];
-      const allowed=await allRows(db,"SELECT id FROM market_competitors WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND monitor_status='active'",...selfArgs(owner,scope));
-      const valid=new Set(allowed.map(c=>c.id));
-      if(ids.some(v=>!valid.has(v)))return fail("所选竞品已暂停、不存在或不在当前父 ASIN 授权范围，请刷新列表。");
+      const allowed=await allRows(db,"SELECT id,monitor_status FROM market_competitors WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND monitor_status!='removed'",...selfArgs(owner,scope));
+      const valid=new Map(allowed.map(c=>[c.id,c.monitor_status]));
+      if(ids.some(v=>!valid.has(v)))return fail("所选竞品不存在或不在当前父 ASIN 授权范围，请刷新列表。");
+      const activeIds=ids.filter(v=>valid.get(v)==="active");
+      skipped=ids.length-activeIds.length;ids=activeIds;
+      if(!ids.length)return fail("所选竞品均已暂停，无法更新。");
     }else if(id&&!(await scopedCompetitor(id)))return fail("竞品不存在或不在当前父 ASIN 授权范围。");
     const result=await refreshCompetitors({db,owner,scope,master,ids,ownAsins});
     if(result.relationshipChanges?.length){
@@ -778,7 +782,40 @@ export async function handleP04Action({db, owner, scope, product, customerName =
       await appendScopeVersion(db,owner,scope,product,"competitor_updated","SIF 核实竞品父子关系："+result.relationshipChanges.map(r=>r.asin+" → "+r.parentAsin).join("；"),"明确父 ASIN 更新，重新校验父子重叠");
       await syncMarketAlerts(db,owner,scope,period);
     }
-    return result.updated||result.relationshipChanges?.length?ok({mc_notice:result.message},"#mc-workspace"):fail(result.message);
+    const message=result.message+(skipped?`；跳过 ${skipped} 个已暂停竞品。`:"");
+    return result.updated||result.relationshipChanges?.length?ok({mc_notice:message},"#mc-workspace"):fail(message);
+  }
+
+  if (["competitor_delete_single","competitor_delete_selected","competitor_delete_all"].includes(action)) {
+    if(form.get("confirm_delete")!=="yes")return fail("请先确认删除操作。");
+    const condition="owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=?";
+    const scopeValues=selfArgs(owner,scope);
+    const current=await allRows(db,"SELECT id,asin,internal_name FROM market_competitors WHERE "+condition+" AND monitor_status!='removed' ORDER BY id",...scopeValues);
+    let targets=current;
+    if(action==="competitor_delete_all"){
+      const expected=form.get("expected_count");
+      if(!/^\d+$/.test(expected||"")||Number(expected)!==current.length)return fail("竞品列表已变化，请刷新并重新确认全部删除。");
+    }else{
+      const raw=action==="competitor_delete_single"?[form.get("id")]:form.getAll("ids");
+      if(!raw.length||raw.length>100||raw.some(v=>typeof v!=="string"||!v||v.length>80||v.trim()!==v))return fail("请选择有效的竞品（单次最多 100 个）。");
+      const ids=new Set(raw);
+      targets=current.filter(c=>ids.has(c.id));
+      if(targets.length!==ids.size)return fail("所选竞品不存在、已删除或不在当前父 ASIN 授权范围，请刷新列表。");
+    }
+    if(!targets.length)return fail("当前档案没有可删除竞品。");
+    const ids=targets.map(c=>c.id),json=JSON.stringify(ids);
+    const reason=action==="competitor_delete_all"?"竞品页删除全部":action==="competitor_delete_selected"?"竞品页删除所选":"竞品页单条删除";
+    const targetWhere=condition+" AND id IN (SELECT value FROM json_each(?)) AND monitor_status!='removed'";
+    // D1 batch: remove the relationship, retain the historical evidence and write the scope version atomically.
+    const statements=[
+      db.prepare(`INSERT INTO market_competitor_history(id,owner_id,customer_id,store_id,marketplace_id,self_asin,self_sku,competitor_id,action,field,old_value,new_value,reason,actor,created_at)
+        SELECT lower(hex(randomblob(16))),owner_id,customer_id,store_id,marketplace_id,self_asin,self_sku,id,'cancel','relation','ASIN '||asin||' / '||COALESCE(NULLIF(internal_name,''),asin),'已取消关联',?,'管理员',unixepoch()
+        FROM market_competitors WHERE ${targetWhere}`).bind(reason,...scopeValues,json),
+      db.prepare("UPDATE market_competitors SET monitor_status='removed',removed_at=unixepoch(),removed_reason=?,removed_by='管理员',updated_at=unixepoch() WHERE "+targetWhere).bind(reason,...scopeValues,json),
+      db.prepare("UPDATE market_alerts SET status='resolved',resolution=?,resolved_at=unixepoch(),updated_at=unixepoch() WHERE "+condition+" AND competitor_id IN (SELECT value FROM json_each(?)) AND status!='resolved'").bind("竞品关联已取消："+reason,...scopeValues,json)
+    ];
+    await appendScopeVersion(db,owner,scope,product,"competitor_removed",`${reason}（${ids.length} 个）：${targets.map(c=>c.asin).join("、")}`,reason,null,{exclude:new Set(ids),statements});
+    return ok({mc_notice:`已删除 ${ids.length} 个竞品，历史记录保留。`},"#mc-workspace");
   }
 
   if (action === "scope_save") {
@@ -846,7 +883,7 @@ export async function handleP04Action({db, owner, scope, product, customerName =
   if (action === "competitor_edit") {
     const id = trimField(form, "id", 80);
     const comp = await scopedCompetitor(id);
-    if (!comp) return fail("竞品不存在或不在当前产品授权范围。", {m4_panel:"competitor", id});
+    if (!comp || comp.monitor_status === "removed") return fail("竞品已删除、不存在或不在当前产品授权范围；重新添加请使用竞品输入框。", {m4_panel:"competitor", id});
     const internalName = trimField(form, "internal_name", 120);
     const category = String(form.get("category") || comp.category);
     const watchLevel = String(form.get("watch_level") || comp.watch_level);
