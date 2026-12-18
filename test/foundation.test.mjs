@@ -882,7 +882,7 @@ const p02Today=new Date().toISOString().slice(0,10);
     assert.match(oldReport,/W08 AI 完整运营报告 · v1/);
     assert.match(oldReport,/缺少销量、流量、广告与库存数据/);
 
-    const profileHistoryId=(await stmt('SELECT id FROM product_profile_history WHERE owner_id=? AND customer_id=? AND product_key=? ORDER BY id LIMIT 1',1,'10875965',childRef).first()).id;
+    const profileHistoryId=(await stmt("SELECT id FROM product_profile_history WHERE owner_id=? AND customer_id=? AND product_key=? AND field='manual_name' ORDER BY id LIMIT 1",1,'10875965',childRef).first()).id;
     const stageV2=(await stmt('SELECT * FROM product_stage_targets WHERE owner_id=? AND customer_id=? AND store_id=? AND asin=? AND sku=? AND version=2',1,'10875965','6366','B0CHILD001','SKU-CHILD-BLACK').first());
     const completedEvent=(await stmt('SELECT id FROM task_events WHERE task_id=? AND event_type=?',taskProcessId,'completed').first()).id;
     const w12History=await (await req(childUrl+'&past=history:'+profileHistoryId,null,cookie)).text();
