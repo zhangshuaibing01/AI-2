@@ -13,6 +13,7 @@ const metadata = {
 const modules = [
   "worker.mjs",
   "profile_costs.mjs",
+  "profile_mcp.mjs",
   "p02_diagnosis.mjs",
   "ai_capabilities.mjs",
   "k00.mjs",
@@ -136,6 +137,10 @@ if(!p04SnapshotMigration.ok||!(await p04SnapshotMigration.json()).success)throw 
 const p05ParentKeywordSql=await readFile("migrations/0034_p05_parent_keyword_snapshot.sql","utf8");
 const p05ParentKeywordMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:p05ParentKeywordSql})});
 if(!p05ParentKeywordMigration.ok||!(await p05ParentKeywordMigration.json()).success)throw Error("P05 parent keyword snapshot migration failed");
+const w05McpSql=await readFile("migrations/0035_w05_profile_mcp.sql","utf8");
+const w05McpMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:w05McpSql})});
+if(!w05McpMigration.ok||!(await w05McpMigration.json()).success)throw Error("W05 MCP profile snapshot migration failed");
+console.log("W05 MCP profile snapshot migration verified");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

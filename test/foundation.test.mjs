@@ -39,6 +39,7 @@ db.exec(readFileSync(new URL('../migrations/0029_ai_request_limits.sql', import.
 db.exec(readFileSync(new URL('../migrations/0031_p12_sif_mcp.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0033_p04_competitor_snapshot.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0034_p05_parent_keyword_snapshot.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0035_w05_profile_mcp.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -612,7 +613,7 @@ try {
     assert.doesNotMatch(hkDirectory,/SKU-CHILD-BLACK/);
     assert.equal((await req(childUrl,null,hkCookie)).status,403);
 const basicDrawer=await (await req(childUrl+'&archive=1&tab=basic',null,cookie)).text();
-    for(const marker of ['W05 产品档案','基础资料','运营属性','身份映射','变更记录','内部产品 ID','6366|B0CHILD001|SKU-CHILD-BLACK','外部商品名称','子体黑色','SKU 列表','Parent ASIN','领星 MCP','erp_listing','查看外部商品图片']) assert.ok(basicDrawer.includes(marker),marker);
+    for(const marker of ['W05 产品档案','基础资料','运营属性','身份映射','变更记录','内部产品 ID','6366|B0CHILD001|SKU-CHILD-BLACK','外部商品名称','子体黑色','SKU 列表','Parent ASIN','领星 MCP','erp_listing','查看外部商品图片','从领星 MCP 获取 / 更新','/products/profile-refresh']) assert.ok(basicDrawer.includes(marker),marker);
     const mappingDrawer=await (await req(childUrl+'&archive=1&tab=mapping',null,cookie)).text();
     for(const marker of ['冲突状态','跨来源身份冲突核验','同 ASIN 授权 SKU 数量：1','/integrations/connections','Parent ASIN：B0PARENT01','领星 MCP']) assert.ok(mappingDrawer.includes(marker),marker);
     const saveProfile=await req('/products/profile?'+childQuery,{manual_name:'人工重点黑色',tags:'重点，新品, 主推',owner_name:'张帅兵',positioning:'重点跟进转化',reason:'P02 测试维护',return_path:'/products/overview'},cookie);
@@ -2741,10 +2742,12 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
       }
       if(n==='search'){
         const tid=args.toolId||'';
+        if(tid==='query_product_performance_asin_lists'){const props={offset:{type:'integer'},length:{type:'integer'},sids:{type:'string'},mids:{type:'string'},search_field:{type:'string',enum:['asin','msku']},search_value:{type:'array'},summary_field:{type:'string',enum:['asin','msku']},summary_field_level1:{type:'string'},summary_field_level2:{type:'string'},turn_on_summary:{type:'integer'},date_type:{type:'string'},date_range_type:{type:'integer'},currency_code:{type:'string'},query_order_profit:{type:'boolean'},date_view_order_type:{type:'integer'},start_date:{type:'string'},end_date:{type:'string'}};return mcpPack(rpc.id,{code:1,success:true,data:{toolType:'read',inputSchema:{type:'object',properties:props,required:['offset','length']}}});}
         return mcpPack(rpc.id,{code:1,success:true,data:{description:tid, toolType:'read', inputSchema:{type:'object',properties:{limit:{type:'number',description:'rev'+p12State.schemaRev},offset:{type:'number'}}}}});
       }
       if(n==='action'){
         if(args.toolId==='get_my_sids') return mcpPack(rpc.id,{code:1,success:true,data:{list:[{id:6366,name:'US-A Store',seller_id:'SELLER-US-A',country:'美国',country_code:'US'},{id:6367,name:'US-B Store',seller_id:'SELLER-US-B',country:'美国',country_code:'US'},{id:999,name:'UK Store',seller_id:'SELLER-UK',country:'英国',country_code:'UK'}]}});
+        if(args.toolId==='query_product_performance_asin_lists'){assert.equal(args.params.search_field,'msku');assert.deepEqual(args.params.search_value,['SKU-A']);assert.equal(args.params.sids,'6366');assert.equal(args.params.currency_code,'USD');return mcpPack(rpc.id,{code:1,success:true,data:{data:{total:1,list:[{sid:'6366',asin:'B0CHILD002',msku:'SKU-A',currency_code:'USD',volume:10,amount:199.9,purchase_costs:-35,logistics_costs:-15,fulfillment_fee:-32,selling_fee:-30}]}}});}
         if(args.toolId==='erp_listing'){
           const off=Number(args.params?.offset||0);
           if(off>0 && p12State.failPage2) return new Response('server error',{status:500});
@@ -3010,6 +3013,12 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     let ws=await (await req('/workspace',null,cookie)).text();
     assert.match(ws,/B0CHILD002|P12 儿童杯/);
     assert.doesNotMatch(ws,/B0STAND003|P12 无父体商品/);
+    const w05Query='store=6366&asin=B0CHILD002&sku=SKU-A';
+    const w05Refresh=await worker.fetch(new Request(origin+'/products/profile-refresh?'+w05Query,{method:'POST',headers:{Origin:origin,Cookie:cookie,Accept:'application/json'},body:new URLSearchParams({return_path:'/products/overview',return_tab:'basic'})}),{DB,CONNECTION_MASTER_KEY:master});
+    assert.equal(w05Refresh.status,200);const w05Body=await w05Refresh.json();assert.equal(w05Body.ok,true,w05Body.note);assert.match(w05Body.html,/USD -35.00/);assert.match(w05Body.html,/领星费用报表/);
+    assert.equal(p12row("SELECT sku FROM w05_mcp_snapshots WHERE owner_id=1 AND connection_id=?",mainConn.id).sku,'SKU-A');
+    assert.equal(p12row("SELECT manual_name FROM product_profiles WHERE owner_id=1 AND customer_id='10875965' AND product_key='6366|B0CHILD002|SKU-A'").manual_name,'人工已命名');
+    const w05Reload=await (await req('/products/overview?'+w05Query+'&archive=1&tab=basic',null,cookie)).text();assert.match(w05Reload,/USD -35.00/);assert.match(w05Reload,/从领星 MCP 获取 \/ 更新/);
 
     // 关闭保留历史、停止 P02 展示；重开复用档案并创建新诊断任务（generation+1）
     const disableRes=await postP12('/stores',{action:'admission_disable',admission_id:admChild.id,reason:'测试关闭准入',return_to:'/integrations/stores'});
