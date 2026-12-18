@@ -160,7 +160,7 @@ async function collectEvidence(db,a,master,open,runDate=new Date()){
   if(adapter.state!=="ready")gaps.push(adapter.note);
   else try{
    const cred=await icConnectionCreds(db,a.owner_id,master,conn);
-   const mcp=await open(cred.address,cred.key,8500,cred.header_name);
+   const mcp=await open(cred.address,cred.key,8500,cred.header_name,undefined,true);
    for(const [i,w] of windows.entries()){
     if(Date.now()-startedAt>95000){gaps.push("本次读取超时，未取："+windows.slice(i).map(x=>x.label).join("、"));break}
     const args=buildScopedParams(parse(adapter.schema_json,{}),a.store_id,a.asin,w);if(!args){gaps.push(w.label+"参数不明确");continue}
@@ -432,7 +432,7 @@ export async function renderP02Diagnosis(db,owner,q){
  if(!a)return '<p class="field-note">当前对象未准入或数据授权不可用。</p>';
  const parent=a.identity_type==="child"&&a.parent_asin,kind=parent?"parent":"single",group={owner_id:owner,connection_id:a.connection_id,customer_id:a.customer_id,store_id:a.store_id,group_asin:parent||a.asin,group_type:kind};
  const members=await getGroup(db,group);
- const runs=await all(db,"SELECT * FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND substr(id,1,7)='manual-' AND (group_asin=? OR group_asin IN (SELECT value FROM json_each(?))) ORDER BY created_at DESC,rowid DESC",owner,a.connection_id,a.customer_id,a.store_id,group.group_asin,JSON.stringify(members.map(x=>x.asin)));
+ const runs=await all(db,"SELECT group_asin,group_type,state,note,lease_until FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND substr(id,1,7)='manual-' AND (group_asin=? OR group_asin IN (SELECT value FROM json_each(?))) ORDER BY created_at DESC,rowid DESC",owner,a.connection_id,a.customer_id,a.store_id,group.group_asin,JSON.stringify(members.map(x=>x.asin)));
  const latest=(asin,type)=>runs.find(x=>x.group_asin===asin&&x.group_type===type);
  const pr=parent?latest(parent,"parent"):null;
  const pd=parent?await parentDocument(db,{...group,group_type:"child"},[a]):null;

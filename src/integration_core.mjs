@@ -117,10 +117,11 @@ export function normalizeMcpHeaderName(value = "X-Mcp-Key") {
   if (!/^(?:X-[A-Za-z0-9-]{1,76}|Authorization|Api-Key)$/i.test(name) || /^(?:X-Forwarded-|X-Real-IP$|X-HTTP-Method|X-Original-|X-Host$)/i.test(name)) throw Error("请求头名称无效");
   return /^x-mcp-key$/i.test(name) ? "X-Mcp-Key" : name;
 }
-export async function icMcpOpen(address, key, timeoutMs = 18000, headerName = "X-Mcp-Key", requestedVersion = "2025-03-26") {
+export async function icMcpOpen(address, key, timeoutMs = 18000, headerName = "X-Mcp-Key", requestedVersion = "2025-03-26", perRequestTimeout = false) {
   const headers = {"Accept":"application/json, text/event-stream","Content-Type":"application/json",[normalizeMcpHeaderName(headerName)]:key};
-  const signal = AbortSignal.timeout(timeoutMs);
+  const sharedSignal = perRequestTimeout ? null : AbortSignal.timeout(timeoutMs);
   async function send(message) {
+    const signal = sharedSignal ?? AbortSignal.timeout(timeoutMs);
     let res;
     try {
       res = await fetch(address, {method:"POST", redirect:"manual", signal, headers, body:JSON.stringify({jsonrpc:"2.0", ...message})});
