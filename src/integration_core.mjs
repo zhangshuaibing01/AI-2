@@ -9,7 +9,7 @@ export const IC_STATUS_LABELS = {
   unconfigured:"未配置", pending:"待验证", connected:"已连接", error:"异常", rate_limited:"限流",
   valid:"有效", invalid:"失效", insufficient:"权限不足", discovered:"已发现", partial:"部分支持",
   unavailable:"不可用", review:"待复核", verified:"已验证", retired:"已停用",
-  initializing:"初始化中", data_checking:"数据获取/验证中", ai_diagnosing:"AI 诊断中",
+  initializing:"已接入", data_checking:"数据获取/验证中", ai_diagnosing:"AI 诊断中",
   completed:"初始诊断完成/持续运营中", failed:"失败", needs_config:"失败/待配置",
   disabled:"停用", blocked:"身份冲突待核实", auth_invalid:"授权失效",
   not_started:"未开始", queued:"已排队", ai_running:"AI 诊断中", passed:"通过", running:"运行中", blocked_test:"受阻"
@@ -683,20 +683,10 @@ export async function enableAdmission(db, owner, admissionId, {actor = "管理�
     profiles.push(profileKey);
   }
   const generation = Number(admission.generation) || 1;
-  const taskId = `p12diag-${admission.id}-${generation}`;
-  const existingTask = await icOne(db, "SELECT id FROM tasks WHERE id=? AND owner_id=?", taskId, owner);
-  if (!existingTask) {
-    const day = icToday();
-    const productTitle = identity.display_name || admission.asin;
-    await icRun(db, "INSERT INTO tasks(id,owner_id,title,instructions,priority,planned_day,status,customer_id,customer_name,store_id,store_name,product_ref,executor,analysis_json) VALUES(?,?,?,?,2,?,'pending',?,?,?,?,?,'ai',?)",
-      taskId, owner, `P02 初始诊断 · ${productTitle}`.slice(0,180),
-      `由 P12 产品准入触发：客户 ${admission.customer_id}，店铺 ${admission.store_name || admission.store_id}，ASIN ${admission.asin}，SKU ${skus.map(s => s.sku).filter(Boolean).join("、") || "待映射"}。仅在授权范围内使用已验证数据能力；数据或 AI 模型未配置时标记待配置/部分诊断，不伪造结论，不授予外部写入权限。`,
-      day, admission.customer_id, "张帅兵", admission.store_id, admission.store_name || "", profiles[0] || "", icJson({source:"P12", admission_id:admission.id, product_identity_id:identity.id, generation, diagnosis_stage:"queued"}));
-    await icRun(db, "INSERT INTO task_events(id,owner_id,task_id,event_type,actor,note) VALUES(?,?,?,?,?,?)", icUid("ev"), owner, taskId, "created", "P12 准入", "产品准入成功，创建初始诊断任务（幂等键 " + admission.id + ":" + generation + "）");
-  }
+  const taskId=""; // P02 runs only after the user clicks an analysis switch.
   const now = icNow();
-  await icRun(db, "UPDATE ic_product_admissions SET ops_enabled=1, status='initializing', diagnosis_status='queued', diagnosis_task_id=?, profile_key=?, generation=?, identity_verified=?, reason=?, enabled_at=unixepoch(), updated_at=unixepoch() WHERE id=? AND owner_id=?",
-    taskId, profiles[0] || "", generation, identity.identity_verified, "准入成功：已建立/复用专属档案并排队 P02 初始诊断；自动化授权另行管理，外部写入未授权。", admission.id, owner);
+  await icRun(db, "UPDATE ic_product_admissions SET ops_enabled=1, status='initializing', diagnosis_status='not_started', diagnosis_task_id=?, profile_key=?, generation=?, identity_verified=?, reason=?, enabled_at=unixepoch(), updated_at=unixepoch() WHERE id=? AND owner_id=?",
+    taskId, profiles[0] || "", generation, identity.identity_verified, "准入成功：已建立/复用专属档案，请进入 P02 人工开启分析；自动化授权另行管理，外部写入未授权。", admission.id, owner);
   const idem = `${admission.id}:enable:${generation}`;
   const existingEvent = await icOne(db, "SELECT id FROM ic_admission_events WHERE owner_id=? AND idempotency_key=?", owner, idem);
   if (!existingEvent) {
@@ -714,7 +704,7 @@ export async function disableAdmission(db, owner, admissionId, {actor = "管理�
   await icRun(db, "UPDATE ic_product_admissions SET ops_enabled=0, automation_enabled=0, status='disabled', diagnosis_status='disabled', reason=?, disabled_at=unixepoch(), updated_at=unixepoch() WHERE id=? AND owner_id=?", reason.slice(0,300), admission.id, owner);
   // A family membership change invalidates previous whole-family conclusions.
   const family=await icOne(db,"SELECT parent_asin,identity_type FROM ic_discovered_products WHERE owner_id=? AND id=?",owner,admission.discovery_product_id);
-  if(family?.identity_type==="child"&&family.parent_asin)await icRun(db,"UPDATE ic_product_admissions SET status='initializing',diagnosis_status='queued',reason='父体接入范围已变化，等待重新诊断',updated_at=unixepoch() WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND ops_enabled=1 AND id IN (SELECT a.id FROM ic_product_admissions a JOIN ic_discovered_products d ON d.id=a.discovery_product_id AND d.owner_id=a.owner_id WHERE d.parent_asin=? AND d.identity_type='child')",owner,admission.connection_id,admission.customer_id,admission.store_id,family.parent_asin);
+  if(family?.identity_type==="child"&&family.parent_asin)await icRun(db,"UPDATE ic_product_admissions SET status='initializing',diagnosis_status='not_started',reason='父体接入范围已变化，请在 P02 重新开启分析',updated_at=unixepoch() WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND ops_enabled=1 AND id IN (SELECT a.id FROM ic_product_admissions a JOIN ic_discovered_products d ON d.id=a.discovery_product_id AND d.owner_id=a.owner_id WHERE d.parent_asin=? AND d.identity_type='child')",owner,admission.connection_id,admission.customer_id,admission.store_id,family.parent_asin);
 
   await icRun(db, "INSERT INTO ic_admission_events(id,owner_id,admission_id,product_identity_id,connection_id,event_type,from_status,to_status,reason,actor,task_id,idempotency_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
     icUid("aenv"), owner, admission.id, admission.product_identity_id, admission.connection_id, "disable", admission.status, "disabled", reason, actor, admission.diagnosis_task_id, `${admission.id}:disable:${generation}`);
@@ -736,7 +726,7 @@ export async function reopenAdmission(db, owner, admissionId, {actor = "管理�
   const store = await icOne(db,"SELECT * FROM ic_stores WHERE owner_id=? AND connection_id=? AND store_key=?",owner,admission.connection_id,admission.store_id);
   if (!store || store.auth_status !== "valid" || store.mapping_status === "conflict" || connection.conn_status === "error") return {ok:false,error:"请先复核店铺授权。"};
   const nextGen = (Number(admission.generation) || 1) + 1;
-  await icRun(db, "UPDATE ic_product_admissions SET generation=?, status='initializing', diagnosis_status='queued', reason=?, updated_at=unixepoch() WHERE id=? AND owner_id=?", nextGen, "重新开启：复用历史产品档案并启动更新诊断", admission.id, owner);
+  await icRun(db, "UPDATE ic_product_admissions SET generation=?, status='initializing', diagnosis_status='not_started', reason=?, updated_at=unixepoch() WHERE id=? AND owner_id=?", nextGen, "重新开启：复用历史产品档案，等待人工分析", admission.id, owner);
   await icRun(db, "INSERT INTO ic_admission_events(id,owner_id,admission_id,product_identity_id,connection_id,event_type,from_status,to_status,reason,actor,task_id,idempotency_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
     icUid("aenv"), owner, admission.id, admission.product_identity_id, admission.connection_id, "reopen", admission.status, "initializing", "重新开启准入并重新验证", actor, "", `${admission.id}:reopen:${nextGen}`);
   const previous = await icOne(db, "SELECT * FROM ic_product_admissions WHERE id=?", admission.id);
@@ -760,29 +750,14 @@ async function enableAdmissionFromDisabled(db, owner, admission, actor) {
     profiles.push(key);
   }
   const generation = Number(admission.generation) || 1;
-  const taskId = `p12diag-${admission.id}-${generation}`;
-  const existingTask = await icOne(db, "SELECT id FROM tasks WHERE id=? AND owner_id=?", taskId, owner);
-  if (!existingTask) {
-    const identity = await icOne(db, "SELECT * FROM ic_product_identities WHERE id=? AND owner_id=?", admission.product_identity_id, owner);
-    await icRun(db, "INSERT INTO tasks(id,owner_id,title,instructions,priority,planned_day,status,customer_id,customer_name,store_id,store_name,product_ref,executor,analysis_json) VALUES(?,?,?,?,2,?,'pending',?,?,?,?,?,'ai',?)",
-      taskId, owner, `P02 更新诊断 · ${identity?.display_name || admission.asin}`.slice(0,180), "重新开启准入后的更新诊断；复用既有档案与历史，不重复建档；仅在授权范围执行。", icToday(), admission.customer_id, "张帅兵", admission.store_id, admission.store_name || "", profiles[0] || "", icJson({source:"P12", admission_id:admission.id, generation, diagnosis_stage:"queued"}));
-    await icRun(db, "INSERT INTO task_events(id,owner_id,task_id,event_type,actor,note) VALUES(?,?,?,?,?,?)", icUid("ev"), owner, taskId, "created", actor, "重新开启产品准入，创建更新诊断任务");
-  }
-  await icRun(db, "UPDATE ic_product_admissions SET ops_enabled=1, status='initializing', diagnosis_status='queued', diagnosis_task_id=?, profile_key=?, updated_at=unixepoch() WHERE id=? AND owner_id=?", taskId, profiles[0] || "", admission.id, owner);
+  const taskId=""; // P02 runs only after the user clicks an analysis switch.
+  await icRun(db, "UPDATE ic_product_admissions SET ops_enabled=1, status='initializing', diagnosis_status='not_started', diagnosis_task_id=?, profile_key=?, updated_at=unixepoch() WHERE id=? AND owner_id=?", taskId, profiles[0] || "", admission.id, owner);
   return {profiles, taskId};
 }
-export async function retryAdmissionDiagnosis(db, owner, admissionId, {actor = "管理员"} = {}) {
-  const admission = await icOne(db, "SELECT * FROM ic_product_admissions WHERE id=? AND owner_id=?", admissionId, owner);
-  if (!admission) return {ok:false, error:"产品准入记录不存在。"};
-  if (!admission.ops_enabled) return {ok:false, error:"产品已关闭准入，不能执行自动诊断；请先重新开启。"};
-  if (!["failed","needs_config","partial","blocked"].includes(admission.status)) return {ok:false, error:"当前状态无需重试诊断。"};
-  const nextGen = (Number(admission.generation) || 1) + 1;
-  await icRun(db, "UPDATE ic_product_admissions SET generation=?, status='initializing', diagnosis_status='queued', reason=?, updated_at=unixepoch() WHERE id=? AND owner_id=?", nextGen, "已重试初始诊断，复用同一产品档案", admission.id, owner);
-  const prev = await icOne(db, "SELECT * FROM ic_product_admissions WHERE id=?", admission.id);
-  const res = await enableAdmissionFromDisabled(db, owner, prev, actor);
-  await icRun(db, "INSERT INTO ic_admission_events(id,owner_id,admission_id,product_identity_id,connection_id,event_type,from_status,to_status,reason,actor,task_id,idempotency_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-    icUid("aenv"), owner, admission.id, admission.product_identity_id, admission.connection_id, "diagnosis_retry", admission.status, "initializing", "重试初始诊断", actor, res.taskId, `${admission.id}:diagretry:${nextGen}`);
-  return {ok:true, admission:await icOne(db, "SELECT * FROM ic_product_admissions WHERE id=?", admission.id), taskId:res.taskId};
+export async function retryAdmissionDiagnosis(db, owner, admissionId) {
+ const admission=await icOne(db,"SELECT * FROM ic_product_admissions WHERE id=? AND owner_id=?",admissionId,owner);
+ if(!admission?.ops_enabled)return {ok:false,error:"当前产品未准入。"};
+ return {ok:true,admission,message:"请在 P02 对应产品分析开关重试"};
 }
 export async function batchAdmissions(db, owner, {ids = [], parentAsin = "", storeKey = "", enable = true, actor = "管理员"} = {}) {
   let targets = [];
@@ -815,7 +790,7 @@ export async function diagnosisProgress(db, owner, admissionId, {modelRows = [],
   if (!admission) return {ok:false, error:"产品准入记录不存在。"};
   if (!admission.ops_enabled) return {ok:false, error:"产品已关闭准入，自动处理被服务端拦截。"};
   // Status inspection is read-only; only the scheduled diagnosis engine changes its lifecycle.
-  return {ok:true,status:admission.status,diagnosis:admission.diagnosis_status,reason:admission.reason||"等待 P02 后台自动处理",updated:admission};
+  return {ok:true,status:admission.status,diagnosis:admission.diagnosis_status,reason:admission.reason||"等待 P02 人工开启分析",updated:admission};
 }
 export async function filterAdmittedScope(db, owner, customerId, products) {
   try {

@@ -1,4 +1,4 @@
-import {runP02DiagnosisTick,renderP02Diagnosis} from "./p02_diagnosis.mjs";
+import {runP02DiagnosisTick,renderP02Diagnosis,queueP02Analysis,renderP02Documents} from "./p02_diagnosis.mjs";
 import {AI_CAPABILITY_CSS,capabilityForAction,governedPrompt,renderCapabilities,saveCapability,saveAiRequestLimits,applyAiRequestLimits} from "./ai_capabilities.mjs";
 import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,prepareP02QuestionLogicTick,handleK00Action,K00_CSS} from "./k00.mjs";
 import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Data, handleP03Action, renderP03Page} from "./plans.mjs";
@@ -2006,8 +2006,8 @@ function productTabsNav(product, basePath, names, current, extra = {}, hash = ""
     return `<a href="${escapeText(href)}"${current === key ? ' aria-current="page"' : ""}>${escapeText(label)}</a>`;
   }).join("")}</nav>`;
 }
-function renderProfileDrawer({scope, product, relatedProducts, profile, history, mark, tab, error, saved, basePath, archiveNumber}) {
-  const tabs = [["basic", "基础资料"], ["ops", "运营属性"], ["mapping", "身份映射"], ["history", "变更记录"]];
+function renderProfileDrawer({scope, product, relatedProducts, profile, history, mark, tab, error, saved, basePath, archiveNumber, analysisDocs}) {
+  const tabs = [["basic", "基础资料"], ["ops", "运营属性"], ["mapping", "身份映射"], ["ai", "AI 分析文档"], ["history", "变更记录"]];
   const activeTab = tabs.some(([key]) => key === tab) ? tab : "basic";
   const closeHref = productHref(product, basePath);
   const tabNav = productTabsNav(product, basePath, tabs, activeTab, {archive:1}, "#w05-drawer");
@@ -2056,6 +2056,8 @@ function renderProfileDrawer({scope, product, relatedProducts, profile, history,
     <h3>阶段、目标与成本引用</h3>
     <p>当前阶段与目标：<a href="${escapeText(productHref(product, basePath, {stage_panel:1, tab:"target"}) + "#w07-drawer")}">查看 W07 阶段目标与依据</a>；计划管理入口：<a href="${escapeText(productHref(product, "/products/plan") + "#new-plan")}">进入 03 运营节奏与计划</a>。</p>
     <p>成本引用：<a href="${escapeText(productHref(product, "/products/price-profit"))}">06 价格与利润</a>（专项成本与利润数据尚未接入，不在档案中覆盖生效计划）。</p>`;
+  } else if (activeTab === "ai") {
+    body += analysisDocs || "<p>暂无分析文档。</p>";
   } else if (activeTab === "mapping") {
     body += `<dl class="kv drawer-kv">
       <dt>内部产品 ID</dt><dd>${escapeText(productRef(product))}</dd>
@@ -2596,8 +2598,8 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
 
     let aiHtml;
     if(selected){
-      const diagnosis=await renderP02Diagnosis(db,owner,{customerId:scope.customer.id,storeId:selected.storeId,asin:selected.asin,parentAsin:selected.parentAsin,connectionName:scope.connectionName});
-      aiHtml=diagnosis||'<p>尚未生成真实 AI 综合判断。开启 P12 产品准入后，后台自动诊断。</p>';
+      const diagnosis=await renderP02Diagnosis(db,owner,{customerId:scope.customer.id,storeId:selected.storeId,asin:selected.asin,parentAsin:selected.parentAsin,connectionName:scope.connectionName,sku:selected.sku});
+      aiHtml=diagnosis||'<p>尚未生成 AI 综合判断。商品准入后在本页人工开启分析。</p>';
       if(latestReport){
         const parsedReport=normalizeProductReport(parseJsonSafe(latestReport.report_json,null));
         const basis=Array.isArray(parseJsonSafe(latestReport.data_basis_json,[]))?parseJsonSafe(latestReport.data_basis_json,[]):[];
@@ -2725,7 +2727,8 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       const n=await icOne(db,`SELECT n.archive_no FROM ic_archive_numbers n JOIN ic_discovered_products d ON n.owner_id=d.owner_id AND n.node_key=\'a:\'||d.id JOIN ic_connections c ON c.owner_id=d.owner_id AND c.id=d.connection_id WHERE d.owner_id=? AND d.customer_id=? AND d.store_key=? AND d.asin=? AND c.remark_name=? ORDER BY d.id LIMIT 1`,owner,scope.customer.id,selected.storeId,selected.asin,scope.connectionName);
       archiveNumber=n?.archive_no||"";
     } catch {}
-    overlays += renderProfileDrawer({archiveNumber,
+    const analysisDocs=url.searchParams.get("tab")==="ai"?await renderP02Documents(db,owner,{customerId:scope.customer.id,storeId:selected.storeId,asin:selected.asin,connectionName:scope.connectionName,docScope:url.searchParams.get("doc_scope")}):"";
+    overlays += renderProfileDrawer({archiveNumber,analysisDocs,
       scope, product:selected, relatedProducts:products, profile:selectedProfile, history:histories, mark:selectedMark,
       tab:url.searchParams.get("tab") || "basic", error:url.searchParams.get("error") || "", saved:url.searchParams.get("saved") || "",
       basePath:url.pathname
@@ -2763,6 +2766,13 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   const panel = `<div data-product-workspace><div class="product-layout">${directory}<div class="product-main">${identity}<nav class="tabs" aria-label="产品运营页签">${tabs}</nav>${sections}</div></div>${overlays}${nonce ? `<script nonce="${nonce}">
   (function(){
     var root=document.querySelector("[data-product-workspace]");
+    var updating=false;
+    setInterval(async function(){
+      var node=document.getElementById("p02-manual");
+      if(updating||!node||node.dataset.active!=="1"||document.hidden||node.contains(document.activeElement))return;
+      updating=true;
+      try{var res=await fetch(location.pathname+location.search,{credentials:"same-origin",cache:"no-store"});if(res.ok){var next=new DOMParser().parseFromString(await res.text(),"text/html").getElementById("p02-manual");if(next&&document.getElementById("p02-manual")===node)node.replaceWith(next);}}catch{}finally{updating=false;}
+    },12000);
     var dir=document.getElementById("product-directory");
     var toggle=document.querySelector("[data-toggle-directory]");
     if(dir&&toggle){toggle.addEventListener("click",function(){dir.open=!dir.open;toggle.textContent=dir.open?"收起目录":"展开目录";});}
@@ -2771,7 +2781,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   })();
   </script>` : ""}</div>`;
   const response = reply(application(view, panel, navCollapsed, url.pathname, topbar));
-  if (nonce) response.headers.set("Content-Security-Policy", response.headers.get("Content-Security-Policy") + "; script-src 'nonce-" + nonce + "'; img-src https: data:");
+  if (nonce) response.headers.set("Content-Security-Policy", response.headers.get("Content-Security-Policy") + "; script-src 'nonce-" + nonce + "'; img-src https: data:; connect-src 'self'");
   return response;
 }
 
@@ -3303,7 +3313,7 @@ async function handle(request, db, master, browser, searchKey="") {
   if(path==="/knowledge/rules"&&get)return redirect("/knowledge/manage"+url.search);
   const navCollapsed = isNavCollapsed(request);
   if (get && path==="/") return reply(home);
-  if (path!=="/workspace/tasks" && path!=="/workspace/tasks/analyze" && path!=="/workspace/products/mark" && !["/products/profile","/products/stage-target","/products/analyze","/products/report-task"].includes(path) && !views.has(path) && !["/login","/activate","/workspace","/api/session","/logout","/settings","/nav/toggle","/workspace/scope","/workspace/scope/sync"].includes(path)) return reply("页面不存在",404);
+  if (path!=="/workspace/tasks" && path!=="/workspace/tasks/analyze" && path!=="/workspace/products/mark" && !["/products/profile","/products/diagnosis","/products/stage-target","/products/analyze","/products/report-task"].includes(path) && !views.has(path) && !["/login","/activate","/workspace","/api/session","/logout","/settings","/nav/toggle","/workspace/scope","/workspace/scope/sync"].includes(path)) return reply("页面不存在",404);
   const stmt = (sql,...args) => db.prepare(sql).bind(...args);
   if (get && ["/login","/activate"].includes(path)) {
     const activate = path==="/activate";
@@ -3314,7 +3324,7 @@ async function handle(request, db, master, browser, searchKey="") {
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
   const integrationPaths = ["/integrations","/integrations/connections","/integrations/stores","/integrations/mapping","/integrations/permissions","/integrations/history"];
-  if ((request.method==="POST" && ["/products/plan","/products/market","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/ai/capabilities","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/questions","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
+  if ((request.method==="POST" && ["/products/plan","/products/market","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/diagnosis","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/ai/capabilities","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/questions","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));
@@ -3371,6 +3381,14 @@ async function handle(request, db, master, browser, searchKey="") {
     if (request.method==="POST" && path==="/workspace/scope") return saveWorkspaceScope(request,stmt,session.admin_id,master,url);
     if (request.method==="POST" && path==="/workspace/scope/sync") return syncWorkspaceScope(request,stmt,session.admin_id,master,url);
     if (request.method==="POST" && path==="/workspace/products/mark") return saveProductMark(request,stmt,session.admin_id,master,url);
+    if(request.method==="POST" && path==="/products/diagnosis"){
+      if(request.headers.get("Origin")!==url.origin)return reply("请求来源无效",403);
+      if(!request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded"))return reply("表单格式无效",415);
+      const f=new URLSearchParams(await request.text()),result=await queueP02Analysis(db,session.admin_id,f.get("admission"),f.get("mode"));
+      if(!result.ok)return reply(escapeText(result.error),400);
+      const next=f.get("next")||"";
+      return redirect(next.startsWith("/products/overview?")?next:"/products/overview");
+    }
     if (request.method==="POST" && path==="/products/profile") return saveProductProfile(request,stmt,session.admin_id,master,url);
     if (request.method==="POST" && path==="/products/stage-target") return saveStageTarget(request,stmt,session.admin_id,master,url);
     if (request.method==="POST" && path==="/products/analyze") return analyzeProduct(request,stmt,session.admin_id,master,url,db);

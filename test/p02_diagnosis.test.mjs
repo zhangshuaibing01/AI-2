@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readdirSync,readFileSync} from "node:fs";
-import {buildScopedParams,extractPerformance,perfWindows,runP02DiagnosisTick,renderP02Diagnosis} from "../src/p02_diagnosis.mjs";
+import {queueP02Analysis,renderP02Documents,buildScopedParams,extractPerformance,perfWindows,runP02DiagnosisTick,renderP02Diagnosis} from "../src/p02_diagnosis.mjs";
 function fixture(){
  const sql=new DatabaseSync(":memory:");
  for(const file of readdirSync(new URL("../migrations/",import.meta.url)).filter(f=>f.endsWith(".sql")).sort()){
@@ -39,29 +39,37 @@ test("P02 scoped tool metadata and response must explicitly identify requested A
  const got=extractPerformance({data:{list:[{asin:"A",sid:7,units:0,amount:null}]}},7,"A",w);
  assert.equal(got.values.units.value,0);assert.equal(got.values.revenue,undefined);
 });
-test("P02 parent first, children next; only admitted scope, unverified knowledge cannot be a formal diagnosis",async()=>{
- const {sql,db}=fixture();const calls=[],reads=[];
+test("P02 manual: no admission auto-run, separate parent and one child, archived documents",async()=>{
+ const {sql,db}=fixture(),reads=[],calls=[];
  const call=async(_owner,args)=>{
-  if(args.prompt.includes("先分析本次已准入")){calls.push("parent");return {ok:true,data:{structure:"候选结构",roles:[{asin:"B000000001",role:"主推款",reason:"候选",evidence_ids:["B000000001:PERF1"],knowledge_refs:[999]},{asin:"B000000003",role:"利润款"}],evidence_ids:["B000000001:PERF1"],knowledge_refs:[999]}}}
-  if(args.prompt.includes("结合已经完成")){calls.push("child");return {ok:true,data:{stage:"成熟期",state:"稳定",direction:"扩大投入",role:"主推款",reason:"候选",evidence_ids:["B000000001:PERF1","B000000001:PERF2","B000000002:PERF1","B000000002:PERF2"],knowledge_refs:[999],next:["不应自动执行"]}}}
-  calls.push("summary");return {ok:true,data:{summary:"候选复核"}};
+  if(args.prompt.includes("先分析本次已准入")){calls.push("parent");return {ok:true,data:{structure:"独立父体结构",roles:[],evidence_ids:["B000000001:PERF1"]}}}
+  calls.push("child");return {ok:true,data:{stage:"成熟期",state:"稳定",direction:"扩大投入",role:"主推款",reason:"子体候选",evidence_ids:["B000000001:PERF1","B000000001:PERF2"],knowledge_refs:[]}};
  };
  const tick=()=>runP02DiagnosisTick(db,call,null,{preflightIdle:false,collect:async(d,a)=>{reads.push(a.asin);return evidence(d,a)}});
- for(let i=0;i<10;i++)await tick();
- const r=sql.prepare("SELECT * FROM p02_diagnosis_runs").get();assert.equal(r.state,"partial",r.note);assert.equal(r.member_count,2);assert.equal(r.total_discovered,3);
- assert.deepEqual(reads,["B000000001","B000000002"]);assert.deepEqual(calls,["parent","child","child","summary"]);
- const rows=sql.prepare("SELECT * FROM p02_diagnosis_members").all();assert.equal(rows.length,2);assert.ok(rows.every(x=>JSON.parse(x.report_json).stage==="待判定"&&JSON.parse(x.report_json).direction==="暂不判定"&&JSON.parse(x.report_json).knowledgeRefs.length===0));
+ await tick();assert.equal(reads.length,0);
+ assert.equal((await queueP02Analysis(db,2,"a1","parent")).ok,false);
+ assert.equal((await queueP02Analysis(db,1,"a3","product")).ok,false);
+ assert.equal((await queueP02Analysis(db,1,"a1","parent")).ok,true);
+ assert.equal((await queueP02Analysis(db,1,"a2","parent")).already,true);
+ for(let i=0;i<5;i++)await tick();
+ assert.deepEqual(reads,["B000000001","B000000002"]);assert.deepEqual(calls,["parent"]);
+ assert.equal(sql.prepare("SELECT count(*) n FROM p02_analysis_documents WHERE kind='parent'").get().n,1);
+ assert.equal((await queueP02Analysis(db,1,"a1","product")).ok,true);
+ for(let i=0;i<5;i++)await tick();
+ assert.deepEqual(reads,["B000000001","B000000002","B000000001"]);assert.deepEqual(calls,["parent","child"]);
+ const docs=sql.prepare("SELECT * FROM p02_analysis_documents WHERE kind='child'").all();
+ assert.equal(docs.length,1);assert.equal(docs[0].asin,"B000000001");assert.equal(JSON.parse(docs[0].report_json).stage,"待判定");
  assert.equal(sql.prepare("SELECT count(*) n FROM plan_drafts").get().n,0);
- assert.equal(sql.prepare("SELECT count(*) n FROM p02_diagnosis_runs").get().n,1);
- assert.equal(sql.prepare("SELECT count(*) n FROM p02_diagnosis_questions").get().n,4);
- const page=await renderP02Diagnosis(db,1,{customerId:"customer",storeId:"7",asin:"B000000001",connectionName:"MCP",parentAsin:"PARENT"});
- assert.match(page,/已准入 2 \/ 已发现 3/);assert.match(page,/待判定/);assert.doesNotMatch(page,/B000000003/);
+ const q={customerId:"customer",storeId:"7",asin:"B000000001",connectionName:"MCP"};
+ const page=await renderP02Diagnosis(db,1,q);assert.match(page,/AI 分析开关/);assert.match(page,/部分完成/);assert.match(page,/未开启/);assert.doesNotMatch(page,/B000000003/);
+ assert.match(await renderP02Documents(db,1,q),/子体候选/);
+ assert.match(await renderP02Documents(db,1,{...q,docScope:"parent"}),/独立父体结构/);
  sql.close();
 });
 test("P02 disabling an admitted child invalidates the in-flight group even during a fetch",async()=>{
  const {sql,db}=fixture();
  const tick=()=>runP02DiagnosisTick(db,()=>{throw Error("should not call AI")},null,{preflightIdle:false,collect:async(d,a)=>{sql.prepare("UPDATE ic_product_admissions SET ops_enabled=0,status='disabled',diagnosis_status='disabled' WHERE id='a2'").run();return evidence(d,a)}});
- await tick();
+ await queueP02Analysis(db,1,"a1","parent");await tick();
  assert.equal(sql.prepare("SELECT state FROM p02_diagnosis_runs").get().state,"superseded");
  assert.equal(sql.prepare("SELECT diagnosis_status FROM ic_product_admissions WHERE id='a2'").get().diagnosis_status,"disabled");
  assert.equal(sql.prepare("SELECT diagnosis_status FROM ic_product_admissions WHERE id='a1'").get().diagnosis_status,"queued");
@@ -102,6 +110,7 @@ test("P02 actual tick collects every window without replacing failed periods by 
   const p=args.params;seen.push(p);
   return {...p,sid:seen.length===4?"other":p.sid,volume:21,amount:35,currency:"USD"};
  }});
+ await queueP02Analysis(db,1,"a1","product");
  await runP02DiagnosisTick(db,null,key,{open,preflightIdle:false});
  assert.equal(seen.length,12,sql.prepare("SELECT note FROM p02_diagnosis_runs").get().note);
  assert.ok(seen.every(p=>p.sid==="7"&&p.asin==="B000000001"));

@@ -401,10 +401,10 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       if (!result.ok) return errRedirect(form, result.error || "操作失败");
       if (result.already) return okRedirect(form, result.message || "操作已完成，本次幂等未重复执行。");
       const messages = {
-        admission_enable: `产品已准入：已建立/复用档案并创建初始诊断任务 ${result.taskId || ""}（未授予外部写权限）。`,
+        admission_enable: `产品已准入：已建立/复用档案，请进入 P02 人工开启分析（未授予外部写权限）。`,
         admission_disable: "产品准入已关闭：停止未来自动处理，保留档案、任务、历史计划与报告。",
-        admission_reopen: `产品已重新开启：复用历史档案，并创建新的更新诊断任务 ${result.taskId || ""}。`,
-        admission_retry: `已重试初始诊断，新任务 ${result.taskId || ""}。`,
+        admission_reopen: `产品已重新开启：复用历史档案，请在 P02 手动分析。`,
+        admission_retry: `请进入 P02 手动重试分析。`,
         diagnosis_progress: `诊断状态：${result.diagnosis}；${result.reason}`
       };
       return okRedirect(form, messages[action]);

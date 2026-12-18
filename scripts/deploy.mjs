@@ -124,6 +124,9 @@ if(!sifTables.every(t=>String(t.sql).includes("'sif_mcp'"))) {
   if(!sifMigrated.ok||!(await sifMigrated.json()).success) throw Error("P12 SIF migration failed; Worker not published");
 }
 console.log("P12 SIF schema verified");
+const p02ManualSql=await readFile("migrations/0032_p02_manual_analysis.sql","utf8");
+const p02ManualMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:p02ManualSql})});
+if(!p02ManualMigration.ok||!(await p02ManualMigration.json()).success)throw Error("P02 manual analysis migration failed");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {
