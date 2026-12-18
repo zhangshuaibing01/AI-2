@@ -22,3 +22,5 @@
 - [建设与验收记录](P05_KEYWORD_ADVERTISING/P05_BUILD_AND_ACCEPTANCE.md)
 - [生产部署运行记录](P05_KEYWORD_ADVERTISING/P05_DEPLOY_RUN.txt)
 - 验收截图：`P05_KEYWORD_ADVERTISING/screenshots/`（18 张 PNG）
+## 2026-12-18 父体关键词库
+产品运营中心新增独立父体共享关键词库页签（竞品之后），原有 SKU 推广监控默认及广告子视图继续保留。增量规范与数据边界：[P05_PARENT_KEYWORD_LIBRARY.md](P05_KEYWORD_ADVERTISING/P05_PARENT_KEYWORD_LIBRARY.md)。

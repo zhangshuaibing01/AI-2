@@ -21,6 +21,7 @@ const modules = [
   "p04_competitors.mjs",
   "market_ai.mjs",
   "keywords.mjs",
+  "p05_parent_keywords.mjs",
   "keywords_ui.mjs",
   "keywords_view.mjs",
   "keywords_core.mjs",
@@ -131,6 +132,9 @@ if(!p02ManualMigration.ok||!(await p02ManualMigration.json()).success)throw Erro
 const p04SnapshotSql=await readFile("migrations/0033_p04_competitor_snapshot.sql","utf8");
 const p04SnapshotMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:p04SnapshotSql})});
 if(!p04SnapshotMigration.ok||!(await p04SnapshotMigration.json()).success)throw Error("P04 competitor snapshot migration failed");
+const p05ParentKeywordSql=await readFile("migrations/0034_p05_parent_keyword_snapshot.sql","utf8");
+const p05ParentKeywordMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:p05ParentKeywordSql})});
+if(!p05ParentKeywordMigration.ok||!(await p05ParentKeywordMigration.json()).success)throw Error("P05 parent keyword snapshot migration failed");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

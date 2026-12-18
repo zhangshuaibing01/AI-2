@@ -5,6 +5,7 @@ import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Dat
 import {handleP04Action, renderMarketPage} from "./market.mjs";
 import {parentMarketScope,renderParentCompetitorDocument} from "./p04_competitors.mjs";
 import {handleP05Action, renderKeywordsPage, KW_CSS} from "./keywords.mjs";
+import {handleParentKeywordAction,renderParentKeywordLibrary,PARENT_KEYWORD_CSS} from "./p05_parent_keywords.mjs";
 import {handleP06Action, renderPricePage} from "./price.mjs";
 import {PP_CSS} from "./price_views.mjs";
 import {handleP07Action, renderInventoryPage, INV_CSS} from "./inventory.mjs";
@@ -70,6 +71,7 @@ const modules = [
     "产品运营中心",
     [
       ["competitors", "竞品"],
+      ["keyword-library", "关键词库"],
       [
         "overview",
         "运营总览"
@@ -332,6 +334,7 @@ const shellStyle = `
 @media(max-width:760px){[data-product-workspace] .product-layout:has(>.directory-compact),[data-product-workspace] .product-layout.directory-collapsed:has(>.directory-compact){grid-template-columns:minmax(0,1fr)}[data-product-workspace] .directory-compact{position:static;max-height:52vh}[data-product-workspace] .directory-compact .product-directory{max-height:32vh}[data-product-workspace] .directory-collapsed .directory-compact .directory-collapse{width:auto;flex-direction:row}[data-product-workspace] .directory-collapsed .directory-compact .directory-collapse-word{writing-mode:horizontal-tb}}
 
 ${KW_CSS}
+${PARENT_KEYWORD_CSS}
 ${PP_CSS}
 ${INV_CSS}
 ${P12_CSS}
@@ -1790,7 +1793,7 @@ async function resolvePostedProduct(request, stmt, owner, master, source) {
   if (!product) return {error:"所选产品不在当前授权范围或身份待核实。", status:403};
   return {scope, product, selectedStore};
 }
-const safeProductPath = value => /^\/products\/(?:competitors|overview|plan|market|keywords-ads|price-profit|inventory|records|tasks)$/.test(value || "") ? value : "/products/overview";
+const safeProductPath = value => /^\/products\/(?:competitors|keyword-library|overview|plan|market|keywords-ads|price-profit|inventory|records|tasks)$/.test(value || "") ? value : "/products/overview";
 function parseDeviation(actual, target) {
   const a = String(actual ?? "").trim(), t = String(target ?? "").trim();
   if (!a || !t) return {available:false, text:"实际值或目标值未填写，偏差待核实"};
@@ -2117,8 +2120,8 @@ function productTabsNav(product, basePath, names, current, extra = {}, hash = ""
     return `<a href="${escapeText(href)}"${current === key ? ' aria-current="page"' : ""}>${escapeText(label)}</a>`;
   }).join("")}</nav>`;
 }
-function renderProfileDrawer({scope, product, relatedProducts, profile, history, mark, tab, error, saved, basePath, archiveNumber, analysisDocs, competitorDoc}) {
-  const tabs = [["basic", "基础资料"], ["ops", "运营属性"], ["mapping", "身份映射"], ["ai", "AI 分析文档"], ["competitors", "竞品档案"], ["history", "变更记录"]];
+function renderProfileDrawer({scope, product, relatedProducts, profile, history, mark, tab, error, saved, basePath, archiveNumber, analysisDocs, competitorDoc, keywordDoc}) {
+  const tabs = [["basic", "基础资料"], ["ops", "运营属性"], ["mapping", "身份映射"], ["ai", "AI 分析文档"], ["competitors", "竞品档案"], ["parent-keywords", "关键词库"], ["history", "变更记录"]];
   const activeTab = tabs.some(([key]) => key === tab) ? tab : "basic";
   const closeHref = productHref(product, basePath);
   const tabNav = productTabsNav(product, basePath, tabs, activeTab, {archive:1}, "#w05-drawer");
@@ -2169,6 +2172,8 @@ function renderProfileDrawer({scope, product, relatedProducts, profile, history,
     <p>成本引用：<a href="${escapeText(productHref(product, "/products/price-profit"))}">06 价格与利润</a>（专项成本与利润数据尚未接入，不在档案中覆盖生效计划）。</p>`;
   } else if (activeTab === "competitors") {
     body += competitorDoc || "<p>尚未找到竞品档案。</p>";
+  } else if (activeTab === "parent-keywords") {
+    body += keywordDoc || "<p>父体关键词库尚未建立。</p>";
   } else if (activeTab === "ai") {
     body += analysisDocs || "<p>暂无分析文档。</p>";
   } else if (activeTab === "mapping") {
@@ -2562,11 +2567,15 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   const selfUrl = url.pathname + (selected ? "?" + queryString : "");
   const planScope = selected ? {connectionName:scope.connectionName, customerId:scope.customer.id, storeId:selected.storeId, marketplaceId:"ATVPDKIKX0DER", asin:selected.asin, sku:selected.sku,parentAsin:selected.parentAsin} : null;
   if (request.method === "POST") {
-    if (!["plan", "market", "competitors", "keywords-ads", "price-profit", "inventory"].includes(view.active[0])) return reply("请求方法不支持", 405);
+    if (!["plan", "market", "competitors", "keyword-library", "keywords-ads", "price-profit", "inventory"].includes(view.active[0])) return reply("请求方法不支持", 405);
     if (request.headers.get("Origin") !== url.origin) return reply("请求来源无效", 403);
     if (!selected || !request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")) return reply("请求无效", 400);
     const params = new URLSearchParams(await request.text());
     const data = Object.fromEntries(params);
+    if (view.active[0] === "keyword-library") {
+      const result=await handleParentKeywordAction({db,owner,scope:planScope,product:selected,master,form:params});
+      return redirect(productHref(selected,"/products/keyword-library",result.params)+result.hash);
+    }
     if (view.active[0] === "keywords-ads") {
       if (!String(data.action || "").trim()) return reply("请求无效", 400);
       const result = await handleP05Action({db, owner, scope:planScope, product:selected, customerName:scope.customer?.name || "", form:params, callModel:makeP03ModelCaller(stmt, owner, master, scope, capabilityForAction(view.active[0],params.get("action"))), modelRows:Array.isArray(scope.modelRows) ? scope.modelRows : []});
@@ -2629,7 +2638,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       <p class="identity-codes"><span>类型：${escapeText(type.label)}</span><span>ASIN ${escapeText(selected.asin)}</span><span>SKU ${escapeText(selected.sku)}</span><span>FNSKU ${escapeText(selected.fnsku || "待核实")}</span><span>Parent ASIN ${escapeText(selected.parentAsin || "待识别")}</span></p>
       <div class="tag-row">${(selectedProfile?.tagsList || []).length ? selectedProfile.tagsList.map(tag => `<span class="status-tag">${escapeText(tag)}</span>`).join("") : '<span class="muted">暂无内部标签</span>'}${selectedMark ? '<span class="status-tag warn">重点关注</span>' : ""}</div>
       <div class="identity-actions"><a class="button-link" href="${escapeText(productHref(selected, url.pathname, {archive:1, tab:"basic"}) + "#w05-drawer")}">产品档案 W05</a><a class="button-link" href="${escapeText(productHref(selected, "/products/plan", {create:1}) + "#new-plan")}">新建计划 W06</a></div>
-      ${["overview","market","competitors"].includes(activeTab) ? `<details class="p02-mark-fold"><summary>${selectedMark ? "管理重点关注" : "设为重点运营产品"}</summary>${markBox}</details>` : markBox}
+      ${["overview","market","competitors","keyword-library"].includes(activeTab) ? `<details class="p02-mark-fold"><summary>${selectedMark ? "管理重点关注" : "设为重点运营产品"}</summary>${markBox}</details>` : markBox}
     </div>
   </section>` : '<section class="product-identity card"><div class="identity-body"><h2>选择产品</h2><p>请从产品目录选择客户、店铺下的商品，查看产品运营总览与八个专项页签。</p></section>';
 
@@ -2784,6 +2793,8 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       sections = p04.sections;
       p04Overlays = p04.overlays;
     }
+  } else if (activeTab === "keyword-library") {
+    sections=selected?await renderParentKeywordLibrary({db,owner,scope:planScope,product:selected,url,esc:escapeText,productHref}):'<section class="pkw-card"><h2>关键词库</h2><p>请从产品目录选择已准入产品，维护对应父 ASIN 的共享关键词库。</p></section>';
   } else if (activeTab === "keywords-ads") {
     if (!selected) {
       sections = `<section class="product-overview card product-placeholder"><h2>关键词与广告</h2><p><span class="status-tag warn">需选择产品</span> P05 关键词库、自然/广告排名、广告结构、搜索词与推广监控按当前授权产品与美国站隔离；请从产品目录选择客户、店铺下的商品。</p><p class="field-note">未选择产品时不展示其他产品的关键词、排名、广告报表或 AI 报告，也不以示例数据填充。</p></section>`;
@@ -2849,7 +2860,8 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     } catch {}
     const analysisDocs=url.searchParams.get("tab")==="ai"?await renderP02Documents(db,owner,{customerId:scope.customer.id,storeId:selected.storeId,asin:selected.asin,connectionName:scope.connectionName,docScope:url.searchParams.get("doc_scope")}):"";
     const competitorDoc=url.searchParams.get("tab")==="competitors"?await renderParentCompetitorDocument({db,owner,scope:planScope,product:selected,esc:escapeText,href:productHref(selected,"/products/competitors")}):"";
-    overlays += renderProfileDrawer({archiveNumber,analysisDocs,competitorDoc,
+    const keywordDoc=url.searchParams.get("tab")==="parent-keywords"?await renderParentKeywordLibrary({db,owner,scope:planScope,product:selected,url,esc:escapeText,productHref,document:true}):"";
+    overlays += renderProfileDrawer({archiveNumber,analysisDocs,competitorDoc,keywordDoc,
       scope, product:selected, relatedProducts:products, profile:selectedProfile, history:histories, mark:selectedMark,
       tab:url.searchParams.get("tab") || "basic", error:url.searchParams.get("error") || "", saved:url.searchParams.get("saved") || "",
       basePath:url.pathname
@@ -3446,7 +3458,7 @@ async function handle(request, db, master, browser, searchKey="") {
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
   const integrationPaths = ["/integrations","/integrations/connections","/integrations/stores","/integrations/mapping","/integrations/permissions","/integrations/history"];
-  if ((request.method==="POST" && ["/products/plan","/products/market","/products/competitors","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/diagnosis","/products/diagnosis-status","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/ai/capabilities","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/questions","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
+  if ((request.method==="POST" && ["/products/plan","/products/market","/products/competitors","/products/keyword-library","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/diagnosis","/products/diagnosis-status","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/ai/capabilities","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/questions","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));

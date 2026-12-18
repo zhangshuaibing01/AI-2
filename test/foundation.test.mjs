@@ -38,6 +38,7 @@ db.exec(readFileSync(new URL('../migrations/0028_ai_capability_versions.sql', im
 db.exec(readFileSync(new URL('../migrations/0029_ai_request_limits.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0031_p12_sif_mcp.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0033_p04_competitor_snapshot.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0034_p05_parent_keyword_snapshot.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -1910,11 +1911,24 @@ const p02Today=new Date().toISOString().slice(0,10);
     const p05Get=p05Url+'&'+p05Query;
     const postP05=body=>req(p05Url,{...p05Period,...body},cookie);
     const p05Loc=res=>new URL(res.headers.get('location'),origin);
-    let p05html=await (await req(p05Get,null,cookie)).text();
+    let p05html=await (await req(p05Get+'&tab=monitor',null,cookie)).text();
     for(const marker of ['关键词与广告','有效关键词资产','自然排名目标达成','推广监控 W05–W09','关键词库 W10–W14','广告结构 W15–W17','搜索词分析 W18–W19','待优化事项','尚无成功的基础推广综合分析报告']) assert.ok(p05html.includes(marker),marker);
     p05html=await (await req(p05Get+'&tab=library',null,cookie)).text();
     for(const marker of ['关键词库（W10–W14）','W10 新增关键词','W11 批量管理','W12 AI 关键词挖掘','W22 新建推广计划']) assert.ok(p05html.includes(marker),marker);
 
+    // Parent library is default; manual bulk input shares the authoritative parent scope.
+    const pkUrl='/products/keyword-library?store=6366&asin=B0CHILD001&sku=SKU-CHILD-BLACK';
+    assert.equal((await req('/products/keyword-library')).status,303);
+    const pkDefault=await (await req(pkUrl,null,cookie)).text();
+    assert.match(pkDefault,/aria-current="page" href="\/products\/keyword-library\?/);
+    assert.match(pkDefault,/输入关键词/);assert.match(pkDefault,/ABA Top3/);
+    const pkAdd=await req(pkUrl,{action:'parent_keyword_add',keywords:'parent shared term\nParent Shared Term\nsecond parent term'},cookie);
+    assert.equal(pkAdd.status,303);assert.equal(p05Loc(pkAdd).pathname,'/products/keyword-library');
+    assert.equal(db.prepare("SELECT count(*) n FROM kw_keywords WHERE asin='B0PARENT01' AND sku='' AND normalized_key='parent shared term' AND archived=0").get().n,1);
+    const siblingPk=await (await req('/products/keyword-library?store=6366&asin=B0CHILD002&sku=SKU-CHILD-WHITE',null,cookie)).text();
+    assert.match(siblingPk,/parent shared term/);
+    const parentPkDoc=await (await req('/products/overview?store=6366&asin=B0CHILD002&sku=SKU-CHILD-WHITE&archive=1&tab=parent-keywords',null,cookie)).text();
+    assert.match(parentPkDoc,/父体关键词库/);assert.match(parentPkDoc,/parent shared term/);
     // W10 新增关键词、规范化去重、属性编辑、目标字段生成候选版本且不直接覆盖生效目标
     let p05res=await postP05({action:'keyword_add',keywords:'wireless earbuds\nwireless earbuds'}); assert.equal(p05res.status,303);
     assert.match(p05Loc(p05res).searchParams.get('error')||'',/重复关键词/);

@@ -11,6 +11,7 @@ const modules = [
   "p04_competitors.mjs",
   "market_ai.mjs",
   "keywords.mjs",
+  "p05_parent_keywords.mjs",
   "keywords_ui.mjs",
   "keywords_view.mjs",
   "keywords_core.mjs",

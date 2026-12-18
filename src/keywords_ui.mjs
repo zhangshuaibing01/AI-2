@@ -62,7 +62,7 @@ export async function renderKeywordsPage({url, product, scope, esc, productHref,
   </section>`;
 
   const tabLink = (key, label, extra = {}) => `<a href="${e(href({tab:key, ...extra}))}"${tab === key ? ' aria-current="page"' : ""}>${e(label)}</a>`;
-  const tabs = `<nav class="m5-tabs" aria-label="03 统一管理工作区">${tabLink("monitor", "推广监控 W05–W09")}${tabLink("library", "关键词库 W10–W14")}${tabLink("structure", "广告结构 W15–W17")}${tabLink("terms", "搜索词分析 W18–W19")}</nav>`;
+  const tabs = `<nav class="m5-tabs" aria-label="03 统一管理工作区"><a href="${e(productHref(product,"/products/keyword-library"))}">父体关键词库</a>${tabLink("monitor", "推广监控 W05–W09")}${tabLink("library", "关键词库 W10–W14")}${tabLink("structure", "广告结构 W15–W17")}${tabLink("terms", "搜索词分析 W18–W19")}</nav>`;
 
   let mainContent = "";
   if (tab === "library") {
