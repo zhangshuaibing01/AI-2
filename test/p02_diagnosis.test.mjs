@@ -68,3 +68,46 @@ test("P02 disabling an admitted child invalidates the in-flight group even durin
  assert.equal(sql.prepare("SELECT count(*) n FROM p02_diagnosis_members WHERE state='read'").get().n,0);
  sql.close();
 });
+
+import {diagnosisWindows,sourceChoice,sifSummary} from "../src/p02_diagnosis.mjs";
+import {encryptConfig} from "../src/integration_core.mjs";
+test("P02 multiwindow: continuous periods across DST, isolated primary, no invented SIF",()=>{
+ const w=diagnosisWindows(new Date("2026-03-10T02:00:00Z"));
+ assert.equal(w.length,12);assert.equal(w[0].end,"2026-03-08");
+ for(const [i,n] of [30,7,14,90,180].entries()){
+  const a=w[i*2],b=w[i*2+1];
+  assert.equal(Date.parse(a.start)-Date.parse(b.end),86400000);
+  assert.equal(Date.parse(a.end)-Date.parse(b.start),(2*n-1)*86400000);
+ }
+ assert.equal(Date.parse(w[1].start)-Date.parse(w[10].end),86400000);
+ const a={connection_id:"c",owner_id:1,asin:"A",store_id:"7"},c={id:"c",owner_id:1,source_type:"amazon_api"};
+ assert.equal(sourceChoice(c,[],a),"amazon_api");
+ assert.equal(sourceChoice(c,[{connection_id:"wrong"}],a),"conflict");
+ const d={asin:"A",dates:[w[6].end],naturalScore:[0]};
+ assert.equal(sifSummary(d,"A",w[6]).values.naturalScore["近7天"].mean,0);
+ assert.equal(sifSummary(d,"B",w[6]),null);
+ assert.equal(sifSummary({...d,dates:["2000-01-01"]},"A",w[6]),null);
+});
+test("P02 actual tick collects every window without replacing failed periods by zero",async()=>{
+ const {db,sql}=fixture(),key=btoa("x".repeat(32)),seen=[];
+ const enc=await encryptConfig(key,[1,"c"],{address:"https://example.invalid",key:"test"});
+ sql.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,status) VALUES('v',1,'c',1,?,'active')").run(enc);
+ sql.exec("INSERT INTO ic_connections(id,owner_id,source_type,remark_name,config_status,conn_status,auth_status) VALUES('s',1,'sif_mcp','SIF','enabled','connected','valid')");
+ sql.exec("INSERT INTO ic_interface_tools(id,owner_id,connection_id,tool_id) VALUES('st',1,'s','ops_get_asin_traffic_trend')");
+ const sif=await encryptConfig(key,[1,"s"],{address:"https://mcp.sif.com/mcp",key:"sifmcp-test-only"});
+ sql.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,status) VALUES('sv',1,'s',1,?,'active')").run(sif);
+ const open=async()=>({call:async(name,args)=>{
+  if(name==="ops_get_asin_traffic_trend"&&args.listingSearch===false&&args.country==="US")return {data:{asin:args.asin,dates:[args.endDate],naturalScore:[2]}};
+  if(name==="search")return {data:{toolType:"read",inputSchema:{properties:{sid:{type:"string"},asin:{type:"string"},start_date:{type:"string"},end_date:{type:"string"}}}}};
+  const p=args.params;seen.push(p);
+  return {...p,sid:seen.length===4?"other":p.sid,volume:21,amount:35,currency:"USD"};
+ }});
+ await runP02DiagnosisTick(db,null,key,{open,preflightIdle:false});
+ assert.equal(seen.length,12,sql.prepare("SELECT note FROM p02_diagnosis_runs").get().note);
+ assert.ok(seen.every(p=>p.sid==="7"&&p.asin==="B000000001"));
+ const data=JSON.parse(sql.prepare("SELECT evidence_json FROM p02_diagnosis_members WHERE admission_id='a1'").get().evidence_json);
+ assert.equal(data.perfs.length,11);
+ assert.equal(data.evidence.find(e=>e.id.endsWith(":SIF")).days,1);
+ assert.equal(data.evidence.find(e=>e.id.endsWith(":AVG7")).safetyUnits,30);
+ assert.ok(data.gaps.some(g=>g.includes("前7天")));
+});
