@@ -1,5 +1,6 @@
+import {runP02DiagnosisTick,renderP02Diagnosis} from "./p02_diagnosis.mjs";
 import {AI_CAPABILITY_CSS,capabilityForAction,governedPrompt,renderCapabilities,saveCapability,saveAiRequestLimits,applyAiRequestLimits} from "./ai_capabilities.mjs";
-import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,handleK00Action,K00_CSS} from "./k00.mjs";
+import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,prepareP02QuestionLogicTick,handleK00Action,K00_CSS} from "./k00.mjs";
 import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Data, handleP03Action, renderP03Page} from "./plans.mjs";
 import {handleP04Action, renderMarketPage} from "./market.mjs";
 import {handleP05Action, renderKeywordsPage, KW_CSS} from "./keywords.mjs";
@@ -2594,21 +2595,17 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     const stageSection = `<section class="product-overview card" id="product-stage"><div class="section-head"><h2>当前运营阶段与目标</h2></div>${stageHtml}</section>`;
 
     let aiHtml;
-    if (selected) {
-      if (latestReport) {
-        const parsedReport = normalizeProductReport(parseJsonSafe(latestReport.report_json, null));
-        const basis = Array.isArray(parseJsonSafe(latestReport.data_basis_json, [])) ? parseJsonSafe(latestReport.data_basis_json, []) : [];
-        aiHtml = `<p class="field-note">报告 v${latestReport.version} · ${escapeText(latestReport.provider)} · ${escapeText(latestReport.model)} · ${escapeText(formatUtcTime(latestReport.created_at))} · 分析类型：${escapeText(productAnalysisTypes[latestReport.analysis_type] || latestReport.analysis_type)}</p>
-          <p><strong>简明结论：</strong>${escapeText((parsedReport?.conclusion || "报告内容无法解析").slice(0, 420))}</p>
-          <p><strong>主要问题与风险：</strong>${parsedReport?.risks?.length ? escapeText(parsedReport.risks[0].issue) : "模型未识别具体风险"}</p>
-          <p><strong>机会：</strong>${parsedReport?.opportunities?.length ? escapeText(parsedReport.opportunities[0]) : "模型未提出明确机会"}</p>
-          <p><strong>下一步建议：</strong>${parsedReport?.suggestions?.length ? escapeText(parsedReport.suggestions[0].strategy) : "模型未提出结构化建议"}</p>
-          <p class="field-note">数据覆盖：${escapeText(basis.filter(item => !item.missing).map(item => item.source).join("；") || "无")}。缺口：${escapeText(basis.filter(item => item.missing).map(item => item.source).join("；") || "无")}。知识版本：未接入 10 知识库。</p>`;
-      } else {
-        aiHtml = `<p>尚未生成真实 AI 综合判断。系统不会以固定规则或占位文本冒充模型分析。</p><p class="field-note">${(scope.modelRows || []).length ? `已连接模型：${escapeText(scope.modelRows[0].provider)} · ${escapeText(scope.modelRows[0].model)}（仅文本调用已验证）。` : "尚未配置可用模型。"}当前可核实数据仅领星美国站 Listing 商品身份与内部记录，经营数据、知识库尚未接入。</p>`;
+    if(selected){
+      const diagnosis=await renderP02Diagnosis(db,owner,{customerId:scope.customer.id,storeId:selected.storeId,asin:selected.asin,parentAsin:selected.parentAsin,connectionName:scope.connectionName});
+      aiHtml=diagnosis||'<p>尚未生成真实 AI 综合判断。开启 P12 产品准入后，后台自动诊断。</p>';
+      if(latestReport){
+        const parsedReport=normalizeProductReport(parseJsonSafe(latestReport.report_json,null));
+        const basis=Array.isArray(parseJsonSafe(latestReport.data_basis_json,[]))?parseJsonSafe(latestReport.data_basis_json,[]):[];
+        aiHtml+='<details'+(diagnosis?'':' open')+'><summary>历史手动专项报告</summary><p>报告 v'+latestReport.version+' · '+escapeText(latestReport.provider)+' · '+escapeText(latestReport.model)+'</p><p><strong>简明结论：</strong>'+escapeText(parsedReport?.conclusion||"报告内容无法解析")+'</p><p><strong>主要问题与风险：</strong>'+escapeText(parsedReport?.risks?.[0]?.issue||"未识别")+'</p><p><strong>下一步建议：</strong>'+escapeText(parsedReport?.suggestions?.[0]?.strategy||"未提出")+'</p><p class="field-note">数据覆盖：'+escapeText(basis.filter(x=>!x.missing).map(x=>x.source).join("；"))+'。缺口：'+escapeText(basis.filter(x=>x.missing).map(x=>x.source).join("；"))+'。知识版本：未接入 10 知识库（旧版手动报告）。</p><p><a href="'+escapeText(productHref(selected,url.pathname,{report:latestReport.id,rtab:"summary"})+"#w08-report")+'">完整报告 W08</a></p></details>';
       }
-      aiHtml += `<p class="overview-links"><a href="${escapeText(productHref(selected, url.pathname, {analyze:1}) + "#w09-dialog")}">发起专项分析 W09</a>${latestReport ? ` · <a href="${escapeText(productHref(selected, url.pathname, {report:latestReport.id, rtab:"summary"}) + "#w08-report")}">完整报告 W08</a>` : ""}</p>`;
-    } else aiHtml = "<p>请选择产品查看 AI 运营判断与报告。</p>";
+      aiHtml+='<p class="overview-links"><a href="'+escapeText(productHref(selected,url.pathname,{analyze:1})+"#w09-dialog")+'">发起专项分析 W09</a></p>';
+
+    }else aiHtml='<p>请选择已准入产品查看诊断进度与结果。</p>';
     const aiSection = `<section class="product-overview card" id="product-ai"><div class="section-head"><h2>AI 运营判断</h2></div>${aiHtml}</section>`;
 
     let relatedHtml;
@@ -3427,6 +3424,7 @@ export default {
     const stmt=(sql,...args)=>env.DB.prepare(sql).bind(...args);
     const caller=async (owner,args)=>makeP03ModelCaller(stmt,owner,env.CONNECTION_MASTER_KEY,{modelRows:(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC,model",owner).all()).results})(args);
     ctx.waitUntil(runK00ResearchTick(env.DB,caller,env.BROWSER,env.BRAVE_SEARCH_API_KEY).catch(()=>{}));
+    ctx.waitUntil(runP02DiagnosisTick(env.DB,caller,env.CONNECTION_MASTER_KEY).then(()=>prepareP02QuestionLogicTick(env.DB,caller)).catch(()=>{}));
   },
   async fetch(request,env) {
     try {

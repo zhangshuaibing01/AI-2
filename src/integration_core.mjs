@@ -712,6 +712,10 @@ export async function disableAdmission(db, owner, admissionId, {actor = "管理�
   if (!admission.ops_enabled) return {ok:true, already:true, admission, message:"产品已处于关闭状态。"};
   const generation = Number(admission.generation) || 1;
   await icRun(db, "UPDATE ic_product_admissions SET ops_enabled=0, automation_enabled=0, status='disabled', diagnosis_status='disabled', reason=?, disabled_at=unixepoch(), updated_at=unixepoch() WHERE id=? AND owner_id=?", reason.slice(0,300), admission.id, owner);
+  // A family membership change invalidates previous whole-family conclusions.
+  const family=await icOne(db,"SELECT parent_asin,identity_type FROM ic_discovered_products WHERE owner_id=? AND id=?",owner,admission.discovery_product_id);
+  if(family?.identity_type==="child"&&family.parent_asin)await icRun(db,"UPDATE ic_product_admissions SET status='initializing',diagnosis_status='queued',reason='父体接入范围已变化，等待重新诊断',updated_at=unixepoch() WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND ops_enabled=1 AND id IN (SELECT a.id FROM ic_product_admissions a JOIN ic_discovered_products d ON d.id=a.discovery_product_id AND d.owner_id=a.owner_id WHERE d.parent_asin=? AND d.identity_type='child')",owner,admission.connection_id,admission.customer_id,admission.store_id,family.parent_asin);
+
   await icRun(db, "INSERT INTO ic_admission_events(id,owner_id,admission_id,product_identity_id,connection_id,event_type,from_status,to_status,reason,actor,task_id,idempotency_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
     icUid("aenv"), owner, admission.id, admission.product_identity_id, admission.connection_id, "disable", admission.status, "disabled", reason, actor, admission.diagnosis_task_id, `${admission.id}:disable:${generation}`);
   if (admission.diagnosis_task_id) {
@@ -810,20 +814,8 @@ export async function diagnosisProgress(db, owner, admissionId, {modelRows = [],
   const admission = await icOne(db, "SELECT * FROM ic_product_admissions WHERE id=? AND owner_id=?", admissionId, owner);
   if (!admission) return {ok:false, error:"产品准入记录不存在。"};
   if (!admission.ops_enabled) return {ok:false, error:"产品已关闭准入，自动处理被服务端拦截。"};
-  const verifiedCaps = await icAll(db, "SELECT * FROM ic_capabilities WHERE owner_id=? AND status='verified'", owner);
-  const hasData = verifiedCaps.length > 0;
-  const hasModel = Array.isArray(modelRows) && modelRows.length > 0;
-  let status = "partial", diag = "partial", reason = "部分诊断：已有已验证能力与模型，完整 P02 初始诊断在 P02 工作空间呈现";
-  if (!hasData || !hasModel) {
-    status = "needs_config"; diag = "needs_config";
-    reason = !hasData && !hasModel ? "待配置：尚无已验证经营数据能力，且未配置 AI 模型；准入仍保持开启，档案与任务已保留。" : !hasData ? "待配置：尚无已验证经营数据能力；未伪造诊断完成。" : "待配置：尚未配置 AI 模型；未伪造诊断完成。";
-  }
-  await icRun(db, "UPDATE ic_product_admissions SET status=?, diagnosis_status=?, reason=?, updated_at=unixepoch() WHERE id=? AND owner_id=?", status, diag, reason, admission.id, owner);
-  if (admission.diagnosis_task_id) {
-    await icRun(db, "INSERT INTO task_events(id,owner_id,task_id,event_type,actor,note) VALUES(?,?,?,?,?,?)", icUid("ev"), owner, admission.diagnosis_task_id, "progress", actor, reason);
-    await icRun(db, "UPDATE tasks SET analysis_json=? WHERE id=? AND owner_id=?", icJson({source:"P12", admission_id:admission.id, generation:admission.generation, diagnosis_stage:diag, note:reason}), admission.diagnosis_task_id, owner);
-  }
-  return {ok:true, status, diagnosis:diag, reason, updated:await icOne(db, "SELECT * FROM ic_product_admissions WHERE id=?", admission.id)};
+  // Status inspection is read-only; only the scheduled diagnosis engine changes its lifecycle.
+  return {ok:true,status:admission.status,diagnosis:admission.diagnosis_status,reason:admission.reason||"等待 P02 后台自动处理",updated:admission};
 }
 export async function filterAdmittedScope(db, owner, customerId, products) {
   try {

@@ -12,6 +12,7 @@ const metadata = {
 };
 const modules = [
   "worker.mjs",
+  "p02_diagnosis.mjs",
   "ai_capabilities.mjs",
   "k00.mjs",
   "plans.mjs",
@@ -104,6 +105,10 @@ const aiLimitsMigration=await readFile("migrations/0029_ai_request_limits.sql","
 const aiLimitsMigrated=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:aiLimitsMigration})});
 if(!aiLimitsMigrated.ok||!(await aiLimitsMigrated.json()).success)throw Error("AI request limits migration failed");
 console.log("AI request limits migration verified");
+const p02DiagSql=await readFile("migrations/0030_p02_initial_diagnosis.sql","utf8");
+const p02DiagMigration=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:p02DiagSql})});
+if(!p02DiagMigration.ok||!(await p02DiagMigration.json()).success)throw Error("P02 diagnosis migration failed");
+console.log("P02 diagnosis migration verified");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

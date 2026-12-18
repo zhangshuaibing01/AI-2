@@ -132,13 +132,17 @@ function productBoard(ctx, q, products = ctx.products) {
     const action=on?"admission_disable":a?.status==="disabled"?"admission_reopen":"admission_enable";
     const status=!ok?'<span class="p12-mini">待核实 / 其他连接管理</span>':post(action,{admission_id:a.id},`<button class="ic-switch" type="submit" role="switch" aria-label="${e(p.asin)} 接入 AI-2" aria-checked="${on}">${on?"已接入":"接入 AI-2"}</button>`);
     const skus=ctx.skus.filter(s=>s.discovery_product_id===p.id);
-    return `<div class="tree-leaf" id="item-${e(p.id)}"><div class="tree-name"><strong>${e(p.asin)}</strong><small>${e(p.product_name||"")}</small>${on?`<small>${skus.map(s=>e(listingAssessment(s))).join("；")}</small>`:""}</div><div class="tree-actions">${status}${no(archiveAsinKey(p.id))}</div></div>`;
+    const diag=on?badge(label(IC_STATUS_LABELS,a.diagnosis_status),statusTone(a.diagnosis_status)):"";
+    const retry=on&&["failed","needs_config","partial"].includes(a.status)?post("admission_retry",{admission_id:a.id},'<button type="submit">重试诊断</button>'):"";
+    const report=on&&skus.length?'<a href="/products/overview?store='+encodeURIComponent(p.store_key)+'&amp;asin='+encodeURIComponent(p.asin)+'&amp;sku='+encodeURIComponent(skus[0].sku)+'#product-ai">诊断详情</a>':"";
+    return `<div class="tree-leaf" id="item-${e(p.id)}"><div class="tree-name"><strong>${e(p.asin)}</strong><small>${e(p.product_name||"")}</small>${on?`<small>${skus.map(s=>e(listingAssessment(s))).join("；")}</small><small>${diag} ${e(a.reason||"")}</small>`:""}</div><div class="tree-actions">${status}${retry}${report}${no(archiveAsinKey(p.id))}</div></div>`;
   }
   const rootRows=accounts.map(conn=>{
+    const pre=(ctx.p02Preflight||[]).find(x=>x.connection_id===conn.id);
     const shops=ctx.stores.filter(s=>s.connection_id===conn.id),rows=products.filter(p=>p.connection_id===conn.id);
     const rename=`<form method="post" action="/integrations/stores" class="tree-form tree-rename"><input type="hidden" name="action" value="connection_rename"><input type="hidden" name="connection_id" value="${e(conn.id)}"><input type="hidden" name="return_to" value="${e(back)}"><input aria-label="MCP 名称" name="remark_name" value="${e(conn.remark_name)}" required maxlength="80"><button type="submit">保存名称</button></form>`;
     const sync=post("sync_products",{connection_id:conn.id},'<button type="submit">识别店铺与商品</button>');
-    return `<details class="tree-node tree-root" id="mcp-${e(conn.id)}"><summary><div class="tree-name">${rename}</div><div class="tree-actions">${sync}${bulk(rows,conn)}${no(archiveMcpKey(conn.id))}</div></summary><div class="tree-children">${shops.map(shop=>{
+    return `<details class="tree-node tree-root" id="mcp-${e(conn.id)}"><summary><div class="tree-name">${rename}<small>经营数据预检：${e(pre?.note||"等待后台读取工具定义")}</small></div><div class="tree-actions">${sync}${bulk(rows,conn)}${no(archiveMcpKey(conn.id))}</div></summary><div class="tree-children">${shops.map(shop=>{
       const data=rows.filter(p=>p.store_key===shop.store_key),groups=new Map(),others=[];
       for(const p of data) {if(p.identity_verified&&p.identity_type==="child"&&p.parent_asin){const key=p.marketplace_id+"|"+p.parent_asin;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p);}else others.push(p);}
       return `<details class="tree-node tree-shop" id="shop-${e(shop.id)}" ${q.get("shop")===shop.id?"open":""}><summary><div class="tree-name"><strong>${e(shop.name)} · ${e(shop.store_key)}</strong><small>${groups.size} 父 ASIN · ${data.length} 商品</small></div><div class="tree-actions">${bulk(data,conn,shop)}${no(archiveShopKey(shop.id))}</div></summary><div class="tree-children">${[...groups.values()].map(list=>{const p=list[0];return `<details class="tree-node tree-parent"><summary><div class="tree-name"><strong>父 ASIN ${e(p.parent_asin)}</strong><small>${list.length} 子 ASIN</small></div><div class="tree-actions">${bulk(list,conn,shop,p.parent_asin)}${no(archiveParentKey(shop.id,p.marketplace_id,p.parent_asin))}</div></summary><div class="tree-children">${list.map(p=>product(p,shop,conn)).join("")}</div></details>`;}).join("")}${others.map(p=>product(p,shop,conn)).join("")||""}${!data.length?'<p class="p12-mini">暂无商品</p>':""}</div></details>`;
@@ -454,6 +458,7 @@ export async function renderIntegrationPage({url, db, owner, master, modelRows})
     content = pageHead(tab,q,"P12 软件对接中心 · 软件接入","新增及管理外部软件连接。") + `<div class="m5-page" id="p12-root">${parts.w02}${parts.w01}</div>`;
   } else if (tab === "stores") {
     ctx.archiveNumbers=await ensureArchiveNumbers(db,owner);
+    try{ctx.p02Preflight=await icAll(db,"SELECT connection_id,state,note FROM p02_data_preflight WHERE owner_id=?",owner)}catch{ctx.p02Preflight=[]}
     content = pageHead(tab,q,"P12 软件对接中心 · 客户与店铺","") + `<div class="m5-page" id="p12-root"><section class="p12-window" data-window="U05">${productBoard(ctx,q)}</section></div>`;
   } else if (tab === "mapping") {
     const parts = renderMappingTabBase(ctx, q);

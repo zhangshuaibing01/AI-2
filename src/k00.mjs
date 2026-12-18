@@ -648,6 +648,19 @@ async function performQuestionAI(db,owner,f,callModel){
   return finish(state,{logicVersion:2,modules,dataNeeds,needs,terms,dimensions,workflow,matches,gaps,candidates:rows.length,invalid,attempts,matchWarning,requestBudgetNote:requestBudgetNote(plan)});
  }catch(e){return finish("failed",{error:"AI 分析中断，请重试。"});}
 }
+// One missing reusable Q logic per background tick, only after product admission.
+export async function prepareP02QuestionLogicTick(db,makeCaller){
+ const m=await one(db,"SELECT q.owner_id,q.number,q.question FROM p02_diagnosis_questions m JOIN k00_questions q ON q.owner_id=m.owner_id AND q.number=m.question_no AND q.deleted_at IS NULL LEFT JOIN k00_question_ai a ON a.owner_id=q.owner_id AND a.question_no=q.number WHERE (a.question_no IS NULL OR (a.question_snapshot<>q.question AND a.state<>'running')) AND EXISTS(SELECT 1 FROM ic_product_admissions ad WHERE ad.owner_id=q.owner_id AND ad.ops_enabled=1) AND EXISTS(SELECT 1 FROM model_connections mc WHERE mc.owner_id=q.owner_id) ORDER BY q.number LIMIT 1");
+ if(!m)return;
+ await performQuestionAI(db,m.owner_id,new URLSearchParams({number:String(m.number),action:"question_ai_analyze"}),args=>makeCaller(m.owner_id,args));
+ const a=await one(db,"SELECT state,task_no,run_id FROM k00_question_ai WHERE owner_id=? AND question_no=?",m.owner_id,m.number);
+ if(!a||!["gap","partial"].includes(a.state)||a.task_no)return;
+ const generic=await one(db,"SELECT number FROM k00_research_tasks WHERE owner_id=? AND title=?",m.owner_id,"P02 Q"+String(m.number).padStart(6,"0")+" 诊断依据补齐");
+ if(generic)await run(db,"UPDATE k00_question_ai SET task_no=? WHERE owner_id=? AND question_no=? AND run_id=?",generic.number,m.owner_id,m.number,a.run_id);
+ else await performQuestionAI(db,m.owner_id,new URLSearchParams({number:String(m.number),action:"question_ai_research"}),args=>makeCaller(m.owner_id,args));
+ const cfg=await one(db,"SELECT auto_enabled FROM k00_research_settings WHERE owner_id=?",m.owner_id);
+ if(cfg?.auto_enabled)await run(db,"UPDATE k00_research_tasks SET state='running',started_at=unixepoch(),deadline=unixepoch()+3600,note='P02 诊断知识缺口，自动研究',updated_at=unixepoch() WHERE owner_id=? AND state='draft' AND number=(SELECT task_no FROM k00_question_ai WHERE owner_id=? AND question_no=?)",m.owner_id,m.owner_id,m.number);
+}
 async function manageQuestion(db,owner,f){
  const action=f.get("action"),id=Number(f.get("number"));
  if(action==="question_delete"||action==="question_restore"){

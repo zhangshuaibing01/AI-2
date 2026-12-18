@@ -2949,8 +2949,8 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     assert.equal(p12row("SELECT count(*) AS n FROM product_profiles WHERE owner_id=1 AND customer_id='10875965' AND product_key LIKE '6366|B0CHILD002|%'").n,2);
     assert.equal(p12row("SELECT count(*) AS n FROM ic_admission_events WHERE owner_id=1 AND admission_id=? AND event_type='enable'",admChild.id).n,1);
     const diagProg=await postP12('/stores',{action:'diagnosis_progress',admission_id:admChild.id,return_to:'/integrations/stores'});
-    assert.match(p12Loc(diagProg).searchParams.get('p12_msg')||'',/needs_config|待配置/);
-    const admNeeds=p12row("SELECT * FROM ic_product_admissions WHERE id=?",admChild.id); assert.equal(admNeeds.status,'needs_config'); assert.equal(admNeeds.diagnosis_status,'needs_config');
+    assert.match(p12Loc(diagProg).searchParams.get('p12_msg')||'',/queued|准入/);
+    const admNeeds=p12row("SELECT * FROM ic_product_admissions WHERE id=?",admChild.id); assert.equal(admNeeds.status,'initializing'); assert.equal(admNeeds.diagnosis_status,'queued');
     // P02 工作空间按已准入范围过滤（mock erp_listing）
     let ws=await (await req('/workspace',null,cookie)).text();
     assert.match(ws,/B0CHILD002|P12 儿童杯/);
@@ -2982,6 +2982,7 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     assert.match(p12Loc(r).searchParams.get('p12_msg')||'',/部分启用/);
     // 重试诊断：needs_config 后可重试，generation 增加且复用档案
     await postP12('/stores',{action:'diagnosis_progress',admission_id:admChild.id,return_to:'/integrations/stores'});
+    p12run("UPDATE ic_product_admissions SET status='partial',diagnosis_status='partial' WHERE id=?",admChild.id);
     const retryRes=await postP12('/stores',{action:'admission_retry',admission_id:admChild.id,return_to:'/integrations/stores'});
     assert.match(p12Loc(retryRes).searchParams.get('p12_msg')||'',/已重试初始诊断/);
     assert.equal(p12row("SELECT generation FROM ic_product_admissions WHERE id=?",admChild.id).generation,3);
