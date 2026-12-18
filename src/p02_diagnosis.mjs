@@ -29,21 +29,27 @@ export function buildScopedParams(schema,store,asin,window){
  function put(k,v){const p=props[k]||{};let raw=v;
   if(p.type==="array"){const t=p.items?.type;raw=[t==="integer"||t==="number"?Number(v):String(v)];if(raw.some(x=>typeof x==="number"&&!Number.isFinite(x)))return false}
   else if(p.type==="integer"||p.type==="number"){raw=Number(v);if(!Number.isFinite(raw))return false}
-  else if(p.type==="string"||!p.type)raw=String(v);else return false;
+  else if(p.type==="string"||!p.type)raw=String(v);else if(p.type==="boolean"&&typeof v==="boolean")raw=v;else return false;
   if(p.enum&&!p.enum.includes(raw))return false;
   out[k]=raw;selected.add(k);return true}
- for(const [kind,keys] of Object.entries(fields)){const key=keys.find(k=>Object.hasOwn(props,k));if(!key||!put(key,kind==="store"?store:kind==="asin"?asin:kind==="start"?window.start:window.end))return null}
+ for(const [kind,keys] of Object.entries(fields)){const key=keys.find(k=>Object.hasOwn(props,k));if(kind==="asin"&&!key&&props.search_field?.enum?.includes("asin")&&props.search_value?.type==="array"){if(!put("search_field","asin")||!put("search_value",asin))return null;continue}if(!key||!put(key,kind==="store"?store:kind==="asin"?asin:kind==="start"?window.start:window.end))return null}
  for(const k of ["offset","page","page_no","pageNum","length","limit","pageSize","page_size"]){if(Object.hasOwn(props,k)){if(!put(k,["page","page_no","pageNum"].includes(k)?1:k==="offset"?0:20))return null}}
+ if(Object.hasOwn(out,"search_value")){
+  // Observed Lingxing schema: force ASIN summary, store dimension, explicit USD and purchase-date window.
+  for(const [k,v] of Object.entries({summary_field:"asin",summary_field_level1:"asin",summary_field_level2:"",turn_on_summary:0,date_type:"purchase",date_range_type:0,currency_code:"USD",query_order_profit:true,date_view_order_type:0})){
+   if(Object.hasOwn(props,k)&&!put(k,v))return null;
+  }
+ }
  if(array(schema.required).some(k=>!selected.has(k)))return null;
  return out;
 }
-const aliases={units:["units","volume","sales_volume","order_quantity","sales_quantity"],revenue:["sales_amount","sales_revenue","revenue","amount"],ad_spend:["ad_spend","advertising_spend","ads_spend","spend"],sessions:["sessions","session_count"],profit:["net_profit","profit","gross_profit"],orders:["orders","order_count"],rank:["bsr","small_rank"]};
+const aliases={units:["units","volume","sales_volume","order_quantity","sales_quantity"],revenue:["sales_amount","sales_revenue","revenue","amount"],ad_spend:["ad_spend","advertising_spend","ads_spend","spend"],sessions:["sessions","session_count"],profit:["net_profit","profit","gross_profit"],orders:["orders","order_count","order_num"],rank:["bsr","small_rank"]};
 // Accept an exact single ASIN/store aggregate only. Do not sum unknown rows or fill missing metrics with zero.
 export function extractPerformance(payload,store,asin,window){
  const data=payload?.data?.data??payload?.data??payload;
  const rows=Array.isArray(data)?data:Array.isArray(data?.list)?data.list:Array.isArray(data?.records)?data.records:Array.isArray(data?.rows)?data.rows:data?.asin?[data]:[];
  if(rows.length!==1||Number(data?.total??payload?.data?.total??rows.length)>1)return null;
- const r=rows[0],s=r.sid??r.store_id??r.shop_id;
+ const r=rows[0],s=r.sid??r.store_id??r.storeId??r.shop_id??(Array.isArray(r.sids)&&r.sids.length===1?r.sids[0]:r.sids);
  if(String(r.asin??r.ASIN??"").toUpperCase()!==asin.toUpperCase()||String(s??"")!==String(store))return null;
  if(r.start_date&&String(r.start_date).slice(0,10)!==window.start||r.end_date&&String(r.end_date).slice(0,10)!==window.end||r.date||r.day)return null;
  const values={};for(const [metric,keys] of Object.entries(aliases)){const key=keys.find(k=>Object.hasOwn(r,k)&&num(r[k])!==null);if(key)values[metric]={field:key,value:num(r[key])}}
@@ -52,7 +58,7 @@ export function extractPerformance(payload,store,asin,window){
 }
 async function preflight(db,conn,master,open=icMcpOpen,force=false){
  const old=await one(db,"SELECT * FROM p02_data_preflight WHERE owner_id=? AND connection_id=? AND tool_id=?",conn.owner_id,conn.id,TOOL);
- if(!force&&old&&old.checked_at>Date.now()/1000-86400)return old;
+ if(!force&&old&&old.checked_at>Date.now()/1000-86400&&(old.state!=="blocked"||!buildScopedParams(parse(old.schema_json,{}),"123","B000000000",perfWindows()[0])))return old;
  let state="blocked",note="未识别工具",schema={};
  try{
   const cred=await icConnectionCreds(db,conn.owner_id,master,conn);
@@ -60,7 +66,7 @@ async function preflight(db,conn,master,open=icMcpOpen,force=false){
   const found=await mcp.call("search",{toolId:TOOL});const d=found?.data?.data??found?.data??{};
   schema=typeof d.inputSchema==="string"?parse(d.inputSchema,{}):d.inputSchema||{};
   if(d.toolType!=="read")note="实际工具未声明只读，禁止调用";
-  else if(!buildScopedParams(schema,"123","B000000000",perfWindows()[0]))note="实际工具参数需要进一步映射，不能保证店铺/ASIN/周期隔离";
+  else if(!buildScopedParams(schema,"123","B000000000",perfWindows()[0]))note="实际工具参数未通过本版范围校验，待进一步映射";
   else {state="ready";note="只读工具及店铺/ASIN/日期参数预检通过，待真实样本返回校验"}
   if(d.toolType==="read"){
    const existing=await one(db,"SELECT id,schema_hash FROM ic_interface_tools WHERE owner_id=? AND connection_id=? AND tool_id=?",conn.owner_id,conn.id,TOOL);
@@ -274,7 +280,7 @@ export async function runP02DiagnosisTick(db,caller,master,{open=icMcpOpen,colle
  if(!r)r=await initRun(db);
  if(!r){
   if(preflightIdle&&master){
-   const conn=await one(db,"SELECT c.* FROM ic_connections c WHERE c.source_type='lingxing_mcp' AND c.config_status='enabled' AND c.auth_status='valid' AND NOT EXISTS(SELECT 1 FROM p02_data_preflight p WHERE p.owner_id=c.owner_id AND p.connection_id=c.id AND p.tool_id=?) ORDER BY c.updated_at LIMIT 1",TOOL);
+   const conn=await one(db,"SELECT c.* FROM ic_connections c WHERE c.source_type='lingxing_mcp' AND c.config_status='enabled' AND c.auth_status='valid' AND (NOT EXISTS(SELECT 1 FROM p02_data_preflight p WHERE p.owner_id=c.owner_id AND p.connection_id=c.id AND p.tool_id=?) OR EXISTS(SELECT 1 FROM p02_data_preflight p WHERE p.owner_id=c.owner_id AND p.connection_id=c.id AND p.tool_id='query_product_performance_asin_lists' AND p.state='blocked' AND p.note='实际工具参数需要进一步映射，不能保证店铺/ASIN/周期隔离' AND json_type(p.schema_json,'$.properties.search_value')='object' AND json_type(p.schema_json,'$.properties.search_field')='object' AND p.checked_at<unixepoch()-60)) ORDER BY c.updated_at LIMIT 1",TOOL);
    if(conn)await preflight(db,conn,master,open);
   }
   return;

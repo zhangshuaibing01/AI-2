@@ -28,6 +28,10 @@ test("P02 scoped tool metadata and response must explicitly identify requested A
  const w={start:"2026-11-01",end:"2026-11-30"};
  const schema={properties:{sids:{type:"array",items:{type:"integer"}},asin:{type:"string"},start_date:{type:"string"},end_date:{type:"string"},offset:{type:"integer"}},required:["sids","asin","start_date","end_date"]};
  assert.deepEqual(buildScopedParams(schema,"7","A",w),{sids:[7],asin:"A",start_date:w.start,end_date:w.end,offset:0});
+ const actual={properties:{sids:{type:"string"},search_field:{type:"string",enum:["asin","msku"]},search_value:{type:"array"},start_date:{type:"string"},end_date:{type:"string"},offset:{type:"integer"},length:{type:"integer"},summary_field:{type:"string",enum:["asin","sku"]},currency_code:{type:"string"},date_type:{type:"string",enum:["purchase","settlement"]},query_order_profit:{type:"boolean"}},required:["offset","length"]};
+ const bound=buildScopedParams(actual,"7","A",w);
+ assert.deepEqual(bound.search_value,["A"]);assert.equal(bound.search_field,"asin");assert.equal(bound.sids,"7");assert.equal(bound.currency_code,"USD");assert.equal(bound.summary_field,"asin");assert.equal(bound.query_order_profit,true);
+
  assert.equal(buildScopedParams({...schema,required:[...schema.required,"unknown"]},"7","A",w),null);
  assert.equal(extractPerformance({data:{list:[{asin:"A",sid:8,units:0}]}},7,"A",w),null);
  assert.equal(extractPerformance({data:{list:[{asin:"A",units:0}]}},7,"A",w),null);
