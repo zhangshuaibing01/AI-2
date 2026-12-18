@@ -272,6 +272,63 @@ const shellStyle = `
 @media(max-width:1150px){.p02-overview .product-layout{grid-template-columns:220px minmax(0,1fr);gap:12px}.p02-overview .identity-body{grid-template-columns:1fr}.p02-overview .identity-actions{grid-column:1;grid-row:auto;justify-content:flex-start}.p02-overview .identity-body h2{font-size:20px}}
 @media(max-width:760px){.p02-overview .product-layout,.p02-overview .product-layout.directory-collapsed{grid-template-columns:minmax(0,1fr)}.p02-overview .product-side{position:static}.p02-overview .product-directory{max-height:38vh}.p02-overview .directory-collapsed .directory-toolbar button{writing-mode:horizontal-tb}.p02-overview .product-identity{grid-template-columns:60px minmax(0,1fr);padding:14px!important;gap:10px}.p02-overview .identity-image{width:60px;height:60px}.p02-overview .product-overview{padding:14px!important}}
 
+
+/* Compact product directory shared by the product workspace only. */
+[data-product-workspace] .product-layout:has(>.directory-compact){grid-template-columns:248px minmax(0,1fr)}
+[data-product-workspace] .product-layout.directory-collapsed:has(>.directory-compact){grid-template-columns:44px minmax(0,1fr)}
+[data-product-workspace] .directory-compact{position:sticky;top:12px;display:flex;flex-direction:column;gap:0;align-self:start;min-width:0;max-height:calc(100vh - 28px);padding:12px 10px!important;background:#fff;border:1px solid #dce5ef;border-radius:12px;box-shadow:0 2px 8px #182b4208;overflow:hidden}
+[data-product-workspace] .directory-compact .directory-toolbar{margin:0 0 10px;padding:0 2px;display:flex;align-items:center;justify-content:space-between;gap:5px}
+[data-product-workspace] .directory-compact .directory-toolbar h2{font-size:15px;font-weight:700;line-height:1.4;margin:0;white-space:nowrap;color:#243b55}
+[data-product-workspace] .directory-compact .directory-collapse{display:flex;align-items:center;gap:4px;background:#f2f6fb;border:1px solid #dce6f2;border-radius:6px;padding:3px 6px;color:#365b87;font-size:11px;line-height:1.4;cursor:pointer;white-space:nowrap}
+[data-product-workspace] .directory-compact .directory-collapse>span:first-child{font-size:17px;line-height:12px}
+[data-product-workspace] .directory-compact .directory-scope{display:flex;align-items:center;justify-content:space-between;gap:7px;padding:9px 8px;background:#f5f8fc;border-radius:8px;margin-bottom:10px;min-width:0}
+[data-product-workspace] .directory-compact .directory-scope>div{min-width:0;flex:1}
+[data-product-workspace] .directory-compact .directory-scope strong,[data-product-workspace] .directory-compact .directory-scope small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+[data-product-workspace] .directory-compact .directory-scope strong{font-size:12px;color:#2a4059}
+[data-product-workspace] .directory-compact .directory-scope small{font-size:10px;color:#64778d;margin-top:2px}
+[data-product-workspace] .directory-compact .directory-total{flex:none;color:#315b91;background:#e8eff9;border-radius:5px;padding:4px 6px;font-size:11px;font-weight:600;white-space:nowrap}
+[data-product-workspace] .directory-compact .directory-filters{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin:0 0 10px;align-items:center}
+[data-product-workspace] .directory-compact .directory-filters label{margin:0;display:block;min-width:0}
+[data-product-workspace] .directory-compact .directory-sr{position:absolute;width:1px;height:1px;margin:-1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+[data-product-workspace] .directory-compact .directory-filters input,[data-product-workspace] .directory-compact .directory-filters select{box-sizing:border-box;width:100%;min-width:0;height:31px;margin:0;padding:5px 7px;border:1px solid #d6e1ed;border-radius:6px;font:inherit;font-size:12px;color:#253950;background:#fff}
+[data-product-workspace] .directory-compact .directory-submit{border:0;border-radius:6px;background:#28558f;color:white;font-size:12px;font-weight:600;min-height:31px;padding:6px 10px;cursor:pointer}
+[data-product-workspace] .directory-compact .directory-reset{text-align:center;color:#526d90;font-size:12px;text-decoration:none;padding:5px 4px;white-space:nowrap}
+[data-product-workspace] .directory-compact .directory-list-head{display:flex;align-items:center;justify-content:space-between;gap:5px;padding:10px 2px 8px;border-top:1px solid #e4eaf2;font-size:12px;color:#63768c;flex:none}
+[data-product-workspace] .directory-compact .directory-list-head strong{color:#293f59;font-size:12px}
+[data-product-workspace] .directory-compact .product-directory{flex:1;min-height:64px;max-height:none;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#cfdae8 transparent;padding:0 1px 0 0!important;margin:0!important;border:0!important;box-shadow:none!important}
+[data-product-workspace] .directory-compact .directory-group{border:0;margin:0 0 8px;min-width:0}
+[data-product-workspace] .directory-compact .directory-group>summary{display:block;position:relative;padding:8px 7px 8px 20px!important;background:#edf3fb;border:1px solid #e1eaf5;border-radius:7px;color:#315a8a;list-style:none;cursor:pointer;overflow:hidden;margin:0}
+[data-product-workspace] .directory-compact .directory-group>summary::-webkit-details-marker{display:none}
+[data-product-workspace] .directory-compact .directory-group>summary::before{content:"›";position:absolute;left:7px;top:8px;font-size:16px;line-height:16px;font-weight:700;transition:transform .15s}
+[data-product-workspace] .directory-compact .directory-group[open]>summary::before{transform:rotate(90deg)}
+[data-product-workspace] .directory-compact .directory-group-title{display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:0}
+[data-product-workspace] .directory-compact .directory-group-title strong{min-width:0;font-size:12px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+[data-product-workspace] .directory-compact .directory-group-count{flex:none;background:#fff;color:#3f648d;border:1px solid #d7e3f0;border-radius:5px;padding:0 5px;font-size:11px;line-height:16px}
+[data-product-workspace] .directory-compact .directory-group>summary small{display:block;font-size:10px;line-height:1.4;color:#667b94;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:3px 0 0}
+[data-product-workspace] .directory-compact .product-group-items{margin:3px 0 0 7px;padding:0 0 0 6px;border-left:1px solid #dce5ef;min-width:0}
+[data-product-workspace] .directory-compact .product-item.directory-row{position:relative;display:block;min-width:0;margin:0;padding:8px 7px 7px;border:1px solid transparent;border-bottom-color:#eef2f7;border-radius:5px;background:#fff;text-decoration:none;box-shadow:none;line-height:1.3}
+[data-product-workspace] .directory-compact .product-item.directory-row::before{content:"";position:absolute;left:-7px;top:18px;width:6px;height:1px;background:#dce5ef}
+[data-product-workspace] .directory-compact .product-item.directory-row:hover{background:#f5f8fc;border-color:#dbe7f4}
+[data-product-workspace] .directory-compact .product-item.directory-row.current{background:#eaf2ff;border-color:#c8dcf6;box-shadow:inset 3px 0 #386eae}
+[data-product-workspace] .directory-compact .directory-row-name{font-size:12px;font-weight:600;line-height:1.4;margin:0 0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;color:#223b57}
+[data-product-workspace] .directory-compact .directory-row-meta{display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:0}
+[data-product-workspace] .directory-compact .directory-asin{font-size:10px;color:#64788e;line-height:1.4;letter-spacing:.02em;min-width:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+[data-product-workspace] .directory-compact .directory-row-tags{display:flex;align-items:center;gap:3px;flex:none;white-space:nowrap}
+[data-product-workspace] .directory-compact .directory-type,[data-product-workspace] .directory-compact .directory-focus,[data-product-workspace] .directory-compact .directory-tag-count{font-size:10px;line-height:14px;border-radius:3px;padding:0 3px;color:#61738b;background:#f0f3f7}
+[data-product-workspace] .directory-compact .directory-focus{background:#fff2ce;color:#895d12}
+[data-product-workspace] .directory-compact .directory-tag-count{color:#42618c;background:#e9f0fa}
+[data-product-workspace] .directory-compact .directory-help{border-top:1px solid #e6edf5;margin:9px 0 0;padding:8px 2px 0;font-size:10px;line-height:1.5;color:#78899c;flex:none}
+[data-product-workspace] .directory-compact .directory-help summary{cursor:pointer}
+[data-product-workspace] .directory-compact .directory-help p{margin:4px 0 0}
+[data-product-workspace] .directory-compact .directory-warning{margin:4px 0;color:#865b24;font-size:11px}
+[data-product-workspace] .directory-compact :is(a,button,input,select,summary):focus-visible{outline:2px solid #3e76b8;outline-offset:1px}
+[data-product-workspace] .directory-collapsed .directory-compact{padding:6px 4px!important;max-height:none}
+[data-product-workspace] .directory-collapsed .directory-compact>:not(.directory-toolbar),[data-product-workspace] .directory-collapsed .directory-compact .directory-toolbar h2{display:none}
+[data-product-workspace] .directory-collapsed .directory-compact .directory-toolbar{margin:0;justify-content:center;padding:0}
+[data-product-workspace] .directory-collapsed .directory-compact .directory-collapse{flex-direction:column;gap:6px;writing-mode:horizontal-tb;padding:5px;width:30px}
+[data-product-workspace] .directory-collapsed .directory-compact .directory-collapse-word{writing-mode:vertical-rl}
+@media(max-width:760px){[data-product-workspace] .product-layout:has(>.directory-compact),[data-product-workspace] .product-layout.directory-collapsed:has(>.directory-compact){grid-template-columns:minmax(0,1fr)}[data-product-workspace] .directory-compact{position:static;max-height:52vh}[data-product-workspace] .directory-compact .product-directory{max-height:32vh}[data-product-workspace] .directory-collapsed .directory-compact .directory-collapse{width:auto;flex-direction:row}[data-product-workspace] .directory-collapsed .directory-compact .directory-collapse-word{writing-mode:horizontal-tb}}
+
 ${KW_CSS}
 ${PP_CSS}
 ${INV_CSS}
@@ -2602,30 +2659,37 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   const directoryGroupsHtml = directoryGroups.map(group => {
     const items = group.shown.map(product => {
       const ref = productRef(product), itemType = productTypeInfo(product), isCurrent = selectedRef === ref;
-      const tags = (product.tags || []).map(tag => `<span class="status-tag small">${escapeText(tag)}</span>`).join("");
-      return `<a class="product-item${isCurrent ? " current" : ""}"${isCurrent ? ' aria-current="page"' : ""} href="${escapeText("/products/" + view.active[0] + "?" + productHref(product, "").slice(1))}">
-        <strong>${escapeText(productDisplayTitle(product))}</strong>
-        <span class="item-badges"><span class="status-tag small">${escapeText(itemType.short)}</span>${marks.has(ref) ? '<span class="status-tag small warn">重点</span>' : ""}${tags}</span>
-        <small>ASIN ${escapeText(product.asin)} · SKU ${escapeText(product.sku)} · FNSKU ${escapeText(product.fnsku || "待核实")}</small>
+      const name = productDisplayTitle(product);
+      const tags = product.tags || [];
+      const isMarked = marks.has(ref);
+      const fullIdentity = [name, "类型：" + itemType.label, "ASIN " + product.asin, "SKU " + product.sku, "FNSKU " + (product.fnsku || "待核实"), ...(isMarked ? ["重点运营产品"] : []), ...(tags.length ? ["标签：" + tags.join("、")] : [])].join("\n");
+      return `<a class="product-item directory-row${isCurrent ? " current" : ""}"${isCurrent ? ' aria-current="page"' : ""} title="${escapeText(fullIdentity)}" href="${escapeText("/products/" + view.active[0] + "?" + productHref(product, "").slice(1))}">
+        <strong class="directory-row-name">${escapeText(name)}</strong>
+        <span class="directory-row-meta"><small class="directory-asin">${escapeText(product.asin)}</small><span class="directory-row-tags"><span class="directory-type">${escapeText(itemType.short)}</span>${isMarked ? '<span class="directory-focus" title="重点运营产品">重点</span>' : ""}${tags.length ? `<span class="directory-tag-count" title="${escapeText(tags.join("、"))}">+${tags.length}标签</span>` : ""}</span></span>
       </a>`;
     }).join("");
-    return `<details class="product-group" open><summary><strong>${group.parentAsin ? "父 ASIN " + escapeText(group.parentAsin) : "父子关系待识别"}</strong><small>${escapeText(group.storeName)} · ${group.shown.length} 个产品</small></summary><div class="product-group-items">${items}</div></details>`;
+    return `<details class="product-group directory-group" open><summary><span class="directory-group-title"><strong>${group.parentAsin ? "父 ASIN " + escapeText(group.parentAsin) : "父子关系待识别"}</strong><span class="directory-group-count">${group.shown.length}</span></span><small title="${escapeText(group.storeName)}">${escapeText(group.storeName)}</small></summary><div class="product-group-items">${items}</div></details>`;
   }).join("");
   const directoryFilters = `<form class="directory-filters" method="get" action="${escapeText(url.pathname)}">
     ${selected ? `<input type="hidden" name="store" value="${escapeText(selected.storeId)}"><input type="hidden" name="asin" value="${escapeText(selected.asin)}"><input type="hidden" name="sku" value="${escapeText(selected.sku)}">` : ""}
-    <label>搜索名称 / ASIN / SKU / FNSKU<input type="search" name="q" maxlength="100" value="${escapeText(directoryQuery)}" placeholder="搜索人工名称、ASIN、SKU、FNSKU"></label>
-    <label>产品标签筛选（W03）<select name="tag"><option value="">全部标签</option>${allTags.map(tag => `<option value="${escapeText(tag)}"${directoryTag === tag ? " selected" : ""}>${escapeText(tag)}</option>`).join("")}</select></label>
-    <div class="directory-actions"><button type="submit">搜索 / 筛选</button><a href="${escapeText(selected ? productHref(selected, url.pathname) : url.pathname)}">清除</a></div>
+    <label class="directory-search"><span class="directory-sr">搜索名称 / ASIN / SKU / FNSKU</span><input type="search" name="q" maxlength="100" value="${escapeText(directoryQuery)}" placeholder="搜索商品 / ASIN" title="支持名称、ASIN、SKU、FNSKU"></label>
+    <button type="submit" class="directory-submit">筛选</button>
+    <label class="directory-tag-filter"><span class="directory-sr">产品标签筛选（W03）</span><select name="tag"><option value="">全部标签</option>${allTags.map(tag => `<option value="${escapeText(tag)}"${directoryTag === tag ? " selected" : ""}>${escapeText(tag)}</option>`).join("")}</select></label>
+    <a class="directory-reset" href="${escapeText(selected ? productHref(selected, url.pathname) : url.pathname)}">清除</a>
   </form>`;
   const empty = !scope.customer ? "无法获取有效授权范围，请检查领星连接。" : !products.length ? (selectedStore ? "该店铺暂无已核实 ASIN 与 SKU 的商品。" : "当前授权范围暂无已核实产品，或尚未同步产品目录。") : "未找到匹配搜索或标签筛选的产品。";
-  const directoryTitle = selectedStore ? selectedStore.name : (scope.customer ? `全部美国站店铺（${products.length} 个产品）` : "暂无授权");
-  const directory = `<aside class="product-side"><div class="directory-toolbar"><h2>产品目录 W04</h2><button type="button" class="link-button" data-toggle-directory aria-expanded="true" aria-controls="product-directory">收起目录</button></div>
-    <p class="field-note">${escapeText(scope.customer ? scope.customer.name : "未授权")} · ${escapeText(directoryTitle)}</p>${directoryFilters}
-    <details class="card product-directory" id="product-directory" open><summary>产品树（按客户 / 店铺 / 父 ASIN 分组）</summary>
+  const directoryTitle = selectedStore ? selectedStore.name : (scope.customer ? "全部美国站店铺" : "暂无授权");
+  const directoryShown = directoryGroups.reduce((sum, group) => sum + group.shown.length, 0);
+  const directory = `<aside class="product-side directory-compact"><div class="directory-toolbar"><h2>产品目录 W04</h2><button type="button" class="link-button directory-collapse" data-toggle-directory aria-expanded="true" aria-controls="product-directory" aria-label="收起目录" title="收起目录"><span aria-hidden="true">‹</span><span class="directory-collapse-word">收起</span></button></div>
+    <div class="directory-scope"><div><strong title="${escapeText(scope.customer ? scope.customer.name : "未授权")}">${escapeText(scope.customer ? scope.customer.name : "未授权")}</strong><small title="${escapeText(directoryTitle)}">${escapeText(directoryTitle)}</small></div><span class="directory-total" title="当前范围产品数">${products.length} 个产品</span></div>
+    ${directoryFilters}
+    <div class="directory-list-head"><strong>父体分组</strong><span>${directoryGroups.length} 组 · ${directoryShown} 个</span></div>
+    <div class="product-directory" id="product-directory" role="navigation" aria-label="产品目录（按客户、店铺、父 ASIN 分组）">
       ${directoryGroupsHtml || `<p class="empty-state">${escapeText(empty)}</p>`}
-      ${scope.productsIncomplete ? "<p class=\"field-note\">商品目录仅显示已读取部分，后续商品待接入。</p>" : ""}
-      <p class="field-note">父子关系以来源 Parent ASIN 为依据；缺失关系标为待识别，不推断为独立 ASIN，不补造父体 FNSKU。</p>
-    </details></aside>`;
+    </div>
+    ${scope.productsIncomplete ? "<p class=\"directory-warning field-note\">商品目录仅显示已读取部分，后续商品待接入。</p>" : ""}
+    <details class="directory-help"><summary>父子关系与标识说明</summary><p>父子关系以来源 Parent ASIN 为依据；缺失关系标为待识别，不推断为独立 ASIN，不补造父体 FNSKU。悬停商品名称可查看完整名称、SKU、FNSKU 与标签；点击商品可查看产品详情。</p></details>
+  </aside>`;
 
   let sections = "";
   let p03Overlays = "";
@@ -2827,7 +2891,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     },30000);
     var dir=document.getElementById("product-directory");
     var toggle=document.querySelector("[data-toggle-directory]");
-    if(dir&&toggle){toggle.addEventListener("click",function(){if(root.classList.contains("p02-overview")){var collapsed=root.querySelector(".product-layout").classList.toggle("directory-collapsed");toggle.textContent=collapsed?"展开目录":"收起目录";toggle.setAttribute("aria-expanded",String(!collapsed));}else{dir.open=!dir.open;toggle.textContent=dir.open?"收起目录":"展开目录";toggle.setAttribute("aria-expanded",String(dir.open));}}); }
+    if(dir&&toggle){toggle.addEventListener("click",function(){var collapsed=root.querySelector(".product-layout").classList.toggle("directory-collapsed");toggle.querySelector("span:first-child").textContent=collapsed?"›":"‹";toggle.querySelector(".directory-collapse-word").textContent=collapsed?"展开":"收起";toggle.setAttribute("aria-expanded",String(!collapsed));toggle.setAttribute("aria-label",collapsed?"展开目录":"收起目录");toggle.title=collapsed?"展开目录":"收起目录";});}
     var form=document.getElementById("product-analysis-form");
     if(form){form.addEventListener("submit",function(){var btn=form.querySelector("button[type=submit]");if(btn&&!btn.disabled){btn.disabled=true;btn.textContent="正在调用模型分析，请稍候（最长约 45 秒）…";}});}
   })();
