@@ -129,3 +129,26 @@ test("SIF actual daily objects: preserve score zero, exclude nulls, calculate BS
  assert.equal(r.values.bsr["近30天"].median,11);
  assert.equal(r.values.dealPrice["近30天"].mean,10);
 });
+
+test("P02 completes the analysis with confirmed sales comparisons while retaining uncertain conclusions",async()=>{
+ const {sql,db}=fixture();
+ const windows=diagnosisWindows(new Date("2026-12-18T12:00:00Z"));
+ const collect=async(_db,a)=>{
+  const perfs=windows.map((window,i)=>({id:a.asin+":PERF"+(i+1),window,values:{units:{field:"volume",value:i===0?598:i===1?121:100,verified:true,unit:"件",currency:"USD"},revenue:{field:"amount",value:2000,verified:true,currency:"USD"}}}));
+  return {asin:a.asin,requested:12,perfs,evidence:perfs,gaps:["净利润尚未核验"]};
+ };
+ const call=async(_owner,args)=>({ok:true,data:{stage:"待判定",state:"近期销量增长",direction:"优化后投入",reason:"真实等长区间对比",evidence_ids:["B000000001:PERF1","B000000001:PERF2"],knowledge_refs:[],next:["核对净利润"]}});
+ await queueP02Analysis(db,1,"a1","product");
+ for(let i=0;i<3;i++)await runP02DiagnosisTick(db,call,null,{collect,preflightIdle:false});
+ const run=sql.prepare("SELECT state,note FROM p02_diagnosis_runs").get();
+ assert.equal(run.state,"complete");assert.match(run.note,/候选结论待补证/);
+ const rep=JSON.parse(sql.prepare("SELECT report_json FROM p02_analysis_documents").get().report_json);
+ assert.equal(rep.assessmentStatus,"provisional");assert.equal(rep.dataCoverage.received,12);assert.equal(rep.stage,"待判定");
+ assert.match(rep.stageCandidate,/历史已售/);assert.equal(rep.stateCandidate,"近期销量增长");
+ assert.equal(rep.direction,"暂不判定");assert.equal(rep.directionCandidate,"优化后投入");assert.deepEqual(rep.nextCandidate,["核对净利润"]);assert.deepEqual(rep.next,[]);
+ const q={customerId:"customer",storeId:"7",asin:"B000000001",connectionName:"MCP"};
+ assert.match(await renderP02Diagnosis(db,1,q),/候选 · 优化后投入/);
+ assert.match(await renderP02Documents(db,1,q),/候选建议/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM plan_drafts").get().n,0);
+ sql.close();
+});
