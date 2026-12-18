@@ -16,3 +16,6 @@
 ## 阶段资料归档位置
 
 完整业务规范：[ market-spec.md ](P04_MARKET_COMPETITION/market-spec.md)（唯一有效正文，原版本及业务内容不变）。原视觉与交互参考：[market-reference.html](../../01_DASHBOARD/design/02_产品运营中心/02_市场与竞品/market-reference.html)、[market-reference.svg](../../01_DASHBOARD/design/02_产品运营中心/02_市场与竞品/market-reference.svg)；`public/studio/` 对应预览保持原位。后续具体任务、实施记录、测试和验收按本阶段归档至 `00_PROJECT/STAGES/P04_MARKET_COMPETITION/`，不在旧设计目录重复维护规范。
+
+## 2026-12-18 父体竞品工作区重建
+首屏优先输入竞品 ASIN；父 ASIN 统一竞品档案、同父体子 ASIN 共享；商品快照和一键更新以 [P04_PARENT_COMPETITOR_WORKSPACE.md](P04_MARKET_COMPETITION/P04_PARENT_COMPETITOR_WORKSPACE.md) 为当前实现增量规范。原有市场与 AI 深度功能保留在分析折叠区及详情。

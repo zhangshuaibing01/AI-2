@@ -18,6 +18,7 @@ const modules = [
   "plans.mjs",
   "p03_phase2.mjs",
   "market.mjs",
+  "p04_competitors.mjs",
   "market_ai.mjs",
   "keywords.mjs",
   "keywords_ui.mjs",
@@ -127,6 +128,9 @@ console.log("P12 SIF schema verified");
 const p02ManualSql=await readFile("migrations/0032_p02_manual_analysis.sql","utf8");
 const p02ManualMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:p02ManualSql})});
 if(!p02ManualMigration.ok||!(await p02ManualMigration.json()).success)throw Error("P02 manual analysis migration failed");
+const p04SnapshotSql=await readFile("migrations/0033_p04_competitor_snapshot.sql","utf8");
+const p04SnapshotMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:p04SnapshotSql})});
+if(!p04SnapshotMigration.ok||!(await p04SnapshotMigration.json()).success)throw Error("P04 competitor snapshot migration failed");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

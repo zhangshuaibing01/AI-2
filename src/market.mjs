@@ -1,4 +1,5 @@
 // P04 市场与竞品：市场范围版本、竞品关联与人工观测、确定性需求/价格带/同口径比较、基础趋势、市场预警、AI 市场分析/发现竞品/深度分析与预测。
+import {loadCompetitorSnapshots, parseCompetitorAsins, refreshCompetitors, renderCompetitorWorkspace} from "./p04_competitors.mjs";
 import {MARKET_REPORT_TYPES, DISCOVERY_STATUS, normalizeMarketReport, normalizeDeepReport, normalizeDiscovery, buildMarketPrompt, buildDiscoveryPrompt, buildKeywordPrompt, buildListingPrompt, buildRhythmPrompt, buildAlertPrompt, buildTrendNodePrompt, renderMarketReport, renderDeepReport, renderForecasts} from "./market_ai.mjs";
 
 export const MARKET_CATEGORIES = {direct:"直接竞品", target:"目标竞品", potential:"潜在竞品"};
@@ -726,7 +727,7 @@ function modelNameError(rows, model) {
   return "";
 }
 
-export async function handleP04Action({db, owner, scope, product, customerName = "", form, ownAsins = [], callModel = null, modelRows = []}) {
+export async function handleP04Action({db, owner, scope, product, customerName = "", form, ownAsins = [], callModel = null, modelRows = [], master = null}) {
   const action = String(form.get("action") || "").trim();
   const period = formPeriod(form);
   const baseParams = () => periodParams(period);
@@ -737,6 +738,28 @@ export async function handleP04Action({db, owner, scope, product, customerName =
     return await oneRow(db, "SELECT * FROM market_competitors WHERE id=? AND owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=?", id, ...selfArgs(owner, scope));
   };
   if (!action) return fail("缺少操作类型。");
+
+  if (action === "competitor_quick_add") {
+    let asins;
+    try { asins=parseCompetitorAsins(form.get("asins")); } catch(error) { return fail(error.message); }
+    const ownSet=new Set([product?.asin,product?.parentAsin,scope.asin,...ownAsins].filter(Boolean).map(normalizeAsin));
+    if(asins.some(asin=>ownSet.has(asin))) return fail("输入中包含自身产品或父子 ASIN，请删除后重试。");
+    const existing=await allRows(db,"SELECT asin FROM market_competitors WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND monitor_status!='removed'",...selfArgs(owner,scope));
+    const seen=new Set(existing.map(c=>c.asin));let added=0;
+    for(const asin of asins){
+      if(seen.has(asin))continue;
+      const result=await handleP04Action({db,owner,scope,product,customerName,ownAsins,form:new URLSearchParams({...baseParams(),action:"competitor_add",asin,internal_name:asin,category:"direct",watch_level:"normal"})});
+      if(result.params?.error)return fail(`已添加 ${added} 个；${result.params.error}`);
+      added++;
+    }
+    return ok({mc_notice:`已添加 ${added} 个竞品，跳过 ${asins.length-added} 个已存在 ASIN。点击一键更新获取 SIF 商品数据。`},"#mc-workspace");
+  }
+  if(action==="competitor_refresh"){
+    const id=trimField(form,"id",80);
+    if(id&&!(await scopedCompetitor(id)))return fail("竞品不存在或不在当前父 ASIN 授权范围。");
+    const result=await refreshCompetitors({db,owner,scope,master,ids:id?[id]:null});
+    return result.updated?ok({mc_notice:result.message},"#mc-workspace"):fail(result.message);
+  }
 
   if (action === "scope_save") {
     const latest = await latestScope(db, owner, scope);
@@ -852,7 +875,7 @@ export async function handleP04Action({db, owner, scope, product, customerName =
     if (!Object.hasOwn(METRICS, metric)) return fail("指标类型无效。", {m4_panel:"data"});
     let comp = null;
     let subjectType = "self";
-    let subjectAsin = product?.asin || "";
+    let subjectAsin = scope.asin || product?.asin || "";
     let subjectLabel = `自身（${productLabel(product)}）`;
     if (subjectRaw && subjectRaw !== "self") {
       comp = await scopedCompetitor(subjectRaw);
@@ -979,7 +1002,7 @@ export async function handleP04Action({db, owner, scope, product, customerName =
       ].join("\n").slice(0, 2000);
       await runDb(db, `INSERT INTO tasks(id,owner_id,title,instructions,priority,planned_day,status,customer_id,customer_name,store_id,store_name,product_ref,executor,analysis_json)
         VALUES(?,?,?,?,2,?,'pending',?,?,?,?,?,'human','')`,
-        taskId, owner, title, instructions, plannedDay, scope.customerId, customerName || "", scope.storeId, product?.storeName || "", `${scope.storeId}|${scope.asin}|${scope.sku}`);
+        taskId, owner, title, instructions, plannedDay, scope.customerId, customerName || "", scope.storeId, product?.storeName || "", `${scope.storeId}|${product?.asin || scope.asin}|${product?.sku || scope.sku}`);
       await runDb(db, "INSERT INTO task_events(id,owner_id,task_id,event_type,actor,note) VALUES(?,?,?,?,?,?)", crypto.randomUUID(), owner, taskId, "created", "P04 市场预警", `由市场预警「${alert.title}」转为人工任务。`);
       await runDb(db, "UPDATE market_alerts SET task_id=?, status=CASE WHEN status='resolved' THEN status ELSE 'in_progress' END, updated_at=unixepoch() WHERE id=? AND owner_id=?", taskId, alert.id, owner);
       await insertAlertEvent(db, owner, alert.id, "task", `创建关联人工任务 ${taskId}`);
@@ -1016,7 +1039,7 @@ export async function handleP04Action({db, owner, scope, product, customerName =
     const title = `[04 ${label}] ${body.summary || `${productLabel(product)} ${scope.asin}`}`.slice(0, 200);
     await runDb(db, `INSERT INTO tasks(id,owner_id,title,instructions,priority,planned_day,status,customer_id,customer_name,store_id,store_name,product_ref,executor,analysis_json)
       VALUES(?,?,?,?,2,?,'pending',?,?,?,?,?,'human','')`,
-      taskId, owner, title, instructions, new Date().toISOString().slice(0, 10), scope.customerId, customerName || "", scope.storeId, product?.storeName || "", `${scope.storeId}|${scope.asin}|${scope.sku}`);
+      taskId, owner, title, instructions, new Date().toISOString().slice(0, 10), scope.customerId, customerName || "", scope.storeId, product?.storeName || "", `${scope.storeId}|${product?.asin || scope.asin}|${product?.sku || scope.sku}`);
     await runDb(db, "INSERT INTO task_events(id,owner_id,task_id,event_type,actor,note) VALUES(?,?,?,?,?,?)", crypto.randomUUID(), owner, taskId, "created", "P04 AI 分析", `由 P04 ${label}报告 ${report.id} 创建人工处理任务。`);
     return taskId;
   };
@@ -1403,6 +1426,7 @@ export async function handleP04Action({db, owner, scope, product, customerName =
 export async function renderMarketPage({url, product, scope, esc, productHref, formatUtcTime, db, owner, modelRows = []}) {
   const period = normalizePeriod(url.searchParams);
   const data = await loadMarketData(db, owner, scope, period);
+  const snapshots = await loadCompetitorSnapshots(db,owner,scope);
   const {model, competitors, observations, events, alerts} = data;
   const aiReports = data.aiReports || [];
   const successReports = aiReports.filter(r => r.status === "success");
@@ -1649,7 +1673,8 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     return Object.entries(queryBase).map(([k,v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("");
   }
 
-  let sections = `${overviewSection}${trendSection}${alertSection}`;
+  const quickWorkspace=renderCompetitorWorkspace({competitors,snapshots,scope,product,esc,href,periodHidden,error,saved:savedText,notice:url.searchParams.get("mc_notice")||""});
+  let sections = `${quickWorkspace}<details class="mc-more"><summary>市场需求、AI 分析与历史趋势</summary>${overviewSection}${trendSection}${alertSection}</details>`;
 
   // ---------- overlays ----------
   const panel = url.searchParams.get("m4_panel") || "";

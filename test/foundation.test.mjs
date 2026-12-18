@@ -37,6 +37,7 @@ db.exec(readFileSync(new URL('../migrations/0018_p12_archive_numbers.sql', impor
 db.exec(readFileSync(new URL('../migrations/0028_ai_capability_versions.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0029_ai_request_limits.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0031_p12_sif_mcp.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0033_p04_competitor_snapshot.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -591,7 +592,7 @@ try {
     assert.match(searchAsin,/SKU-CHILD-BLACK/);
     assert.match(searchAsin,/SKU-CHILD-HK/);
     const childOverview=await (await req(childUrl,null,cookie)).text();
-    for(const marker of ['产品运营中心 · 当前产品','子体黑色','类型：子体','ASIN B0CHILD001','SKU SKU-CHILD-BLACK','FNSKU FNSKU-CHILD-BLACK','Parent ASIN B0PARENT01','产品档案 W05','新建计划 W06','运营总览','运营节奏与计划','市场与竞品','关键词与广告','价格与利润','库存与货件','运营记录','关联任务','当前运营阶段与目标','待制定','AI 运营判断','尚未生成真实 AI 综合判断','关联待办','运营进程','过去 · 实际运营','现在 · 生效与正在执行','未来 · 计划与候选']) assert.ok(childOverview.includes(marker),marker);
+    for(const marker of ['产品运营中心 · 当前产品','子体黑色','类型：子体','ASIN B0CHILD001','SKU SKU-CHILD-BLACK','FNSKU FNSKU-CHILD-BLACK','Parent ASIN B0PARENT01','产品档案 W05','新建计划 W06','运营总览','运营节奏与计划','市场与竞品','关键词与广告','价格与利润','库存与货件','运营记录','关联任务','当前运营阶段与目标','待制定','AI 运营判断','关联待办','运营进程','过去 · 实际运营','现在 · 生效与正在执行','未来 · 计划与候选']) assert.ok(childOverview.includes(marker),marker);
     assert.match(childOverview,new RegExp('href="/products/plan\\?'+childQuery.replace(/&/g,'&amp;')));
     assert.match(childOverview,/\/products\/overview\?store=6366&amp;asin=B0CHILD001&amp;sku=SKU-CHILD-BLACK&amp;archive=1&amp;tab=basic#w05-drawer/);
     const marketChild=await (await req('/products/market?'+childQuery,null,cookie)).text();
@@ -1416,16 +1417,16 @@ const p02Today=new Date().toISOString().slice(0,10);
       let loc=locOf(res);
       assert.equal(loc.searchParams.get('saved'),'scope_saved');
       assert.equal(loc.searchParams.get('scv'),'1');
-      let scopeRow=db.prepare('SELECT * FROM market_scopes WHERE owner_id=1 AND asin=? AND sku=? ORDER BY version').all('B0CHILD001','SKU-CHILD-BLACK');
+      let scopeRow=db.prepare('SELECT * FROM market_scopes WHERE owner_id=1 AND asin=? AND sku=? ORDER BY version').all('B0PARENT01','');
       assert.equal(scopeRow.length,1);
       assert.equal(scopeRow[0].name,'黑色子体美国市场');
       assert.equal(scopeRow[0].price_min,10);
       res=await postP04({action:'scope_save',name:'黑色子体美国市场',category_name:'厨房收纳',category_id:'123456',keywords:'收纳盒',product_type:'收纳',price_min:'10',price_max:'40',price_currency:'USD',audience:'美国家庭',comp_scope:'同用途同价格带',change_reason:'重复保存'});
       assert.equal(locOf(res).searchParams.get('saved'),'scope_unchanged');
-      assert.equal(db.prepare('SELECT count(*) AS n FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0CHILD001').n,1);
+      assert.equal(db.prepare('SELECT count(*) AS n FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0PARENT01').n,1);
       res=await postP04({action:'scope_save',name:'黑色子体美国市场-修订',category_name:'厨房收纳',category_id:'123456',keywords:'收纳盒 黑色',product_type:'收纳',price_min:'12',price_max:'40',price_currency:'USD',audience:'美国家庭',comp_scope:'同用途同价格带',change_reason:'收紧价格带'});
       assert.equal(locOf(res).searchParams.get('scv'),'2');
-      assert.equal(db.prepare('SELECT count(*) AS n FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0CHILD001').n,2);
+      assert.equal(db.prepare('SELECT count(*) AS n FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0PARENT01').n,2);
       assert.match(await (await req(p04Get+'&m4_panel=scope&stab=history',null,cookie)).text(),/v2/);
 
       // W06 添加竞品校验与重复拒绝
@@ -1449,8 +1450,18 @@ const p02Today=new Date().toISOString().slice(0,10);
       const compC=locOf(res).searchParams.get('id');
       res=await postP04({action:'competitor_add',asin:'C000000004',internal_name:'竞品D',category:'target',watch_level:'normal'});
       const compD=locOf(res).searchParams.get('id');
-      assert.equal(db.prepare("SELECT count(*) AS n FROM market_competitors WHERE owner_id=1 AND self_asin=? AND monitor_status!='removed'").get('B0CHILD001').n,4);
+      assert.equal(db.prepare("SELECT count(*) AS n FROM market_competitors WHERE owner_id=1 AND self_asin=? AND monitor_status!='removed'").get('B0PARENT01').n,4);
 
+      // P04 shared parent market archive and new direct entry: all siblings share records; no duplicate.
+      const siblingMarket=await (await req('/products/market?store=6366&asin=B0CHILD002&sku=SKU-CHILD-WHITE',null,cookie)).text();
+      assert.match(siblingMarket,/C000000001/);assert.match(siblingMarket,/父 ASIN · B0PARENT01/);
+      const parentArchive=await (await req('/products/overview?'+parentQuery+'&archive=1&tab=competitors',null,cookie)).text();
+      assert.match(parentArchive,/父体竞品档案/);assert.match(parentArchive,/C000000001/);
+      res=await postP04({action:'competitor_quick_add',asins:'C000000001, C000000002'});
+      assert.match(locOf(res).searchParams.get('mc_notice'),/已添加 0 个/);
+      assert.equal(db.prepare("SELECT count(*) n FROM market_competitors WHERE self_asin='B0PARENT01' AND monitor_status!='removed'").get().n,4);
+      res=await postP04({action:'competitor_quick_add',asins:'B0CHILD002'});
+      assert.match(locOf(res).searchParams.get('error'),/自身产品/);
       // 指标录入校验与数据
       res=await postP04({action:'metric_add',subject:compC,metric:'price',value:'29.99',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-15'});
       assert.match(locOf(res).searchParams.get('error'),/价格类型/);
@@ -1475,7 +1486,7 @@ const p02Today=new Date().toISOString().slice(0,10);
       await addMetric({subject:compC,metric:'bsr',value:'45',nature:'actual',source:'人工核实',category_id:'654321',category_name:'收纳架',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-14'});
       await addMetric({subject:compC,metric:'rating',value:'4.6',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-14'});
       await addMetric({subject:compC,metric:'reviews',value:'120',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-14'});
-      assert.ok(db.prepare('SELECT count(*) AS n FROM market_metric_observations WHERE owner_id=1 AND self_asin=?').get('B0CHILD001').n >= 10);
+      assert.ok(db.prepare('SELECT count(*) AS n FROM market_metric_observations WHERE owner_id=1 AND self_asin=?').get('B0PARENT01').n >= 10);
 
       // 市场指标明细、价格带、BSR 与同口径对比（混合分组不输出合计）
       let html=await (await req(p04Get+'&m4_panel=metric&metric=demand',null,cookie)).text();
@@ -1502,14 +1513,14 @@ const p02Today=new Date().toISOString().slice(0,10);
       assert.equal(res.status,303);
       const scanSaved=locOf(res).searchParams.get('saved');
       assert.ok(['scan_created','scan_no_new'].includes(scanSaved));
-      const alertsAfterScan=db.prepare('SELECT * FROM market_alerts WHERE owner_id=1 AND self_asin=? ORDER BY created_at,id').all('B0CHILD001');
+      const alertsAfterScan=db.prepare('SELECT * FROM market_alerts WHERE owner_id=1 AND self_asin=? ORDER BY created_at,id').all('B0PARENT01');
       assert.ok(alertsAfterScan.length >= 4, 'expected alerts: '+alertsAfterScan.map(a=>a.alert_type).join(','));
       const alertTypes=new Set(alertsAfterScan.map(a=>a.alert_type));
       for(const t of ['price_change','sales_change','promo_signal','data_quality']) assert.ok(alertTypes.has(t),t);
       assert.ok(alertsAfterScan.some(a=>a.title.includes('父子样本重叠')||a.summary.includes('父子关系')));
       res=await postP04({action:'market_scan'});
       assert.equal(locOf(res).searchParams.get('saved'),'scan_no_new');
-      assert.equal(db.prepare('SELECT count(*) AS n FROM market_alerts WHERE owner_id=1 AND self_asin=?').get('B0CHILD001').n, alertsAfterScan.length);
+      assert.equal(db.prepare('SELECT count(*) AS n FROM market_alerts WHERE owner_id=1 AND self_asin=?').get('B0PARENT01').n, alertsAfterScan.length);
       const alertId=alertsAfterScan.find(a=>a.alert_type==='promo_signal').id;
       res=await postP04({action:'alert_observe',id:alertId,observe_until:'2027-01-15',review_condition:'核实活动资格与持续期'});
       assert.equal(locOf(res).searchParams.get('saved'),'alert_observing');
@@ -1596,7 +1607,7 @@ const p02Today=new Date().toISOString().slice(0,10);
       assert.equal(db.prepare('SELECT monitor_status FROM market_competitors WHERE id=?').get(compD).monitor_status,'paused');
       html=await (await req(p04Get,null,cookie)).text();
       for(const marker of ['330','23.26%','+32.0%','竞品C']) assert.ok(html.includes(marker),marker);
-      const demandAlert=db.prepare("SELECT * FROM market_alerts WHERE owner_id=1 AND self_asin=? AND alert_type='market_demand_change'").get('B0CHILD001');
+      const demandAlert=db.prepare("SELECT * FROM market_alerts WHERE owner_id=1 AND self_asin=? AND alert_type='market_demand_change'").get('B0PARENT01');
       assert.ok(demandAlert);
       assert.match(demandAlert.title,/固定样本市场需求/);
       assert.equal(demandAlert.fact_status,'fact');
@@ -1604,7 +1615,7 @@ const p02Today=new Date().toISOString().slice(0,10);
       assert.equal(locOf(res).searchParams.get('saved'),'scan_no_new');
 
       // W13 取消关联：历史与观察保留、移出有效样本、生成范围版本、自动处理未解决预警
-      const beforeCancelScopeCount=db.prepare('SELECT count(*) AS n FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0CHILD001').n;
+      const beforeCancelScopeCount=db.prepare('SELECT count(*) AS n FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0PARENT01').n;
       const beforeCancelObsCount=db.prepare('SELECT count(*) AS n FROM market_metric_observations WHERE owner_id=1 AND competitor_id=?').get(compD).n;
       res=await postP04({action:'competitor_cancel',id:compD,reason:'不再属于同价格带'});
       assert.equal(res.status,303);
@@ -1615,7 +1626,7 @@ const p02Today=new Date().toISOString().slice(0,10);
       assert.ok(cancelled.removed_at);
       assert.equal(db.prepare('SELECT count(*) AS n FROM market_metric_observations WHERE owner_id=1 AND competitor_id=?').get(compD).n, beforeCancelObsCount);
       assert.ok(db.prepare("SELECT count(*) AS n FROM market_competitor_history WHERE competitor_id=? AND action='cancel'").get(compD).n >= 1);
-      assert.equal(db.prepare('SELECT count(*) AS n FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0CHILD001').n, beforeCancelScopeCount+1);
+      assert.equal(db.prepare('SELECT count(*) AS n FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0PARENT01').n, beforeCancelScopeCount+1);
       const dUnresolved=db.prepare("SELECT count(*) AS n FROM market_alerts WHERE owner_id=1 AND competitor_id=? AND status!='resolved'").get(compD).n;
       assert.equal(dUnresolved,0);
       html=await (await req(p04Get+'&m4_panel=scope&stab=sample',null,cookie)).text();
@@ -1726,8 +1737,8 @@ const p02Today=new Date().toISOString().slice(0,10);
         for(const marker of ['02 AI 市场分析与判断（W04/W05）','打开六视图报告 W04','AI 市场分析 W04','AI 发现竞品 W07']) assert.ok(html.includes(marker),marker);
 
         // W07 AI 发现竞品：候选先保存、未确认不改变竞品与样本版本；核实/纳入/忽略分开处理
-        const compCountBeforeDisc=db.prepare('SELECT count(*) AS n FROM market_competitors WHERE owner_id=1 AND self_asin=?').get('B0CHILD001').n;
-        const scopeVerBeforeDisc=db.prepare('SELECT max(version) AS v FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0CHILD001').v;
+        const compCountBeforeDisc=db.prepare('SELECT count(*) AS n FROM market_competitors WHERE owner_id=1 AND self_asin=?').get('B0PARENT01').n;
+        const scopeVerBeforeDisc=db.prepare('SELECT max(version) AS v FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0PARENT01').v;
         res=await postP04({action:'discovery_run',model:'ep-test-endpoint',criteria:'寻找厨房收纳同价格带直接竞品'}); assert.equal(res.status,303);
         loc=locOf(res); assert.equal(loc.searchParams.get('saved'),'discovery_done');
         const discReportId=loc.searchParams.get('did'); assert.ok(discReportId);
@@ -1735,8 +1746,8 @@ const p02Today=new Date().toISOString().slice(0,10);
         let discCands=db.prepare('SELECT * FROM market_discovery_candidates WHERE owner_id=1 AND report_id=? ORDER BY created_at, id').all(discReportId);
         assert.equal(discCands.length,3);
         assert.equal(discCands.filter(c=>c.candidate_status==='candidate').length,3);
-        assert.equal(db.prepare('SELECT count(*) AS n FROM market_competitors WHERE owner_id=1 AND self_asin=?').get('B0CHILD001').n,compCountBeforeDisc);
-        assert.equal(db.prepare('SELECT max(version) AS v FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0CHILD001').v,scopeVerBeforeDisc);
+        assert.equal(db.prepare('SELECT count(*) AS n FROM market_competitors WHERE owner_id=1 AND self_asin=?').get('B0PARENT01').n,compCountBeforeDisc);
+        assert.equal(db.prepare('SELECT max(version) AS v FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0PARENT01').v,scopeVerBeforeDisc);
         assert.equal(db.prepare("SELECT count(*) AS n FROM market_ai_runs WHERE owner_id=1 AND report_type='discovery' AND status='success' AND report_id=?").get(discReportId).n,1);
         html=await (await req(p04Get+'&m4_panel=discovery&did='+discReportId,null,cookie)).text();
         for(const marker of ['AI 发现竞品 W07','候选竞品（本批 3 个）','外部身份与字段待核实','未确认候选不改变市场需求样本','D000000001','透明盖收纳盒 10件装','进一步核实（仍不纳入样本）','确认纳入竞品监控','忽略候选','创建候选核实任务（09）']) assert.ok(html.includes(marker),marker);
@@ -1749,7 +1760,7 @@ const p02Today=new Date().toISOString().slice(0,10);
         loc=locOf(res); assert.equal(loc.searchParams.get('saved'),'discovery_verified'); assert.equal(loc.searchParams.get('error'),null);
         const verifiedRow=db.prepare('SELECT * FROM market_discovery_candidates WHERE id=?').get(candInvalid.id);
         assert.equal(verifiedRow.asin,'D000000009'); assert.equal(verifiedRow.candidate_status,'verified'); assert.equal(verifiedRow.title,'核实后的标题');
-        assert.equal(db.prepare('SELECT count(*) AS n FROM market_competitors WHERE owner_id=1 AND self_asin=?').get('B0CHILD001').n,compCountBeforeDisc);
+        assert.equal(db.prepare('SELECT count(*) AS n FROM market_competitors WHERE owner_id=1 AND self_asin=?').get('B0PARENT01').n,compCountBeforeDisc);
         // 忽略：不进入样本
         const formIgnore=new URLSearchParams({...p04Period,action:'discovery_batch',decision:'ignore',note:'不匹配',ids:candIgnore.id});
         res=await req(p04Url,formIgnore,cookie);
@@ -1768,7 +1779,7 @@ const p02Today=new Date().toISOString().slice(0,10);
         assert.equal(addedCand.candidate_status,'added'); assert.ok(addedCand.competitor_id);
         const addedComp=db.prepare('SELECT * FROM market_competitors WHERE id=?').get(addedCand.competitor_id);
         assert.equal(addedComp.asin,'D000000001'); assert.equal(addedComp.source,'ai_discovery'); assert.equal(addedComp.monitor_status,'active'); assert.equal(addedComp.identity_verified,0);
-        assert.equal(db.prepare('SELECT max(version) AS v FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0CHILD001').v,scopeVerBeforeDisc+1);
+        assert.equal(db.prepare('SELECT max(version) AS v FROM market_scopes WHERE owner_id=1 AND asin=?').get('B0PARENT01').v,scopeVerBeforeDisc+1);
         assert.ok(db.prepare("SELECT count(*) AS n FROM market_competitor_history WHERE competitor_id=? AND action='add'").get(addedComp.id).n>=1);
         // 再次纳入同候选跳过
         res=await req(p04Url,new URLSearchParams({...p04Period,action:'discovery_batch',decision:'add',ids:candValid.id}),cookie);
@@ -2151,7 +2162,7 @@ const p02Today=new Date().toISOString().slice(0,10);
   const p06Loc=res=>new URL(res.headers.get('location'),origin);
   const p06row=(sql,...args)=>db.prepare(sql).get(...args);
   const p06all=(sql,...args)=>db.prepare(sql).all(...args);
-  const p06Conn=p06row("SELECT connection_name FROM market_competitors WHERE owner_id=1 AND self_asin='B0CHILD001' LIMIT 1")?.connection_name || '';
+  const p06Conn=p06row("SELECT connection_name FROM market_competitors WHERE owner_id=1 AND self_asin='B0PARENT01' LIMIT 1")?.connection_name || '';
   const p06Scope=['1',p06Conn,'10875965','6366','ATVPDKIKX0DER','B0CHILD002','SKU-CHILD-WHITE'];
   const getP06=async(qs='')=>await (await req(p06Get+qs,null,cookie)).text();
 
@@ -2417,7 +2428,7 @@ const p02Today=new Date().toISOString().slice(0,10);
   const p07Loc=res=>new URL(res.headers.get('location'),origin);
   const p07row=(sql,...args)=>db.prepare(sql).get(...args);
   const p07all=(sql,...args)=>db.prepare(sql).all(...args);
-  const p07Conn=p07row("SELECT connection_name FROM market_competitors WHERE owner_id=1 AND self_asin='B0CHILD001' LIMIT 1")?.connection_name || p07row("SELECT connection_name FROM pp_cost_versions WHERE owner_id=1 AND asin='B0CHILD002' LIMIT 1")?.connection_name || '';
+  const p07Conn=p07row("SELECT connection_name FROM market_competitors WHERE owner_id=1 AND self_asin='B0PARENT01' LIMIT 1")?.connection_name || p07row("SELECT connection_name FROM pp_cost_versions WHERE owner_id=1 AND asin='B0CHILD002' LIMIT 1")?.connection_name || '';
   const getP07=async(qs='')=>await (await req(p07Get+qs,null,cookie)).text();
   const addDays=(d,n)=>{const [y,m,dd]=d.split('-').map(Number);return new Date(Date.UTC(y,m-1,dd+n)).toISOString().slice(0,10);};
 
@@ -2937,12 +2948,11 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     const enableRes=await postP12('/stores',{action:'admission_enable',admission_id:admChild.id,return_to:'/integrations/stores'});
     const enableLoc=p12Loc(enableRes); assert.match(enableLoc.searchParams.get('p12_msg')||'',/产品已准入/);
     const admAfter=p12row("SELECT * FROM ic_product_admissions WHERE id=?",admChild.id);
-    assert.equal(admAfter.ops_enabled,1); assert.equal(admAfter.status,'initializing'); assert.equal(admAfter.diagnosis_status,'queued'); assert.ok(admAfter.diagnosis_task_id);
+    assert.equal(admAfter.ops_enabled,1); assert.equal(admAfter.status,'initializing'); assert.equal(admAfter.diagnosis_status,'not_started'); assert.equal(admAfter.diagnosis_task_id,'');
     const prof1=p12row("SELECT * FROM product_profiles WHERE owner_id=1 AND customer_id='10875965' AND product_key='6366|B0CHILD002|SKU-A'"); assert.equal(prof1.manual_name,'人工已命名');
     assert.ok(p12row("SELECT * FROM product_profiles WHERE owner_id=1 AND customer_id='10875965' AND product_key='6366|B0CHILD002|SKU-B'"));
     assert.equal(p12row("SELECT count(*) AS n FROM product_profiles WHERE owner_id=1 AND customer_id='10875965' AND product_key LIKE '6366|B0CHILD002|%'").n,2);
-    const diagTask=p12row("SELECT * FROM tasks WHERE owner_id=1 AND id=?",admAfter.diagnosis_task_id); assert.ok(diagTask); assert.equal(diagTask.executor,'ai'); assert.equal(diagTask.customer_id,'10875965'); assert.equal(diagTask.store_id,'6366');
-    assert.ok(p12row("SELECT id FROM task_events WHERE owner_id=1 AND task_id=?",diagTask.id));
+    assert.equal(p12row("SELECT * FROM tasks WHERE owner_id=1 AND id=?",admAfter.diagnosis_task_id),undefined);
     assert.equal(p12row("SELECT count(*) AS n FROM ic_admission_events WHERE owner_id=1 AND admission_id=? AND event_type='enable'",admChild.id).n,1);
     const sameScope=await postP12('/stores',{action:'admission_scope_batch',connection_id:mainConn.id,store_key:'6366',parent_asin:'B0PARENT01',ids:admChild.id,enable:'1'});
     assert.equal(sameScope.status,200);assert.equal((await sameScope.json()).success,1);
@@ -2955,8 +2965,8 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     assert.equal(p12row("SELECT count(*) AS n FROM product_profiles WHERE owner_id=1 AND customer_id='10875965' AND product_key LIKE '6366|B0CHILD002|%'").n,2);
     assert.equal(p12row("SELECT count(*) AS n FROM ic_admission_events WHERE owner_id=1 AND admission_id=? AND event_type='enable'",admChild.id).n,1);
     const diagProg=await postP12('/stores',{action:'diagnosis_progress',admission_id:admChild.id,return_to:'/integrations/stores'});
-    assert.match(p12Loc(diagProg).searchParams.get('p12_msg')||'',/queued|准入/);
-    const admNeeds=p12row("SELECT * FROM ic_product_admissions WHERE id=?",admChild.id); assert.equal(admNeeds.status,'initializing'); assert.equal(admNeeds.diagnosis_status,'queued');
+    assert.match(p12Loc(diagProg).searchParams.get('p12_msg')||'',/not_started|准入|人工开启/);
+    const admNeeds=p12row("SELECT * FROM ic_product_admissions WHERE id=?",admChild.id); assert.equal(admNeeds.status,'initializing'); assert.equal(admNeeds.diagnosis_status,'not_started');
     // P02 工作空间按已准入范围过滤（mock erp_listing）
     let ws=await (await req('/workspace',null,cookie)).text();
     assert.match(ws,/B0CHILD002|P12 儿童杯/);
@@ -2967,13 +2977,12 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     assert.match(p12Loc(disableRes).searchParams.get('p12_msg')||'',/产品准入已关闭/);
     let admDis=p12row("SELECT * FROM ic_product_admissions WHERE id=?",admChild.id); assert.equal(admDis.ops_enabled,0); assert.equal(admDis.status,'disabled'); assert.equal(p12row("SELECT count(*) AS n FROM product_profiles WHERE owner_id=1 AND customer_id='10875965' AND product_key LIKE '6366|B0CHILD002|%'").n,2);
     ws=await (await req('/workspace',null,cookie)).text();
-    assert.match(ws,/P02 初始诊断 · P12 儿童杯 A/);
-    assert.ok(p12row("SELECT id FROM tasks WHERE owner_id=1 AND id=?",diagTask.id));
+    assert.doesNotMatch(ws,/P02 初始诊断 · P12 儿童杯 A/);
     const reopenRes=await postP12('/stores',{action:'admission_reopen',admission_id:admChild.id,return_to:'/integrations/stores'});
     assert.match(p12Loc(reopenRes).searchParams.get('p12_msg')||'',/产品已重新开启/);
-    const admRe=p12row("SELECT * FROM ic_product_admissions WHERE id=?",admChild.id); assert.equal(admRe.ops_enabled,1); assert.equal(admRe.generation,2); assert.equal(admRe.status,'initializing'); assert.notEqual(admRe.diagnosis_task_id,diagTask.id);
+    const admRe=p12row("SELECT * FROM ic_product_admissions WHERE id=?",admChild.id); assert.equal(admRe.ops_enabled,1); assert.equal(admRe.generation,2); assert.equal(admRe.status,'initializing'); assert.equal(admRe.diagnosis_task_id,''); assert.equal(admRe.diagnosis_status,'not_started');
     assert.equal(p12row("SELECT count(*) AS n FROM product_profiles WHERE owner_id=1 AND customer_id='10875965' AND product_key LIKE '6366|B0CHILD002|%'").n,2);
-    assert.ok(p12row("SELECT id FROM tasks WHERE owner_id=1 AND id=?",admRe.diagnosis_task_id));
+    assert.equal(p12row("SELECT id FROM tasks WHERE owner_id=1 AND id=?",admRe.diagnosis_task_id),undefined);
     const reopenAgain=await postP12('/stores',{action:'admission_reopen',admission_id:admChild.id,return_to:'/integrations/stores'});
     assert.match(p12Loc(reopenAgain).searchParams.get('p12_msg')||'',/未重复|已准入/); assert.equal(p12row("SELECT generation FROM ic_product_admissions WHERE id=?",admChild.id).generation,2);
 
@@ -2990,8 +2999,8 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     await postP12('/stores',{action:'diagnosis_progress',admission_id:admChild.id,return_to:'/integrations/stores'});
     p12run("UPDATE ic_product_admissions SET status='partial',diagnosis_status='partial' WHERE id=?",admChild.id);
     const retryRes=await postP12('/stores',{action:'admission_retry',admission_id:admChild.id,return_to:'/integrations/stores'});
-    assert.match(p12Loc(retryRes).searchParams.get('p12_msg')||'',/已重试初始诊断/);
-    assert.equal(p12row("SELECT generation FROM ic_product_admissions WHERE id=?",admChild.id).generation,3);
+    assert.match(p12Loc(retryRes).searchParams.get('p12_msg')||'',/进入 P02 手动重试分析/);
+    assert.equal(p12row("SELECT generation FROM ic_product_admissions WHERE id=?",admChild.id).generation,2);
 
     // 指标口径版本与影响
     const mc=await postP12('/mapping',{action:'metric_create',metric_id:'p12.custom.metric',name:'P12测试指标',definition:'测试用自定义指标',nature:'raw',unit:'件',grain:'store/asin/day',business_question:'测试业务问题',formula:'',target_modules:'P01,P06',return_to:'/integrations/mapping'});

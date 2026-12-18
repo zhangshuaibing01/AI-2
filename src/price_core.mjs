@@ -1,3 +1,4 @@
+import {parentMarketScope} from "./p04_competitors.mjs";
 import {allRows, oneRow, runDb, parseJson, fmtNum, fmtCurrency, fmtPct, fmtRatio, isDateStr, daysInclusive} from "./keywords_core.mjs";
 
 export const PP_SCOPE_SQL = "owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND asin=? AND sku=?";
@@ -103,6 +104,9 @@ export function sumNumInfo(rows, field) {
 
 export async function loadPpData(db, owner, scope, period) {
   const args = ppScopeArgs(owner, scope);
+  const parentScope=parentMarketScope(scope,{parentAsin:scope.parentAsin});
+  const oldMarketScope=parentScope.sku!==scope.sku?await oneRow(db,"SELECT id FROM market_competitors WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND monitor_status!='removed' LIMIT 1",...args):null;
+  const marketArgs=ppScopeArgs(owner,oldMarketScope?scope:parentScope);
   const sc = PP_SCOPE_SQL;
   const [
     records, history, daily, costVersions, activities, refPlans, simulations, plans, planItems, planReviews, taskLinks,
@@ -124,8 +128,8 @@ export async function loadPpData(db, owner, scope, period) {
     allRows(db, `SELECT * FROM pp_alerts WHERE ${sc} ORDER BY created_at DESC, id DESC`, ...args),
     allRows(db, `SELECT * FROM pp_alert_events WHERE owner_id=? ORDER BY created_at DESC LIMIT 300`, owner),
     allRows(db, `SELECT * FROM pp_execution_reviews WHERE ${sc} ORDER BY created_at DESC`, ...args),
-    allRows(db, `SELECT * FROM market_competitors WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND monitor_status!='removed' ORDER BY watch_level DESC, created_at`, ...args),
-    allRows(db, `SELECT * FROM market_metric_observations WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND metric='price' ORDER BY observed_at DESC, created_at DESC`, ...args),
+    allRows(db, `SELECT * FROM market_competitors WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND monitor_status!='removed' ORDER BY watch_level DESC, created_at`, ...marketArgs),
+    allRows(db, `SELECT * FROM market_metric_observations WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND metric='price' ORDER BY observed_at DESC, created_at DESC`, ...marketArgs),
     allRows(db, `SELECT * FROM kw_campaigns WHERE ${sc} ORDER BY created_at DESC`, ...args),
     allRows(db, `SELECT * FROM kw_ad_daily_metrics WHERE ${sc} ORDER BY stat_date DESC`, ...args),
     allRows(db, `SELECT * FROM kw_ad_placements WHERE ${sc} ORDER BY period_end DESC`, ...args),

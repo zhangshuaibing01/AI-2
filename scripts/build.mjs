@@ -8,6 +8,7 @@ const modules = [
   "plans.mjs",
   "p03_phase2.mjs",
   "market.mjs",
+  "p04_competitors.mjs",
   "market_ai.mjs",
   "keywords.mjs",
   "keywords_ui.mjs",

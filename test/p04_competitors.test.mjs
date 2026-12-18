@@ -1,0 +1,41 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {encryptConfig} from "../src/integration_core.mjs";
+import {parentMarketScope,parseCompetitorAsins,normalizeSifProfiles,refreshCompetitors,loadCompetitorSnapshots,renderCompetitorWorkspace} from "../src/p04_competitors.mjs";
+const master=Buffer.alloc(32,3).toString("base64");
+const source={connectionName:"lingxing",customerId:"cust",storeId:"store",marketplaceId:"ATVPDKIKX0DER",asin:"B0CHILD001",sku:"child-one"};
+const scope=parentMarketScope(source,{parentAsin:"B0PARENT01"});
+test("P04 parent scope is stable across siblings and SKU changes; validates bulk input",()=>{
+ assert.deepEqual(scope,parentMarketScope({...source,asin:"B0CHILD002",sku:"second"},{parentAsin:"B0PARENT01"}));
+ assert.equal(scope.asin,"B0PARENT01");assert.equal(scope.sku,"");
+ assert.deepEqual(parseCompetitorAsins("b000000001, B000000002\nB000000001"),["B000000001","B000000002"]);
+ assert.throws(()=>parseCompetitorAsins("junk"));
+});
+test("P04 SIF profile validates exact identity, numeric fields and sales tier; does not substitute children",()=>{
+ const raw={data:{data:{country:"US",list:[{asin:"B000000001",title:"Product A",img:"https://m.media-amazon.com/images/I/x.jpg",price:"24.99",rating_num:"1,241",star_rating:4.5,bought_in_past_month:"5,000+",bsr_list:[{rank:12,cat_name:"Hooks"}]},{asin:"B000000003",price:2}]}}};
+ const p=normalizeSifProfiles(raw,["B000000001","B000000002"]);
+ assert.equal(p.size,1);assert.equal(p.get("B000000001").salesTier,"5,000+");assert.equal(p.get("B000000001").reviews,1241);assert.equal(p.get("B000000001").rank[0].rank,12);
+ assert.equal(normalizeSifProfiles({country:"JP",list:raw.data.data.list},["B000000001"]).size,0);
+ assert.equal(normalizeSifProfiles({list:[{asin:"B000000001",price:null,star_rating:7,img:"javascript:alert(1)"}]},["B000000001"]).size,0);
+});
+test("P04 one-click refresh uses authorized SIF tool and retains prior snapshot on failure",async()=>{
+ const sqlite=new DatabaseSync(":memory:");
+ for(const name of ["0001_admin.sql","0003_connections.sql","0012_p04_market_competition.sql","0017_p12_integration_center.sql","0031_p12_sif_mcp.sql","0033_p04_competitor_snapshot.sql"])sqlite.exec(readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8"));
+ const db={prepare(sql){return {bind(...a){const s=sqlite.prepare(sql);return {all(){return {results:s.all(...a)}},run(){return {meta:s.run(...a)}},first(){return s.get(...a)}}}}}};
+ sqlite.exec("INSERT INTO admin(id) VALUES(1); INSERT INTO ic_apps(id,owner_id,name,software_type) VALUES('app',1,'SIF','sif_mcp'); INSERT INTO ic_connections(id,owner_id,app_id,source_type,remark_name,config_status,conn_status,auth_status) VALUES('sif',1,'app','sif_mcp','SIF','enabled','connected','valid'); INSERT INTO ic_interface_tools(id,owner_id,connection_id,tool_id,tool_type) VALUES('t',1,'sif','market_get_asin_profile','read');");
+ const sealed=await encryptConfig(master,[1,"sif"],{address:"https://mcp.sif.com/mcp",key:"sifmcp_test_not_real"});
+ sqlite.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,masked_hint,status) VALUES('cred',1,'sif',1,?,'masked','active')").run(sealed);
+ const insert=sqlite.prepare("INSERT INTO market_competitors(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,asin,category,watch_level,monitor_status) VALUES(?,1,'lingxing','cust',?,'ATVPDKIKX0DER','B0PARENT01','',?,'direct','normal','active')");
+ insert.run("a","store","B000000001");insert.run("b","store","B000000002");insert.run("other","other","B000000003");
+ let fail=false,calls=0;
+ const open=async(address,auth)=>{assert.equal(address,"https://mcp.sif.com/mcp");assert.equal(auth,"Bearer sifmcp_test_not_real");return {call:async(name,args)=>{calls++;assert.equal(name,"market_get_asin_profile");assert.equal(args.country,"US");assert.deepEqual(args.asins,["B000000001","B000000002"]);if(fail)throw Error("timeout");return {country:"US",list:[{asin:"B000000001",title:"Sample",img:"https://m.media-amazon.com/img.jpg",price:19.5,star_rating:4.5,rating_num:0,bought_in_past_month:"100+",bsr_list:[{rank:14,category_name:"Hooks"}]}]};}}};
+ const one=await refreshCompetitors({db,owner:1,scope,master,open});assert.equal(one.updated,1);assert.equal(one.failed,1);
+ const rows=await loadCompetitorSnapshots(db,1,scope);assert.equal(rows.length,2);assert.equal(rows.find(r=>r.competitor_id==="a").status,"success");
+ assert.equal(sqlite.prepare("SELECT count(*) n FROM market_competitor_snapshots WHERE competitor_id='other'").get().n,0);
+ const p=JSON.parse(rows.find(r=>r.competitor_id==="a").profile_json);assert.equal(p.salesTier,"100+");assert.equal(p.reviews,0);
+ fail=true;const two=await refreshCompetitors({db,owner:1,scope,master,open});assert.equal(two.updated,0);assert.equal(two.failed,2);assert.equal(calls,2);
+ const prior=(await loadCompetitorSnapshots(db,1,scope)).find(r=>r.competitor_id==="a");assert.equal(prior.status,"error");assert.equal(JSON.parse(prior.profile_json).price,19.5);
+ sqlite.close();
+});
