@@ -6,7 +6,7 @@ import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Dat
 import {handleP04Action, renderMarketPage} from "./market.mjs";
 import {parentMarketScope,renderParentCompetitorDocument} from "./p04_competitors.mjs";
 import {handleP05Action, renderKeywordsPage, KW_CSS} from "./keywords.mjs";
-import {handleParentKeywordAction,renderParentKeywordLibrary,PARENT_KEYWORD_CSS} from "./p05_parent_keywords.mjs";
+import {handleParentKeywordAction,renderParentKeywordLibrary,PARENT_KEYWORD_CSS,initParentKeywordSelection} from "./p05_parent_keywords.mjs";
 import {handleP06Action, renderPricePage} from "./price.mjs";
 import {PP_CSS} from "./price_views.mjs";
 import {handleP07Action, renderInventoryPage, INV_CSS} from "./inventory.mjs";
@@ -2909,6 +2909,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   const panel = `<div data-product-workspace${activeTab === "overview" ? ' class="p02-overview"' : ["market","competitors"].includes(activeTab) ? ' class="p04-market"' : ""}><div class="product-layout">${directory}<div class="product-main">${identity}<nav class="tabs" aria-label="产品运营页签">${tabs}</nav>${sections}</div></div>${overlays}${nonce ? `<script nonce="${nonce}">
   (function(){
     var root=document.querySelector("[data-product-workspace]");
+    (${initParentKeywordSelection.toString()})(root);
     var updating=false;
     setInterval(async function(){
       var node=document.getElementById("p02-manual");

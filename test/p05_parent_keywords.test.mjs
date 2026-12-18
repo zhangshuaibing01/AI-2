@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {encryptConfig} from "../src/integration_core.mjs";
-import {parentKeywordScope,parseParentKeywords,normalizeKeywordMarket,handleParentKeywordAction,loadParentKeywords} from "../src/p05_parent_keywords.mjs";
+import {parentKeywordScope,parseParentKeywords,normalizeKeywordMarket,handleParentKeywordAction,loadParentKeywords,renderParentKeywordLibrary,parentKeywordView,initParentKeywordSelection} from "../src/p05_parent_keywords.mjs";
 const scope={connectionName:"lingxing",customerId:"cust",storeId:"store",marketplaceId:"ATVPDKIKX0DER",asin:"B0CHILD001",sku:"first"};
 const product={asin:scope.asin,parentAsin:"B0PARENT01"};
 test("P05 parent identity, phrase-preserving bulk parsing and verified fields",()=>{
@@ -22,7 +22,7 @@ test("P05 parent identity, phrase-preserving bulk parsing and verified fields",(
 test("P05 shared parent records, exact scoped refresh, failure retains data, archived history",async()=>{
   const sqlite=new DatabaseSync(":memory:");
   for(const file of ["0001_admin.sql","0003_connections.sql","0014_p05_keyword_ads.sql","0017_p12_integration_center.sql","0031_p12_sif_mcp.sql","0034_p05_parent_keyword_snapshot.sql"])sqlite.exec(readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
-  const db={prepare(sql){return{bind(...a){const s=sqlite.prepare(sql);return{all(){return{results:s.all(...a)}},first(){return s.get(...a)},run(){return{meta:s.run(...a)}}}}}}};
+  const db={prepare(sql){return{bind(...a){const s=sqlite.prepare(sql);return{all(){return{results:s.all(...a)}},first(){return s.get(...a)},run(){return{meta:s.run(...a)}}}}}},batch(writes){return writes.map(w=>w.run())}};
   sqlite.exec("INSERT INTO admin(id) VALUES(1); INSERT INTO ic_apps(id,owner_id,name,software_type) VALUES('app',1,'SIF','sif_mcp'); INSERT INTO ic_connections(id,owner_id,app_id,source_type,remark_name,config_status,conn_status,auth_status) VALUES('sif',1,'app','sif_mcp','SIF','enabled','connected','valid'); INSERT INTO ic_interface_tools(id,owner_id,connection_id,tool_id,tool_type) VALUES('t',1,'sif','market_assess_keyword_promotion','read');");
   const master=Buffer.alloc(32,3).toString("base64");
   const sealed=await encryptConfig(master,[1,"sif"],{address:"https://mcp.sif.com/mcp",key:"sifmcp_test_not_real"});
@@ -47,5 +47,49 @@ test("P05 shared parent records, exact scoped refresh, failure retains data, arc
   await run({action:"parent_keyword_remove",id});
   assert.equal((await loadParentKeywords(db,1,parentKeywordScope(scope,product))).length,0);
   assert.equal(sqlite.prepare("SELECT archived FROM kw_keywords WHERE id=?").get(id).archived,1);
+  const insert=sqlite.prepare("INSERT INTO kw_keywords(id,owner_id,connection_name,customer_id,store_id,marketplace_id,asin,sku,keyword,normalized_key) VALUES(?,1,'lingxing','cust','store','ATVPDKIKX0DER','B0PARENT01','',?,?)");
+  for(let i=0;i<105;i++){const word="keyword "+String(i).padStart(3,"0");insert.run("pk"+i,word,word)}
+  const parent=parentKeywordScope(scope,product);
+  const href=(_product,path,extra={})=>path+"?"+new URLSearchParams(extra);
+  const render=qs=>renderParentKeywordLibrary({db,owner:1,scope,product,url:new URL("https://ai-2.example/products/keyword-library?"+qs),productHref:href});
+  const rowsIn=html=>(html.match(/data-pkw-select-row aria-label=/g)||[]).length;
+  for(const [size,expected] of [[20,20],[50,50],[100,100],[30,20]]){
+    const html=await render("pksize="+size);
+    assert.equal(rowsIn(html),expected);
+    assert.match(html,/data-pkw-select-all aria-label="全选本页关键词"/);
+    assert.match(html,/data-pkw-update-selected type="submit" class="pkw-secondary" disabled/);
+    assert.match(html,/form="pkw-selected-form"/);
+  }
+  const last=await render("pksize=100&pkpage=2&pksort=keyword&pkdir=asc");
+  assert.equal(rowsIn(last),5);assert.match(last,/101–105 条/);assert.match(last,/class="pkw-index">101</);
+  const search=await render("pksize=50&pkq=keyword%2000&pksort=keyword&pkdir=asc");
+  assert.equal(rowsIn(search),10);assert.match(search,/pksize=100&amp;pkpage=1/);assert.match(search,/name="pksize" value="50"/);
+  const empty=await render("pkq=unmatched");assert.equal(rowsIn(empty),0);assert.match(empty,/title="全选本页关键词" disabled/);
+  assert.equal(parentKeywordView(new URLSearchParams("pksize=100&pkpage=2")).pksize,100);
+  const chosen=(await loadParentKeywords(db,1,parent)).slice(0,100);
+  const submitted=new URLSearchParams({action:"parent_keyword_refresh",pksize:"100",pkpage:"2",pkq:"keyword",pksort:"keyword",pkdir:"asc"});
+  for(const entry of chosen)submitted.append("ids",entry.id);
+  const batchSizes=[];let batchNo=0;
+  const openBatch=async()=>({call:async(name,args)=>{assert.equal(name,"market_assess_keyword_promotion");batchSizes.push(args.keywords.length);batchNo++;if(batchNo===2)throw Error("batch failed");return {currency:"USD",assessments:args.keywords.map(keyword=>({keyword,supporting_signals:{search_volume_t7:20,clicks_week:5,ctr_data_period:"2026-11-29"}}))}}});
+  const bulk=await handleParentKeywordAction({db,owner:1,scope,product,master,open:openBatch,form:submitted});
+  assert.deepEqual(batchSizes,[20,20,20,20,20]);
+  assert.equal(bulk.params.pksize,100);assert.equal(bulk.params.pkpage,2);assert.equal(bulk.params.pkq,"keyword");assert.equal(bulk.params.pksort,"keyword");
+  assert.match(bulk.params.pk_notice,/80 个取得部分数据，20 个未取得有效数据/);
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM kw_parent_market_snapshots WHERE keyword_id LIKE 'pk%' AND status='partial'").get().n,80);
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM kw_parent_market_snapshots WHERE keyword_id LIKE 'pk%' AND status='error'").get().n,20);
+  const bad=new URLSearchParams(submitted);bad.append("ids","foreign-id");
+  const badResult=await handleParentKeywordAction({db,owner:1,scope,product,master,open:openBatch,form:bad});
+  assert.match(badResult.params.pk_notice,/1–100/);assert.equal(batchSizes.length,5);
   sqlite.close();
+});
+
+test("P05 select-all, deselection, indeterminate state and selection count",()=>{
+  function node(){return {checked:false,disabled:false,indeterminate:false,textContent:"",handlers:{},addEventListener(type,fn){this.handlers[type]=fn}}}
+  const all=node(),count=node(),button=node(),items=[node(),node(),node()];
+  const root={querySelector(selector){return ({"[data-pkw-select-all]":all,"[data-pkw-selected-count]":count,"[data-pkw-update-selected]":button})[selector]},querySelectorAll(selector){return selector==="[data-pkw-select-row]"?items:[]}};
+  initParentKeywordSelection(root);
+  assert.equal(count.textContent,"0");assert.ok(button.disabled);
+  all.checked=true;all.handlers.change();assert.ok(items.every(item=>item.checked));assert.equal(count.textContent,"3");assert.ok(!button.disabled);assert.ok(all.checked);
+  items[0].checked=false;items[0].handlers.change();assert.equal(count.textContent,"2");assert.ok(all.indeterminate);assert.ok(!all.checked);
+  all.checked=false;all.handlers.change();assert.ok(items.every(item=>!item.checked));assert.ok(button.disabled);assert.ok(!all.indeterminate);
 });
