@@ -3298,7 +3298,7 @@ function knowledgeCollectorReply(view,panel,navCollapsed,path,status=200){
  response.headers.set("Content-Security-Policy",response.headers.get("Content-Security-Policy")+"; script-src 'nonce-"+nonce+"'; connect-src 'self'");
  return response;
 }
-async function handle(request, db, master, browser) {
+async function handle(request, db, master, browser, searchKey="") {
   const url = new URL(request.url);
   const path = url.pathname;
   if (path==="/api/p12/gateway") return handleExternalGateway(request, db);
@@ -3324,7 +3324,7 @@ async function handle(request, db, master, browser) {
     if (request.method==="POST" && path==="/nav/toggle") return toggleNav(request,url);
     if (path==="/knowledge/organize") {
       if (request.method==="POST") {
-        const result=await handleK00Action(db,session.admin_id,request,browser,async args=>makeP03ModelCaller(stmt,session.admin_id,master,{modelRows:(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC,model",session.admin_id).all()).results})(args));
+        const result=await handleK00Action(db,session.admin_id,request,browser,async args=>makeP03ModelCaller(stmt,session.admin_id,master,{modelRows:(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC,model",session.admin_id).all()).results})(args),searchKey);
         if(result.redirect)return redirect(result.redirect);
         if(result.status===403||result.status===415)return reply(escapeText(result.error),result.status);
         return knowledgeCollectorReply(views.get(path),await renderK00(db,session.admin_id,url,result.error,result.tab),navCollapsed,path,result.status||400);
@@ -3333,7 +3333,7 @@ async function handle(request, db, master, browser) {
     }
     if(path==="/knowledge/questions"){
       if(request.method==="POST"){
-        const result=await handleK00Action(db,session.admin_id,request,browser,async args=>makeP03ModelCaller(stmt,session.admin_id,master,{modelRows:(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC,model",session.admin_id).all()).results})(args));
+        const result=await handleK00Action(db,session.admin_id,request,browser,async args=>makeP03ModelCaller(stmt,session.admin_id,master,{modelRows:(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC,model",session.admin_id).all()).results})(args),searchKey);
         if(result.redirect)return redirect(result.redirect);
         if(result.status===403||result.status===415)return reply(escapeText(result.error),result.status);
         return questionManagementReply(views.get(path),await renderK00Questions(db,session.admin_id,url,result.error),navCollapsed,path,result.status||400);
@@ -3342,7 +3342,7 @@ async function handle(request, db, master, browser) {
     }
     if (["/knowledge/review","/knowledge/manage","/knowledge"].includes(path)) {
       if(request.method==="POST"){
-        const result=await handleK00Action(db,session.admin_id,request,browser,async args=>makeP03ModelCaller(stmt,session.admin_id,master,{modelRows:(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC,model",session.admin_id).all()).results})(args));
+        const result=await handleK00Action(db,session.admin_id,request,browser,async args=>makeP03ModelCaller(stmt,session.admin_id,master,{modelRows:(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC,model",session.admin_id).all()).results})(args),searchKey);
         if(result.redirect)return redirect(result.redirect);
         if(result.status===403||result.status===415)return reply(escapeText(result.error),result.status);
         if(path!=="/knowledge/review")return knowledgeManagementReply(views.get(path),await renderK00Management(db,session.admin_id,url,result.error),navCollapsed,path,result.status||400);
@@ -3426,11 +3426,11 @@ export default {
   async scheduled(event,env,ctx){
     const stmt=(sql,...args)=>env.DB.prepare(sql).bind(...args);
     const caller=async (owner,args)=>makeP03ModelCaller(stmt,owner,env.CONNECTION_MASTER_KEY,{modelRows:(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC,model",owner).all()).results})(args);
-    ctx.waitUntil(runK00ResearchTick(env.DB,caller,env.BROWSER).catch(()=>{}));
+    ctx.waitUntil(runK00ResearchTick(env.DB,caller,env.BROWSER,env.BRAVE_SEARCH_API_KEY).catch(()=>{}));
   },
   async fetch(request,env) {
     try {
-      const response=await handle(request,env.DB,env.CONNECTION_MASTER_KEY,env.BROWSER);
+      const response=await handle(request,env.DB,env.CONNECTION_MASTER_KEY,env.BROWSER,env.BRAVE_SEARCH_API_KEY);
       return request.method==="HEAD" ? new Response(null,response) : response;
     } catch {
       return reply("服务暂时不可用，请稍后重试。",503);

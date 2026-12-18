@@ -413,34 +413,55 @@ test('K00 V2 autonomous research runs bounded discovery, real evidence, dedup an
   await tick();await tick();await tick();await tick();
   assert.equal(reads,2);assert.equal(db.prepare('SELECT count(*) n FROM k00_rule_candidates').get().n,2);
   assert.equal(db.prepare('SELECT useful FROM k00_research_tasks WHERE number=?').get(t2.number).useful,0);
-  const noSearch=async args=>args.webSearch?{ok:false,code:'no_citations',searched:0}:model(args);
+  const fresh='https://github.com/fixture/fresh-research';
+  const originalMock=globalThis.fetch;
+  let searchRound=0;
+  globalThis.fetch=async url=>{
+   const u=new URL(url);
+   if(u.hostname==='api.crossref.org'){
+    const term=u.searchParams.get('query.bibliographic');
+    const urls=term.includes('lifecycle')?['https://research.example.org/lifecycle','https://research.example.org/lifecycle-method']:searchRound===0?['https://research.example.org/first']: [fresh];
+    return new Response(JSON.stringify({message:{items:urls.map(url=>({title:['公开研究'],resource:{primary:{URL:url}}}))}}));
+   }
+   if(u.hostname==='en.wikipedia.org'||u.hostname==='api.github.com')return new Response('{}');
+   return originalMock(url);
+  };
+  const noSearch=async args=>args.webSearch?{ok:false,code:'no_citations',searched:0}:args.prompt.includes('没有联网工具')?{ok:true,data:{search_terms:['inventory forecasting']}}:model(args);
   await post({action:'research_create',title:'联网失败回退测试',marketplace:'US'});
   const t3=db.prepare("SELECT number FROM k00_research_tasks WHERE title='联网失败回退测试'").get();
   await post({action:'research_start',number:String(t3.number)});
   const manualStep=await handleK00Action(DB,1,new Request(path,{method:'POST',headers:{Origin:origin},body:new URLSearchParams({action:'research_step',number:String(t3.number)})}),null,noSearch);
   assert.match(manualStep.redirect,/notice=step#research-detail/);
-  assert.match(db.prepare('SELECT note FROM k00_research_tasks WHERE number=?').get(t3.number).note,/已改用/);
+  assert.match(db.prepare('SELECT note FROM k00_research_tasks WHERE number=?').get(t3.number).note,/已改用独立公开索引/);
   const page=await renderK00(DB,1,new URL(path+'?k00=tasks&task='+t3.number));assert.match(page,/id="research-detail"/);assert.match(page,/真实正文/);assert.ok(page.indexOf('id="research-detail"')<page.indexOf('data-research-progress'));
   db.prepare("UPDATE k00_research_tasks SET lease_until=unixepoch()+60 WHERE number=?").run(t3.number);
   const busy=await post({action:'research_step',number:String(t3.number)});assert.match(busy.redirect,/notice=busy#research-detail/);
-  // Simulate a completed failed directory fallback and retry the same research task.
   db.prepare("UPDATE k00_research_tasks SET state='failed',lease_until=0,docs_processed=1 WHERE number=?").run(t3.number);
-  db.prepare("UPDATE k00_research_queue SET state='failed' WHERE task_no=?").run(t3.number);
-  db.prepare("UPDATE k00_research_queue SET note='跳转不在同站公开文档范围，请人工核实' WHERE task_no=?").run(t3.number);
+  db.prepare("UPDATE k00_research_queue SET state='failed',note='跳转不在同站公开文档范围，请人工核实' WHERE task_no=?").run(t3.number);
   const oldNotePage=await renderK00(DB,1,new URL(path+"?k00=tasks&task="+t3.number));assert.match(oldNotePage,/已跳过/);assert.doesNotMatch(oldNotePage,/请人工核实/);
-  const fresh='https://github.com/fixture/fresh-research';
-  const retryModel=async args=>{
-   if(args.webSearch){assert.match(args.prompt,/排除网址/);return {ok:false,code:'no_citations',searched:0}}
-   if(args.prompt.includes('没有联网工具'))return {ok:true,data:{sources:[{url:fresh,title:'新公开来源'},{url:'https://127.0.0.1/private'}]}};
-   return model(args);
-  };
-  const retry=await handleK00Action(DB,1,new Request(path,{method:'POST',headers:{Origin:origin},body:new URLSearchParams({action:'research_retry',number:String(t3.number)})}),null,retryModel);
+  searchRound=1;
+  const retry=await handleK00Action(DB,1,new Request(path,{method:'POST',headers:{Origin:origin},body:new URLSearchParams({action:'research_retry',number:String(t3.number)})}),null,noSearch);
   assert.match(retry.redirect,/notice=step/);
   const queued=db.prepare("SELECT q.state,q.note,d.url FROM k00_research_queue q JOIN k00_research_documents d ON d.id=q.document_id WHERE q.task_no=?").all(t3.number);
-  assert.ok(queued.some(r=>r.state==='failed'));assert.ok(queued.some(r=>r.state==='queued'&&r.url===fresh&&r.note.includes('未联网核验')));
-  assert.match(await renderK00(DB,1,new URL(path+'?k00=tasks&task='+t3.number)),/自主推荐/);
-  await runK00ResearchTick(DB,(_owner,args)=>retryModel(args));
+  assert.ok(queued.some(r=>r.state==='failed'));assert.ok(queued.some(r=>r.state==='queued'&&r.url===fresh&&r.note.includes('真实联网候选')));
+  assert.ok(!queued.some(r=>r.url===official||r.url===third));
+  await runK00ResearchTick(DB,(_owner,args)=>noSearch(args));
   assert.equal(db.prepare("SELECT state FROM k00_research_queue WHERE task_no=? AND document_id=(SELECT id FROM k00_research_documents WHERE url=?)").get(t3.number,fresh).state,'complete');
+  await post({action:'research_create',title:'产品生命周期研究',goal:'运营阶段和销量判断',marketplace:'US',max_docs:'2',max_sources:'1'});
+  const t4=db.prepare("SELECT number FROM k00_research_tasks WHERE title='产品生命周期研究'").get();
+  const old=db.prepare('SELECT id FROM k00_research_documents ORDER BY id LIMIT 2').all();
+  for(const d of old)db.prepare("INSERT INTO k00_research_queue(task_no,document_id,owner_id,state,note,updated_at) VALUES(?,?,1,'failed','旧失败',unixepoch())").run(t4.number,d.id);
+  db.prepare("UPDATE k00_research_tasks SET state='failed',phase='discover',docs_processed=0,ai_calls=0 WHERE number=?").run(t4.number);
+  let searchCalls=0;
+  const toolClosed=async args=>{searchCalls++;return args.webSearch?{ok:false,code:'http_404',providerCode:'ToolNotOpen'}:{ok:true,data:{search_terms:['product lifecycle marketing']}}};
+  const recover=await handleK00Action(DB,1,new Request(path,{method:'POST',headers:{Origin:origin},body:new URLSearchParams({action:'research_retry',number:String(t4.number)})}),null,toolClosed);
+  assert.match(recover.redirect,/notice=step/);assert.equal(searchCalls,2);
+  const q4=db.prepare("SELECT q.state,q.note,d.url FROM k00_research_queue q JOIN k00_research_documents d ON d.id=q.document_id WHERE q.task_no=?").all(t4.number);
+  assert.equal(q4.length,4);assert.equal(q4.filter(x=>x.state==='failed').length,2);
+  assert.equal(q4.filter(x=>x.state==='queued'&&x.url.startsWith('https://research.example.org/')).length,2);
+  assert.match(db.prepare('SELECT note FROM k00_research_tasks WHERE number=?').get(t4.number).note,/独立公开索引，新增 2/);
+
+
 
  }finally{globalThis.fetch=original;db.close()}
 });
