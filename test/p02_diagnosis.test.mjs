@@ -152,3 +152,27 @@ test("P02 completes the analysis with confirmed sales comparisons while retainin
  assert.equal(sql.prepare("SELECT count(*) n FROM plan_drafts").get().n,0);
  sql.close();
 });
+
+test("P02 verifies only documented Lingxing purchase sales mappings and keeps profit pending",async()=>{
+ const {db,sql}=fixture(),key=btoa("x".repeat(32));
+ const enc=await encryptConfig(key,[1,"c"],{address:"https://example.invalid",key:"test"});
+ sql.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,status) VALUES('v',1,'c',1,?,'active')").run(enc);
+ sql.exec("INSERT INTO k00_sources(id,owner_id,title,url,marketplace,kind) VALUES('map-src',1,'map','https://example.invalid/map','US','internal')");
+ sql.exec("INSERT INTO k00_checks(id,owner_id,source_id,source_revision,source_url,state,note) VALUES('map-check',1,'map-src',1,'https://example.invalid/map','completed','test')");
+ sql.exec("INSERT INTO k00_rule_candidates(id,owner_id,source_id,check_id,source_url,marketplace,kind,rule_key,content_hash,title,evidence,state,version) VALUES('map',1,'map-src','map-check','https://example.invalid/map','US','数据来源对照表','lifecycle:map','test-hash','map','query_product_performance_asin_lists；L表purchase→volume、amount','approved',1)");
+ sql.exec("INSERT INTO k00_knowledge_catalog(number,owner_id,rule_key) VALUES(36,1,'lifecycle:map')");
+ for(const [metric,field,unit] of [["sales.units","volume","件"],["sales.revenue","amount","币种"],["profit.gross_profit","gross_profit","币种"]]){
+  sql.prepare("INSERT OR IGNORE INTO ic_metrics(id,owner_id,name,unit) VALUES(?,1,?,?)").run(metric,metric,unit);
+  sql.prepare("INSERT INTO ic_capabilities(id,owner_id,connection_id,tool_id,metric_id,field_path,grain,unit,currency) VALUES(?,1,'c','query_product_performance_asin_lists',?,?,'store/asin/period',?,'USD')").run(metric,metric,field,unit);
+ }
+ const schema={properties:{sids:{type:"string"},search_field:{type:"string",enum:["asin"]},search_value:{type:"array"},start_date:{type:"string"},end_date:{type:"string"},offset:{type:"integer"},length:{type:"integer"},summary_field:{type:"string",enum:["asin"]},turn_on_summary:{type:"integer"},date_range_type:{type:"integer"},currency_code:{type:"string"},date_type:{type:"string",enum:["purchase","settlement"]}},required:["offset","length"]};
+ const open=async()=>({call:async(name,args)=>name==="search"?{data:{toolType:"read",inputSchema:schema}}:{asin:args.params.search_value[0],sid:args.params.sids,volume:21,amount:35,gross_profit:3,currency:"USD"}});
+ await queueP02Analysis(db,1,"a1","product");
+ await runP02DiagnosisTick(db,null,key,{open,preflightIdle:false});
+ const d=JSON.parse(sql.prepare("SELECT evidence_json FROM p02_diagnosis_members").get().evidence_json);
+ assert.equal(d.perfs.length,12);assert.ok(d.perfs.every(p=>p.values.units.verified&&p.values.revenue.verified&&!p.values.profit.verified));
+ assert.equal(sql.prepare("SELECT count(*) n FROM ic_capabilities WHERE status='verified' AND version=2").get().n,2);
+ assert.equal(sql.prepare("SELECT count(*) n FROM ic_capability_versions").get().n,2);
+ assert.equal(sql.prepare("SELECT status FROM ic_capabilities WHERE metric_id='profit.gross_profit'").get().status,"pending");
+ sql.close();
+});
