@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import worker from '../src/worker.mjs';
-import {officialUrl,checkPublicSource} from '../src/k00.mjs';
+import {officialUrl,checkPublicSource,readResearchDocument} from '../src/k00.mjs';
 
 const sourceUrl='https://sellercentral.amazon.com/help/hub/reference/external/GFQCDTDE2HV9NMVV';
 test('K00 public URL validation and evidence extraction',async()=>{
@@ -13,6 +13,26 @@ test('K00 public URL validation and evidence extraction',async()=>{
  assert.equal(good.state,'initial'); assert.equal(good.content_hash.length,64);assert.match(good.excerpt,/Policy fixture/);
  const redirected=await checkPublicSource({url:sourceUrl},async()=>new Response(null,{status:302,headers:{Location:'https://evil.com'}}));assert.equal(redirected.state,'incomplete');
  const login=await checkPublicSource({url:sourceUrl},async()=>new Response('<title>Sign in</title><main>'+('test '.repeat(100))+'</main>',{headers:{'Content-Type':'text/html'}}));assert.equal(login.state,'incomplete');
+});
+test('K00 automatic public redirects, legacy seller help and private redirects',async()=>{
+ const html=()=>new Response('<main><h1>Fixture</h1><p>'+('Public documentation fixture. '.repeat(12))+'</p></main>',{headers:{'Content-Type':'text/html'}});
+ let visited=[];
+ const legacy='https://sellercentral.amazon.com/help/hub/reference/G1881?locale=en-US',pub='https://sellercentral.amazon.com/help/hub/reference/external/G1881?locale=en-US';
+ const normalized=await checkPublicSource({url:legacy},async u=>{visited.push(u);return html()});
+ assert.deepEqual(visited,[pub]);assert.equal(normalized.evidence_url,pub);
+ visited=[];
+ const old='https://developer-docs.amazon.com/sp-api/docs/onboarding-overview',dest='https://developer-docs.amazon/sp-api/docs/onboarding-overview';
+ const moved=await checkPublicSource({url:old},async u=>{visited.push(u);return u===old?new Response(null,{status:301,headers:{Location:dest}}):html()});
+ assert.equal(moved.state,'initial');assert.deepEqual(visited,[old,dest]);assert.equal(moved.evidence_url,dest);
+ visited=[];
+ const blocked=await checkPublicSource({url:sourceUrl},async u=>{visited.push(u);return new Response(null,{status:302,headers:{Location:'https://sellercentral.amazon.com/ap/signin'}})});
+ assert.equal(visited.length,1);assert.match(blocked.note,/系统已自动跳过/);assert.doesNotMatch(blocked.note,/人工核实/);
+ const loop=await checkPublicSource({url:sourceUrl},async()=>new Response(null,{status:302,headers:{Location:sourceUrl}}));assert.equal(loop.state,'incomplete');
+ const seen=[];
+ const fetcher=async u=>{const x=new URL(u);if(x.hostname==='cloudflare-dns.com')return Response.json({Status:0,Answer:x.searchParams.get('type')==='A'?[{type:1,data:'140.82.112.3'}]:[]});if(x.pathname==='/robots.txt')return new Response(null,{status:404});seen.push(u);return x.pathname==='/start'?new Response(null,{status:301,headers:{Location:'/document'}}):html()};
+ const publicDoc=await readResearchDocument({url:'https://github.com/start'},null,fetcher);assert.equal(publicDoc.evidenceUrl,'https://github.com/document');assert.equal(publicDoc.official,false);assert.equal(seen.length,2);
+ const unsafe=await readResearchDocument({url:'https://github.com/start'},null,async u=>{const x=new URL(u);if(x.hostname==='cloudflare-dns.com')return Response.json({Status:0,Answer:x.searchParams.get('type')==='A'?[{type:1,data:'140.82.112.3'}]:[]});if(x.pathname==='/robots.txt')return new Response(null,{status:404});return new Response(null,{status:301,headers:{Location:'https://127.0.0.1/private'}})});
+ assert.match(unsafe.error,/自动跳过/);
 });
 test('K00 authenticated page, source CRUD, research and records',async()=>{
  const db=new DatabaseSync(':memory:');
@@ -406,6 +426,8 @@ test('K00 V2 autonomous research runs bounded discovery, real evidence, dedup an
   // Simulate a completed failed directory fallback and retry the same research task.
   db.prepare("UPDATE k00_research_tasks SET state='failed',lease_until=0,docs_processed=1 WHERE number=?").run(t3.number);
   db.prepare("UPDATE k00_research_queue SET state='failed' WHERE task_no=?").run(t3.number);
+  db.prepare("UPDATE k00_research_queue SET note='跳转不在同站公开文档范围，请人工核实' WHERE task_no=?").run(t3.number);
+  const oldNotePage=await renderK00(DB,1,new URL(path+"?k00=tasks&task="+t3.number));assert.match(oldNotePage,/已跳过/);assert.doesNotMatch(oldNotePage,/请人工核实/);
   const fresh='https://github.com/fixture/fresh-research';
   const retryModel=async args=>{
    if(args.webSearch){assert.match(args.prompt,/排除网址/);return {ok:false,code:'no_citations',searched:0}}
