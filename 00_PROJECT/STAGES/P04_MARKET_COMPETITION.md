@@ -19,3 +19,7 @@
 
 ## 2026-12-18 父体竞品工作区重建
 首屏优先输入竞品 ASIN；父 ASIN 统一竞品档案、同父体子 ASIN 共享；商品快照和一键更新以 [P04_PARENT_COMPETITOR_WORKSPACE.md](P04_MARKET_COMPETITION/P04_PARENT_COMPETITOR_WORKSPACE.md) 为当前实现增量规范。原有市场与 AI 深度功能保留在分析折叠区及详情。
+
+
+## 2026-12-18 · 独立竞品页签
+- P04 拆分为竞品（产品运营中心首位，`/products/competitors`）及市场需求（原市场页签位置，`/products/market`）。竞品维护/监控、AI 发现竞品与自身对比归竞品页；市场概况、市场 AI 判断、市场历史趋势与预警归市场需求页。两页沿用同一父 ASIN 档案和原统计口径。默认进入运营总览不变。

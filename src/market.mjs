@@ -1424,6 +1424,8 @@ export async function handleP04Action({db, owner, scope, product, customerName =
 }
 
 export async function renderMarketPage({url, product, scope, esc, productHref, formatUtcTime, db, owner, modelRows = []}) {
+  const competitorPage = url.pathname === "/products/competitors";
+  const basePath = competitorPage ? "/products/competitors" : "/products/market";
   const period = normalizePeriod(url.searchParams);
   const data = await loadMarketData(db, owner, scope, period);
   const snapshots = await loadCompetitorSnapshots(db,owner,scope);
@@ -1470,7 +1472,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
   const staleTag = report => { const reason = reportStale(report); return reason ? `<span class="status-tag warn small">报告已过期：${esc(reason)}</span>` : `<span class="status-tag ok small">与当前范围/周期一致</span>`; };
   const reportMeta = report => `<div class="m4-report-meta"><p class="field-note">模型：${esc(report.provider || "未记录")} / ${esc(report.model_id || "未记录")} · 生成时间 ${esc(String(formatUtcTime(report.created_at) || ""))} · 报告周期 ${esc(report.period_start || "未记录")} 至 ${esc(report.period_end || "未记录")} · 范围 v${esc(report.scope_version || 0)} · ${staleTag(report)}</p>
     ${report.question ? `<p class="field-note">用户问题：${esc(report.question)}</p>` : ""}
-    <div class="m4-actions">${report.task_id ? `<span class="status-tag ok">已关联任务</span><a href="/workspace?task=${encodeURIComponent(report.task_id)}#w09-drawer">查看统一任务</a>` : `<form class="inline-form" method="post" action="/products/market">${periodHidden()}<input type="hidden" name="action" value="report_task"><input type="hidden" name="id" value="${esc(report.id)}"><button type="submit">创建 09 人工处理任务</button></form>`}${report.report_type === "market_analysis" ? `<a class="button-link" href="${esc(productHref(product, "/products/plan", {...queryBase, analysis:1, atab:"suggestions"}) + "#w05-analysis-drawer")}">生成计划调整建议 W18（进入 P03）</a>` : ""}</div></div>`;
+    <div class="m4-actions">${report.task_id ? `<span class="status-tag ok">已关联任务</span><a href="/workspace?task=${encodeURIComponent(report.task_id)}#w09-drawer">查看统一任务</a>` : `<form class="inline-form" method="post" action="${esc(productHref(product, basePath))}">${periodHidden()}<input type="hidden" name="action" value="report_task"><input type="hidden" name="id" value="${esc(report.id)}"><button type="submit">创建 09 人工处理任务</button></form>`}${report.report_type === "market_analysis" ? `<a class="button-link" href="${esc(productHref(product, "/products/plan", {...queryBase, analysis:1, atab:"suggestions"}) + "#w05-analysis-drawer")}">生成计划调整建议 W18（进入 P03）</a>` : ""}</div></div>`;
   const reportJsonOf = report => { try { return JSON.parse(report.report_json || "{}"); } catch { return {}; } };
   const latestMarketReport = successReports.find(r => r.report_type === "market_analysis") || null;
   const displayMarketReport = url.searchParams.get("aid") ? successReports.find(r => r.id === url.searchParams.get("aid") && r.report_type === "market_analysis") || latestMarketReport : latestMarketReport;
@@ -1480,8 +1482,9 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
   const watchFilter = url.searchParams.get("mwatch") || "";
   const href = (extra = {}, hash = "") => {
     const merged = {...periodParams(period), ...extra};
-    return productHref(product, "/products/market", merged) + hash;
+    return productHref(product, basePath, merged) + hash;
   };
+  const competitorHref = (extra = {}, hash = "") => productHref(product, "/products/competitors", {...periodParams(period), ...extra}) + hash;
   const closeHref = href({});
   const queryBase = periodParams(period);
   const filterRows = model.demand ? activeCompetitors : activeCompetitors;
@@ -1500,14 +1503,14 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
   const trendBase = (extra = {}) => { const params = new URLSearchParams({...queryBase, ...extra}); return params; };
 
   // ---------- main sections ----------
-  const periodForm = `<form class="m4-period-form" method="get" action="/products/market">
+  const periodForm = `<form class="m4-period-form" method="get" action="${basePath}">
     <input type="hidden" name="store" value="${esc(product.storeId)}"><input type="hidden" name="asin" value="${esc(product.asin)}"><input type="hidden" name="sku" value="${esc(product.sku)}">
     <input type="hidden" name="period_mode" value="${period.mode}">
     <label>统计周期（UTC）<select name="period_mode" disabled><option>${period.mode === "month" ? "自然月" : "自定义周期"}</option></select></label>
     ${period.mode === "month" ? `<label>月份<input type="month" name="month" value="${esc(period.month)}"></label>` : `<label>开始<input type="date" name="ps" value="${esc(period.start)}"></label><label>结束<input type="date" name="pe" value="${esc(period.end)}"></label><input type="hidden" name="month" value="${esc(period.month || "")}">`}
     <button type="submit">应用周期</button>
-    <a href="${esc(productHref(product, "/products/market", {period_mode:"custom", ps:period.start, pe:period.end}))}">改为自定义</a>
-    ${period.mode === "custom" ? `<a href="${esc(productHref(product, "/products/market", {period_mode:"month", month:new Date().toISOString().slice(0,7)}))}">改为自然月</a>` : ""}
+    <a href="${esc(productHref(product, basePath, {period_mode:"custom", ps:period.start, pe:period.end}))}">改为自定义</a>
+    ${period.mode === "custom" ? `<a href="${esc(productHref(product, basePath, {period_mode:"month", month:new Date().toISOString().slice(0,7)}))}">改为自然月</a>` : ""}
   </form>`;
   const scopeChip = currentScope ? `范围 v${currentScope.version} · ${esc(currentScope.name)}` : "尚未建立市场范围";
   const demand = model.demand;
@@ -1534,7 +1537,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     <section class="m4-hero card">
       <div class="m4-hero-head">
         <div><p class="eyebrow">P04 市场与竞品 · 第二次交付（AI 市场分析/发现竞品/深度分析与预测）</p><h2>当前市场概况</h2><p class="field-note">统计周期 ${esc(period.start)} 至 ${esc(period.end)}（UTC）· 上期 ${esc(period.previousLabel)} · ${esc(scopeChip)} · 查询时间 ${esc(fmtTime(Math.floor(Date.now()/1000)))}</p></div>
-        <div class="m4-actions"><a class="button-link" href="${esc(href({m4_panel:"scope", stab:"definition"}, "#m4-drawer"))}">设置市场范围 W01</a><a class="button-link" href="${esc(href({m4_panel:"data"}, "#m4-drawer"))}">录入观测数据</a><a class="button-link" href="${esc(href({m4_panel:"add"}, "#m4-drawer"))}">添加竞品 W06</a><a class="button-link" href="${esc(href({m4_panel:"analysis"}, "#m4-drawer"))}">AI 市场分析 W04</a><a class="button-link" href="${esc(href({m4_panel:"discovery"}, "#m4-drawer"))}">AI 发现竞品 W07</a></div>
+        <div class="m4-actions"><a class="button-link" href="${esc(href({m4_panel:"scope", stab:"definition"}, "#m4-drawer"))}">设置市场范围 W01</a><a class="button-link" href="${esc(href({m4_panel:"data"}, "#m4-drawer"))}">录入观测数据</a><a class="button-link" href="${esc(competitorHref())}">管理竞品</a><a class="button-link" href="${esc(href({m4_panel:"analysis"}, "#m4-drawer"))}">AI 市场分析 W04</a><a class="button-link" href="${esc(competitorHref({m4_panel:"discovery"}, "#m4-drawer"))}">AI 发现竞品 W07</a></div>
       </div>
       <div class="m4-period-row">${periodForm}</div>
       ${error ? `<p class="alert error" role="alert">${esc(error)}</p>` : ""}
@@ -1550,19 +1553,21 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     </section>
 
     <section class="m4-section card" id="market-ai">
-      <div class="section-head"><h2>02 AI 市场分析与判断（W04/W05）</h2><div class="m4-actions"><a href="${esc(href({m4_panel:"analysis"}, "#m4-drawer"))}">查看六视图 W04</a><a href="${esc(href({m4_panel:"analysis", atab:"config"}, "#m4-drawer"))}">发起/重新分析 W05</a><a href="${esc(href({m4_panel:"discovery"}, "#m4-drawer"))}">AI 发现竞品 W07</a></div></div>
-      ${latestMarketReport ? `<p class="field-note">${staleTag(latestMarketReport)} 模型 ${esc(latestMarketReport.provider || "未记录")} / ${esc(latestMarketReport.model_id || "未记录")} · 生成于 ${esc(fmtTime(latestMarketReport.created_at))}</p><p><strong>${esc(reportJsonOf(latestMarketReport).summary || reportJsonOf(latestMarketReport).market_judgment?.conclusion || "已生成结构化报告")}</strong></p><div class="m4-actions"><a class="button-link" href="${esc(href({m4_panel:"analysis", aid:latestMarketReport.id, atab:"summary"}, "#m4-drawer"))}">打开六视图报告 W04</a>${latestMarketReport.task_id ? `<a href="/workspace?task=${encodeURIComponent(latestMarketReport.task_id)}#w09-drawer">查看关联任务</a>` : ""}</div>` : `<p class="empty-state">尚未生成 AI 市场分析。完成市场范围、竞品与观测数据录入后，通过 W05 选择已验证模型发起分析；缺失数据会列入缺口，不会伪造。</p><div class="m4-actions"><a class="button-link" href="${esc(href({m4_panel:"analysis", atab:"config"}, "#m4-drawer"))}">前往 W05 发起市场分析</a><a class="button-link" href="${esc(href({m4_panel:"discovery"}, "#m4-drawer"))}">前往 W07 AI 发现竞品</a></div>`}
+      <div class="section-head"><h2>02 AI 市场分析与判断（W04/W05）</h2><div class="m4-actions"><a href="${esc(href({m4_panel:"analysis"}, "#m4-drawer"))}">查看六视图 W04</a><a href="${esc(href({m4_panel:"analysis", atab:"config"}, "#m4-drawer"))}">发起/重新分析 W05</a><a href="${esc(competitorHref({m4_panel:"discovery"}, "#m4-drawer"))}">AI 发现竞品 W07</a></div></div>
+      ${latestMarketReport ? `<p class="field-note">${staleTag(latestMarketReport)} 模型 ${esc(latestMarketReport.provider || "未记录")} / ${esc(latestMarketReport.model_id || "未记录")} · 生成于 ${esc(fmtTime(latestMarketReport.created_at))}</p><p><strong>${esc(reportJsonOf(latestMarketReport).summary || reportJsonOf(latestMarketReport).market_judgment?.conclusion || "已生成结构化报告")}</strong></p><div class="m4-actions"><a class="button-link" href="${esc(href({m4_panel:"analysis", aid:latestMarketReport.id, atab:"summary"}, "#m4-drawer"))}">打开六视图报告 W04</a>${latestMarketReport.task_id ? `<a href="/workspace?task=${encodeURIComponent(latestMarketReport.task_id)}#w09-drawer">查看关联任务</a>` : ""}</div>` : `<p class="empty-state">尚未生成 AI 市场分析。完成市场范围、竞品与观测数据录入后，通过 W05 选择已验证模型发起分析；缺失数据会列入缺口，不会伪造。</p><div class="m4-actions"><a class="button-link" href="${esc(href({m4_panel:"analysis", atab:"config"}, "#m4-drawer"))}">前往 W05 发起市场分析</a><a class="button-link" href="${esc(competitorHref({m4_panel:"discovery"}, "#m4-drawer"))}">前往 W07 AI 发现竞品</a></div>`}
       <p class="field-note">${esc(PHASE1_DEFERRED)}</p>
     </section>
 
+    `;
+  const competitorSection = `<div class="m4-page">
     <section class="m4-section card" id="market-competitors">
-      <div class="section-head"><h2>03 重点竞品监控（W08 分类/等级筛选）</h2><a href="${esc(href({m4_panel:"compare"}, "#m4-drawer"))}">自身与竞品对比 W10</a></div>
-      <form class="m4-filter-form" method="get" action="/products/market">
+      <div class="section-head"><h2>竞品分类与周期观测（W08）</h2><a href="${esc(href({m4_panel:"compare"}, "#m4-drawer"))}">自身与竞品对比 W10</a></div>
+      <form class="m4-filter-form" method="get" action="${basePath}">
         <input type="hidden" name="store" value="${esc(product.storeId)}"><input type="hidden" name="asin" value="${esc(product.asin)}"><input type="hidden" name="sku" value="${esc(product.sku)}">
         ${Object.entries(queryBase).map(([k,v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("")}
         <label>分类<select name="mcat"><option value="">全部分类</option>${Object.entries(MARKET_CATEGORIES).map(([k,v]) => `<option value="${k}"${categoryFilter===k?" selected":""}>${esc(v)}</option>`).join("")}</select></label>
         <label>关注等级<select name="mwatch"><option value="">全部等级</option>${Object.entries(WATCH_LEVELS).map(([k,v]) => `<option value="${k}"${watchFilter===k?" selected":""}>${esc(v)}</option>`).join("")}</select></label>
-        <button type="submit">应用筛选</button><a href="${esc(productHref(product, "/products/market", queryBase))}">清除筛选</a>
+        <button type="submit">应用筛选</button><a href="${esc(productHref(product, basePath, queryBase))}">清除筛选</a>
       </form>
       <p class="field-note">筛选仅影响当前表格展示，不改变市场需求有效样本；取消关联才变更样本并生成范围版本。</p>
       <div class="table-scroll"><table class="product-table m4-table">
@@ -1592,7 +1597,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
         </tbody>
       </table></div>
       ${!displayedCompetitors.length ? `<p class="empty-state">${activeCompetitors.length ? "当前筛选条件下没有竞品；筛选不改变市场需求样本。" : "尚未建立有效竞品关联。请先设置市场范围并添加竞品样本（W06），缺失数据不会以 0 填充。"}</p>` : ""}
-    </section>`;
+    </section></div>`;
 
   // Trends W14/W15
   const trendMetric = Object.hasOwn(METRICS, url.searchParams.get("trend_metric") || "") ? url.searchParams.get("trend_metric") : "sales";
@@ -1634,7 +1639,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     <td><a href="${esc(href(p.observationId ? {m4_panel:"trend_node", node_obs:p.observationId} : {m4_panel:"trend_node", metric:"sales", ps:p.periodStart, pe:p.periodEnd}, "#m4-drawer"))}">节点详情 W15</a></td></tr>`).join("");
   const trendSection = `<section class="m4-section card" id="market-trends">
     <div class="section-head"><h2>04 市场需求与竞品趋势（W14 真实历史节点 + 预测分层）</h2><div class="m4-actions"><a class="button-link" href="${esc(href({m4_panel:"trend_node", metric:"sales", ps:period.start, pe:period.end}, "#m4-drawer"))}">AI 趋势分析 W15</a></div></div>
-    <form class="m4-filter-form" method="get" action="/products/market">
+    <form class="m4-filter-form" method="get" action="${basePath}">
       <input type="hidden" name="store" value="${esc(product.storeId)}"><input type="hidden" name="asin" value="${esc(product.asin)}"><input type="hidden" name="sku" value="${esc(product.sku)}">
       ${Object.entries(queryBase).map(([k,v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("")}
       <label>指标<select name="trend_metric">${[["sales","市场需求 / 销量"],["price","售价"],["bsr","小类目 BSR"],["rating","评分"],["reviews","评论数"]].map(([k,v]) => `<option value="${k}"${trendMetric===k?" selected":""}>${esc(v)}</option>`).join("")}</select></label>
@@ -1661,7 +1666,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     <td>${a.task_id ? `<a href="/workspace?task=${encodeURIComponent(a.task_id)}#w09-drawer">关联任务</a>` : `<a href="${esc(href({m4_panel:"alert", aid:a.id}, "#m4-drawer"))}">处理 W16</a>`}</td>
   </tr>`;
   const alertSection = `<section class="m4-section card" id="market-alerts">
-    <div class="section-head"><h2>05 市场预警与动态</h2><div class="m4-actions"><form class="inline-form" method="post" action="/products/market">${periodHidden()}<input type="hidden" name="action" value="market_scan"><button type="submit">立即巡检（按需）</button></form><a href="${esc(href({m4_panel:"alerts"}, "#m4-drawer"))}">全部市场预警 W17</a></div></div>
+    <div class="section-head"><h2>05 市场预警与动态</h2><div class="m4-actions"><form class="inline-form" method="post" action="${esc(productHref(product, basePath))}">${periodHidden()}<input type="hidden" name="action" value="market_scan"><button type="submit">立即巡检（按需）</button></form><a href="${esc(href({m4_panel:"alerts"}, "#m4-drawer"))}">全部市场预警 W17</a></div></div>
     <p class="field-note">基础预警依据真实观察变化与确定性数据质量校验生成；未接入 P10 规则阈值，因此优先级统一标“待确认”，不伪造自动巡检/通知。重复巡检按事件去重；标记已处理不等于风险解决，需记录复核。</p>
     ${openAlerts.length ? `<div class="table-scroll"><table class="product-table"><thead><tr><th>优先级 / 状态</th><th>事件 / 对象</th><th>真实观察时间</th><th>摘要</th><th>处理</th></tr></thead><tbody>${openAlerts.slice(0, 8).map(a => alertRowHtml(a, false)).join("")}</tbody></table></div>` : `<p class="empty-state">当前没有未处理市场预警。录入竞品观测数据后点击“立即巡检”，或等待 P09 自动巡检接入。</p>`}
     <p class="overview-links"><a href="${esc(href({m4_panel:"data"}, "#m4-drawer"))}">录入观测数据</a> · <a href="${esc(productHref(product, "/products/plan", {...queryBase, analysis:1, atab:"suggestions"}) + "#w05-analysis-drawer")}">运营计划调整 W18（复用 P03 候选重规划入口）</a></p>
@@ -1673,8 +1678,10 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     return Object.entries(queryBase).map(([k,v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("");
   }
 
-  const quickWorkspace=renderCompetitorWorkspace({competitors,snapshots,scope,product,esc,href,periodHidden,error,saved:savedText,notice:url.searchParams.get("mc_notice")||""});
-  let sections = `${quickWorkspace}<details class="mc-more"><summary>市场需求、AI 分析与历史趋势</summary>${overviewSection}${trendSection}${alertSection}</details>`;
+  const quickWorkspace=competitorPage ? renderCompetitorWorkspace({competitors,snapshots,scope,product,esc,href,periodHidden,error,saved:savedText,notice:url.searchParams.get("mc_notice")||""}) : "";
+  const sections = competitorPage
+    ? `${quickWorkspace}<div class="m4-actions" style="margin:12px 0"><a class="button-link" href="${esc(href({m4_panel:"add"}, "#m4-drawer"))}">高级添加 W06</a><a class="button-link" href="${esc(href({m4_panel:"discovery"}, "#m4-drawer"))}">AI 发现竞品 W07</a><a class="button-link" href="${esc(href({m4_panel:"compare"}, "#m4-drawer"))}">自身与竞品对比 W10</a></div><details class="mc-more"${categoryFilter || watchFilter ? " open" : ""}><summary>竞品分类、等级与周期观测</summary>${competitorSection}</details>`
+    : `${overviewSection}${trendSection}${alertSection}`;
 
   // ---------- overlays ----------
   const panel = url.searchParams.get("m4_panel") || "";
@@ -1691,7 +1698,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     let body = "";
     if (stab === "definition") {
       const s = currentScope || {name:productLabel(product), category_name:"", category_id:"", keywords:"", product_type:"", price_min:null, price_max:null, price_currency:"USD", audience:"", comp_scope:"", default_period_mode:"month"};
-      body = `<form class="p03-form" method="post" action="/products/market">
+      body = `<form class="p03-form" method="post" action="${esc(productHref(product, basePath))}">
         ${hiddenPeriod}<input type="hidden" name="action" value="scope_save">
         <label>内部市场名称（必填，最多 120 字）<input name="name" maxlength="120" required value="${esc(s.name || "")}"></label>
         <div class="p2-two-col">
@@ -1788,7 +1795,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
   }
 
   if (panel === "add") {
-    overlays += dialog("W06 添加竞品关联", `<form method="post" action="/products/market">
+    overlays += dialog("W06 添加竞品关联", `<form method="post" action="${esc(productHref(product, basePath))}">
       ${hiddenPeriod}<input type="hidden" name="action" value="competitor_add">
       <p class="field-note">当前站点：美国站（${esc(scope.marketplaceId || "ATVPDKIKX0DER")}）。外部身份/站点接口尚未验证接入，保存将建立内部关联并标“外部身份待核实”，不伪造商品或销量。</p>
       <div class="form-grid">
@@ -1811,7 +1818,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
   if (panel === "data") {
     const objectDefault = url.searchParams.get("object") || "self";
     const subjectOptions = `<option value="self"${objectDefault==="self"?" selected":""}>自身（当前产品，不计入市场需求）</option>${activeCompetitors.map(c => `<option value="${esc(c.id)}"${objectDefault===c.id?" selected":""}>${esc(c.internal_name || c.asin)}（ASIN ${esc(c.asin)} · ${esc(MONITOR_STATUS[c.monitor_status])}）</option>`).join("")}`;
-    overlays += dialog("录入市场观测数据（人工核实）", `<form method="post" action="/products/market">
+    overlays += dialog("录入市场观测数据（人工核实）", `<form method="post" action="${esc(productHref(product, basePath))}">
       ${hiddenPeriod}<input type="hidden" name="action" value="metric_add">
       <p class="field-note">外部竞品销量/价格/BSR 接口尚未验证接入；当前通过人工核实录入并明确标注来源、性质与观察时间。系统按输入如实计算，不补造缺失数据。</p>
       <label>实际观察对象<select name="subject">${subjectOptions}</select></label>
@@ -1838,7 +1845,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
   if (panel === "observe") {
     const comp = activeMap[url.searchParams.get("id") || ""] || competitors.find(c => c.id === url.searchParams.get("id") && c.monitor_status !== "removed");
     if (!comp) overlays += drawerOpen("W12 新增人工观察", `<p>竞品不存在、已取消关联或不在当前授权范围。</p>`);
-    else overlays += dialog(`W12 新增人工观察 · ${comp.internal_name || comp.asin}`, `<form method="post" action="/products/market">
+    else overlays += dialog(`W12 新增人工观察 · ${comp.internal_name || comp.asin}`, `<form method="post" action="${esc(productHref(product, basePath))}">
       ${hiddenPeriod}<input type="hidden" name="action" value="observation_add"><input type="hidden" name="competitor_id" value="${esc(comp.id)}">
       <p class="field-note">实际对象：${esc(comp.internal_name || comp.asin)}（ASIN ${esc(comp.asin)}）。人工观察与推测分开：确认活动才选择“确认活动”；未知活动起止日期请留空，不推断完整持续期。</p>
       <div class="form-grid">
@@ -1878,7 +1885,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     } else {
       const activeIds = new Set(activeCompetitors.map(c => c.id));
       const hasData = activeCompetitors.length && (observations.some(o => o.subject_type === "self" || activeIds.has(o.competitor_id) || !o.competitor_id) || events.some(e => activeIds.has(e.competitor_id) || e.subject_type === "self") || alerts.length);
-      body = `<form class="p03-form" method="post" action="/products/market">
+      body = `<form class="p03-form" method="post" action="${esc(productHref(product, basePath))}">
         ${hiddenPeriod}<input type="hidden" name="action" value="analysis_run">
         ${modelFormNote}
         <div class="m4-ai-callout"><strong>本次分析将使用以下真实数据：</strong><ul>
@@ -1924,12 +1931,12 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     }).join("");
     const candidateForm = selectedReport ? `<h3>候选竞品（本批 ${batchCandidates.length} 个）</h3>
       <p class="field-note">AI 候选均为“外部身份与字段待核实”。勾选后可：① 进一步核实（可修正 ASIN/标题，仅标记已核实，不进入样本）；② 确认纳入（写入竞品关联并生成范围版本，外部字段仍需核实）；③ 忽略（不进入样本）。未确认候选不改变市场需求样本，不会伪造字段。</p>
-      ${batchCandidates.length ? `<form method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="discovery_batch">
+      ${batchCandidates.length ? `<form method="post" action="${esc(productHref(product, basePath))}">${hiddenPeriod}<input type="hidden" name="action" value="discovery_batch">
         <div class="table-scroll"><table class="product-table"><thead><tr><th>选择</th><th>ASIN / 标题</th><th>品牌 / 类目</th><th>候选字段（未核实）</th><th>推荐分类 / 匹配理由</th><th>数据缺口 / 来源</th><th>状态</th></tr></thead><tbody>${candidateRows}</tbody></table></div>
         <div class="form-grid"><label>处理方式<select name="decision"><option value="verify">进一步核实（仍不纳入样本）</option><option value="add">确认纳入竞品监控</option><option value="ignore">忽略候选</option></select></label><label>核实 / 处理备注（可选）<input name="note" maxlength="500" placeholder="例如：已核对 Amazon 美国站页面，标题/品牌已核实"></label></div>
         <button type="submit">对所选候选执行</button>
       </form>` : `<p class="empty-state">本批次模型未返回候选；请参考上方搜索方向，通过 W06 人工添加竞品，或补充条件重新发起 W07。</p>`}` : "";
-    const body = `<form class="p03-form" method="post" action="/products/market">
+    const body = `<form class="p03-form" method="post" action="${esc(productHref(product, basePath))}">
         ${hiddenPeriod}<input type="hidden" name="action" value="discovery_run">
         ${modelFormNote}
         <p class="field-note">W07 依据市场范围（类目、关键词、价格带、产品属性）与补充条件生成候选竞品与检索方向；模型不会声称已实时访问 Amazon，候选字段默认未核实。可粘贴已核实的候选池供模型筛选排序，未确认候选不进入市场需求样本。</p>
@@ -1940,7 +1947,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
         <button type="submit"${availableModels.length && currentScope ? "" : " disabled"}>${latestDiscoveryReport ? "重新发起 AI 发现竞品 W07" : "发起 AI 发现竞品 W07"}</button>
         ${availableModels.length ? "" : `<a href="/ai">前往 AI 与集成配置模型</a>`}
       </form>
-      ${selectedReport ? `<div class="m4-ai-item"><strong>最近批次结果 · ${esc(fmtTime(selectedReport.created_at))} · ${esc(selectedReport.provider || "")} / ${esc(selectedReport.model_id || "")}</strong>${reportStale(selectedReport) ? `<p class="alert info">${esc(reportStale(selectedReport))}</p>` : ""}<p>${esc(reportJsonOf(selectedReport).summary || "模型未返回摘要")}</p>${directions.length ? `<p>检索方向：${directions.map(d => esc(d)).join("；")}</p>` : ""}<p class="field-note">输入条件：${esc(selectedReport.question || "未填")}</p>${selectedReport.task_id ? `<a href="/workspace?task=${encodeURIComponent(selectedReport.task_id)}#w09-drawer">查看关联任务</a>` : `<form class="inline-form" method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="report_task"><input type="hidden" name="id" value="${esc(selectedReport.id)}"><button type="submit">创建候选核实任务（09）</button></form>`}</div>` : ""}
+      ${selectedReport ? `<div class="m4-ai-item"><strong>最近批次结果 · ${esc(fmtTime(selectedReport.created_at))} · ${esc(selectedReport.provider || "")} / ${esc(selectedReport.model_id || "")}</strong>${reportStale(selectedReport) ? `<p class="alert info">${esc(reportStale(selectedReport))}</p>` : ""}<p>${esc(reportJsonOf(selectedReport).summary || "模型未返回摘要")}</p>${directions.length ? `<p>检索方向：${directions.map(d => esc(d)).join("；")}</p>` : ""}<p class="field-note">输入条件：${esc(selectedReport.question || "未填")}</p>${selectedReport.task_id ? `<a href="/workspace?task=${encodeURIComponent(selectedReport.task_id)}#w09-drawer">查看关联任务</a>` : `<form class="inline-form" method="post" action="${esc(productHref(product, basePath))}">${hiddenPeriod}<input type="hidden" name="action" value="report_task"><input type="hidden" name="id" value="${esc(selectedReport.id)}"><button type="submit">创建候选核实任务（09）</button></form>`}</div>` : ""}
       ${candidateForm}${historyLinks}`;
     overlays += drawerOpen("AI 发现竞品 W07", body, "", "m4-drawer-xwide");
   }
@@ -1962,7 +1969,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
       const compDeepReports = type => compReports.filter(r => r.report_type === type);
       const selectedDeepType = ctab === "keywords" ? "competitor_keywords" : ctab === "listing" ? "competitor_listing" : ctab === "rhythm" ? "competitor_rhythm" : "";
       const selectedDeepReport = selectedDeepType ? (successReports.find(r => r.id === url.searchParams.get("aid") && r.report_type === selectedDeepType && r.competitor_id === comp.id) || compDeepReports(selectedDeepType)[0] || null) : null;
-      const deepForm = (type, label) => `<form class="drawer-action" method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="deep_analyze"><input type="hidden" name="analysis_type" value="${esc(type)}"><input type="hidden" name="competitor_id" value="${esc(comp.id)}">
+      const deepForm = (type, label) => `<form class="drawer-action" method="post" action="${esc(productHref(product, basePath))}">${hiddenPeriod}<input type="hidden" name="action" value="deep_analyze"><input type="hidden" name="analysis_type" value="${esc(type)}"><input type="hidden" name="competitor_id" value="${esc(comp.id)}">
         ${modelFormNote}<label>已验证模型<select name="model"${availableModels.length ? "" : " disabled"}>${modelOptions("")}</select></label><button type="submit"${availableModels.length ? "" : " disabled"}>${esc(label)}</button>${availableModels.length ? "" : `<a href="/ai">前往配置模型</a>`}</form>`;
       const deepReportBlock = report => report ? `<div class="m4-ai-item">${reportMeta(report)}${renderDeepReport(reportJsonOf(report), esc, report.report_type)}</div>` : `<p class="muted">暂无该类型 AI 报告。</p>`;
       let body = "";
@@ -1973,7 +1980,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
           <dt>商品信息（人工录入）</dt><dd>标题：${esc(comp.title || "未录入")} · 品牌：${esc(comp.brand || "未录入")} · 类目：${esc(comp.category_name || "未录入")}${comp.category_id ? "（" + esc(comp.category_id) + "）" : ""}</dd>
           <dt>内部关联</dt><dd>${esc(MARKET_CATEGORIES[comp.category])} · ${esc(WATCH_LEVELS[comp.watch_level])} · ${esc(MONITOR_STATUS[comp.monitor_status])} · 添加于 ${esc(fmtTime(comp.created_at))}${comp.removed_at ? " · 取消于 " + esc(fmtTime(comp.removed_at)) : ""}</dd>
           <dt>添加原因 / 备注</dt><dd>${esc(comp.added_reason || "未填写")}${comp.notes ? " · " + esc(comp.notes) : ""}${comp.removed_reason ? " · 取消原因：" + esc(comp.removed_reason) : ""}</dd></dl>
-          ${comp.monitor_status === "removed" ? `<p class="alert info">已取消关联，历史和事实保留，不再计入市场需求。</p>` : `<h3>W11 编辑竞品内部属性</h3><form class="p03-form" method="post" action="/products/market">
+          ${comp.monitor_status === "removed" ? `<p class="alert info">已取消关联，历史和事实保留，不再计入市场需求。</p>` : `<h3>W11 编辑竞品内部属性</h3><form class="p03-form" method="post" action="${esc(productHref(product, basePath))}">
             ${hiddenPeriod}<input type="hidden" name="action" value="competitor_edit"><input type="hidden" name="id" value="${esc(comp.id)}">
             <label>内部名称<input name="internal_name" maxlength="120" value="${esc(comp.internal_name || "")}" required></label>
             <div class="form-grid"><label>分类<select name="category">${Object.entries(MARKET_CATEGORIES).map(([k,v]) => `<option value="${k}"${comp.category===k?" selected":""}>${esc(v)}</option>`).join("")}</select></label>
@@ -1985,7 +1992,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
             <button type="submit">保存竞品属性</button>
           </form>
           <h3>W13 取消竞品关联</h3><div class="drawer-action"><p><strong>影响提示：</strong>取消后该竞品不再进入市场需求样本并生成新的范围版本，后续巡检不再针对该竞品；历史观察、预警、任务与本产品关联记录保留，不影响该竞品在其他产品的关联，也不删除事实。</p>
-          <form method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="competitor_cancel"><input type="hidden" name="id" value="${esc(comp.id)}"><label>取消原因（必填）<textarea name="reason" rows="2" maxlength="300" required></textarea></label><button type="submit">确认取消关联</button></form></div>`}
+          <form method="post" action="${esc(productHref(product, basePath))}">${hiddenPeriod}<input type="hidden" name="action" value="competitor_cancel"><input type="hidden" name="id" value="${esc(comp.id)}"><label>取消原因（必填）<textarea name="reason" rows="2" maxlength="300" required></textarea></label><button type="submit">确认取消关联</button></form></div>`}
           <h3>关联变更记录</h3>${compHistory.length ? `<ul class="timeline">${compHistory.map(h => `<li><strong>${esc(h.action)} · ${esc(h.field || "relation")}</strong><small>${esc(fmtTime(h.created_at))} · ${esc(h.actor || "管理员")} · ${esc(h.new_value || h.old_value || "")}${h.reason ? " · 原因：" + esc(h.reason) : ""}</small></li>`).join("")}</ul>` : `<p class="muted">暂无变更记录。</p>`}`;
       } else if (ctab === "performance") {
         const latestRows = ["price", "sales", "bsr", "rating", "reviews"].map(metric => {
@@ -2008,7 +2015,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
           ${compDeepReports("competitor_rhythm").length > 1 ? `<p class="field-note">历史报告：${compDeepReports("competitor_rhythm").slice(0, 8).map(r => `<a href="${esc(href({m4_panel:"competitor", id:comp.id, ctab:"rhythm", aid:r.id}, "#m4-drawer"))}">${esc(fmtTime(r.created_at))}</a>`).join(" · ")}</p>` : ""}`;
       } else if (ctab === "keywords") {
         body = `<p class="field-note">P05 关键词/广告/SIF 外部接口尚未验证接入；可录入已核实的自然排名与广告排名（未知排名留空，不填 0 假装无排名）。竞品内部广告投入、预算、ACOS 等未知，必须列为缺口，不伪造数据或结论。</p>
-          <details class="m4-gaps" open><summary>录入已核实关键词排名（${compKeywords.length} 条）</summary><form class="p03-form" method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="keyword_add"><input type="hidden" name="competitor_id" value="${esc(comp.id)}">
+          <details class="m4-gaps" open><summary>录入已核实关键词排名（${compKeywords.length} 条）</summary><form class="p03-form" method="post" action="${esc(productHref(product, basePath))}">${hiddenPeriod}<input type="hidden" name="action" value="keyword_add"><input type="hidden" name="competitor_id" value="${esc(comp.id)}">
             <div class="form-grid"><label>关键词（必填）<input name="keyword" maxlength="160" required placeholder="例如：kitchen organizer"></label><label>观察日期<input type="date" name="observed_at" required value="${esc(new Date().toISOString().slice(0,10))}"></label><label>自然排名（正整数，可留空）<input name="natural_rank" inputmode="numeric" placeholder="未观察留空"></label><label>广告排名（正整数，可留空）<input name="ad_rank" inputmode="numeric" placeholder="未观察留空"></label><label>数据性质<select name="nature"><option value="actual">实际值</option><option value="estimated">估算值</option></select></label><label>来源（必填）<input name="source" maxlength="120" required value="人工核实"></label><label>来源引用<input name="source_ref" maxlength="500" placeholder="截图/报告/工具导出"></label><label>备注<input name="note" maxlength="500"></label></div>
             <button type="submit">保存关键词观察</button></form></details>
           ${compKeywords.length ? `<div class="table-scroll"><table class="product-table"><thead><tr><th>关键词</th><th>自然排名</th><th>广告排名</th><th>观察日 / 性质</th><th>来源 / 备注</th></tr></thead><tbody>${compKeywords.slice(0, 60).map(k => `<tr><td><strong>${esc(k.keyword)}</strong></td><td>${k.natural_rank ? "#" + esc(k.natural_rank) : `<span class="m4-missing">未观察</span>`}</td><td>${k.ad_rank ? "#" + esc(k.ad_rank) : `<span class="m4-missing">未观察</span>`}</td><td>${esc(k.observed_at)}<small>${esc(NATURES[k.nature] || k.nature)}</small></td><td>${esc(k.source)}${k.source_ref ? `<small>${esc(k.source_ref)}</small>` : ""}${k.note ? `<small>${esc(k.note)}</small>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="empty-state">暂无该竞品关键词观察记录。未接入外部接口前不生成关键词假数据。</p>`}
@@ -2018,13 +2025,13 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
       } else if (ctab === "listing") {
         body = `<dl class="kv drawer-kv"><dt>基础标识（人工录入）</dt><dd>标题：${esc(comp.title || "未录入")} · 品牌：${esc(comp.brand || "未录入")} · 类目：${esc(comp.category_name || "未录入")}${comp.category_id ? "（" + esc(comp.category_id) + "）" : ""}</dd></dl>
           <p class="field-note">Amazon/第三方 Listing 与评论内容接口尚未验证接入；可人工录入已核实授权/允许记录的 Listing 快照与真实评论摘录，缺少真实数据时 AI 深度分析会被阻止，不生成虚构评论或痛点。人工 Listing 变化观察记录：${compEvents.filter(e => e.event_type === "listing_change").length} 条。</p>
-          <details class="m4-gaps"><summary>录入 Listing 快照（${compListings.length} 条）</summary><form class="p03-form" method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="listing_add"><input type="hidden" name="competitor_id" value="${esc(comp.id)}">
+          <details class="m4-gaps"><summary>录入 Listing 快照（${compListings.length} 条）</summary><form class="p03-form" method="post" action="${esc(productHref(product, basePath))}">${hiddenPeriod}<input type="hidden" name="action" value="listing_add"><input type="hidden" name="competitor_id" value="${esc(comp.id)}">
             <div class="form-grid"><label>Listing 标题（必填）<input name="listing_title" maxlength="300" required value="${esc(comp.title || "")}"></label><label>观察日期<input type="date" name="observed_at" required value="${esc(new Date().toISOString().slice(0,10))}"></label><label>来源（必填）<input name="source" maxlength="120" required value="人工核实"></label><label>来源引用<input name="source_ref" maxlength="500"></label><label>主图链接（可选）<input name="image_url" maxlength="500" placeholder="https://..."></label></div>
             <label>五点描述（每行一条，最多 10 条）<textarea name="bullets" rows="3" maxlength="3000"></textarea></label>
             <label>规格 / 属性 / 变体（可选，最多 2000 字）<textarea name="specs" rows="2" maxlength="2000"></textarea></label>
             <label>备注<input name="note" maxlength="500"></label>
             <button type="submit">保存 Listing 快照</button></form></details>
-          <details class="m4-gaps"><summary>录入真实评论摘录（${compReviews.length} 条，需授权/允许记录确认）</summary><form class="p03-form" method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="review_add"><input type="hidden" name="competitor_id" value="${esc(comp.id)}">
+          <details class="m4-gaps"><summary>录入真实评论摘录（${compReviews.length} 条，需授权/允许记录确认）</summary><form class="p03-form" method="post" action="${esc(productHref(product, basePath))}">${hiddenPeriod}<input type="hidden" name="action" value="review_add"><input type="hidden" name="competitor_id" value="${esc(comp.id)}">
             <div class="form-grid"><label>评论标识 / 引用 ID（可选）<input name="review_ref" maxlength="120"></label><label>评分（1–5，必填）<select name="rating" required><option value="5">5 星</option><option value="4">4 星</option><option value="3">3 星</option><option value="2">2 星</option><option value="1">1 星</option></select></label><label>评论标题（可选）<input name="review_title" maxlength="200"></label><label>评论日期（可选）<input type="date" name="review_date"></label><label>来源（必填）<input name="source" maxlength="120" required value="人工核实"></label><label>来源引用<input name="source_ref" maxlength="500"></label><label>授权 / 允许记录说明<input name="authorization_note" maxlength="300" placeholder="例如：公开页面人工摘录，已确认允许内部记录"></label></div>
             <label>评论正文摘录（必填，最多 2000 字）<textarea name="review_body" rows="3" maxlength="2000" required></textarea></label>
             <label class="m4-check"><input type="checkbox" name="verified_purchase" value="1"> 已验证购买（Verified Purchase）</label>
@@ -2052,7 +2059,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     const selectedIds = rawIds ? rawIds.split(",").map(s => s.trim()).filter(Boolean) : activeCompetitors.map(c => c.id);
     const selected = new Set(selectedIds);
     const compare = computeComparableRows({competitors, observations, events, period, selectedIds:[...selected]});
-    const selector = `<form class="m4-compare-picker" method="get" action="/products/market">
+    const selector = `<form class="m4-compare-picker" method="get" action="${basePath}">
       <input type="hidden" name="store" value="${esc(product.storeId)}"><input type="hidden" name="asin" value="${esc(product.asin)}"><input type="hidden" name="sku" value="${esc(product.sku)}">${hiddenPeriod}<input type="hidden" name="m4_panel" value="compare">
       <p class="field-note">勾选多个竞品与自身同周期对比（自身固定为基准）：</p>
       <div class="m4-check-grid">${activeCompetitors.map(c => `<label class="m4-check"><input type="checkbox" name="ids" value="${esc(c.id)}"${selected.has(c.id)?" checked":""}> ${esc(c.internal_name || c.asin)}（${esc(c.asin)}）</label>`).join("") || "<span>暂无可选竞品</span>"}</div>
@@ -2074,7 +2081,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     const fSev = url.searchParams.get("aseverity") || "";
     const q = (url.searchParams.get("q") || "").trim().toLowerCase().slice(0, 100);
     const filtered = alerts.filter(a => (!fStatus || a.status === fStatus) && (!fType || a.alert_type === fType) && (!fSev || a.severity === fSev) && (!q || [a.title, a.summary, a.subject_label, a.subject_asin].filter(Boolean).join(" ").toLowerCase().includes(q)));
-    const filterForm = `<form class="m4-filter-form" method="get" action="/products/market">
+    const filterForm = `<form class="m4-filter-form" method="get" action="${basePath}">
       <input type="hidden" name="store" value="${esc(product.storeId)}"><input type="hidden" name="asin" value="${esc(product.asin)}"><input type="hidden" name="sku" value="${esc(product.sku)}">${hiddenPeriod}<input type="hidden" name="m4_panel" value="alerts">
       <label>对象 / 类型<select name="atype"><option value="">全部类型</option>${Object.entries(ALERT_TYPES).map(([k,v]) => `<option value="${k}"${fType===k?" selected":""}>${esc(v)}</option>`).join("")}</select></label>
       <label>等级<select name="aseverity"><option value="">全部等级</option>${Object.entries(ALERT_SEVERITY).map(([k,v]) => `<option value="${k}"${fSev===k?" selected":""}>${esc(v)}</option>`).join("")}</select></label>
@@ -2122,18 +2129,18 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
         <dt>继续观察 / 处理结果</dt><dd>${statusText}</dd>
         <dt>证据引用</dt><dd><pre class="m4-evidence">${esc(evidenceText.slice(0, 3000))}</pre></dd></dl>
         <h3>AI 预警分析（W16）</h3>
-        <form class="drawer-action" method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="alert_analyze"><input type="hidden" name="id" value="${esc(alert.id)}">
+        <form class="drawer-action" method="post" action="${esc(productHref(product, basePath))}">${hiddenPeriod}<input type="hidden" name="action" value="alert_analyze"><input type="hidden" name="id" value="${esc(alert.id)}">
           ${modelFormNote}<label>已验证模型<select name="model"${availableModels.length ? "" : " disabled"}>${modelOptions("")}</select></label><button type="submit"${availableModels.length ? "" : " disabled"}>${selectedAlertReport ? "重新生成 AI 预警分析" : "生成 AI 预警分析"}</button>${availableModels.length ? "" : `<a href="/ai">前往配置模型</a>`}
         </form>
         ${selectedAlertReport ? `<div class="m4-ai-item">${reportMeta(selectedAlertReport)}${renderDeepReport(alertReportBody || {}, esc, "alert_analysis")}</div>${alertReports.length > 1 ? `<p class="field-note">历史报告：${alertReports.slice(0, 8).map(r => `<a href="${esc(href({m4_panel:"alert", aid:alert.id, raid:r.id}, "#m4-drawer"))}">${esc(fmtTime(r.created_at))}</a>`).join(" · ")}</p>` : ""}` : `<p class="muted">尚无预警 AI 分析。将在模型调用审计中记录真实调用；缺少数据时要求模型列为缺口，预测只作为情景推演。</p>`}
         <h3>处理操作</h3>
         <div class="p2-two-col">
-          <form class="drawer-action" method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="alert_observe"><input type="hidden" name="id" value="${esc(alert.id)}"><label>继续观察期限（必填）<input type="date" name="observe_until" required value="${esc(alert.observe_until || addDays(new Date().toISOString().slice(0,10), 7))}"></label><label>复核条件<input name="review_condition" maxlength="500" value="${esc(alert.review_condition || "")}" placeholder="例如：核实是否持续 7 天及价格类型"></label><button type="submit">设为继续观察</button></form>
-          <form class="drawer-action" method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="alert_start"><input type="hidden" name="id" value="${esc(alert.id)}"><label>开始处理说明（可选）<textarea name="note" rows="2" maxlength="500"></textarea></label><button type="submit">开始处理</button></form>
+          <form class="drawer-action" method="post" action="${esc(productHref(product, basePath))}">${hiddenPeriod}<input type="hidden" name="action" value="alert_observe"><input type="hidden" name="id" value="${esc(alert.id)}"><label>继续观察期限（必填）<input type="date" name="observe_until" required value="${esc(alert.observe_until || addDays(new Date().toISOString().slice(0,10), 7))}"></label><label>复核条件<input name="review_condition" maxlength="500" value="${esc(alert.review_condition || "")}" placeholder="例如：核实是否持续 7 天及价格类型"></label><button type="submit">设为继续观察</button></form>
+          <form class="drawer-action" method="post" action="${esc(productHref(product, basePath))}">${hiddenPeriod}<input type="hidden" name="action" value="alert_start"><input type="hidden" name="id" value="${esc(alert.id)}"><label>开始处理说明（可选）<textarea name="note" rows="2" maxlength="500"></textarea></label><button type="submit">开始处理</button></form>
         </div>
-        <form class="drawer-action" method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="alert_resolve"><input type="hidden" name="id" value="${esc(alert.id)}"><label>处理结果 / 复核记录（必填，标记已处理不等于风险解决）<textarea name="resolution" rows="2" maxlength="1000" required></textarea></label><button type="submit">记录处理结果并标记已处理</button></form>
+        <form class="drawer-action" method="post" action="${esc(productHref(product, basePath))}">${hiddenPeriod}<input type="hidden" name="action" value="alert_resolve"><input type="hidden" name="id" value="${esc(alert.id)}"><label>处理结果 / 复核记录（必填，标记已处理不等于风险解决）<textarea name="resolution" rows="2" maxlength="1000" required></textarea></label><button type="submit">记录处理结果并标记已处理</button></form>
         <div class="m4-actions">
-          ${task ? `<span class="status-tag ok">已关联任务</span><a href="/workspace?task=${encodeURIComponent(task.id)}#w09-drawer">查看统一任务</a>` : `<form class="inline-form" method="post" action="/products/market">${hiddenPeriod}<input type="hidden" name="action" value="alert_task"><input type="hidden" name="id" value="${esc(alert.id)}"><button type="submit">创建处理任务（复用 09）</button></form>`}
+          ${task ? `<span class="status-tag ok">已关联任务</span><a href="/workspace?task=${encodeURIComponent(task.id)}#w09-drawer">查看统一任务</a>` : `<form class="inline-form" method="post" action="${esc(productHref(product, basePath))}">${hiddenPeriod}<input type="hidden" name="action" value="alert_task"><input type="hidden" name="id" value="${esc(alert.id)}"><button type="submit">创建处理任务（复用 09）</button></form>`}
           <a class="button-link" href="${esc(productHref(product, "/products/plan", {...queryBase, analysis:1, atab:"suggestions"}) + "#w05-analysis-drawer")}">生成计划调整建议 W18（进入 P03）</a>
         </div>
         <h3>处理历史</h3>${eventsForAlert.length ? `<ul class="timeline">${eventsForAlert.map(e => `<li><strong>${esc(e.action)}</strong><small>${esc(fmtTime(e.created_at))} · ${esc(e.actor)} · ${esc(e.note || "无备注")}</small></li>`).join("")}</ul>` : `<p class="muted">暂无处理历史。</p>`}`;
@@ -2146,7 +2153,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     const psParam = url.searchParams.get("ps") || period.start, peParam = url.searchParams.get("pe") || period.end;
     const trendReports = successReports.filter(r => r.report_type === "trend_node");
     const selectedTrendReport = trendReports.find(r => r.id === (url.searchParams.get("aid") || "")) || trendReports.find(r => obsId ? r.node_obs_id === obsId : (!r.node_obs_id && r.period_start === psParam && r.period_end === peParam)) || null;
-    const trendAnalyzeForm = `<h3>AI 趋势节点分析与预测（W15）</h3><form class="drawer-action" method="post" action="/products/market">${hiddenPeriod}${!obsId ? `<input type="hidden" name="ps" value="${esc(psParam)}"><input type="hidden" name="pe" value="${esc(peParam)}">` : ""}<input type="hidden" name="action" value="trend_node_analyze">${obsId ? `<input type="hidden" name="node_obs" value="${esc(obsId)}">` : ""}
+    const trendAnalyzeForm = `<h3>AI 趋势节点分析与预测（W15）</h3><form class="drawer-action" method="post" action="${esc(productHref(product, basePath))}">${hiddenPeriod}${!obsId ? `<input type="hidden" name="ps" value="${esc(psParam)}"><input type="hidden" name="pe" value="${esc(peParam)}">` : ""}<input type="hidden" name="action" value="trend_node_analyze">${obsId ? `<input type="hidden" name="node_obs" value="${esc(obsId)}">` : ""}
       ${modelFormNote}<label>已验证模型<select name="model"${availableModels.length ? "" : " disabled"}>${modelOptions("")}</select></label><button type="submit"${availableModels.length ? "" : " disabled"}>${selectedTrendReport ? "重新分析该趋势节点" : "AI 分析该趋势节点"}</button>${availableModels.length ? "" : `<a href="/ai">前往配置模型</a>`}</form>
       ${selectedTrendReport ? `<div class="m4-ai-item">${reportMeta(selectedTrendReport)}${renderDeepReport(reportJsonOf(selectedTrendReport), esc, "trend_node")}</div>${trendReports.length > 1 ? `<p class="field-note">历史趋势报告：${trendReports.slice(0, 8).map(r => `<a href="${esc(href({m4_panel:"trend_node", ...(obsId ? {node_obs:obsId} : {ps:r.period_start, pe:r.period_end}), aid:r.id}, "#m4-drawer"))}">${esc(fmtTime(r.created_at))}</a>`).join(" · ")}</p>` : ""}` : `<p class="muted">尚无该节点 AI 分析。仅基于真实观察节点、同期指标与活动事实/迹象生成；预测与历史事实分层，不补造趋势线。</p>`}`;
     let body = "", title = "W15 趋势节点详情";

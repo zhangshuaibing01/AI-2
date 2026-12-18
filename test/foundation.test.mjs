@@ -592,7 +592,7 @@ try {
     assert.match(searchAsin,/SKU-CHILD-BLACK/);
     assert.match(searchAsin,/SKU-CHILD-HK/);
     const childOverview=await (await req(childUrl,null,cookie)).text();
-    for(const marker of ['产品运营中心 · 当前产品','子体黑色','类型：子体','ASIN B0CHILD001','SKU SKU-CHILD-BLACK','FNSKU FNSKU-CHILD-BLACK','Parent ASIN B0PARENT01','产品档案 W05','新建计划 W06','运营总览','运营节奏与计划','市场与竞品','关键词与广告','价格与利润','库存与货件','运营记录','关联任务','当前运营阶段与目标','待制定','AI 运营判断','关联待办','运营进程','过去 · 实际运营','现在 · 生效与正在执行','未来 · 计划与候选']) assert.ok(childOverview.includes(marker),marker);
+    for(const marker of ['产品运营中心 · 当前产品','子体黑色','类型：子体','ASIN B0CHILD001','SKU SKU-CHILD-BLACK','FNSKU FNSKU-CHILD-BLACK','Parent ASIN B0PARENT01','产品档案 W05','新建计划 W06','竞品','运营总览','运营节奏与计划','市场需求','关键词与广告','价格与利润','库存与货件','运营记录','关联任务','当前运营阶段与目标','待制定','AI 运营判断','关联待办','运营进程','过去 · 实际运营','现在 · 生效与正在执行','未来 · 计划与候选']) assert.ok(childOverview.includes(marker),marker);
     assert.match(childOverview,new RegExp('href="/products/plan\\?'+childQuery.replace(/&/g,'&amp;')));
     assert.match(childOverview,/\/products\/overview\?store=6366&amp;asin=B0CHILD001&amp;sku=SKU-CHILD-BLACK&amp;archive=1&amp;tab=basic#w05-drawer/);
     const marketChild=await (await req('/products/market?'+childQuery,null,cookie)).text();
@@ -1406,10 +1406,27 @@ const p02Today=new Date().toISOString().slice(0,10);
       const p04Period={period_mode:'custom',ps:'2026-12-01',pe:'2026-12-31'};
       const p04Query=new URLSearchParams({...p04Period}).toString();
       const p04Get=p04Url+'&'+p04Query;
+      const compUrl='/products/competitors?'+childQuery;
+      const compGet=compUrl+'&'+p04Query;
+      const postCompetitor=body=>req(compUrl,{...p04Period,...body},cookie);
       const postP04=body=>req(p04Url,{...p04Period,...body},cookie);
       const locOf=res=>new URL(res.headers.get('location'),origin);
       const p04Initial=await (await req(p04Get,null,cookie)).text();
-      for(const marker of ['P04 市场与竞品','市场需求','样本份额','设置市场范围 W01','添加竞品 W06','录入观测数据','待获取','第二次交付']) assert.ok(p04Initial.includes(marker),marker);
+      for(const marker of ['P04 市场与竞品','市场需求','样本份额','设置市场范围 W01','管理竞品','录入观测数据','待获取','第二次交付']) assert.ok(p04Initial.includes(marker),marker);
+
+      const compInitial=await (await req(compGet,null,cookie)).text();
+      assert.match(compInitial,/id="mc-workspace"/);
+      assert.match(compInitial,/输入竞品 ASIN/);
+      assert.match(compInitial,/一键更新全部/);
+      assert.match(compInitial,/method="post" action="\/products\/competitors\?store=6366&amp;asin=B0CHILD001&amp;sku=SKU-CHILD-BLACK/);
+      assert.match(compInitial,/id="market-competitors"/);
+      assert.doesNotMatch(compInitial,/id="m4-overview"|id="market-trends"/);
+      assert.doesNotMatch(p04Initial,/id="mc-workspace"|id="market-competitors"/);
+      assert.match(p04Initial,/id="m4-overview"/);
+      const tabHtml=compInitial.match(/<nav class="tabs" aria-label="产品运营页签">([\s\S]*?)<\/nav>/)[1];
+      assert.match(tabHtml,/^<a aria-current="page" href="\/products\/competitors\?/);
+      assert.ok(tabHtml.indexOf('>竞品</a>') < tabHtml.indexOf('>运营总览</a>'));
+      assert.match(tabHtml,/>市场需求<\/a>/);
 
       // W01 保存范围版本、相同定义不重复版本、修改生成 v2
       let res=await postP04({action:'scope_save',name:'黑色子体美国市场',category_name:'厨房收纳',category_id:'123456',keywords:'收纳盒',product_type:'收纳',price_min:'10',price_max:'40',price_currency:'USD',audience:'美国家庭',comp_scope:'同用途同价格带',change_reason:'初始化'});
@@ -1453,14 +1470,15 @@ const p02Today=new Date().toISOString().slice(0,10);
       assert.equal(db.prepare("SELECT count(*) AS n FROM market_competitors WHERE owner_id=1 AND self_asin=? AND monitor_status!='removed'").get('B0PARENT01').n,4);
 
       // P04 shared parent market archive and new direct entry: all siblings share records; no duplicate.
-      const siblingMarket=await (await req('/products/market?store=6366&asin=B0CHILD002&sku=SKU-CHILD-WHITE',null,cookie)).text();
+      const siblingMarket=await (await req('/products/competitors?store=6366&asin=B0CHILD002&sku=SKU-CHILD-WHITE',null,cookie)).text();
       assert.match(siblingMarket,/C000000001/);assert.match(siblingMarket,/父 ASIN · B0PARENT01/);
       const parentArchive=await (await req('/products/overview?'+parentQuery+'&archive=1&tab=competitors',null,cookie)).text();
       assert.match(parentArchive,/父体竞品档案/);assert.match(parentArchive,/C000000001/);
-      res=await postP04({action:'competitor_quick_add',asins:'C000000001, C000000002'});
+      res=await postCompetitor({action:'competitor_quick_add',asins:'C000000001, C000000002'});
+      assert.equal(locOf(res).pathname,'/products/competitors');
       assert.match(locOf(res).searchParams.get('mc_notice'),/已添加 0 个/);
       assert.equal(db.prepare("SELECT count(*) n FROM market_competitors WHERE self_asin='B0PARENT01' AND monitor_status!='removed'").get().n,4);
-      res=await postP04({action:'competitor_quick_add',asins:'B0CHILD002'});
+      res=await postCompetitor({action:'competitor_quick_add',asins:'B0CHILD002'});
       assert.match(locOf(res).searchParams.get('error'),/自身产品/);
       // 指标录入校验与数据
       res=await postP04({action:'metric_add',subject:compC,metric:'price',value:'29.99',nature:'actual',source:'人工核实',period_start:'2026-12-01',period_end:'2026-12-31',observed_at:'2026-12-15'});
@@ -1555,7 +1573,7 @@ const p02Today=new Date().toISOString().slice(0,10);
       assert.match(html,/没有符合筛选条件/);
 
       // W08 筛选、W09 详情六页签、W10 对比选择与口径提示、W03 各指标、W01 各页签、W12 录入弹窗、W15 节点
-      html=await (await req(p04Get+'&mcat=direct&mwatch=focus',null,cookie)).text();
+      html=await (await req(compGet+'&mcat=direct&mwatch=focus',null,cookie)).text();
       assert.match(html,/竞品A/);
       assert.doesNotMatch(html,/竞品C<\/strong><small>ASIN C000000003/);
       html=await (await req(p04Get+'&m4_panel=scope&stab=definition',null,cookie)).text();

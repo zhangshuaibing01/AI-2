@@ -69,6 +69,7 @@ const modules = [
     "products",
     "产品运营中心",
     [
+      ["competitors", "竞品"],
       [
         "overview",
         "运营总览"
@@ -79,7 +80,7 @@ const modules = [
       ],
       [
         "market",
-        "市场与竞品"
+        "市场需求"
       ],
       [
         "keywords-ads",
@@ -210,7 +211,7 @@ const modules = [
 ];
 const views = new Map();
 for (const [module,title,tabs] of modules) {
-  views.set("/"+module,{module,title,tabs,active:tabs[0]});
+  views.set("/"+module,{module,title,tabs,active:module === "products" ? tabs.find(tab => tab[0] === "overview") : tabs[0]});
   for (const active of tabs) views.set("/"+module+"/"+active[0],{module,title,tabs,active});
 }
 const shellStyle = `
@@ -1789,7 +1790,7 @@ async function resolvePostedProduct(request, stmt, owner, master, source) {
   if (!product) return {error:"所选产品不在当前授权范围或身份待核实。", status:403};
   return {scope, product, selectedStore};
 }
-const safeProductPath = value => /^\/products\/(?:overview|plan|market|keywords-ads|price-profit|inventory|records|tasks)$/.test(value || "") ? value : "/products/overview";
+const safeProductPath = value => /^\/products\/(?:competitors|overview|plan|market|keywords-ads|price-profit|inventory|records|tasks)$/.test(value || "") ? value : "/products/overview";
 function parseDeviation(actual, target) {
   const a = String(actual ?? "").trim(), t = String(target ?? "").trim();
   if (!a || !t) return {available:false, text:"实际值或目标值未填写，偏差待核实"};
@@ -2561,7 +2562,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   const selfUrl = url.pathname + (selected ? "?" + queryString : "");
   const planScope = selected ? {connectionName:scope.connectionName, customerId:scope.customer.id, storeId:selected.storeId, marketplaceId:"ATVPDKIKX0DER", asin:selected.asin, sku:selected.sku,parentAsin:selected.parentAsin} : null;
   if (request.method === "POST") {
-    if (!["plan", "market", "keywords-ads", "price-profit", "inventory"].includes(view.active[0])) return reply("请求方法不支持", 405);
+    if (!["plan", "market", "competitors", "keywords-ads", "price-profit", "inventory"].includes(view.active[0])) return reply("请求方法不支持", 405);
     if (request.headers.get("Origin") !== url.origin) return reply("请求来源无效", 403);
     if (!selected || !request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")) return reply("请求无效", 400);
     const params = new URLSearchParams(await request.text());
@@ -2581,10 +2582,10 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       const result = await handleP07Action({db, owner, scope:planScope, product:selected, customerName:scope.customer?.name || "", form:params, callModel:makeP03ModelCaller(stmt, owner, master, scope, capabilityForAction(view.active[0],params.get("action"))), modelRows:Array.isArray(scope.modelRows) ? scope.modelRows : []});
       return redirect(productHref(selected, url.pathname, result.params || {}) + (result.hash || ""));
     }
-    if (view.active[0] === "market") {
+    if (["market","competitors"].includes(view.active[0])) {
       if (!String(data.action || "").trim()) return reply("请求无效", 400);
       const ownAsins = products.filter(item => item.storeId === selected.storeId).flatMap(item => [item.asin,item.parentAsin]).filter(Boolean);
-      const result = await handleP04Action({db, owner, master, scope:parentMarketScope(planScope,selected), product:selected, customerName:scope.customer?.name || "", form:params, ownAsins, callModel:makeP03ModelCaller(stmt, owner, master, scope, capabilityForAction(view.active[0],params.get("action"))), modelRows:Array.isArray(scope.modelRows) ? scope.modelRows : []});
+      const result = await handleP04Action({db, owner, master, scope:parentMarketScope(planScope,selected), product:selected, customerName:scope.customer?.name || "", form:params, ownAsins, callModel:makeP03ModelCaller(stmt, owner, master, scope, capabilityForAction("market",params.get("action"))), modelRows:Array.isArray(scope.modelRows) ? scope.modelRows : []});
       return redirect(productHref(selected, url.pathname, result.params || {}) + (result.hash || ""));
     }
     if (String(data.action || "").trim()) {
@@ -2628,7 +2629,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       <p class="identity-codes"><span>类型：${escapeText(type.label)}</span><span>ASIN ${escapeText(selected.asin)}</span><span>SKU ${escapeText(selected.sku)}</span><span>FNSKU ${escapeText(selected.fnsku || "待核实")}</span><span>Parent ASIN ${escapeText(selected.parentAsin || "待识别")}</span></p>
       <div class="tag-row">${(selectedProfile?.tagsList || []).length ? selectedProfile.tagsList.map(tag => `<span class="status-tag">${escapeText(tag)}</span>`).join("") : '<span class="muted">暂无内部标签</span>'}${selectedMark ? '<span class="status-tag warn">重点关注</span>' : ""}</div>
       <div class="identity-actions"><a class="button-link" href="${escapeText(productHref(selected, url.pathname, {archive:1, tab:"basic"}) + "#w05-drawer")}">产品档案 W05</a><a class="button-link" href="${escapeText(productHref(selected, "/products/plan", {create:1}) + "#new-plan")}">新建计划 W06</a></div>
-      ${["overview","market"].includes(activeTab) ? `<details class="p02-mark-fold"><summary>${selectedMark ? "管理重点关注" : "设为重点运营产品"}</summary>${markBox}</details>` : markBox}
+      ${["overview","market","competitors"].includes(activeTab) ? `<details class="p02-mark-fold"><summary>${selectedMark ? "管理重点关注" : "设为重点运营产品"}</summary>${markBox}</details>` : markBox}
     </div>
   </section>` : '<section class="product-identity card"><div class="identity-body"><h2>选择产品</h2><p>请从产品目录选择客户、店铺下的商品，查看产品运营总览与八个专项页签。</p></section>';
 
@@ -2775,9 +2776,9 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       sections = p03.sections;
       p03Overlays = p03.overlays;
     }
-  } else if (activeTab === "market") {
+  } else if (["market","competitors"].includes(activeTab)) {
     if (!selected) {
-      sections = `<section class="product-overview card product-placeholder"><h2>市场与竞品</h2><p><span class="status-tag warn">需选择产品</span> P04 市场范围、竞品样本、市场需求与预警按当前授权产品隔离；请从产品目录选择客户、店铺下的商品。</p><p class="field-note">未选择产品时不展示其他产品的市场范围、竞品或AI报告，也不以示例数据填充。</p></section>`;
+      sections = `<section class="product-overview card product-placeholder"><h2>${activeTab === "competitors" ? "竞品" : "市场需求"}</h2><p><span class="status-tag warn">需选择产品</span> P04 市场范围、竞品样本、市场需求与预警按当前授权产品隔离；请从产品目录选择客户、店铺下的商品。</p><p class="field-note">未选择产品时不展示其他产品的市场范围、竞品或AI报告，也不以示例数据填充。</p></section>`;
     } else {
       const p04 = await renderMarketPage({url, product:selected, scope:parentMarketScope(planScope,selected), esc:escapeText, productHref, formatUtcTime, db, owner, modelRows:Array.isArray(scope.modelRows) ? scope.modelRows : []});
       sections = p04.sections;
@@ -2847,7 +2848,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       archiveNumber=n?.archive_no||"";
     } catch {}
     const analysisDocs=url.searchParams.get("tab")==="ai"?await renderP02Documents(db,owner,{customerId:scope.customer.id,storeId:selected.storeId,asin:selected.asin,connectionName:scope.connectionName,docScope:url.searchParams.get("doc_scope")}):"";
-    const competitorDoc=url.searchParams.get("tab")==="competitors"?await renderParentCompetitorDocument({db,owner,scope:planScope,product:selected,esc:escapeText,href:productHref(selected,"/products/market")}):"";
+    const competitorDoc=url.searchParams.get("tab")==="competitors"?await renderParentCompetitorDocument({db,owner,scope:planScope,product:selected,esc:escapeText,href:productHref(selected,"/products/competitors")}):"";
     overlays += renderProfileDrawer({archiveNumber,analysisDocs,competitorDoc,
       scope, product:selected, relatedProducts:products, profile:selectedProfile, history:histories, mark:selectedMark,
       tab:url.searchParams.get("tab") || "basic", error:url.searchParams.get("error") || "", saved:url.searchParams.get("saved") || "",
@@ -2883,7 +2884,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   overlays += p06Overlays;
   overlays += p07Overlays;
   const nonce = topbar.match(/nonce="([^"]+)"/)?.[1];
-  const panel = `<div data-product-workspace${activeTab === "overview" ? ' class="p02-overview"' : activeTab === "market" ? ' class="p04-market"' : ""}><div class="product-layout">${directory}<div class="product-main">${identity}<nav class="tabs" aria-label="产品运营页签">${tabs}</nav>${sections}</div></div>${overlays}${nonce ? `<script nonce="${nonce}">
+  const panel = `<div data-product-workspace${activeTab === "overview" ? ' class="p02-overview"' : ["market","competitors"].includes(activeTab) ? ' class="p04-market"' : ""}><div class="product-layout">${directory}<div class="product-main">${identity}<nav class="tabs" aria-label="产品运营页签">${tabs}</nav>${sections}</div></div>${overlays}${nonce ? `<script nonce="${nonce}">
   (function(){
     var root=document.querySelector("[data-product-workspace]");
     var updating=false;
@@ -3445,7 +3446,7 @@ async function handle(request, db, master, browser, searchKey="") {
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
   const integrationPaths = ["/integrations","/integrations/connections","/integrations/stores","/integrations/mapping","/integrations/permissions","/integrations/history"];
-  if ((request.method==="POST" && ["/products/plan","/products/market","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/diagnosis","/products/diagnosis-status","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/ai/capabilities","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/questions","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
+  if ((request.method==="POST" && ["/products/plan","/products/market","/products/competitors","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/diagnosis","/products/diagnosis-status","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/ai/capabilities","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/questions","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));
