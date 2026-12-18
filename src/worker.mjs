@@ -220,6 +220,58 @@ const shellStyle = `
 .m4-page{display:flex;flex-direction:column;gap:12px}.m4-hero{padding:18px 20px}.m4-hero-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.m4-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.m4-period-form{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;font-size:12px}.m4-period-form label{display:flex;flex-direction:column;gap:3px;color:#52637c}.m4-period-form input,.m4-period-form select,.m4-period-form button{padding:6px 8px;border:1px solid #afbdd1;border-radius:6px;font:inherit;background:#fff}.m4-period-form button{background:#304f87;color:#fff;border-color:#304f87}.m4-metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:12px 0}.m4-metric{display:block;padding:13px 14px;border:1px solid #dfe7f2;border-radius:10px;background:#fbfdff;text-decoration:none;color:#1c293d}.m4-metric:hover{border-color:#8fa8d8;background:#f5f9ff}.m4-metric-label{display:block;font-size:12px;color:#5b6d84;margin-bottom:6px}.m4-metric strong{display:block;font-size:22px;line-height:1.35;overflow-wrap:anywhere}.m4-metric strong small{font-size:12px;font-weight:400;color:#5b6d84}.m4-metric small{display:block;font-size:12px;color:#6b7d94;margin-top:5px;line-height:1.5;overflow-wrap:anywhere}.m4-metric-more{display:inline-block;margin-top:8px;font-size:12px;color:#2458c6}.m4-missing{color:#8a5a00;background:#fff7e6;border:1px dashed #d9b35d;border-radius:4px;padding:1px 5px;font-size:12px}.m4-section{padding:16px 18px}.m4-filter-form{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:8px 0 10px;font-size:12px}.m4-filter-form label{display:flex;flex-direction:column;gap:3px;color:#52637c}.m4-filter-form select,.m4-filter-form input,.m4-filter-form button{padding:6px 8px;border:1px solid #afbdd1;border-radius:6px;font:inherit;background:#fff}.m4-filter-form button{background:#304f87;color:#fff;border-color:#304f87}.m4-table{min-width:1040px}.m4-row-actions a{display:block;margin-bottom:4px;white-space:nowrap}.m4-tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.m4-self-row{background:#f3f8ff}.m4-gaps{margin-top:8px;font-size:12px}.m4-gaps summary{cursor:pointer;color:#8a5a00}.m4-page .card{background:#fff;border:1px solid #dfe7f2;border-radius:12px}.m4-drawer{width:min(860px,calc(100vw - 24px))}.m4-drawer.m4-drawer-wide{width:min(980px,calc(100vw - 24px))}.m4-drawer.m4-drawer-xwide{width:min(1180px,calc(100vw - 24px))}.m4-drawer .m4-actions{margin:10px 0}.m4-dialog{width:min(760px,100%)}.m4-evidence{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f8fc;border:1px solid #e1e8f2;border-radius:6px;padding:8px;font-size:12px;max-height:240px;overflow:auto}.m4-compare-picker{border:1px solid #dfe7f2;border-radius:8px;padding:10px 12px;margin:8px 0;background:#f8faff}.m4-compare-picker button{margin-top:6px;padding:6px 10px;border:1px solid #3c62ad;border-radius:6px;background:#f7faff;color:#214daf}.m4-check-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px;margin:6px 0}.m4-check{display:flex;gap:6px;align-items:center;font-size:13px}.m4-compare-table{min-width:1080px}.m4-dialog form label{display:block;font-size:13px;color:#52637c;margin-bottom:8px}.m4-dialog form input,.m4-dialog form select,.m4-dialog form textarea{display:block;width:100%;margin-top:4px;padding:8px 9px;border:1px solid #afbdd1;border-radius:6px;font:inherit;background:#fff;box-sizing:border-box}.m4-ai-report{display:flex;flex-direction:column;gap:10px;margin-top:8px}.m4-ai-view{border:1px solid #dfe7f2;border-radius:9px;padding:10px 12px;background:#fbfdff}.m4-ai-view h3{margin:0 0 6px;font-size:15px}.m4-ai-view h4{margin:8px 0 4px;font-size:13px;color:#42536a}.m4-ai-item{border-left:3px solid #8fa8d8;padding:6px 10px;margin:6px 0;background:#f8faff;border-radius:0 6px 6px 0}.m4-ai-item p{margin:4px 0}.m4-ai-list{margin:4px 0;padding-left:18px}.m4-ai-list li{margin:2px 0}.m4-ai-forecast{margin-top:10px;border:1px dashed #b58b35;background:#fffaf0;border-radius:8px;padding:10px 12px}.m4-ai-forecast h4{margin:0 0 4px}.m4-forecast-card{border-top:1px solid #f0dfbd;padding:8px 0}.m4-forecast-card p{margin:4px 0;font-size:13px}.m4-ai-callout{border:1px solid #dce6f4;background:#f7faff;border-radius:8px;padding:8px 12px;font-size:13px}.m4-ai-callout ul{margin:4px 0;padding-left:18px}.m4-report-meta{margin-bottom:6px}.m4-foot{margin:4px 0 14px}@media(max-width:760px){.m4-drawer,.m4-drawer.m4-drawer-wide,.m4-drawer.m4-drawer-xwide{width:100vw;max-width:none}.m4-hero-head{flex-direction:column}.m4-metric strong{font-size:19px}.m4-table,.m4-compare-table{min-width:960px}}
 .product-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px}.product-directory{align-self:start}.product-item{display:block;padding:10px;border-bottom:1px solid #e0e6ee;overflow-wrap:anywhere}.product-item small{display:block;color:#718198}.product-main{min-width:0}@media(max-width:760px){.product-layout{grid-template-columns:minmax(0,1fr)}}
 
+
+/* P02 overview: scoped, without changing the shared product workspace tabs. */
+.p02-overview{--ov-border:#dce5ef;--ov-muted:#64748b;--ov-blue:#28558f;--ov-ink:#182b42}
+.p02-overview .product-layout{grid-template-columns:248px minmax(0,1fr);gap:20px;align-items:start}
+.p02-overview .product-layout.directory-collapsed{grid-template-columns:44px minmax(0,1fr)}
+.p02-overview .product-side{position:sticky;top:12px;min-width:0;background:#fff;border:1px solid var(--ov-border);border-radius:12px;padding:14px;box-shadow:0 2px 8px #182b4208}
+.p02-overview .directory-toolbar{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px}
+.p02-overview .directory-toolbar h2{font-size:16px;margin:0;color:var(--ov-ink)}
+.p02-overview .directory-toolbar button{white-space:nowrap;font-size:12px;padding:0;color:var(--ov-blue)}
+.p02-overview .directory-filters label{font-size:12px;color:var(--ov-muted);display:block;margin-top:9px}
+.p02-overview .directory-filters input,.p02-overview .directory-filters select{width:100%;border:1px solid var(--ov-border);border-radius:7px;padding:8px;margin-top:4px;font-size:13px}
+.p02-overview .directory-actions{display:flex;align-items:center;gap:12px;margin:8px 0 12px}
+.p02-overview .directory-actions button{border:0;border-radius:6px;background:var(--ov-blue);color:white;padding:7px 12px;font-size:12px}
+.p02-overview .product-directory{max-height:70vh;overflow:auto;padding:6px!important;border:none!important;box-shadow:none!important;margin:0!important}
+.p02-overview .product-directory>summary{font-size:12px;color:var(--ov-muted);margin-bottom:10px}
+.p02-overview .product-group>summary{background:#edf3fb;border-radius:7px;padding:9px;color:var(--ov-blue);cursor:pointer;font-size:13px}
+.p02-overview .product-group summary small{display:block;margin-top:3px;color:var(--ov-muted);font-size:11px}
+.p02-overview .product-item{margin:6px 0;padding:10px;border:1px solid #e4eaf2;border-radius:8px;text-decoration:none;color:var(--ov-ink);background:#fff;font-size:13px;line-height:1.5}
+.p02-overview .product-item:hover{border-color:#9cb8db;background:#f5f8fc}
+.p02-overview .product-item.current{border:1px solid #5583be;box-shadow:inset 3px 0 #386ba5;background:#eff5fd}
+.p02-overview .product-item small{color:var(--ov-muted);font-size:11px;line-height:1.5}
+.p02-overview .directory-collapsed .product-side{padding:8px 4px}
+.p02-overview .directory-collapsed .product-side>:not(.directory-toolbar),.p02-overview .directory-collapsed .directory-toolbar h2{display:none}
+.p02-overview .directory-collapsed .directory-toolbar{justify-content:center}
+.p02-overview .directory-collapsed .directory-toolbar button{writing-mode:vertical-rl;padding:9px 5px}
+.p02-overview .product-identity{display:grid;grid-template-columns:84px minmax(0,1fr);gap:16px;padding:20px!important;border:1px solid var(--ov-border);border-radius:12px;background:white;box-shadow:0 2px 8px #182b4208;margin:0 0 16px!important}
+.p02-overview .identity-image{width:84px;height:84px;display:flex;align-items:center;justify-content:center;background:#f4f7fa;border:1px solid #e3e9f1;border-radius:10px;overflow:hidden}
+.p02-overview .product-thumb{width:100%;height:100%;object-fit:contain}
+.p02-overview .identity-body{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px 16px;align-items:center;min-width:0}
+.p02-overview .identity-body .eyebrow{font-size:12px;color:var(--ov-muted);margin:0;grid-column:1/-1}
+.p02-overview .identity-body h2{font-size:23px;line-height:1.35;letter-spacing:-.3px;color:var(--ov-ink);margin:0;grid-column:1}
+.p02-overview .identity-body>p:not(.eyebrow){margin:0;color:var(--ov-muted);font-size:13px;grid-column:1/-1}
+.p02-overview .identity-actions{grid-row:2;grid-column:2;display:flex;gap:8px;margin:0;flex-wrap:wrap;justify-content:flex-end}
+.p02-overview .identity-actions a{border:1px solid #bfd0e4;border-radius:7px;padding:8px 11px;background:white;color:var(--ov-blue);font-size:12px;text-decoration:none}
+.p02-overview .identity-actions a:last-child{background:var(--ov-blue);border-color:var(--ov-blue);color:#fff}
+.p02-overview .identity-codes{display:flex;gap:5px 14px;flex-wrap:wrap;overflow-wrap:anywhere}
+.p02-overview .tag-row{grid-column:1;display:flex;flex-wrap:wrap;gap:5px;font-size:12px}
+.p02-overview .p02-mark-fold{grid-column:1/-1;border-top:1px solid #e7edf5;padding-top:9px;margin-top:4px;font-size:12px;color:var(--ov-blue)}
+.p02-overview .p02-mark-fold summary{cursor:pointer;width:fit-content;font-weight:600}
+.p02-overview .mark-box{margin:8px 0 0;padding:0;border:0}
+.p02-overview .product-main>.tabs{display:flex;flex-wrap:wrap;gap:4px;padding:5px 9px!important;margin:0 0 16px!important;border:1px solid var(--ov-border);border-radius:10px;background:white}
+.p02-overview .product-main>.tabs a{font-size:13px;padding:10px 12px;text-decoration:none;border-radius:6px;color:#53657c;white-space:nowrap}
+.p02-overview .product-main>.tabs a[aria-current]{font-weight:700;background:#eaf1fb;color:#234e89}
+.p02-overview .overview-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.p02-overview .product-overview{border:1px solid var(--ov-border);border-radius:12px;padding:18px 20px!important;box-shadow:0 2px 8px #182b4206;margin:0!important;min-width:0;background:white}
+.p02-overview .product-overview .section-head h2{font-size:17px;line-height:1.4;margin:0 0 7px;color:var(--ov-ink)}
+.p02-overview #product-stage{border-left:4px solid #6088be;padding:14px 18px!important}
+.p02-overview #product-stage p{margin:6px 0;font-size:13px}
+.p02-overview .overview-links{font-size:12px;margin:12px 0 0}
+@media(max-width:1150px){.p02-overview .product-layout{grid-template-columns:220px minmax(0,1fr);gap:12px}.p02-overview .identity-body{grid-template-columns:1fr}.p02-overview .identity-actions{grid-column:1;grid-row:auto;justify-content:flex-start}.p02-overview .identity-body h2{font-size:20px}}
+@media(max-width:760px){.p02-overview .product-layout,.p02-overview .product-layout.directory-collapsed{grid-template-columns:minmax(0,1fr)}.p02-overview .product-side{position:static}.p02-overview .product-directory{max-height:38vh}.p02-overview .directory-collapsed .directory-toolbar button{writing-mode:horizontal-tb}.p02-overview .product-identity{grid-template-columns:60px minmax(0,1fr);padding:14px!important;gap:10px}.p02-overview .identity-image{width:60px;height:60px}.p02-overview .product-overview{padding:14px!important}}
+
 ${KW_CSS}
 ${PP_CSS}
 ${INV_CSS}
@@ -2516,7 +2568,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       <p class="identity-codes"><span>类型：${escapeText(type.label)}</span><span>ASIN ${escapeText(selected.asin)}</span><span>SKU ${escapeText(selected.sku)}</span><span>FNSKU ${escapeText(selected.fnsku || "待核实")}</span><span>Parent ASIN ${escapeText(selected.parentAsin || "待识别")}</span></p>
       <div class="tag-row">${(selectedProfile?.tagsList || []).length ? selectedProfile.tagsList.map(tag => `<span class="status-tag">${escapeText(tag)}</span>`).join("") : '<span class="muted">暂无内部标签</span>'}${selectedMark ? '<span class="status-tag warn">重点关注</span>' : ""}</div>
       <div class="identity-actions"><a class="button-link" href="${escapeText(productHref(selected, url.pathname, {archive:1, tab:"basic"}) + "#w05-drawer")}">产品档案 W05</a><a class="button-link" href="${escapeText(productHref(selected, "/products/plan", {create:1}) + "#new-plan")}">新建计划 W06</a></div>
-      ${markBox}
+      ${activeTab === "overview" ? `<details class="p02-mark-fold"><summary>${selectedMark ? "管理重点关注" : "设为重点运营产品"}</summary>${markBox}</details>` : markBox}
     </div>
   </section>` : '<section class="product-identity card"><div class="identity-body"><h2>选择产品</h2><p>请从产品目录选择客户、店铺下的商品，查看产品运营总览与八个专项页签。</p></section>';
 
@@ -2567,7 +2619,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   </form>`;
   const empty = !scope.customer ? "无法获取有效授权范围，请检查领星连接。" : !products.length ? (selectedStore ? "该店铺暂无已核实 ASIN 与 SKU 的商品。" : "当前授权范围暂无已核实产品，或尚未同步产品目录。") : "未找到匹配搜索或标签筛选的产品。";
   const directoryTitle = selectedStore ? selectedStore.name : (scope.customer ? `全部美国站店铺（${products.length} 个产品）` : "暂无授权");
-  const directory = `<aside class="product-side"><div class="directory-toolbar"><h2>产品目录 W04</h2><button type="button" class="link-button" data-toggle-directory>收起目录</button></div>
+  const directory = `<aside class="product-side"><div class="directory-toolbar"><h2>产品目录 W04</h2><button type="button" class="link-button" data-toggle-directory aria-expanded="true" aria-controls="product-directory">收起目录</button></div>
     <p class="field-note">${escapeText(scope.customer ? scope.customer.name : "未授权")} · ${escapeText(directoryTitle)}</p>${directoryFilters}
     <details class="card product-directory" id="product-directory" open><summary>产品树（按客户 / 店铺 / 父 ASIN 分组）</summary>
       ${directoryGroupsHtml || `<p class="empty-state">${escapeText(empty)}</p>`}
@@ -2763,7 +2815,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   overlays += p06Overlays;
   overlays += p07Overlays;
   const nonce = topbar.match(/nonce="([^"]+)"/)?.[1];
-  const panel = `<div data-product-workspace><div class="product-layout">${directory}<div class="product-main">${identity}<nav class="tabs" aria-label="产品运营页签">${tabs}</nav>${sections}</div></div>${overlays}${nonce ? `<script nonce="${nonce}">
+  const panel = `<div data-product-workspace${activeTab === "overview" ? ' class="p02-overview"' : ""}><div class="product-layout">${directory}<div class="product-main">${identity}<nav class="tabs" aria-label="产品运营页签">${tabs}</nav>${sections}</div></div>${overlays}${nonce ? `<script nonce="${nonce}">
   (function(){
     var root=document.querySelector("[data-product-workspace]");
     var updating=false;
@@ -2771,11 +2823,11 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       var node=document.getElementById("p02-manual");
       if(updating||!node||node.dataset.active!=="1"||document.hidden||node.contains(document.activeElement))return;
       updating=true;
-      try{var res=await fetch("/products/diagnosis-status",{method:"POST",body:new URLSearchParams({admission:node.querySelector("input[name=admission]").value,sku:new URLSearchParams(location.search).get("sku")||""}),credentials:"same-origin",cache:"no-store",redirect:"error"});if(res.ok){var next=new DOMParser().parseFromString(await res.text(),"text/html").getElementById("p02-manual");if(next&&document.getElementById("p02-manual")===node)node.replaceWith(next);}}catch{}finally{updating=false;}
+      try{var res=await fetch("/products/diagnosis-status",{method:"POST",body:new URLSearchParams({admission:node.querySelector("input[name=admission]").value,sku:new URLSearchParams(location.search).get("sku")||""}),credentials:"same-origin",cache:"no-store",redirect:"error"});if(res.ok){var next=new DOMParser().parseFromString(await res.text(),"text/html").getElementById("p02-manual");if(next&&document.getElementById("p02-manual")===node){var opened=new Set(Array.from(node.querySelectorAll("details[open][data-detail-key]"),function(d){return d.dataset.detailKey;}));next.querySelectorAll("details[data-detail-key]").forEach(function(d){d.open=opened.has(d.dataset.detailKey);});node.replaceWith(next);}}}catch{}finally{updating=false;}
     },30000);
     var dir=document.getElementById("product-directory");
     var toggle=document.querySelector("[data-toggle-directory]");
-    if(dir&&toggle){toggle.addEventListener("click",function(){dir.open=!dir.open;toggle.textContent=dir.open?"收起目录":"展开目录";});}
+    if(dir&&toggle){toggle.addEventListener("click",function(){if(root.classList.contains("p02-overview")){var collapsed=root.querySelector(".product-layout").classList.toggle("directory-collapsed");toggle.textContent=collapsed?"展开目录":"收起目录";toggle.setAttribute("aria-expanded",String(!collapsed));}else{dir.open=!dir.open;toggle.textContent=dir.open?"收起目录":"展开目录";toggle.setAttribute("aria-expanded",String(dir.open));}}); }
     var form=document.getElementById("product-analysis-form");
     if(form){form.addEventListener("submit",function(){var btn=form.querySelector("button[type=submit]");if(btn&&!btn.disabled){btn.disabled=true;btn.textContent="正在调用模型分析，请稍候（最长约 45 秒）…";}});}
   })();
