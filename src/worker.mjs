@@ -1,3 +1,4 @@
+import {loadArchiveCosts,renderArchiveCostSummary,renderArchiveCostPanel,PROFILE_COST_CSS} from "./profile_costs.mjs";
 import {runP02DiagnosisTick,renderP02Diagnosis,queueP02Analysis,renderP02Documents} from "./p02_diagnosis.mjs";
 import {AI_CAPABILITY_CSS,capabilityForAction,governedPrompt,renderCapabilities,saveCapability,saveAiRequestLimits,applyAiRequestLimits} from "./ai_capabilities.mjs";
 import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,prepareP02QuestionLogicTick,handleK00Action,K00_CSS} from "./k00.mjs";
@@ -336,6 +337,7 @@ const shellStyle = `
 ${KW_CSS}
 ${PARENT_KEYWORD_CSS}
 ${PP_CSS}
+${PROFILE_COST_CSS}
 ${INV_CSS}
 ${P12_CSS}
 ${K00_CSS}
@@ -2120,16 +2122,20 @@ function productTabsNav(product, basePath, names, current, extra = {}, hash = ""
     return `<a href="${escapeText(href)}"${current === key ? ' aria-current="page"' : ""}>${escapeText(label)}</a>`;
   }).join("")}</nav>`;
 }
-function renderProfileDrawer({scope, product, relatedProducts, profile, history, mark, tab, error, saved, basePath, archiveNumber, analysisDocs, competitorDoc, keywordDoc}) {
-  const tabs = [["basic", "基础资料"], ["ops", "运营属性"], ["mapping", "身份映射"], ["ai", "AI 分析文档"], ["competitors", "竞品档案"], ["parent-keywords", "关键词库"], ["history", "变更记录"]];
+function renderProfileDrawer({scope, product, relatedProducts, profile, history, mark, tab, error, saved, basePath, archiveNumber, analysisDocs, competitorDoc, keywordDoc, costBundle}) {
+  const tabs = [["basic", "基础资料"], ["costs", "成本与费用"], ["ops", "运营属性"], ["mapping", "身份映射"], ["ai", "AI 分析文档"], ["competitors", "竞品档案"], ["parent-keywords", "关键词库"], ["history", "变更记录"]];
   const activeTab = tabs.some(([key]) => key === tab) ? tab : "basic";
   const closeHref = productHref(product, basePath);
   const tabNav = productTabsNav(product, basePath, tabs, activeTab, {archive:1}, "#w05-drawer");
   const type = productTypeInfo(product);
+  const costHref=p=>productHref(p,basePath,{archive:1,tab:"costs"})+"#w05-drawer";
   let body = "";
   if (error) body += `<p class="alert error" role="alert">${escapeText(error)}</p>`;
   if (saved === "1") body += `<p class="alert ok" role="status">产品档案人工属性已保存，并同步到产品目录、身份栏和重点产品展示。</p>`;
+  if (saved === "cost_activated") body += `<p class="alert ok">新成本版本已生效，并同步 P06 价格与利润。</p>`;
+  if (saved === "cost_draft_saved") body += `<p class="alert ok">已保存成本草稿，原生效版本不变。</p>`;
   if (activeTab === "basic") {
+    body += renderArchiveCostSummary({bundle:costBundle,product,href:costHref});
     const skuRows = (relatedProducts || []).filter(item => item.storeId === product.storeId && item.asin === product.asin)
       .map(item => `<li>SKU ${escapeText(item.sku)} · FNSKU ${escapeText(item.fnsku || "未提供/待核实")}</li>`).join("");
     body += `<dl class="kv drawer-kv">
@@ -2152,6 +2158,8 @@ function renderProfileDrawer({scope, product, relatedProducts, profile, history,
       <dt>来源</dt><dd>领星 MCP · ${escapeText(scope.connectionName)}（erp_listing，美国站，负责人张帅兵）</dd>
       <dt>来源标识</dt><dd>Listing ID ${escapeText(product.listingId || "未提供")} · 最近检测 ${escapeText(formatUtcTime(scope.checkedAt))}</dd>
     </dl><p class="field-note">外部事实来自已验证来源；缺失字段如实标注，不补造。</p>`;
+  } else if (activeTab === "costs") {
+    body += renderArchiveCostPanel({bundle:costBundle,product,href:costHref,action:productHref(product,"/products/price-profit"),returnPath:basePath,priceHref:productHref(product,"/products/price-profit",{ptab:"profit",p6_panel:"cost"})+"#p6-drawer"});
   } else if (activeTab === "ops") {
     const markSection = mark
       ? `<div class="mark-box"><p><span class="status-tag ok">重点运营产品</span> 人工标记于 ${escapeText(formatUtcTime(mark.marked_at))}</p><p>关注原因：${escapeText(mark.reason || "未填写具体原因")}</p><form method="post" action="/workspace/products/mark"><input type="hidden" name="action" value="unmark"><input type="hidden" name="product_ref" value="${escapeText(productRef(product))}"><input type="hidden" name="next" value="${escapeText(productHref(product, basePath, {archive:1, tab:"ops"}) + "#w05-drawer")}"><button type="submit">取消重点标记</button></form></div>`
@@ -2169,7 +2177,7 @@ function renderProfileDrawer({scope, product, relatedProducts, profile, history,
     <h3>重点关注标记</h3>${markSection}
     <h3>阶段、目标与成本引用</h3>
     <p>当前阶段与目标：<a href="${escapeText(productHref(product, basePath, {stage_panel:1, tab:"target"}) + "#w07-drawer")}">查看 W07 阶段目标与依据</a>；计划管理入口：<a href="${escapeText(productHref(product, "/products/plan") + "#new-plan")}">进入 03 运营节奏与计划</a>。</p>
-    <p>成本引用：<a href="${escapeText(productHref(product, "/products/price-profit"))}">06 价格与利润</a>（专项成本与利润数据尚未接入，不在档案中覆盖生效计划）。</p>`;
+    <p>成本引用：<a href="${escapeText(productHref(product, "/products/price-profit"))}">06 价格与利润</a>（与 W05 成本与费用同源，不在档案中覆盖生效计划）。</p>`;
   } else if (activeTab === "competitors") {
     body += competitorDoc || "<p>尚未找到竞品档案。</p>";
   } else if (activeTab === "parent-keywords") {
@@ -2584,6 +2592,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     if (view.active[0] === "price-profit") {
       if (!String(data.action || "").trim()) return reply("请求无效", 400);
       const result = await handleP06Action({db, owner, scope:planScope, product:selected, customerName:scope.customer?.name || "", form:params, callModel:makeP03ModelCaller(stmt, owner, master, scope, capabilityForAction(view.active[0],params.get("action"))), modelRows:Array.isArray(scope.modelRows) ? scope.modelRows : []});
+      if(params.get("action")==="cost_save" && params.get("archive_cost_return")) return redirect(productHref(selected,safeProductPath(params.get("archive_cost_return")),{archive:1,tab:"costs",saved:result.params?.saved,error:result.params?.error})+"#w05-drawer");
       return redirect(productHref(selected, url.pathname, result.params || {}) + (result.hash || ""));
     }
     if (view.active[0] === "inventory") {
@@ -2861,7 +2870,8 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     const analysisDocs=url.searchParams.get("tab")==="ai"?await renderP02Documents(db,owner,{customerId:scope.customer.id,storeId:selected.storeId,asin:selected.asin,connectionName:scope.connectionName,docScope:url.searchParams.get("doc_scope")}):"";
     const competitorDoc=url.searchParams.get("tab")==="competitors"?await renderParentCompetitorDocument({db,owner,scope:planScope,product:selected,esc:escapeText,href:productHref(selected,"/products/competitors")}):"";
     const keywordDoc=url.searchParams.get("tab")==="parent-keywords"?await renderParentKeywordLibrary({db,owner,scope:planScope,product:selected,url,esc:escapeText,productHref,document:true}):"";
-    overlays += renderProfileDrawer({archiveNumber,analysisDocs,competitorDoc,keywordDoc,
+    const costBundle=["basic","costs"].includes(url.searchParams.get("tab")||"basic")?await loadArchiveCosts(db,owner,planScope,selected,products):null;
+    overlays += renderProfileDrawer({archiveNumber,analysisDocs,competitorDoc,keywordDoc,costBundle,
       scope, product:selected, relatedProducts:products, profile:selectedProfile, history:histories, mark:selectedMark,
       tab:url.searchParams.get("tab") || "basic", error:url.searchParams.get("error") || "", saved:url.searchParams.get("saved") || "",
       basePath:url.pathname

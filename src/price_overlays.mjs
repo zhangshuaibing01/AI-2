@@ -1,3 +1,4 @@
+import {renderCostVersionFields} from "./profile_costs.mjs";
 import {fmtNum, fmtCurrency, fmtPct, parseJson} from "./keywords_core.mjs";
 import {modelSelectOptions, periodHidden} from "./keywords_view.mjs";
 import {
@@ -112,8 +113,7 @@ function renderDailyOverlay(v) {
 function renderCostOverlay(v) {
   const cv = v.costVersion;
   return {title:"W15 成本修订及版本", size:"m5-drawer-wide", body:`<p class="m5-muted">每次保存生成新版本，旧版本归档保留；当前生效版本 ${cv ? "v"+e(cv.version)+"（"+e(cv.effective_date)+"）" : "缺失"}。修订不会重算过去已保存的实际记录。</p>
-    <form method="post" action="${e(v.formAction)}" class="m5-form">${hidden(v.period, "cost_save")}<div class="m5-form-grid"><label>生效日期<input type="date" name="effective_date" value="${e(v.period.end)}" required></label><label>采购成本/件（USD）<input name="cogs_unit" value="${cv ? cv.cogs_unit : ""}"></label><label>履约费/件（USD）<input name="fulfillment_fee" value="${cv ? cv.fulfillment_fee : ""}"></label><label>平台费率（%）<input name="referral_fee_pct" value="${cv ? round2(Number(cv.referral_fee_rate||0)*100) : 15}"></label><label>其他单件成本（USD）<input name="other_unit_cost" value="${cv ? cv.other_unit_cost : ""}"></label><label>额外周期固定成本（USD）<input name="fixed_cost" value="${cv ? cv.fixed_cost : 0}"></label></div>
-    <label>成本构成明细（JSON 或文本，可选）<textarea name="components" rows="2" maxlength="2000">${e(cv?.components_json || "")}</textarea></label><label>修订原因/依据（必填）<input name="reason" maxlength="500" required placeholder="例如：采购价上涨/物流费调整，附证据"></label><label class="m5-check"><input type="checkbox" name="activate" value="1" checked> 保存后立即生效（旧生效版本归档）</label><div class="m5-actions"><button class="primary" type="submit">保存新成本版本</button><a href="${e(v.closeHref)}">取消</a></div></form>`};
+    <form method="post" action="${e(v.formAction)}" class="m5-form archive-cost-form">${hidden(v.period, "cost_save")}${renderCostVersionFields(cv)}<div class="m5-actions"><button class="primary" type="submit">保存新成本版本</button><a href="${e(v.closeHref)}">取消</a></div></form>`};
 }
 
 function renderActivityOverlay(v, id) {

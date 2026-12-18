@@ -1,3 +1,4 @@
+import {parseProfileCost} from "./profile_costs.mjs";
 import {allRows, oneRow, runDb, parseJson, isDateStr, fmtNum, fmtCurrency, fmtPct} from "./keywords_core.mjs";
 import {
   PP_SCOPE_SQL, ppScopeArgs, ppScopeCols, ppUid, ppToday, ppInsert, ppUpdate, ppRecordHistory, ppRecordAiRun, ppCreateTask,
@@ -177,13 +178,26 @@ export async function handleP06Action({db, owner, scope, product, customerName =
     const err = firstError(checks) || (!fee.ok ? fee.error : "");
     if (err) return fail(err);
     const vals = {cogs_unit:checks[0].value ?? 0, fulfillment_fee:checks[1].value ?? 0, referral_fee_rate:fee.value, other_unit_cost:checks[2].value ?? 0, fixed_cost:checks[3].value ?? 0, effective_date:effectiveDate, components_json:ppTrim(form, "components", 2000), reason:ppTrim(form, "reason", 500)};
+    if (form.get("cost_detail_v1") === "1") {
+      if (product?.parentAsin && product.parentAsin === product.asin) return fail("请在具体子 ASIN/SKU 下维护成本。");
+      const detail=parseProfileCost(form); if(!detail.ok)return fail(detail.error); Object.assign(vals,detail.values);
+      if(form.get("activate")==="1" && effectiveDate>ppToday())return fail("未来日期请先保存草稿，避免提前归档当前生效成本版本。");
+    }
     if (!vals.reason) return fail("请填写成本修订原因。");
     const versions = await allRows(db, `SELECT * FROM pp_cost_versions WHERE ${PP_SCOPE_SQL} ORDER BY version DESC`, ...ppScopeArgs(owner, scope));
     const version = (Number(versions[0]?.version) || 0) + 1;
     const activate = form.get("activate") === "1";
-    if (activate) for (const v of versions.filter(v => v.status === "active")) await ppUpdate(db, "pp_cost_versions", v.id, owner, {status:"archived"});
     const id = ppUid();
-    await ppInsert(db, "pp_cost_versions", {id, ...ppScopeCols(owner, scope), version, effective_date:effectiveDate, status:activate ? "active" : "draft", ...vals, created_by:"管理员"});
+    const row={id, ...ppScopeCols(owner, scope), version, effective_date:effectiveDate, status:activate ? "active" : "draft", ...vals, created_by:"管理员"};
+    // D1 batch is transactional: a failed version insert must not archive the active cost.
+    if (activate && typeof db.batch === "function") {
+      const keys=Object.keys(row);
+      try { await db.batch([db.prepare(`UPDATE pp_cost_versions SET status='archived' WHERE ${PP_SCOPE_SQL} AND status='active'`).bind(...ppScopeArgs(owner,scope)),db.prepare(`INSERT INTO pp_cost_versions(${keys.join(',')}) VALUES(${keys.map(()=>'?').join(',')})`).bind(...keys.map(k=>row[k]))]); }
+      catch {return fail("成本版本保存失败，原生效版本保留；请刷新后重试。");}
+    } else {
+      if (activate) for (const v of versions.filter(v => v.status === "active")) await ppUpdate(db, "pp_cost_versions", v.id, owner, {status:"archived"});
+      await ppInsert(db,"pp_cost_versions",row);
+    }
     return ok({ptab:"profit", p6_panel:"cost", saved:activate ? "cost_activated" : "cost_draft_saved"});
   }
 

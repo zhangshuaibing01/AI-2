@@ -2,6 +2,7 @@ import { mkdir, copyFile } from "node:fs/promises";
 await mkdir("dist", { recursive: true });
 const modules = [
   "worker.mjs",
+  "profile_costs.mjs",
   "p02_diagnosis.mjs",
   "ai_capabilities.mjs",
   "k00.mjs",
