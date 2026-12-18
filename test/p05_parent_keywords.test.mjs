@@ -42,9 +42,10 @@ test("P05 shared parent records, exact scoped refresh, failure retains data, arc
   fail=true;await run({action:"parent_keyword_refresh",ids:id});
   row=(await loadParentKeywords(db,1,parentKeywordScope(scope,product)))[0];
   assert.equal(row.market_status,"error");assert.equal(JSON.parse(row.metrics_json).clicks,100);
-  await run({action:"parent_keyword_remove",id},{scope:{...scope,storeId:"other"}});
+  await run({action:"parent_keyword_remove",id,confirmed:"1"},{scope:{...scope,storeId:"other"}});
   assert.equal((await loadParentKeywords(db,1,parentKeywordScope(scope,product))).length,1);
-  await run({action:"parent_keyword_remove",id});
+  assert.match((await run({action:"parent_keyword_remove",id})).params.error,/确认/);
+  await run({action:"parent_keyword_remove",id,confirmed:"1"});
   assert.equal((await loadParentKeywords(db,1,parentKeywordScope(scope,product))).length,0);
   assert.equal(sqlite.prepare("SELECT archived FROM kw_keywords WHERE id=?").get(id).archived,1);
   const insert=sqlite.prepare("INSERT INTO kw_keywords(id,owner_id,connection_name,customer_id,store_id,marketplace_id,asin,sku,keyword,normalized_key) VALUES(?,1,'lingxing','cust','store','ATVPDKIKX0DER','B0PARENT01','',?,?)");
@@ -59,6 +60,8 @@ test("P05 shared parent records, exact scoped refresh, failure retains data, arc
     assert.match(html,/data-pkw-select-all aria-label="全选本页关键词"/);
     assert.match(html,/data-pkw-update-selected type="submit" class="pkw-secondary" disabled/);
     assert.match(html,/form="pkw-selected-form"/);
+    assert.match(html,/data-pkw-delete-selected type="submit" class="pkw-danger" disabled/);
+    assert.match(html,/删除全部 \(105\)/);
   }
   const last=await render("pksize=100&pkpage=2&pksort=keyword&pkdir=asc");
   assert.equal(rowsIn(last),5);assert.match(last,/101–105 条/);assert.match(last,/class="pkw-index">101</);
@@ -80,16 +83,65 @@ test("P05 shared parent records, exact scoped refresh, failure retains data, arc
   const bad=new URLSearchParams(submitted);bad.append("ids","foreign-id");
   const badResult=await handleParentKeywordAction({db,owner:1,scope,product,master,open:openBatch,form:bad});
   assert.match(badResult.params.pk_notice,/1–100/);assert.equal(batchSizes.length,5);
+  // Deletion never affects a sibling store, a different parent, or child-SKU records.
+  sqlite.exec("INSERT INTO kw_keywords(id,owner_id,connection_name,customer_id,store_id,marketplace_id,asin,sku,keyword,normalized_key) VALUES('other-store',1,'lingxing','cust','other','ATVPDKIKX0DER','B0PARENT01','','other','other'),('other-parent',1,'lingxing','cust','store','ATVPDKIKX0DER','B0PARENT02','','other','other'),('child-sku',1,'lingxing','cust','store','ATVPDKIKX0DER','B0PARENT01','first','other','other')");
+  const matched=new URLSearchParams({action:"parent_keyword_delete_selected",confirmed:"1",pksize:"100",pkpage:"1"});
+  for(let i=0;i<100;i++)matched.append("ids","pk"+i);
+  const foreign=new URLSearchParams({action:"parent_keyword_delete_selected",confirmed:"1"});
+  foreign.append("ids","pk0");foreign.append("ids","other-store");
+  assert.match((await handleParentKeywordAction({db,owner:1,scope,product,master,form:foreign})).params.error,/不属于/);
+  assert.equal((await loadParentKeywords(db,1,parent)).length,105);
+  const oldSet=search.match(/name="expected_set" value="([a-f0-9]+)"/)[1];
+  const deleted=await handleParentKeywordAction({db,owner:1,scope,product,master,form:matched});
+  assert.match(deleted.params.pk_notice,/已删除 100 个/);
+  assert.equal((await loadParentKeywords(db,1,parent)).length,5);
+  assert.match((await run({action:"parent_keyword_delete_all",confirmed:"1",expected_count:"105",expected_set:oldSet})).params.error,/变化/);
+  // Delete-all includes nonmatching keywords in other pages/filters.
+  for(let i=105;i<210;i++){const word="keyword "+String(i).padStart(3,"0");insert.run("pk"+i,word,word)}
+  const filtered=await render("pksize=20&pkq=unmatched");
+  assert.match(filtered,/删除全部 \(110\)/);
+  const snapshot=filtered.match(/name="expected_set" value="([a-f0-9]+)"/)[1];
+  const allForm={action:"parent_keyword_delete_all",expected_count:"110",expected_set:snapshot,pkq:"unmatched"};
+  assert.match((await run(allForm)).params.error,/确认/);
+  assert.match((await run({...allForm,confirmed:"1",expected_set:oldSet})).params.error,/变化/);
+  assert.match((await run({...allForm,confirmed:"1"})).params.pk_notice,/已删除 110 个/);
+  assert.equal((await loadParentKeywords(db,1,parent)).length,0);
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM kw_keywords WHERE id IN ('other-store','other-parent','child-sku') AND archived=0").get().n,3);
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM kw_keyword_history WHERE action='remove'").get().n,211);
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM kw_parent_market_snapshots WHERE keyword_id LIKE 'pk%'").get().n,100);
+  assert.match(await render(""),/data-pkw-delete-all[^>]*data-total="0"[^>]*>[\s\S]*?class="pkw-danger" disabled>删除全部 \(0\)/);
   sqlite.close();
 });
 
 test("P05 select-all, deselection, indeterminate state and selection count",()=>{
   function node(){return {checked:false,disabled:false,indeterminate:false,textContent:"",handlers:{},addEventListener(type,fn){this.handlers[type]=fn}}}
-  const all=node(),count=node(),button=node(),items=[node(),node(),node()];
-  const root={querySelector(selector){return ({"[data-pkw-select-all]":all,"[data-pkw-selected-count]":count,"[data-pkw-update-selected]":button})[selector]},querySelectorAll(selector){return selector==="[data-pkw-select-row]"?items:[]}};
+  const all=node(),count=node(),button=node(),deleteButton=node(),items=[node(),node(),node()];
+  const root={querySelector(selector){return ({"[data-pkw-select-all]":all,"[data-pkw-selected-count]":count,"[data-pkw-update-selected]":button,"[data-pkw-delete-selected]":deleteButton})[selector]},querySelectorAll(selector){return selector==="[data-pkw-select-row]"?items:[]}};
   initParentKeywordSelection(root);
-  assert.equal(count.textContent,"0");assert.ok(button.disabled);
-  all.checked=true;all.handlers.change();assert.ok(items.every(item=>item.checked));assert.equal(count.textContent,"3");assert.ok(!button.disabled);assert.ok(all.checked);
+  assert.equal(count.textContent,"0");assert.ok(button.disabled);assert.ok(deleteButton.disabled);
+  all.checked=true;all.handlers.change();assert.ok(items.every(item=>item.checked));assert.equal(count.textContent,"3");assert.ok(!button.disabled);assert.ok(!deleteButton.disabled);assert.ok(all.checked);
   items[0].checked=false;items[0].handlers.change();assert.equal(count.textContent,"2");assert.ok(all.indeterminate);assert.ok(!all.checked);
   all.checked=false;all.handlers.change();assert.ok(items.every(item=>!item.checked));assert.ok(button.disabled);assert.ok(!all.indeterminate);
+});
+
+
+test("P05 delete submission requires confirmation; cancellation changes nothing",()=>{
+  const makeNode=()=>({checked:false,disabled:false,dataset:{},handlers:{},addEventListener(type,fn){this.handlers[type]=fn}});
+  const all=makeNode(),count=makeNode(),update=makeNode(),remove=makeNode(),item=makeNode();
+  const action={value:"parent_keyword_refresh"},confirmed={value:""};
+  const form={...makeNode(),id:"pkw-selected-form",elements:{namedItem(name){return {action,confirmed}[name]}},hasAttribute(){return false},querySelector(){return update}};
+  const single={...makeNode(),dataset:{word:"steel cup"},elements:{namedItem(){return confirmed}},hasAttribute(name){return name==="data-pkw-delete-single"}};
+  const wipe={...makeNode(),dataset:{parent:"B0PARENT01",total:"110"},elements:{namedItem(){return confirmed}},hasAttribute(name){return name==="data-pkw-delete-all"}};
+  const root={querySelector(s){return {"[data-pkw-select-all]":all,"[data-pkw-selected-count]":count,"[data-pkw-update-selected]":update,"[data-pkw-delete-selected]":remove}[s]},querySelectorAll(s){return s==="[data-pkw-select-row]"?[item]:[form,single,wipe]}};
+  let allow=false;const messages=[];
+  initParentKeywordSelection(root,message=>{messages.push(message);return allow});
+  const event=submitter=>({submitter,prevented:false,preventDefault(){this.prevented=true}});
+  item.checked=true;item.handlers.change();
+  const canceled=event(remove);form.handlers.submit(canceled);
+  assert.ok(canceled.prevented);assert.equal(action.value,"parent_keyword_refresh");assert.equal(confirmed.value,"");assert.equal(remove.disabled,false);
+  allow=true;const accepted=event(remove);form.handlers.submit(accepted);
+  assert.ok(!accepted.prevented);assert.equal(action.value,"parent_keyword_delete_selected");assert.equal(confirmed.value,"1");assert.ok(remove.disabled&&update.disabled);
+  const repeated=event(remove);form.handlers.submit(repeated);assert.ok(repeated.prevented);
+  const one=event(makeNode());single.handlers.submit(one);assert.match(messages.at(-1),/steel cup/);
+  const full=event(makeNode());wipe.handlers.submit(full);assert.match(messages.at(-1),/B0PARENT01.*110.*所有分页/);
 });

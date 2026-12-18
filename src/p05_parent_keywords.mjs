@@ -16,10 +16,11 @@ export function parentKeywordView(params) {
   return {pkq:String(params.get("pkq")||"").slice(0,160),pksort:SORTABLE.has(sort)?sort:"",pkdir:params.get("pkdir")==="asc"?"asc":"desc",pksize:PARENT_KEYWORD_PAGE_SIZES.includes(size)?size:20,pkpage:Number.isSafeInteger(page)&&page>0?page:1};
 }
 // Runs in the existing nonce-protected product workspace script.
-export function initParentKeywordSelection(root) {
+export function initParentKeywordSelection(root,confirmDelete=message=>root.ownerDocument.defaultView.confirm(message)) {
   const all=root.querySelector("[data-pkw-select-all]");
   const count=root.querySelector("[data-pkw-selected-count]");
   const button=root.querySelector("[data-pkw-update-selected]");
+  const deleteButton=root.querySelector("[data-pkw-delete-selected]");
   const items=Array.from(root.querySelectorAll("[data-pkw-select-row]"));
   if(!all||!count||!button)return;
   const sync=()=>{
@@ -29,19 +30,32 @@ export function initParentKeywordSelection(root) {
     all.disabled=items.length===0;
     count.textContent=String(selected);
     button.disabled=selected===0;
+    if(deleteButton)deleteButton.disabled=selected===0;
   };
   all.addEventListener("change",()=>{for(const item of items)item.checked=all.checked;sync()});
   for(const item of items)item.addEventListener("change",sync);
   sync();
-  for(const form of root.querySelectorAll("form[data-pkw-refresh]")){
+  for(const form of root.querySelectorAll("form[data-pkw-refresh],form[data-pkw-delete-single],form[data-pkw-delete-all]")){
     form.addEventListener("submit",event=>{
-      if(form.id==="pkw-selected-form"&&!items.some(item=>item.checked)){event.preventDefault();return}
-      const submit=form.querySelector("button[type=submit]");
+      const selected=form.id==="pkw-selected-form";
+      const total=items.filter(item=>item.checked).length;
+      if(selected&&!total){event.preventDefault();return}
+      const submit=event.submitter||form.querySelector("button[type=submit]");
       if(!submit)return;
-      if(submit.dataset.busy==="1"){event.preventDefault();return}
-      submit.dataset.busy="1";
+      if(form.dataset.busy==="1"){event.preventDefault();return}
+      const deleteSelected=selected&&submit===deleteButton;
+      const single=form.hasAttribute("data-pkw-delete-single");
+      const allDelete=form.hasAttribute("data-pkw-delete-all");
+      const deleting=deleteSelected||single||allDelete;
+      const message=allDelete?`确认删除父 ASIN ${form.dataset.parent} 的全部 ${form.dataset.total} 个关键词？包括所有分页、不受搜索筛选限制。`:single?`确认删除关键词“${form.dataset.word}”？`:`确认删除当前页选中的 ${total} 个关键词？`;
+      if(deleting&&!confirmDelete(message+" 历史记录将保留。")){event.preventDefault();return}
+      if(selected)form.elements.namedItem("action").value=deleteSelected?"parent_keyword_delete_selected":"parent_keyword_refresh";
+      const confirmed=form.elements.namedItem("confirmed");
+      if(confirmed)confirmed.value=deleting?"1":"";
+      form.dataset.busy="1";
       submit.disabled=true;
-      submit.textContent="正在更新，请稍候…";
+      if(selected){button.disabled=true;if(deleteButton)deleteButton.disabled=true}
+      submit.textContent=deleting?"正在删除…":"正在更新，请稍候…";
     });
   }
 }
@@ -140,6 +154,10 @@ async function refresh({db,owner,scope,master,ids,open=icMcpOpen}){
   }
   return `SIF 更新完成：${updated} 个取得部分数据，${chosen.length-updated} 个未取得有效数据。`;
 }
+async function keywordSetDigest(rows){
+  const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(rows.map(row=>row.id).sort())));
+  return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
+}
 export async function handleParentKeywordAction({db,owner,scope,product,master,form,open}){
   const parent=parentKeywordScope(scope,product);
   const result=(message,error=false)=>({params:{...parentKeywordView(form),tab:PARENT_KEYWORD_TAB,[error?"error":"pk_notice"]:message},hash:"#parent-keyword-library"});
@@ -160,14 +178,38 @@ export async function handleParentKeywordAction({db,owner,scope,product,master,f
     if(count)await bumpScopeVersion(db,owner,parent,"parent_keyword_add",`新增 ${count} 个父体关键词`);
     return result(`已添加 ${count} 个，跳过 ${parsed.entries.length+parsed.duplicates-count} 个重复关键词。`);
   }
-  if(action==="parent_keyword_remove"){
-    const id=String(form.get("id")||"");
-    const row=await oneRow(db,`SELECT * FROM kw_keywords WHERE id=? AND ${SCOPE_SQL} AND archived=0`,id,...args);
-    if(!row)return result("该关键词不在当前父体词库。",true);
-    await runDb(db,`UPDATE kw_keywords SET archived=1,removed_reason='父体关键词库移除',removed_at=unixepoch(),updated_at=unixepoch() WHERE id=? AND ${SCOPE_SQL}`,id,...args);
-    await addKeywordHistory(db,owner,parent,id,"remove","archived","0","1","父体关键词库移除（保留历史）");
-    await bumpScopeVersion(db,owner,parent,"parent_keyword_remove","移除 "+row.keyword);
-    return result("已移除关键词，历史记录仍保留。");
+  if(["parent_keyword_remove","parent_keyword_delete_selected","parent_keyword_delete_all"].includes(action)){
+    if(form.get("confirmed")!=="1")return result("请先确认删除操作。",true);
+    const removeAll=action==="parent_keyword_delete_all";
+    const active=await loadParentKeywords(db,owner,parent);
+    let chosen;
+    if(removeAll){
+      if(!active.length)return result("当前父体词库已为空。",true);
+      if(form.get("expected_count")!==String(active.length)||form.get("expected_set")!==await keywordSetDigest(active))
+        return result("词库内容已变化，请重新确认全部删除。",true);
+      chosen=active;
+    }else{
+      const ids=action==="parent_keyword_remove"?[String(form.get("id")||"")]:[...new Set(form.getAll("ids").map(String))];
+      if(!ids.length||ids.length>MAX_PAGE||ids.some(id=>!id))return result("请选择 1–100 个关键词。",true);
+      const wanted=new Set(ids);
+      chosen=active.filter(row=>wanted.has(row.id));
+      if(chosen.length!==ids.length)return result("存在不属于当前父体或已删除的关键词，请重新选择。",true);
+    }
+    // Both statements run in one D1 transaction. Bound JSON supports 100+ IDs
+    // without exceeding D1's bound-variable limit. Never match other scopes.
+    const idJson=JSON.stringify(chosen.map(row=>row.id));
+    const where=`${SCOPE_SQL} AND archived=0 AND id IN (SELECT value FROM json_each(?))`;
+    const guarded=`${where} AND (SELECT count(*) FROM kw_keywords WHERE ${where})=?`;
+    const bound=[...args,idJson,...args,idJson,chosen.length];
+    const reason=removeAll?"父体关键词库全部删除":action==="parent_keyword_remove"?"父体关键词库单个删除":"父体关键词库批量删除";
+    const writes=[
+      db.prepare(`INSERT INTO kw_keyword_history(id,owner_id,connection_name,customer_id,store_id,marketplace_id,asin,sku,keyword_id,action,field,old_value,new_value,reason) SELECT lower(hex(randomblob(16))),owner_id,connection_name,customer_id,store_id,marketplace_id,asin,sku,id,'remove','archived','0','1',? FROM kw_keywords WHERE ${guarded}`).bind(reason+"（保留历史）",...bound),
+      db.prepare(`UPDATE kw_keywords SET archived=1,removed_reason=?,removed_at=unixepoch(),updated_at=unixepoch() WHERE ${guarded}`).bind(reason,...bound)
+    ];
+    const [,updated]=await db.batch(writes);
+    if(Number(updated?.meta?.changes)!==chosen.length)return result("词库内容已变化，请刷新后重新确认。",true);
+    await bumpScopeVersion(db,owner,parent,action,`删除 ${chosen.length} 个父体关键词`);
+    return result(`已删除 ${chosen.length} 个关键词，历史记录仍保留。`);
   }
   if(action==="parent_keyword_refresh"){
     const ids=[...new Set(form.getAll("ids").map(String))];
@@ -183,6 +225,7 @@ export async function renderParentKeywordLibrary({db,owner,scope,product,url,pro
   if(!parent)return `<section class="pkw-card"><h2>父体关键词库</h2><p>父 ASIN 尚未识别，待产品档案完成身份核验后即可录入共享关键词。</p></section>`;
   const rows=await loadParentKeywords(db,owner,parent);
   if(document)return `<section class="pkw-card"><h3>父体关键词库</h3><p>父 ASIN <strong>${e(parent.asin)}</strong> · ${rows.length} 个有效关键词</p>${rows.length?`<ul class="pkw-doc-list">${rows.map(r=>`<li>${e(r.keyword)}</li>`).join("")}</ul>`:"<p>尚未录入关键词。</p>"}<a class="button-link" href="${e(href())}">打开关键词库录入与更新</a></section>`;
+  const activeSet=await keywordSetDigest(rows);
   const q=url.searchParams;
   const view=parentKeywordView(q);
   const {pkq:search,pksize:pageSize,...other}=view;
@@ -202,16 +245,16 @@ export async function renderParentKeywordLibrary({db,owner,scope,product,url,pro
   const identityFields=`<input type="hidden" name="store" value="${e(product.storeId)}"><input type="hidden" name="asin" value="${e(product.asin)}"><input type="hidden" name="sku" value="${e(product.sku)}">`;
   const fmt=(v,prefix="")=>typeof v==="number"&&Number.isFinite(v)?prefix+v.toLocaleString("en-US",{maximumFractionDigits:2}):"—";
   const sortHeader=(k,label)=>`<a href="${e(href({...filters,pksort:k,pkdir:sort===k&&dir===-1?"asc":"desc"}))}">${e(label)} <span>${sort===k?(dir===1?"↑":"↓"):"↕"}</span></a>`;
-  const rowHtml=visible.map((r,i)=>`<tr><td class="pkw-check"><input type="checkbox" name="ids" form="pkw-selected-form" value="${e(r.id)}" data-pkw-select-row aria-label="选择关键词 ${e(r.keyword)}"></td><td class="pkw-index">${(page-1)*pageSize+i+1}</td><td class="pkw-word"><strong>${e(r.keyword)}</strong><small>${e(r.m.period||"未获取统计周")}</small></td><td>${fmt(r.m.searchVolume)}</td><td>${fmt(r.m.clicks)}</td><td>—</td><td>—</td><td>—</td><td>${fmt(r.m.cpa,"$")}</td><td>—</td><td>—</td><td>—</td><td>—</td><td><span class="pkw-state ${r.market_status==="error"?"err":r.market_status==="partial"?"ok":""}">${r.market_status==="error"?"更新失败":r.market_status==="partial"?"部分已获取":"待更新"}</span>${r.fetched_at?`<small>${e(new Date(r.fetched_at*1000).toISOString().slice(0,10))} 更新</small>`:""}</td><td><div class="pkw-row-actions"><form method="post" action="${formAction}" data-pkw-refresh>${viewFields}<input type="hidden" name="action" value="parent_keyword_refresh"><input type="hidden" name="ids" value="${e(r.id)}"><button type="submit" class="pkw-link">更新</button></form><form method="post" action="${formAction}">${viewFields}<input type="hidden" name="action" value="parent_keyword_remove"><input type="hidden" name="id" value="${e(r.id)}"><button type="submit" class="pkw-link pkw-remove">移除</button></form></div></td></tr>`).join("");
+  const rowHtml=visible.map((r,i)=>`<tr><td class="pkw-check"><input type="checkbox" name="ids" form="pkw-selected-form" value="${e(r.id)}" data-pkw-select-row aria-label="选择关键词 ${e(r.keyword)}"></td><td class="pkw-index">${(page-1)*pageSize+i+1}</td><td class="pkw-word"><strong>${e(r.keyword)}</strong><small>${e(r.m.period||"未获取统计周")}</small></td><td>${fmt(r.m.searchVolume)}</td><td>${fmt(r.m.clicks)}</td><td>—</td><td>—</td><td>—</td><td>${fmt(r.m.cpa,"$")}</td><td>—</td><td>—</td><td>—</td><td>—</td><td><span class="pkw-state ${r.market_status==="error"?"err":r.market_status==="partial"?"ok":""}">${r.market_status==="error"?"更新失败":r.market_status==="partial"?"部分已获取":"待更新"}</span>${r.fetched_at?`<small>${e(new Date(r.fetched_at*1000).toISOString().slice(0,10))} 更新</small>`:""}</td><td><div class="pkw-row-actions"><form method="post" action="${formAction}" data-pkw-refresh>${viewFields}<input type="hidden" name="action" value="parent_keyword_refresh"><input type="hidden" name="ids" value="${e(r.id)}"><button type="submit" class="pkw-link">更新</button></form><form method="post" action="${formAction}" data-pkw-delete-single data-word="${e(r.keyword)}">${viewFields}<input type="hidden" name="action" value="parent_keyword_remove"><input type="hidden" name="confirmed" value=""><input type="hidden" name="id" value="${e(r.id)}"><button type="submit" class="pkw-link pkw-remove">删除</button></form></div></td></tr>`).join("");
   return `<div class="pkw-workspace" id="parent-keyword-library">
   <section class="pkw-card pkw-entry"><div class="pkw-head"><div><h2>关键词库</h2><div class="pkw-sub">父 ASIN <strong>${e(parent.asin)}</strong> <span>同父体共享</span> · 美国站</div></div><a class="pkw-link" href="${e(productHref(product,"/products/keyword-library",{archive:1,tab:"parent-keywords"}))}#w05-drawer">查看父体词库档案</a></div>
   <form method="post" action="${formAction}" class="pkw-add">${viewFields}<input type="hidden" name="action" value="parent_keyword_add"><label for="pk-input">输入关键词</label><div class="pkw-input-row"><textarea required maxlength="10000" rows="3" name="keywords" id="pk-input" placeholder="输入关键词，一行一个；支持批量粘贴"></textarea><button type="submit" class="pkw-primary">＋ 添加关键词</button></div><small>每次最多 50 个，支持换行、逗号、分号分隔；重复词自动跳过。</small></form>
   ${q.get("pk_notice")?`<p class="pkw-alert" role="status">${e(q.get("pk_notice"))}</p>`:""}${q.get("error")?`<p class="pkw-alert err" role="alert">${e(q.get("error"))}</p>`:""}</section>
   <section class="pkw-card pkw-table-card"><div class="pkw-head"><div><h2>全部关键词 <span class="pkw-count">${rows.length}</span></h2><p class="pkw-sub">市场指标 · SIF 最新可用统计周</p></div><div class="pkw-tools"><form method="get" action="/products/keyword-library">${identityFields}<input type="hidden" name="pksize" value="${pageSize}"><input type="hidden" name="pksort" value="${e(filters.pksort)}"><input type="hidden" name="pkdir" value="${e(filters.pkdir)}"><input name="pkq" aria-label="搜索关键词" placeholder="搜索关键词" value="${e(search)}"><button type="submit" class="pkw-secondary">搜索</button></form><form method="post" action="${formAction}" data-pkw-refresh>${viewFields}<input type="hidden" name="action" value="parent_keyword_refresh">${visible.map(r=>`<input type="hidden" name="ids" value="${e(r.id)}">`).join("")}<button type="submit" class="pkw-primary" ${visible.length?"":"disabled"}>↻ 一键更新本页</button></form></div></div>
-  <div class="pkw-selection"><div class="pkw-selection-status" aria-live="polite">已选 <strong data-pkw-selected-count>0</strong> / ${visible.length} 条 <span>· 全选仅当前页</span></div><div class="pkw-selection-tools"><div class="pkw-pagination"><nav aria-label="顶部每页条数"><span>每页</span>${sizeLinks}<span>条</span></nav></div><form id="pkw-selected-form" method="post" action="${formAction}" data-pkw-refresh>${viewFields}<input type="hidden" name="action" value="parent_keyword_refresh"><button data-pkw-update-selected type="submit" class="pkw-secondary" disabled>更新选中</button></form></div></div>
+  <div class="pkw-selection"><div class="pkw-selection-status" aria-live="polite">已选 <strong data-pkw-selected-count>0</strong> / ${visible.length} 条 <span>· 全选仅当前页</span></div><div class="pkw-selection-tools"><div class="pkw-pagination"><nav aria-label="顶部每页条数"><span>每页</span>${sizeLinks}<span>条</span></nav></div><form id="pkw-selected-form" method="post" action="${formAction}" data-pkw-refresh>${viewFields}<input type="hidden" name="action" value="parent_keyword_refresh"><input type="hidden" name="confirmed" value=""><button data-pkw-update-selected type="submit" class="pkw-secondary" disabled>更新选中</button><button data-pkw-delete-selected type="submit" class="pkw-danger" disabled>删除选中</button></form><form method="post" action="${formAction}" data-pkw-delete-all data-parent="${e(parent.asin)}" data-total="${rows.length}">${viewFields}<input type="hidden" name="action" value="parent_keyword_delete_all"><input type="hidden" name="confirmed" value=""><input type="hidden" name="expected_count" value="${rows.length}"><input type="hidden" name="expected_set" value="${activeSet}"><button type="submit" class="pkw-danger" ${rows.length?"":"disabled"}>删除全部 (${rows.length})</button></form></div></div>
   <div class="pkw-table-wrap"><table class="pkw-table"><thead><tr><th class="pkw-check"><input type="checkbox" data-pkw-select-all aria-label="全选本页关键词" title="全选本页关键词"${visible.length?"":" disabled"}></th><th class="pkw-index">#</th>${columns.map(([k,l])=>`<th${k==="keyword"?' class="pkw-word"':""}>${sortable.has(k)?sortHeader(k,l):e(l)}</th>`).join("")}<th>数据状态</th><th>操作</th></tr></thead><tbody>${rowHtml||`<tr><td colspan="15" class="pkw-empty">${search?"没有匹配的关键词":"还没有关键词，请先在上方录入。"}</td></tr>`}</tbody></table></div>
   <div class="pkw-foot"><small>“—”为缺失或尚未核实口径。搜索量、点击量为 SIF 统计周市场数据，CPA 为固定精准估算；不代表自身广告实绩。刷新按每批最多 20 词请求 SIF，可能消耗 SIF 额度。</small><div class="pkw-pagination"><span>共 ${filtered.length} 条 · ${visible.length?(page-1)*pageSize+1:0}–${Math.min(page*pageSize,filtered.length)} 条</span><nav aria-label="底部每页条数"><span>每页</span>${sizeLinks}<span>条</span></nav><nav aria-label="关键词库分页">${page>1?`<a href="${e(href({...filters,pkpage:page-1}))}">上一页</a>`:'<span class="pkw-page-disabled">上一页</span>'}<span>${page} / ${totalPages}</span>${page<totalPages?`<a href="${e(href({...filters,pkpage:page+1}))}">下一页</a>`:'<span class="pkw-page-disabled">下一页</span>'}</nav></div></div></section></div>`;
 }
 export const PARENT_KEYWORD_CSS=`
-.pkw-workspace{display:grid;gap:14px;min-width:0}.pkw-card{background:white;border:1px solid #e1e7ef;border-radius:12px;padding:17px 20px;box-shadow:0 2px 8px #24365308;min-width:0}.pkw-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}.pkw-head h2,.pkw-card h3{margin:0 0 6px;color:#17283f;font-size:19px;font-weight:650}.pkw-sub{font-size:12px;color:#65758a;margin:0}.pkw-sub span{color:#1b56b1;background:#edf4ff;border-radius:5px;padding:3px 7px;margin:0 5px}.pkw-add label{display:block;font-weight:600;color:#344357;margin-bottom:6px}.pkw-input-row{display:flex;gap:10px;align-items:stretch}.pkw-input-row textarea{resize:vertical;flex:1;min-width:0;border:1px solid #cbd6e5;border-radius:8px;padding:11px 12px;font:inherit;background:#fbfcfe;line-height:1.65}.pkw-add small,.pkw-foot small{display:block;color:#718096;font-size:12px;margin-top:8px}.pkw-primary,.pkw-secondary{border:0;border-radius:7px;padding:9px 15px;white-space:nowrap;font:inherit;font-weight:600;cursor:pointer}.pkw-primary{background:#285acb;color:white}.pkw-primary:hover{background:#214eae}.pkw-primary:disabled,.pkw-secondary:disabled{background:#aab9cd;cursor:not-allowed}.pkw-secondary{background:#f0f4fa;color:#344966}.pkw-link{color:#245db7;border:0;background:transparent;font:inherit;cursor:pointer;padding:0;text-decoration:none}.pkw-tools,.pkw-tools form{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0}.pkw-tools input{border:1px solid #d6e0ec;border-radius:7px;padding:8px;max-width:190px}.pkw-count{font-size:14px;font-weight:500;color:#285acb;background:#edf3ff;border-radius:20px;padding:2px 10px;vertical-align:middle}.pkw-table-card{padding-bottom:12px}.pkw-table-wrap{overflow:auto;border:1px solid #e5ebf3;border-radius:9px;max-width:100%}.pkw-table{border-collapse:separate;border-spacing:0;width:100%;min-width:1420px;font-size:13px;color:#26354a;font-variant-numeric:tabular-nums}.pkw-table th,.pkw-table td{padding:12px 10px;text-align:right;vertical-align:middle;white-space:nowrap;border-bottom:1px solid #edf1f6}.pkw-table th{background:#f5f7fa;color:#64748b;font-weight:600;font-size:12px;white-space:normal;min-width:76px}.pkw-table th a{color:inherit;text-decoration:none}.pkw-table th span{color:#8fa0b4}.pkw-table th.pkw-word,.pkw-table td.pkw-word{text-align:left;position:sticky;left:80px;z-index:1;background:#fff;min-width:180px;max-width:250px;white-space:normal;overflow-wrap:anywhere;box-shadow:4px 0 6px #182b4510}.pkw-table th.pkw-word{background:#f5f7fa}.pkw-table .pkw-check,.pkw-table .pkw-index{text-align:center;width:40px;min-width:40px;max-width:40px;padding:8px 4px;box-sizing:border-box;position:sticky;z-index:2;background:#fff}.pkw-table .pkw-check{left:0}.pkw-table .pkw-index{left:40px}.pkw-table th.pkw-check,.pkw-table th.pkw-index{background:#f5f7fa}.pkw-table .pkw-check input{width:16px;height:16px;margin:0;padding:0;accent-color:#285acb;cursor:pointer;vertical-align:middle}.pkw-table tr:hover td{background:#f7faff}.pkw-table td small{display:block;font-size:11px;color:#8090a4;margin-top:4px}.pkw-table td:last-child{white-space:nowrap}.pkw-state{display:inline-block;border-radius:12px;background:#eef2f7;color:#67778b;padding:4px 8px;font-size:11px}.pkw-state.ok{color:#14674a;background:#e6f6ed}.pkw-state.err,.pkw-alert.err{color:#a12e34;background:#fff1f0}.pkw-row-actions{display:flex;gap:9px;justify-content:flex-end}.pkw-row-actions form{margin:0}.pkw-remove{color:#9b5261}.pkw-table .pkw-empty{text-align:center!important;padding:48px 20px;color:#8190a4}.pkw-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.pkw-foot nav{display:flex;align-items:center;gap:12px;font-size:12px}.pkw-alert{background:#eaf4ff;color:#2455a0;border-radius:7px;padding:9px 12px;margin:10px 0 0}.pkw-doc-list{display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0}.pkw-doc-list li{padding:5px 9px;border:1px solid #dfe8f5;border-radius:5px;overflow-wrap:anywhere;max-width:100%}.pkw-selection{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0 10px;border-top:1px solid #edf1f6}.pkw-selection form{margin:0}.pkw-selection-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.pkw-selection-tools .pkw-pagination{margin:0}.pkw-selection{flex-wrap:wrap}.pkw-selection-status{font-size:13px;color:#52637a}.pkw-selection-status strong{color:#2456ba}.pkw-selection-status span{font-size:12px;color:#75859a}.pkw-pagination{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;color:#62738a;margin-top:6px}.pkw-pagination nav{gap:5px}.pkw-pagination nav a{display:inline-block;border:1px solid #dde6f1;border-radius:5px;padding:5px 9px;text-decoration:none;color:#285acb;white-space:nowrap}.pkw-pagination nav a.pkw-size-active{border-color:#285acb;background:#eaf1ff;font-weight:600}.pkw-page-disabled{color:#a7b2c0;padding:5px 9px;white-space:nowrap}@media(max-width:660px){.pkw-card{padding:13px}.pkw-input-row{display:grid}.pkw-input-row button{justify-self:start}.pkw-tools{align-items:stretch}}
+.pkw-workspace{display:grid;gap:14px;min-width:0}.pkw-card{background:white;border:1px solid #e1e7ef;border-radius:12px;padding:17px 20px;box-shadow:0 2px 8px #24365308;min-width:0}.pkw-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}.pkw-head h2,.pkw-card h3{margin:0 0 6px;color:#17283f;font-size:19px;font-weight:650}.pkw-sub{font-size:12px;color:#65758a;margin:0}.pkw-sub span{color:#1b56b1;background:#edf4ff;border-radius:5px;padding:3px 7px;margin:0 5px}.pkw-add label{display:block;font-weight:600;color:#344357;margin-bottom:6px}.pkw-input-row{display:flex;gap:10px;align-items:stretch}.pkw-input-row textarea{resize:vertical;flex:1;min-width:0;border:1px solid #cbd6e5;border-radius:8px;padding:11px 12px;font:inherit;background:#fbfcfe;line-height:1.65}.pkw-add small,.pkw-foot small{display:block;color:#718096;font-size:12px;margin-top:8px}.pkw-primary,.pkw-secondary{border:0;border-radius:7px;padding:9px 15px;white-space:nowrap;font:inherit;font-weight:600;cursor:pointer}.pkw-primary{background:#285acb;color:white}.pkw-primary:hover{background:#214eae}.pkw-primary:disabled,.pkw-secondary:disabled{background:#aab9cd;cursor:not-allowed}.pkw-secondary{background:#f0f4fa;color:#344966}.pkw-link{color:#245db7;border:0;background:transparent;font:inherit;cursor:pointer;padding:0;text-decoration:none}.pkw-tools,.pkw-tools form{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0}.pkw-tools input{border:1px solid #d6e0ec;border-radius:7px;padding:8px;max-width:190px}.pkw-count{font-size:14px;font-weight:500;color:#285acb;background:#edf3ff;border-radius:20px;padding:2px 10px;vertical-align:middle}.pkw-table-card{padding-bottom:12px}.pkw-table-wrap{overflow:auto;border:1px solid #e5ebf3;border-radius:9px;max-width:100%}.pkw-table{border-collapse:separate;border-spacing:0;width:100%;min-width:1420px;font-size:13px;color:#26354a;font-variant-numeric:tabular-nums}.pkw-table th,.pkw-table td{padding:12px 10px;text-align:right;vertical-align:middle;white-space:nowrap;border-bottom:1px solid #edf1f6}.pkw-table th{background:#f5f7fa;color:#64748b;font-weight:600;font-size:12px;white-space:normal;min-width:76px}.pkw-table th a{color:inherit;text-decoration:none}.pkw-table th span{color:#8fa0b4}.pkw-table th.pkw-word,.pkw-table td.pkw-word{text-align:left;position:sticky;left:80px;z-index:1;background:#fff;min-width:180px;max-width:250px;white-space:normal;overflow-wrap:anywhere;box-shadow:4px 0 6px #182b4510}.pkw-table th.pkw-word{background:#f5f7fa}.pkw-table .pkw-check,.pkw-table .pkw-index{text-align:center;width:40px;min-width:40px;max-width:40px;padding:8px 4px;box-sizing:border-box;position:sticky;z-index:2;background:#fff}.pkw-table .pkw-check{left:0}.pkw-table .pkw-index{left:40px}.pkw-table th.pkw-check,.pkw-table th.pkw-index{background:#f5f7fa}.pkw-table .pkw-check input{width:16px;height:16px;margin:0;padding:0;accent-color:#285acb;cursor:pointer;vertical-align:middle}.pkw-table tr:hover td{background:#f7faff}.pkw-table td small{display:block;font-size:11px;color:#8090a4;margin-top:4px}.pkw-table td:last-child{white-space:nowrap}.pkw-state{display:inline-block;border-radius:12px;background:#eef2f7;color:#67778b;padding:4px 8px;font-size:11px}.pkw-state.ok{color:#14674a;background:#e6f6ed}.pkw-state.err,.pkw-alert.err{color:#a12e34;background:#fff1f0}.pkw-row-actions{display:flex;gap:9px;justify-content:flex-end}.pkw-row-actions form{margin:0}.pkw-remove{color:#b42335}.pkw-danger{border:1px solid #ecc5cb;background:#fff5f6;color:#b42335;border-radius:7px;padding:8px 12px;white-space:nowrap;font:inherit;font-weight:600;cursor:pointer}.pkw-danger:hover:not(:disabled){background:#ffe4e7}.pkw-danger:disabled{opacity:.45;cursor:not-allowed}#pkw-selected-form{display:flex;gap:8px;flex-wrap:wrap}.pkw-table .pkw-empty{text-align:center!important;padding:48px 20px;color:#8190a4}.pkw-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.pkw-foot nav{display:flex;align-items:center;gap:12px;font-size:12px}.pkw-alert{background:#eaf4ff;color:#2455a0;border-radius:7px;padding:9px 12px;margin:10px 0 0}.pkw-doc-list{display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0}.pkw-doc-list li{padding:5px 9px;border:1px solid #dfe8f5;border-radius:5px;overflow-wrap:anywhere;max-width:100%}.pkw-selection{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0 10px;border-top:1px solid #edf1f6}.pkw-selection form{margin:0}.pkw-selection-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.pkw-selection-tools .pkw-pagination{margin:0}.pkw-selection{flex-wrap:wrap}.pkw-selection-status{font-size:13px;color:#52637a}.pkw-selection-status strong{color:#2456ba}.pkw-selection-status span{font-size:12px;color:#75859a}.pkw-pagination{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;color:#62738a;margin-top:6px}.pkw-pagination nav{gap:5px}.pkw-pagination nav a{display:inline-block;border:1px solid #dde6f1;border-radius:5px;padding:5px 9px;text-decoration:none;color:#285acb;white-space:nowrap}.pkw-pagination nav a.pkw-size-active{border-color:#285acb;background:#eaf1ff;font-weight:600}.pkw-page-disabled{color:#a7b2c0;padding:5px 9px;white-space:nowrap}@media(max-width:660px){.pkw-card{padding:13px}.pkw-input-row{display:grid}.pkw-input-row button{justify-self:start}.pkw-tools{align-items:stretch}}
 `;
