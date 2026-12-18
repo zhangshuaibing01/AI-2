@@ -164,10 +164,13 @@ async function collectEvidence(db,a,master,open,runDate=new Date()){
    for(const [i,w] of windows.entries()){
     if(Date.now()-startedAt>95000){gaps.push("本次读取超时，未取："+windows.slice(i).map(x=>x.label).join("、"));break}
     const args=buildScopedParams(parse(adapter.schema_json,{}),a.store_id,a.asin,w);if(!args){gaps.push(w.label+"参数不明确");continue}
-    const started=Date.now();let perf=null;
-    try{perf=extractPerformance(await mcp.call("action",{toolId:TOOL,params:args}),a.store_id,a.asin,w)}catch{}
-    await recordRun(db,a.owner_id,{connectionId:a.connection_id,toolId:TOOL,customerId:a.customer_id,storeId:a.store_id,featureKey:"p02.initial_diagnosis",taskId:a.diagnosis_task_id,status:perf?"partial":"error",durationMs:Date.now()-started,requestSummary:{asin:a.asin,period:w},responseSummary:{fields:perf?Object.keys(perf.values):[],scopeVerified:!!perf},errorType:perf?"":"scope_or_shape",errorMessage:perf?"":"未取得唯一可核实的 ASIN/店铺聚合",validObjects:perf?1:0,expectedObjects:1});
-    if(perf){perf.id=a.asin+":PERF"+(i+1);perfs.push(perf);evidence.push(perf)}else gaps.push(w.label+"：未取得唯一、身份匹配的经营聚合");
+    const started=Date.now();let perf=null,issue="scope_or_shape",detail="未取得唯一、身份匹配的经营聚合";
+    try{perf=extractPerformance(await mcp.call("action",{toolId:TOOL,params:args}),a.store_id,a.asin,w)}catch(e){
+     const errors={timeout:"请求超时",network:"网络异常",auth:"授权失败",http:"服务返回非成功状态",tool:"工具未返回有效结果",protocol:"接口协议异常"};
+     issue=Object.hasOwn(errors,e?.message)?e.message:"rpc_error";detail=errors[issue]||"接口调用失败";
+    }
+    await recordRun(db,a.owner_id,{connectionId:a.connection_id,toolId:TOOL,customerId:a.customer_id,storeId:a.store_id,featureKey:"p02.initial_diagnosis",taskId:a.diagnosis_task_id,status:perf?"partial":"error",durationMs:Date.now()-started,requestSummary:{asin:a.asin,period:w},responseSummary:{fields:perf?Object.keys(perf.values):[],scopeVerified:!!perf},errorType:perf?"":issue,errorMessage:perf?"":detail,validObjects:perf?1:0,expectedObjects:1});
+    if(perf){perf.id=a.asin+":PERF"+(i+1);perfs.push(perf);evidence.push(perf)}else gaps.push(w.label+"："+detail);
    }
   }catch{gaps.push("经营数据接口不可用")}
  }
@@ -179,13 +182,14 @@ async function collectEvidence(db,a,master,open,runDate=new Date()){
  // Source values are provisionally useful, but only verified exact metric mapping can support a formal decision.
  const canonical={units:"sales.units",revenue:"sales.revenue",ad_spend:"ad.spend",profit:"profit.gross_profit",orders:"sales.orders",sessions:"traffic.sessions",rank:"rank.bsr.small_category"};
  for(const p of perfs)for(const [k,v] of Object.entries(p.values)){
-  const map=verified.find(x=>x.metric_id===canonical[k]&&x.field_path===v.field&&/^store\/asin(?:\/|$)/.test(x.grain));
+  const metricId=k==="profit"?(v.field==="net_profit"?"profit.net_profit":v.field==="gross_profit"?"profit.gross_profit":null):canonical[k];
+  const map=metricId&&verified.find(x=>x.metric_id===metricId&&x.field_path===v.field&&/^store\/asin(?:\/|$)/.test(x.grain));
   if(!map&&canonical[k]&&!discovered.has(k)&&!(k==="profit"&&v.field!=="gross_profit")){
    discovered.add(k);
    const metric=await one(db,"SELECT id,unit FROM ic_metrics WHERE owner_id=? AND id=?",a.owner_id,canonical[k]);
    if(metric)await run(db,"INSERT INTO ic_capabilities(id,owner_id,connection_id,tool_id,metric_id,name,request_params_json,field_path,data_type,grain,unit,currency,time_window,data_nature,status,role,evidence_json) SELECT ?,?,?,?,?,?,?,?,'number','store/asin/period',?,?, '请求起止日（口径待验证）','actual','pending','primary',? WHERE NOT EXISTS(SELECT 1 FROM ic_capabilities WHERE owner_id=? AND connection_id=? AND tool_id=? AND metric_id=?)",crypto.randomUUID(),a.owner_id,a.connection_id,TOOL,metric.id,"P02 自动发现 "+v.field,JSON.stringify({toolId:TOOL,candidate:true}),v.field,metric.unit,p.currency||"",JSON.stringify({source:"P02 scoped sample",scopeVerified:true,field:v.field,verified:false}),a.owner_id,a.connection_id,TOOL,metric.id);
   }
-  v.currency=map?.currency||p.currency;v.verified=!!map&&!(k==="profit"&&v.field!=="gross_profit"); if(map){v.mappingVersion=map.version;v.unit=map.unit;v.currency=map.currency||p.currency}
+  v.currency=map?.currency||p.currency;v.verified=!!map; if(map){v.mappingVersion=map.version;v.unit=map.unit;v.currency=map.currency||p.currency}
  }
  if(!perfs.length||perfs.some(p=>!Object.values(p.values).some(v=>v.verified)))gaps.push("经营字段口径尚未验证；原始指标仅作为候选证据");
  if(!pairs.some(pair=>pair.every(i=>perfs.some(p=>p.id===a.asin+":PERF"+i))))gaps.push("缺少可比较趋势区间");
@@ -246,6 +250,17 @@ function groupData(members){
 }
 const noDecision=(reason,gaps=[])=>({stage:"待判定",stageCandidate:"",state:"待判定",stateCandidate:"",direction:"暂不判定",directionCandidate:"",role:"待判定",roleCandidate:"",reason,causes:[],next:[],evidenceIds:[],knowledgeRefs:[],gaps});
 
+function periodFact(d){
+ const pair=trendPair(d,array(d.perfs).map(p=>p.id));
+ if(!pair)return "";
+ const [a,b]=pair.map(i=>d.perfs.find(p=>p.id===d.asin+":PERF"+i));
+ for(const key of ["units","revenue"]){
+  const x=a.values[key],y=b.values[key];
+  if(!Number.isFinite(x?.value)||!Number.isFinite(y?.value)||x.field!==y.field||x.currency!==y.currency)continue;
+  return a.window.label+"较"+b.window.label+"，"+(key==="units"?"销量":"销售额")+(x.value===y.value?"持平":x.value>y.value?"上升":"下降")+(x.verified&&y.verified?"":"（字段待核验）");
+ }
+ return "";
+}
 function normalizeReport(raw,data,k,roleContext=false){
  const ids=new Set(data.evidence.map(x=>x.id)),refs=new Map(k.refs.map(r=>[r.number,r]));
  const used=array(raw?.evidence_ids).filter(id=>ids.has(id)).slice(0,18);
@@ -362,7 +377,10 @@ export async function runP02DiagnosisTick(db,caller,master,{open=icMcpOpen,colle
     await checkpoint(db,r,token,"collect","已读取 "+(members.filter(x=>x.state!=="queued").length+1)+"/"+members.length+" 个产品；不将缺失值填零");return;
    }
    const k=await loadDiagnosisKnowledge(db,r.owner_id,r.group_type!=="single");
-   await checkpoint(db,r,token,r.group_type==="parent"?"parent":"children","数据收集完成；已读取 Q/K 版本和缺口",",knowledge_json=?",[JSON.stringify(k)]);return;
+   const nextState=r.group_type==="parent"?"parent":"children";
+   const saved=await run(db,"UPDATE p02_diagnosis_runs SET state=?,note=?,knowledge_json=?,updated_at=unixepoch() WHERE id=? AND lease_token=? AND state='collect'",nextState,"数据收集完成；已读取 Q/K 版本和缺口",JSON.stringify(k),r.id,token);
+   if(!saved.meta.changes)return;
+   r.state=nextState;r.knowledge_json=JSON.stringify(k);
   }
   const k=parse(r.knowledge_json,{refs:[],questions:[]}),group=groupData(members),hasData=group.rows.some(x=>array(x.perfs).length);
   if(!await knowledgeCurrent(db,r.owner_id,k)){await checkpoint(db,r,token,"failed","知识或问题版本已变化，请在本页重试");await setMembersStatus(db,r,"failed","failed","知识版本发生变化，需重试");return}
@@ -390,9 +408,14 @@ export async function runP02DiagnosisTick(db,caller,master,{open=icMcpOpen,colle
    }
    if(!await validScope(db,r)){await supersede(db,r,token);return}
    if(!await knowledgeCurrent(db,r.owner_id,k))throw Error("knowledge changed");
+   const fact=periodFact(d);
+   if(fact&&!report.modelFailed&&!report.stateCandidate&&report.state==="待判定"){
+    report.stateCandidate=fact;
+    report.reason=fact+"。系统按同字段、同币种等长区间比较，模型未给出可核实的经营状态。";
+   }
    await run(db,"UPDATE p02_diagnosis_members SET state='analyzed',report_json=?,updated_at=unixepoch() WHERE run_id=? AND admission_id=?",JSON.stringify(report),r.id,m.admission_id);
    const complete=report.stage!=="待判定"&&report.state!=="待判定"&&report.direction!=="暂不判定";
-   await finishManual(db,r,token,{...report,parentRunId:p.runId||null},report.modelFailed?"failed":complete?"complete":"partial",report.modelFailed?"AI调用失败，可以重试":"本次产品分析已归档");return;
+   await finishManual(db,r,token,{...report,parentRunId:p.runId||null},report.modelFailed?"failed":complete?"complete":"partial",report.modelFailed?"AI调用失败，可以重试":complete?"本次产品分析已归档":"已归档 · 经营区间 "+array(d.perfs).length+"/"+(d.requested||perfWindows().length)+" · "+(!fact?"缺少同口径对比":!trendPair(d,array(d.perfs).map(p=>p.id),true)?"销量或销售额口径待核验":report.gaps?.some(g=>g.includes("完整利润"))?"净利润待核验":"判断依据待补齐"));return;
   }
   await checkpoint(db,r,token,"failed","旧任务状态不支持，请重新开启分析");
  }catch{
