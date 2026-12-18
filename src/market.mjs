@@ -1,5 +1,5 @@
 // P04 市场与竞品：市场范围版本、竞品关联与人工观测、确定性需求/价格带/同口径比较、基础趋势、市场预警、AI 市场分析/发现竞品/深度分析与预测。
-import {loadCompetitorSnapshots, parseCompetitorAsins, refreshCompetitors, renderCompetitorWorkspace, competitorRelationship} from "./p04_competitors.mjs";
+import {loadCompetitorSnapshots, parseCompetitorAsins, refreshCompetitors, renderCompetitorWorkspace, competitorRelationship, competitorPaging} from "./p04_competitors.mjs";
 import {MARKET_REPORT_TYPES, DISCOVERY_STATUS, normalizeMarketReport, normalizeDeepReport, normalizeDiscovery, buildMarketPrompt, buildDiscoveryPrompt, buildKeywordPrompt, buildListingPrompt, buildRhythmPrompt, buildAlertPrompt, buildTrendNodePrompt, renderMarketReport, renderDeepReport, renderForecasts} from "./market_ai.mjs";
 
 export const MARKET_CATEGORIES = {direct:"直接竞品", target:"目标竞品", potential:"潜在竞品"};
@@ -730,7 +730,14 @@ function modelNameError(rows, model) {
 export async function handleP04Action({db, owner, scope, product, customerName = "", form, ownAsins = [], callModel = null, modelRows = [], master = null}) {
   const action = String(form.get("action") || "").trim();
   const period = formPeriod(form);
-  const baseParams = () => periodParams(period);
+  const baseParams = () => {
+    const params=periodParams(period);
+    if(form.has("mc_page")||form.has("mc_size")){
+      const p=competitorPaging(form.get("mc_page"),form.get("mc_size"));
+      params.mc_page=p.page;params.mc_size=p.size;
+    }
+    return params;
+  };
   const fail = (message, extra = {}) => ({params:{...baseParams(), ...extra, error:String(message).slice(0, 240)}});
   const ok = (extra = {}, hash = "") => ({params:{...baseParams(), ...extra}, hash});
   const scopedCompetitor = async id => {
@@ -754,10 +761,18 @@ export async function handleP04Action({db, owner, scope, product, customerName =
     }
     return ok({mc_notice:`已添加 ${added} 个竞品，跳过 ${asins.length-added} 个已存在 ASIN。点击一键更新获取 SIF 商品数据。`},"#mc-workspace");
   }
-  if(action==="competitor_refresh"){
+  if(action==="competitor_refresh"||action==="competitor_refresh_selected"){
     const id=trimField(form,"id",80);
-    if(id&&!(await scopedCompetitor(id)))return fail("竞品不存在或不在当前父 ASIN 授权范围。");
-    const result=await refreshCompetitors({db,owner,scope,master,ids:id?[id]:null,ownAsins});
+    let ids=id?[id]:null;
+    if(action==="competitor_refresh_selected"){
+      const raw=form.getAll("ids");
+      if(raw.length===0||raw.length>100||raw.some(v=>!v||v.length>80||v.trim()!==v))return fail("请选择 1–100 个有效的监控中竞品。");
+      ids=[...new Set(raw)];
+      const allowed=await allRows(db,"SELECT id FROM market_competitors WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND monitor_status='active'",...selfArgs(owner,scope));
+      const valid=new Set(allowed.map(c=>c.id));
+      if(ids.some(v=>!valid.has(v)))return fail("所选竞品已暂停、不存在或不在当前父 ASIN 授权范围，请刷新列表。");
+    }else if(id&&!(await scopedCompetitor(id)))return fail("竞品不存在或不在当前父 ASIN 授权范围。");
+    const result=await refreshCompetitors({db,owner,scope,master,ids,ownAsins});
     if(result.relationshipChanges?.length){
       for(const r of result.relationshipChanges)await insertCompetitorHistory(db,owner,scope,r.id,"edit","parent_asin","",r.parentAsin,"SIF 明确父 ASIN 证据");
       await appendScopeVersion(db,owner,scope,product,"competitor_updated","SIF 核实竞品父子关系："+result.relationshipChanges.map(r=>r.asin+" → "+r.parentAsin).join("；"),"明确父 ASIN 更新，重新校验父子重叠");
@@ -1493,13 +1508,15 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
   const displayDiscoveryReport = url.searchParams.get("did") ? successReports.find(r => r.id === url.searchParams.get("did") && r.report_type === "discovery") || latestDiscoveryReport : latestDiscoveryReport;
   const categoryFilter = url.searchParams.get("mcat") || "";
   const watchFilter = url.searchParams.get("mwatch") || "";
+  const mcPaging=competitorPaging(url.searchParams.get("mc_page"),url.searchParams.get("mc_size"),activeCompetitors.length);
+  const mcParams=competitorPage?{mc_page:mcPaging.page,mc_size:mcPaging.size}:{};
   const href = (extra = {}, hash = "") => {
-    const merged = {...periodParams(period), ...extra};
+    const merged = {...periodParams(period), ...mcParams, ...extra};
     return productHref(product, basePath, merged) + hash;
   };
   const competitorHref = (extra = {}, hash = "") => productHref(product, "/products/competitors", {...periodParams(period), ...extra}) + hash;
   const closeHref = href({});
-  const queryBase = periodParams(period);
+  const queryBase = {...periodParams(period),...mcParams};
   const filterRows = model.demand ? activeCompetitors : activeCompetitors;
   const displayedCompetitors = filterRows.filter(c => (!categoryFilter || c.category === categoryFilter) && (!watchFilter || c.watch_level === watchFilter));
   const fmtTime = ts => ts ? formatUtcTime(ts) : "未记录";
@@ -1691,7 +1708,7 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
     return Object.entries(queryBase).map(([k,v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("");
   }
 
-  const quickWorkspace=competitorPage ? renderCompetitorWorkspace({competitors,snapshots,scope,product,esc,href,periodHidden,error,saved:savedText,notice:url.searchParams.get("mc_notice")||""}) : "";
+  const quickWorkspace=competitorPage ? renderCompetitorWorkspace({competitors,snapshots,scope,product,esc,href,periodHidden,page:mcPaging.page,pageSize:mcPaging.size,error,saved:savedText,notice:url.searchParams.get("mc_notice")||""}) : "";
   const sections = competitorPage
     ? `${quickWorkspace}<div class="m4-actions" style="margin:12px 0"><a class="button-link" href="${esc(href({m4_panel:"add"}, "#m4-drawer"))}">高级添加 W06</a><a class="button-link" href="${esc(href({m4_panel:"discovery"}, "#m4-drawer"))}">AI 发现竞品 W07</a><a class="button-link" href="${esc(href({m4_panel:"compare"}, "#m4-drawer"))}">自身与竞品对比 W10</a></div><details class="mc-more"${categoryFilter || watchFilter ? " open" : ""}><summary>竞品分类、等级与周期观测</summary>${competitorSection}</details>`
     : `${overviewSection}${trendSection}${alertSection}`;

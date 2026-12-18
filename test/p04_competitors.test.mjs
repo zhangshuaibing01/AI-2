@@ -4,7 +4,7 @@ import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {handleP04Action,loadMarketData,normalizePeriod} from "../src/market.mjs";
 import {encryptConfig} from "../src/integration_core.mjs";
-import {parentMarketScope,parseCompetitorAsins,normalizeSifProfiles,normalizeSifRelationships,competitorRelationship,refreshCompetitors,loadCompetitorSnapshots,renderCompetitorWorkspace,renderParentCompetitorDocument} from "../src/p04_competitors.mjs";
+import {parentMarketScope,parseCompetitorAsins,normalizeSifProfiles,normalizeSifRelationships,competitorRelationship,competitorPaging,installCompetitorSelection,refreshCompetitors,loadCompetitorSnapshots,renderCompetitorWorkspace,renderParentCompetitorDocument} from "../src/p04_competitors.mjs";
 const master=Buffer.alloc(32,3).toString("base64");
 const source={connectionName:"lingxing",customerId:"cust",storeId:"store",marketplaceId:"ATVPDKIKX0DER",asin:"B0CHILD001",sku:"child-one"};
 const scope=parentMarketScope(source,{parentAsin:"B0PARENT01"});
@@ -31,8 +31,8 @@ test("P04 one-click refresh uses authorized SIF tool and retains prior snapshot 
  sqlite.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,masked_hint,status) VALUES('cred',1,'sif',1,?,'masked','active')").run(sealed);
  const insert=sqlite.prepare("INSERT INTO market_competitors(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,asin,category,watch_level,monitor_status) VALUES(?,1,'lingxing','cust',?,'ATVPDKIKX0DER','B0PARENT01','',?,'direct','normal','active')");
  insert.run("a","store","B000000001");insert.run("b","store","B000000002");insert.run("other","other","B000000003");
- let fail=false,missingBrand=false,calls=0;
- const open=async(address,auth)=>{assert.equal(address,"https://mcp.sif.com/mcp");assert.equal(auth,"Bearer sifmcp_test_not_real");return {call:async(name,args)=>{calls++;assert.equal(name,"market_get_asin_profile");assert.equal(args.country,"US");assert.deepEqual(args.returnFields,["country","list"]);assert.deepEqual(args.asins,["B000000001","B000000002"]);if(fail)throw Error("timeout");return {country:"US",list:[{asin:"B000000001",title:"Sample",parent_asin:"B000000002",variation_num:4,brand:missingBrand?"":"Example & Co",img:"https://m.media-amazon.com/img.jpg",price:19.5,star_rating:4.5,rating_num:0,bought_in_past_month:"100+",bsr_list:[{rank:14,category_name:"Hooks"}]}]};}}};
+ let fail=false,missingBrand=false,calls=0,expectedAsins=["B000000001","B000000002"];
+ const open=async(address,auth)=>{assert.equal(address,"https://mcp.sif.com/mcp");assert.equal(auth,"Bearer sifmcp_test_not_real");return {call:async(name,args)=>{calls++;assert.equal(name,"market_get_asin_profile");assert.equal(args.country,"US");assert.deepEqual(args.returnFields,["country","list"]);assert.deepEqual(args.asins,expectedAsins);if(fail)throw Error("timeout");return {country:"US",list:[{asin:"B000000001",title:"Sample",parent_asin:"B000000002",variation_num:4,brand:missingBrand?"":"Example & Co",img:"https://m.media-amazon.com/img.jpg",price:19.5,star_rating:4.5,rating_num:0,bought_in_past_month:"100+",bsr_list:[{rank:14,category_name:"Hooks"}]}]};}}};
  const one=await refreshCompetitors({db,owner:1,scope,master,open});assert.equal(one.updated,1);assert.equal(one.failed,1);assert.deepEqual(one.relationshipChanges.map(r=>r.parentAsin),["B000000002","B000000002"]);
  assert.equal(sqlite.prepare("SELECT parent_asin FROM market_competitors WHERE id='a'").get().parent_asin,"B000000002");
  assert.equal(sqlite.prepare("SELECT parent_asin FROM market_competitors WHERE id='b'").get().parent_asin,"B000000002");
@@ -47,7 +47,8 @@ test("P04 one-click refresh uses authorized SIF tool and retains prior snapshot 
  missingBrand=true;const partial=await refreshCompetitors({db,owner:1,scope,master,open});assert.equal(partial.partial,1);assert.equal(partial.relationshipChanges.length,0);assert.equal(sqlite.prepare("SELECT parent_asin FROM market_competitors WHERE id='a'").get().parent_asin,"B000000009");assert.match(await render(),/关系冲突/);
  assert.equal(sqlite.prepare("SELECT brand FROM market_competitors WHERE id='a'").get().brand,"Example & Co");assert.match(await render(),/class="mc-brand">Example &amp; Co<\/span>/);
  const archive=await renderParentCompetitorDocument({db,owner:1,scope:source,product:{parentAsin:"B0PARENT01"},esc,href:"/products/competitors"});assert.match(archive,/<th>品牌<\/th><th>父子关系<\/th>/);assert.match(archive,/父 ASIN：B000000009/);assert.match(archive,/<td>Example &amp; Co<\/td>/);assert.doesNotMatch(archive,/B000000003/);
- fail=true;const two=await refreshCompetitors({db,owner:1,scope,master,open});assert.equal(two.updated,0);assert.equal(two.failed,2);assert.equal(calls,3);
+ expectedAsins=["B000000001"];const selected=await refreshCompetitors({db,owner:1,scope,master,open,ids:["a"]});assert.equal(selected.updated,1);assert.equal(selected.failed,0);expectedAsins=["B000000001","B000000002"];
+ fail=true;const two=await refreshCompetitors({db,owner:1,scope,master,open});assert.equal(two.updated,0);assert.equal(two.failed,2);assert.equal(calls,4);
  const prior=(await loadCompetitorSnapshots(db,1,scope)).find(r=>r.competitor_id==="a");assert.equal(prior.status,"error");assert.equal(JSON.parse(prior.profile_json).price,19.5);assert.match(await render(),/class="mc-brand">Example &amp; Co<\/span>/);
  sqlite.close();
 });
@@ -74,6 +75,12 @@ test("P04 manually verifies parent mapping, versions the scope and detects overl
  const call=fields=>handleP04Action({db,owner:1,scope,product:{...source,parentAsin:scope.asin},ownAsins:[source.asin],form:new URLSearchParams({period_mode:"month",month:"2026-12",...fields})});
  for(const asin of ["B000000001","B000000002"])assert.equal((await call({action:"competitor_add",asin,internal_name:asin})).params.saved,"competitor_added");
  const child=sqlite.prepare("SELECT id FROM market_competitors WHERE asin=?").get("B000000002").id;
+ const callSelected=async(ids)=>{const form=new URLSearchParams({action:"competitor_refresh_selected",mc_page:"2",mc_size:"50"});for(const v of ids)form.append("ids",v);return handleP04Action({db,owner:1,scope,product:source,form});};
+ const empty=await callSelected([]);assert.match(empty.params.error,/请选择/);assert.equal(empty.params.mc_page,2);assert.equal(empty.params.mc_size,50);
+ assert.match((await callSelected([child,"unauthorized"])).params.error,/不在当前父 ASIN 授权范围/);
+ sqlite.prepare("UPDATE market_competitors SET monitor_status='paused' WHERE id=?").run(child);
+ assert.match((await callSelected([child])).params.error,/已暂停/);
+ sqlite.prepare("UPDATE market_competitors SET monitor_status='active' WHERE id=?").run(child);
  const edit=(parent)=>call({action:"competitor_edit",id:child,internal_name:"B000000002",parent_asin:parent});
  assert.match((await edit("bad")).params.error,/10 位/);
  assert.match((await edit(scope.asin)).params.error,/自身/);
@@ -85,4 +92,28 @@ test("P04 manually verifies parent mapping, versions the scope and detects overl
  assert.equal((await edit("")).params.saved,"competitor_edited");
  assert.equal(sqlite.prepare("SELECT parent_asin FROM market_competitors WHERE id=?").get(child).parent_asin,"");
  sqlite.close();
+});
+
+test("P04 renders 20/50/100 page sizes and keeps full-scope relation evidence",()=>{
+ assert.deepEqual(competitorPaging("2","50",125),{page:2,size:50,pages:3,start:50,end:100});
+ assert.deepEqual(competitorPaging("999","100",125),{page:2,size:100,pages:2,start:100,end:125});
+ assert.equal(competitorPaging("-1","999",0).size,20);assert.equal(competitorPaging("-1","999",0).page,1);
+ const rows=Array.from({length:125},(_,i)=>({id:"c"+i,asin:"B"+String(i).padStart(9,"0"),parent_asin:i===100?"B000000000":"",title:"Item "+i,monitor_status:i===51?"paused":"active"}));
+ rows.push({id:"removed",asin:"B999999999",monitor_status:"removed"});
+ const esc=v=>String(v).replaceAll("&","&amp;");
+ const render=(page,pageSize)=>renderCompetitorWorkspace({competitors:rows,snapshots:[],scope,product:source,esc,href:extra=>"/products/competitors?"+new URLSearchParams(extra),periodHidden:()=>"",page,pageSize});
+ const first=render(1,20);assert.equal((first.match(/data-mc-row name="ids"/g)||[]).length,20);assert.match(first,/第 1–20 条，共 125 条/);assert.match(first,/父体<\/strong>/);
+ const second=render(2,50);assert.equal((second.match(/data-mc-row name="ids"/g)||[]).length,50);assert.match(second,/第 51–100 条，共 125 条/);assert.match(second,/value="c51" form="mc-selected-form"[^>]* disabled/);assert.match(second,/aria-label="上一页"/);assert.match(second,/aria-label="下一页"/);assert.match(second,/一键更新全部/);
+ assert.match(second,/mc_page=1&amp;mc_size=100#mc-list/);
+ const last=render(99,100);assert.equal((last.match(/data-mc-row name="ids"/g)||[]).length,25);assert.match(last,/第 101–125 条，共 125 条/);assert.match(last,/子体<\/strong>/);assert.doesNotMatch(last,/aria-label="下一页"/);
+});
+test("P04 select-all, partial selection, clear and empty submits are wired to the page",()=>{
+ const element=()=>({checked:false,disabled:false,indeterminate:false,textContent:"",listeners:{},addEventListener(k,fn){this.listeners[k]=fn},closest(){return {classList:{toggle(){}}}}});
+ const all=element(),form=element(),count=element(),submit=element(),clear=element(),a=element(),b=element(),paused=element();paused.disabled=true;
+ form.querySelector=()=>submit;const workspace={querySelector:selector=>({"[data-mc-select-all]":all,"#mc-selected-form":form,"[data-mc-select-count]":count,"[data-mc-clear]":clear}[selector]),querySelectorAll:()=>[a,b]};
+ installCompetitorSelection({querySelector:()=>workspace});assert.equal(submit.disabled,true);
+ let blocked=false;form.listeners.submit({preventDefault(){blocked=true}});assert.equal(blocked,true);
+ all.checked=true;all.listeners.change();assert.equal(a.checked,true);assert.equal(b.checked,true);assert.equal(paused.checked,false);assert.equal(count.textContent,"已选 2 项");assert.equal(submit.disabled,false);
+ b.checked=false;b.listeners.change();assert.equal(all.checked,false);assert.equal(all.indeterminate,true);assert.equal(count.textContent,"已选 1 项");
+ clear.listeners.click();assert.equal(a.checked,false);assert.equal(b.checked,false);assert.equal(all.indeterminate,false);assert.equal(submit.disabled,true);
 });

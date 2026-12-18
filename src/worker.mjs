@@ -4,7 +4,7 @@ import {AI_CAPABILITY_CSS,capabilityForAction,governedPrompt,renderCapabilities,
 import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,prepareP02QuestionLogicTick,handleK00Action,K00_CSS} from "./k00.mjs";
 import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Data, handleP03Action, renderP03Page} from "./plans.mjs";
 import {handleP04Action, renderMarketPage} from "./market.mjs";
-import {parentMarketScope,renderParentCompetitorDocument} from "./p04_competitors.mjs";
+import {parentMarketScope,renderParentCompetitorDocument,installCompetitorSelection} from "./p04_competitors.mjs";
 import {handleP05Action, renderKeywordsPage, KW_CSS} from "./keywords.mjs";
 import {handleParentKeywordAction,renderParentKeywordLibrary,PARENT_KEYWORD_CSS,initParentKeywordSelection} from "./p05_parent_keywords.mjs";
 import {handleP06Action, renderPricePage} from "./price.mjs";
@@ -2920,6 +2920,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     var dir=document.getElementById("product-directory");
     var toggle=document.querySelector("[data-toggle-directory]");
     if(dir&&toggle){toggle.addEventListener("click",function(){var collapsed=root.querySelector(".product-layout").classList.toggle("directory-collapsed");toggle.querySelector("span:first-child").textContent=collapsed?"›":"‹";toggle.querySelector(".directory-collapse-word").textContent=collapsed?"展开":"收起";toggle.setAttribute("aria-expanded",String(!collapsed));toggle.setAttribute("aria-label",collapsed?"展开目录":"收起目录");toggle.title=collapsed?"展开目录":"收起目录";});}
+    (${installCompetitorSelection.toString()})(root);
     root.querySelectorAll("form[data-market-loading]").forEach(function(f){f.addEventListener("submit",function(){var btn=f.querySelector("button[type=submit]");if(btn&&!btn.disabled){btn.disabled=true;btn.textContent="正在处理，请稍候…";}});});
     var form=document.getElementById("product-analysis-form");
     if(form){form.addEventListener("submit",function(){var btn=form.querySelector("button[type=submit]");if(btn&&!btn.disabled){btn.disabled=true;btn.textContent="正在调用模型分析，请稍候（最长约 45 秒）…";}});}
