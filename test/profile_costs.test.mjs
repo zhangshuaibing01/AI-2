@@ -38,3 +38,8 @@ test('W05 and P06 share exact SKU versions; parent only lists authorized childre
  const empty=await loadArchiveCosts(db,1,{...scope,customerId:'other'},product,[product]);assert.match(renderArchiveCostSummary({...opts,bundle:empty}),/待录入/);assert.doesNotMatch(renderArchiveCostSummary({...opts,bundle:empty}),/USD 0.00/);
  raw.close();
 });
+
+test('every build module is included in production Worker upload',()=>{
+ const list=name=>readFileSync(new URL('../scripts/'+name,import.meta.url),'utf8').match(/const modules = \[([\s\S]*?)\];/)[1].match(/"[^"\n]+\.mjs"/g).sort();
+ assert.deepEqual(list('build.mjs'),list('deploy.mjs'));
+});

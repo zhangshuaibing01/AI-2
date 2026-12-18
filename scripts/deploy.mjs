@@ -12,6 +12,7 @@ const metadata = {
 };
 const modules = [
   "worker.mjs",
+  "profile_costs.mjs",
   "p02_diagnosis.mjs",
   "ai_capabilities.mjs",
   "k00.mjs",
