@@ -143,7 +143,7 @@ test("P02 completes the analysis with confirmed sales comparisons while retainin
  const run=sql.prepare("SELECT state,note FROM p02_diagnosis_runs").get();
  assert.equal(run.state,"complete");assert.match(run.note,/候选结论待补证/);
  const rep=JSON.parse(sql.prepare("SELECT report_json FROM p02_analysis_documents").get().report_json);
- assert.equal(rep.assessmentStatus,"provisional");assert.equal(rep.dataCoverage.received,12);assert.equal(rep.stage,"待判定");
+ assert.equal(rep.assessmentStatus,"provisional");assert.equal(rep.dataCoverage.received,12);assert.equal(rep.trend30.twoComparisons,2);assert.deepEqual(rep.trend30.units,[100,121,598]);assert.equal(rep.trend30.unitsBothUp15,true);assert.equal(rep.stage,"待判定");
  assert.match(rep.stageCandidate,/历史已售/);assert.equal(rep.stateCandidate,"近期销量增长");
  assert.equal(rep.direction,"暂不判定");assert.equal(rep.directionCandidate,"优化后投入");assert.deepEqual(rep.nextCandidate,["核对净利润"]);assert.deepEqual(rep.next,[]);
  const q={customerId:"customer",storeId:"7",asin:"B000000001",connectionName:"MCP"};
