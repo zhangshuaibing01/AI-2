@@ -39,6 +39,7 @@ const modules = [
   "integration_ai.mjs",
   "integration_actions.mjs",
   "integration_views.mjs",
-  "integration_gateway.mjs"
+  "integration_gateway.mjs",
+  "sif_mcp.mjs"
 ];
 for (const file of modules) await copyFile(`src/${file}`, `dist/${file}`);

@@ -7,6 +7,7 @@ import {
   IC_SOURCE_LABELS, IC_SUBTYPE_LABELS
 } from "./integration_core.mjs";
 import {analyzeToolWithModel} from "./integration_ai.mjs";
+import {normalizeSifConfig, sifTransportConfig, openSifCatalog, sifError} from "./sif_mcp.mjs";
 
 const fv = (form, key, fallback = "") => {
   if (!form) return fallback;
@@ -90,6 +91,60 @@ async function createLingxingConnectionInternal(db, owner, master, {remarkName, 
   return {ok:true, connection:conn, toolCount, message};
 }
 
+async function createSifConnection(db, owner, master, remark, form) {
+  if (!master) return errRedirect(form, "加密主密钥不可用，未保存任何凭证。");
+  let config;
+  try { config = normalizeSifConfig(fv(form,"address"), fv(form,"key")); }
+  catch (error) { return errRedirect(form, error.message); }
+  if (await icOne(db, "SELECT id FROM ic_connections WHERE owner_id=? AND source_type='sif_mcp' AND remark_name=?", owner, remark)) return errRedirect(form,"同备注 SIF 连接已存在，请更换备注或替换凭证。");
+  let catalog;
+  try { catalog = await openSifCatalog(config); }
+  catch (error) { return errRedirect(form, "SIF 连接验证失败：" + sifError(error) + "；未保存凭证。"); }
+  const app = await icOne(db, "SELECT id FROM ic_apps WHERE owner_id=? AND software_type='sif_mcp' ORDER BY created_at,id LIMIT 1", owner);
+  const appId = app?.id || icUid("app"), connId = icUid("conn");
+  const sealed = await encryptConfig(master,[owner,connId],config);
+  const ops = [];
+  if (!app) ops.push(db.prepare("INSERT INTO ic_apps(id,owner_id,name,software_type,purpose,protocol,adapter_status,config_status,note) VALUES(?,?,?,?,?,?,?,?,?)").bind(appId,owner,"SIF MCP","sif_mcp","专项市场/竞品/关键词数据候选来源","MCP Streamable HTTP","supported","enabled","按真实工具目录与能力映射验证"));
+  ops.push(db.prepare("INSERT INTO ic_connections(id,owner_id,app_id,source_type,subtype,remark_name,address,auth_type,adapter_status,config_status,conn_status,auth_status,tools_status,capability_status,tool_count,last_verified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,unixepoch())").bind(connId,owner,appId,"sif_mcp","mcp",remark,config.address,"sif_bearer","supported","enabled","connected","valid","pending","pending",catalog.defs.length));
+  ops.push(db.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,masked_hint,status,impact_note,verified_at,activated_at) VALUES(?,?,?,?,?,?,?,?,unixepoch(),unixepoch())").bind(icUid("cred"),owner,connId,1,sealed,maskSecret(config.key),"active","SIF Bearer 接入"));
+  await db.batch(ops);
+  const conn = {id:connId,source_type:"sif_mcp"};
+  const sync = await syncConnectionTools(db,owner,conn,sifTransportConfig(config),catalog);
+  return okRedirect(form, sync.ok ? `SIF MCP 接入成功，已发现 ${sync.toolCount} 个工具；业务能力待独立验证。` : "SIF MCP 凭证已验证并加密保存，工具目录登记失败，请在数据能力与映射页刷新。", "/integrations/connections");
+}
+
+async function replaceSifCredential(db, owner, master, conn, form) {
+  if (!master) return errRedirect(form,"加密主密钥不可用，原凭证保持不变。");
+  let config;
+  try { config=normalizeSifConfig(fv(form,"address") || conn.address,fv(form,"key")); }
+  catch (error) { return errRedirect(form,error.message); }
+  let catalog;
+  try { catalog = await openSifCatalog(config); }
+  catch (error) { return errRedirect(form,"SIF 新凭证验证失败：" + sifError(error) + "；原凭证不变。"); }
+  const max=await icOne(db,"SELECT COALESCE(MAX(version),0) AS v FROM ic_credential_versions WHERE owner_id=? AND connection_id=?",owner,conn.id);
+  const version=Number(max?.v||0)+1, sealed=await encryptConfig(master,[owner,conn.id],config);
+  await db.batch([
+    db.prepare("UPDATE ic_credential_versions SET status='superseded' WHERE owner_id=? AND connection_id=? AND status='active'").bind(owner,conn.id),
+    db.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,masked_hint,status,impact_note,verified_at,activated_at) VALUES(?,?,?,?,?,?, 'active',?,unixepoch(),unixepoch())").bind(icUid("cred"),owner,conn.id,version,sealed,maskSecret(config.key),"SIF 凭证轮换"),
+    db.prepare("UPDATE ic_connections SET address=?,auth_type='sif_bearer',conn_status='connected',auth_status='valid',tools_status='pending',tool_count=?,last_verified_at=unixepoch(),last_error='',updated_at=unixepoch() WHERE id=? AND owner_id=?").bind(config.address,catalog.defs.length,conn.id,owner)
+  ]);
+  const sync=await syncConnectionTools(db,owner,conn,sifTransportConfig(config),catalog);
+  return okRedirect(form,`SIF 凭证已更新至 v${version}。`+(sync.ok?" 工具目录已刷新。":" 工具目录登记失败，可重试。"));
+}
+
+async function verifySifConnection(db, owner, master, conn, form) {
+  let config, catalog;
+  try { config=await icCredentialPlain(db,owner,master,conn); catalog=await openSifCatalog(config); }
+  catch (error) {
+    const msg=sifError(error);
+    await icRun(db,"UPDATE ic_connections SET conn_status='error',auth_status=?,last_error=?,updated_at=unixepoch() WHERE id=? AND owner_id=?",error?.message==="auth"?"invalid":conn.auth_status,msg,conn.id,owner);
+    await recordRun(db,owner,{connectionId:conn.id,toolId:"tools/list",featureKey:"p12.connection_verify",status:"error",errorType:"sif_verify_failed",errorMessage:msg});
+    return errRedirect(form,"SIF 验证失败："+msg);
+  }
+  const sync=await syncConnectionTools(db,owner,conn,sifTransportConfig(config),catalog);
+  return sync.ok ? okRedirect(form,`SIF 验证通过：发现 ${sync.toolCount} 个工具；能力仍需验证。`) : errRedirect(form,"SIF 已完成握手，但工具目录登记失败，请重试。");
+}
+
 export async function handleLegacyConnection(db, owner, master, form) {
   await ensureIntegrationCatalog(db, owner);
   const name = icText(fv(form, "name") || fv(form, "remark_name"), 80);
@@ -111,10 +166,10 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       const name = icText(fv(form, "name"), 80);
       if (!name) return errRedirect(form, "请输入软件名称。");
       const type = fv(form, "software_type", "other");
-      if (!["lingxing_mcp","amazon_api","other"].includes(type)) return errRedirect(form, "软件类型无效。");
+      if (!["lingxing_mcp","sif_mcp","amazon_api","other"].includes(type)) return errRedirect(form, "软件类型无效。");
       const id = icUid("app");
       await icRun(db, "INSERT INTO ic_apps(id,owner_id,name,software_type,purpose,protocol,adapter_status,config_status,note) VALUES(?,?,?,?,?,?,?,?,?)",
-        id, owner, name, type, icText(fv(form,"purpose"),200), icText(fv(form,"protocol"),120), type === "lingxing_mcp" ? "supported" : "pending", "draft", icText(fv(form,"note"),500));
+        id, owner, name, type, icText(fv(form,"purpose"),200), icText(fv(form,"protocol"),120), ["lingxing_mcp","sif_mcp"].includes(type) ? "supported" : "pending", "draft", icText(fv(form,"note"),500));
       return okRedirect(form, "已登记软件；请继续配置连接账号和凭证。");
     });
     case "connection_create": return guard(async () => {
@@ -126,6 +181,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
         if (!r.ok) return errRedirect(form, r.error);
         return okRedirect(null, "连接已启用并保存加密凭证。" + r.message, "/integrations/stores");
       }
+      if (source === "sif_mcp") return createSifConnection(db,owner,master,remark,form);
       if (source === "amazon_api") {
         const subtype=fv(form,"subtype","both");
         if (!["both","sp_api","ads_api"].includes(subtype)) return errRedirect(form,"Amazon API 类型无效。");
@@ -166,6 +222,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       const remark = icText(fv(form,"remark_name"),80);
       if (!remark) return errRedirect(form, "备注名称不能为空。");
       if (remark === conn.remark_name) return okRedirect(form, "备注名称未变化。");
+      if (conn.source_type === "sif_mcp" && await icOne(db,"SELECT id FROM ic_connections WHERE owner_id=? AND source_type=\'sif_mcp\' AND remark_name=? AND id<>?",owner,remark,conn.id)) return errRedirect(form,"新备注与已有 SIF 连接重复。");
       if (conn.source_type === "lingxing_mcp") {
         const conflict = await icOne(db, "SELECT id FROM ic_connections WHERE owner_id=? AND source_type='lingxing_mcp' AND remark_name=? AND id<>?", owner, remark, conn.id);
         const legacyConflict = await icOne(db, "SELECT name FROM mcp_connections WHERE owner_id=? AND name=?", owner, remark);
@@ -183,6 +240,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
     case "credential_replace": return guard(async () => {
       const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=?", fv(form,"connection_id"), owner);
       if (!conn) return errRedirect(form, "连接不存在。");
+      if (conn.source_type === "sif_mcp") return replaceSifCredential(db,owner,master,conn,form);
       const address = icText(fv(form,"address"),500) || conn.address;
       const key = icText(fv(form,"key"),500);
       if (conn.source_type !== "lingxing_mcp") return errRedirect(form, "其他来源凭证轮换暂需先完成对应适配；原配置保持不变。");
@@ -212,6 +270,11 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       if (!conn) return errRedirect(form, "连接不存在。");
       const target = fv(form,"status");
       if (!["enabled","paused","revoked"].includes(target)) return errRedirect(form, "状态值无效。");
+      if (target === "enabled" && conn.source_type === "sif_mcp") {
+        const result = await verifySifConnection(db,owner,master,conn,form);
+        if (!result.ok) return result;
+        conn.auth_status = "valid";
+      }
       if (target === "enabled" && conn.source_type !== "lingxing_mcp" && conn.auth_status !== "valid") return errRedirect(form, "该来源待完成真实授权验证，不能启用。");
       if (target === "enabled" && conn.config_status === "revoked") {
         // restore requires authorization verification
@@ -227,6 +290,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
     case "connection_verify": return guard(async () => {
       const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=?", fv(form,"connection_id"), owner);
       if (!conn) return errRedirect(form, "连接不存在。");
+      if (conn.source_type === "sif_mcp") return verifySifConnection(db,owner,master,conn,form);
       if (conn.source_type !== "lingxing_mcp") return errRedirect(form, "当前适配器仅支持领星 MCP 在线验证；Amazon SP-API/Ads API 待真实授权适配。");
       const creds = await icCredentialPlain(db, owner, master, conn);
       const started = Date.now();
@@ -245,6 +309,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=?", fv(form,"connection_id"), owner);
       if (!conn) return errRedirect(form, "连接不存在。");
       if (conn.config_status !== "enabled") return errRedirect(form, "连接未启用，不能刷新工具目录。");
+      if (conn.source_type === "sif_mcp") return verifySifConnection(db,owner,master,conn,form);
       if (conn.source_type !== "lingxing_mcp") return errRedirect(form, "当前仅领星 MCP 已实现真实工具目录发现；其他来源需独立适配。");
       const creds = await icCredentialPlain(db, owner, master, conn);
       const result = await syncConnectionTools(db, owner, conn, creds);

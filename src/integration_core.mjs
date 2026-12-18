@@ -2,7 +2,7 @@
 // product admission lifecycle, catalog seed, routing metrics and resource math.
 const encode = new TextEncoder();
 
-export const IC_SOURCE_LABELS = {lingxing_mcp:"领星 MCP", amazon_api:"Amazon API", other:"其他来源"};
+export const IC_SOURCE_LABELS = {lingxing_mcp:"领星 MCP", sif_mcp:"SIF MCP", amazon_api:"Amazon API", other:"其他来源"};
 export const IC_SUBTYPE_LABELS = {mcp:"MCP", sp_api:"SP-API", ads_api:"Ads API", generic:"通用适配"};
 export const IC_STATUS_LABELS = {
   draft:"草稿", enabled:"已启用", paused:"已暂停", archived:"已归档", revoked:"已撤销",
@@ -117,7 +117,7 @@ export function normalizeMcpHeaderName(value = "X-Mcp-Key") {
   if (!/^(?:X-[A-Za-z0-9-]{1,76}|Authorization|Api-Key)$/i.test(name) || /^(?:X-Forwarded-|X-Real-IP$|X-HTTP-Method|X-Original-|X-Host$)/i.test(name)) throw Error("请求头名称无效");
   return /^x-mcp-key$/i.test(name) ? "X-Mcp-Key" : name;
 }
-export async function icMcpOpen(address, key, timeoutMs = 18000, headerName = "X-Mcp-Key") {
+export async function icMcpOpen(address, key, timeoutMs = 18000, headerName = "X-Mcp-Key", requestedVersion = "2025-03-26") {
   const headers = {"Accept":"application/json, text/event-stream","Content-Type":"application/json",[normalizeMcpHeaderName(headerName)]:key};
   const signal = AbortSignal.timeout(timeoutMs);
   async function send(message) {
@@ -130,7 +130,7 @@ export async function icMcpOpen(address, key, timeoutMs = 18000, headerName = "X
     if (!res.ok) throw Error([401,403].includes(res.status) ? "auth" : "http");
     return res;
   }
-  const first = await send({id:1, method:"initialize", params:{protocolVersion:"2025-03-26", capabilities:{}, clientInfo:{name:"AI-2", version:"12.0"}}});
+  const first = await send({id:1, method:"initialize", params:{protocolVersion:requestedVersion, capabilities:{}, clientInfo:{name:"AI-2", version:"12.0"}}});
   const init = await icReadRpc(first, 1);
   if (!["2024-11-05","2025-03-26","2025-06-18","2025-11-25"].includes(init.protocolVersion) || !init.capabilities?.tools) throw Error("protocol");
   headers["MCP-Protocol-Version"] = init.protocolVersion;
@@ -836,13 +836,13 @@ const KNOWN_TOOL_CAPABILITIES = {
   business_dashboard_stock_age: [["stock.age","库龄分布","age bins","件","store/asin/sku"]],
   get_fba_shipment_list: [["shipment.fba","FBA货件","shipment items","件","store/shipment"]]
 };
-export async function syncConnectionTools(db, owner, connection, creds) {
+export async function syncConnectionTools(db, owner, connection, creds, prefetched = null) {
   const started = Date.now();
   const runId = icUid("run");
   let mcp, defs = [], business = [], partial = false, errorNote = "";
   try {
-    mcp = await icMcpOpen(creds.address, creds.key, 18000, creds.header_name);
-    defs = await mcp.listTools();
+    mcp = prefetched?.mcp || await icMcpOpen(creds.address, creds.key, 18000, creds.header_name, connection.source_type === "sif_mcp" ? "2025-06-18" : "2025-03-26");
+    defs = prefetched?.defs || await mcp.listTools();
     if (connection.source_type === "lingxing_mcp") {
       let offset = 0, total = 0;
       for (let p = 0; p < 40; p++) {
@@ -859,7 +859,7 @@ export async function syncConnectionTools(db, owner, connection, creds) {
     }
     const allDefs = new Map();
     for (const tool of defs) {
-      allDefs.set(tool.name, {tool_id:tool.name, name:tool.name, description:tool.description || "", tool_type: ["help","search","action","approval_status"].includes(tool.name) ? "read" : (tool.annotations?.readOnlyHint === false ? "write" : "read"), schema_json: tool.inputSchema || {}, raw:tool});
+      allDefs.set(tool.name, {tool_id:tool.name, name:tool.name, description:tool.description || "", tool_type: connection.source_type === "sif_mcp" ? (tool.annotations?.readOnlyHint === true ? "read" : tool.annotations?.readOnlyHint === false ? "write" : "unknown") : (["help","search","action","approval_status"].includes(tool.name) ? "read" : (tool.annotations?.readOnlyHint === false ? "write" : "read")), schema_json: tool.inputSchema || {}, raw:tool});
     }
     for (const tool of business) {
       const id = String(tool?.toolId || "").trim();
@@ -867,7 +867,7 @@ export async function syncConnectionTools(db, owner, connection, creds) {
       allDefs.set(id, {tool_id:id, name:tool.displayName || id, description:tool.description || "", tool_type:["read","write"].includes(tool.toolType) ? tool.toolType : "unknown", schema_json:{discovered_from:"help", callChain:tool.callChain || []}});
     }
     // fetch full schema for known candidate tools
-    for (const id of Object.keys(KNOWN_TOOL_CAPABILITIES)) {
+    for (const id of connection.source_type === "lingxing_mcp" ? Object.keys(KNOWN_TOOL_CAPABILITIES) : []) {
       if (!allDefs.has(id)) continue;
       try {
         const detail = await mcp.call("search", {toolId:id});
@@ -894,7 +894,7 @@ export async function syncConnectionTools(db, owner, connection, creds) {
     }
     // candidate capability registration from actual discovered tools (pending, not verified)
     let capCount = 0;
-    for (const [toolId, defsList] of Object.entries(KNOWN_TOOL_CAPABILITIES)) {
+    for (const [toolId, defsList] of connection.source_type === "lingxing_mcp" ? Object.entries(KNOWN_TOOL_CAPABILITIES) : []) {
       if (!allDefs.has(toolId)) continue;
       const toolRow = await icOne(db, "SELECT * FROM ic_interface_tools WHERE owner_id=? AND connection_id=? AND tool_id=?", owner, connection.id, toolId);
       for (const [metricId, name, fieldPath, unit, grain] of defsList) {
@@ -908,15 +908,29 @@ export async function syncConnectionTools(db, owner, connection, creds) {
         }
       }
     }
+    // SIF tools omitted from a complete refreshed catalog are unavailable, not silently retained as callable.
+    if (connection.source_type === "sif_mcp") {
+      const old = await icAll(db, "SELECT id,tool_id,status FROM ic_interface_tools WHERE owner_id=? AND connection_id=?", owner, connection.id);
+      for (const row of old) {
+        if (!allDefs.has(row.tool_id)) {
+          if (row.status !== "unavailable") changes++;
+          await icRun(db, "UPDATE ic_interface_tools SET status='unavailable',updated_at=unixepoch() WHERE id=? AND owner_id=?", row.id, owner);
+          await icRun(db, "UPDATE ic_capabilities SET status='review',updated_at=unixepoch() WHERE owner_id=? AND connection_id=? AND tool_id=?", owner, connection.id, row.tool_id);
+        } else if (row.status === "unavailable") {
+          await icRun(db, "UPDATE ic_interface_tools SET status='review',updated_at=unixepoch() WHERE id=? AND owner_id=?", row.id, owner);
+        }
+      }
+    }
     const toolCount = allDefs.size;
     await icRun(db, "UPDATE ic_connections SET tools_status=?, tool_count=?, capability_status=CASE WHEN capability_status='pending' THEN 'pending' ELSE capability_status END, conn_status='connected', auth_status='valid', last_verified_at=unixepoch(), last_error=?, updated_at=unixepoch() WHERE id=? AND owner_id=?",
       partial ? "partial" : "discovered", toolCount, errorNote, connection.id, owner);
     await icRun(db, "INSERT INTO ic_sync_runs(id,owner_id,connection_id,kind,status,total,fetched,pages,partial,error_note,summary_json,finished_at) VALUES(?,?,?, 'tools',?,?,?,?,?,?,?,unixepoch())",
       icUid("sync"), owner, connection.id, partial ? "partial" : "success", toolCount, toolCount, 1, partial ? 1 : 0, errorNote, icJson({metaTools:defs.length, businessTools:business.length, stored:toolCount, changes, candidateCapabilities:capCount}));
-    await recordRun(db, owner, {connectionId:connection.id, toolId:"tools/list", featureKey:"p12.tool_discovery", status:partial?"partial":"success", durationMs:Date.now()-started, requestSummary:{method:"initialize/tools/list/help"}, responseSummary:{metaTools:defs.length,businessTools:business.length,stored:toolCount,changes,candidateCapabilities:capCount}, validObjects:toolCount, expectedObjects:toolCount});
+    await recordRun(db, owner, {connectionId:connection.id, toolId:"tools/list", featureKey:"p12.tool_discovery", status:partial?"partial":"success", durationMs:Date.now()-started, requestSummary:{method:connection.source_type === "sif_mcp" ? "initialize/tools/list" : "initialize/tools/list/help"}, responseSummary:{metaTools:defs.length,businessTools:business.length,stored:toolCount,changes,candidateCapabilities:capCount}, validObjects:toolCount, expectedObjects:toolCount});
     return {ok:true, toolCount, metaTools:defs.length, businessTools:business.length, changes, candidateCapabilities:capCount, partial, error:errorNote};
   } catch (error) {
-    errorNote = error?.message || "tool_discovery_failed";
+    errorNote = connection.source_type === "sif_mcp" ? (["auth","timeout","network","protocol","http","rpc","pages","size","response"].includes(error?.message) ? error.message : "tool_discovery_failed") : (error?.message || "tool_discovery_failed");
+    if (connection.source_type === "sif_mcp" && errorNote === "auth") await icRun(db, "UPDATE ic_connections SET auth_status='invalid' WHERE id=? AND owner_id=?", connection.id, owner);
     await icRun(db, "UPDATE ic_connections SET tools_status='unavailable', conn_status=?, last_error=?, updated_at=unixepoch() WHERE id=? AND owner_id=?", ["auth","timeout","network","protocol"].includes(errorNote) ? "error" : "connected", errorNote.slice(0,300), connection.id, owner);
     await recordRun(db, owner, {connectionId:connection.id, toolId:"tools/list", featureKey:"p12.tool_discovery", status:"error", durationMs:Date.now()-started, errorType:errorNote, errorMessage:errorNote, requestSummary:{method:"initialize/tools/list"}});
     return {ok:false, error:errorNote};

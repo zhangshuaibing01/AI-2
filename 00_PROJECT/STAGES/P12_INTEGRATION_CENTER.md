@@ -18,3 +18,8 @@
 ## 阶段资料归档位置
 
 当前完整业务规范：[integration-center-spec-v1.2.md](P12_INTEGRATION_CENTER/integration-center-spec-v1.2.md)；历史版本：[integration-center-spec.md V1.1](P12_INTEGRATION_CENTER/integration-center-spec.md)（同目录独立保留，不修改）。原视觉与交互参考：[integration-center-reference.html](../../01_DASHBOARD/design/06_软件对接中心/integration-center-reference.html)、[integration-center-reference.svg](../../01_DASHBOARD/design/06_软件对接中心/integration-center-reference.svg)；`public/studio/` 对应预览保持原位。后续具体任务、实施记录、测试和验收按本阶段归档至 `00_PROJECT/STAGES/P12_INTEGRATION_CENTER/`，不在旧设计目录重复维护规范。
+
+
+## SIF MCP 专项接入（2026-12-18）
+
+见 [P12_SIF_MCP_INTEGRATION.md](P12_INTEGRATION_CENTER/P12_SIF_MCP_INTEGRATION.md)：W02 新增 SIF MCP 独立卡片，支持快速集成 URL 与密钥（Bearer），真实协议握手与工具目录、凭证轮换及隔离。保留 V1.2 原正文；OAuth 与业务能力真实映射待后续验证；不触发领星商品准入，也不主动发布生产。

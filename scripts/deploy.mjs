@@ -49,7 +49,8 @@ const modules = [
   "integration_ai.mjs",
   "integration_actions.mjs",
   "integration_views.mjs",
-  "integration_gateway.mjs"
+  "integration_gateway.mjs",
+  "sif_mcp.mjs"
 ];
 // Idempotent additive migration, before publishing the Worker that reads the table.
 const archiveMigration = await readFile("migrations/0018_p12_archive_numbers.sql","utf8");
@@ -109,6 +110,20 @@ const p02DiagSql=await readFile("migrations/0030_p02_initial_diagnosis.sql","utf
 const p02DiagMigration=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({sql:p02DiagSql})});
 if(!p02DiagMigration.ok||!(await p02DiagMigration.json()).success)throw Error("P02 diagnosis migration failed");
 console.log("P02 diagnosis migration verified");
+// The enum extension rebuilds two P12 tables once; do not rebuild on later deployments.
+const sifD1Url="https://api.cloudflare.com/client/v4/accounts/"+account+"/d1/database/"+metadata.bindings[0].id+"/query";
+const sifHeaders={Authorization:"Bearer "+token,"Content-Type":"application/json"};
+const sifSchemaResponse=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:"SELECT name,sql FROM sqlite_schema WHERE type='table' AND name IN ('ic_apps','ic_connections')"})});
+const sifSchema=await sifSchemaResponse.json();
+if(!sifSchemaResponse.ok||!sifSchema.success) throw Error("P12 SIF schema inspection failed");
+const sifTables=sifSchema.result?.[0]?.results||[];
+if(sifTables.length!==2) throw Error("P12 base tables missing, cannot migrate SIF");
+if(!sifTables.every(t=>String(t.sql).includes("'sif_mcp'"))) {
+  const sifSql=await readFile("migrations/0031_p12_sif_mcp.sql","utf8");
+  const sifMigrated=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:sifSql})});
+  if(!sifMigrated.ok||!(await sifMigrated.json()).success) throw Error("P12 SIF migration failed; Worker not published");
+}
+console.log("P12 SIF schema verified");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {
