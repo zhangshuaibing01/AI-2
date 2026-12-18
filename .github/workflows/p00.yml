@@ -36,3 +36,4 @@ jobs:
       - run: npm run smoke
         env:
           AI2_EXPECT_KNOWLEDGE_CATALOG: '1'
+          AI2_EXPECT_COMPETITOR_TAB: '1'
