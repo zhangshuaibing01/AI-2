@@ -1,5 +1,5 @@
 // P04 市场与竞品：市场范围版本、竞品关联与人工观测、确定性需求/价格带/同口径比较、基础趋势、市场预警、AI 市场分析/发现竞品/深度分析与预测。
-import {loadCompetitorSnapshots, parseCompetitorAsins, refreshCompetitors, renderCompetitorWorkspace} from "./p04_competitors.mjs";
+import {loadCompetitorSnapshots, parseCompetitorAsins, refreshCompetitors, renderCompetitorWorkspace, competitorRelationship} from "./p04_competitors.mjs";
 import {MARKET_REPORT_TYPES, DISCOVERY_STATUS, normalizeMarketReport, normalizeDeepReport, normalizeDiscovery, buildMarketPrompt, buildDiscoveryPrompt, buildKeywordPrompt, buildListingPrompt, buildRhythmPrompt, buildAlertPrompt, buildTrendNodePrompt, renderMarketReport, renderDeepReport, renderForecasts} from "./market_ai.mjs";
 
 export const MARKET_CATEGORIES = {direct:"直接竞品", target:"目标竞品", potential:"潜在竞品"};
@@ -757,8 +757,13 @@ export async function handleP04Action({db, owner, scope, product, customerName =
   if(action==="competitor_refresh"){
     const id=trimField(form,"id",80);
     if(id&&!(await scopedCompetitor(id)))return fail("竞品不存在或不在当前父 ASIN 授权范围。");
-    const result=await refreshCompetitors({db,owner,scope,master,ids:id?[id]:null});
-    return result.updated?ok({mc_notice:result.message},"#mc-workspace"):fail(result.message);
+    const result=await refreshCompetitors({db,owner,scope,master,ids:id?[id]:null,ownAsins});
+    if(result.relationshipChanges?.length){
+      for(const r of result.relationshipChanges)await insertCompetitorHistory(db,owner,scope,r.id,"edit","parent_asin","",r.parentAsin,"SIF 明确父 ASIN 证据");
+      await appendScopeVersion(db,owner,scope,product,"competitor_updated","SIF 核实竞品父子关系："+result.relationshipChanges.map(r=>r.asin+" → "+r.parentAsin).join("；"),"明确父 ASIN 更新，重新校验父子重叠");
+      await syncMarketAlerts(db,owner,scope,period);
+    }
+    return result.updated||result.relationshipChanges?.length?ok({mc_notice:result.message},"#mc-workspace"):fail(result.message);
   }
 
   if (action === "scope_save") {
@@ -833,6 +838,13 @@ export async function handleP04Action({db, owner, scope, product, customerName =
     const monitorStatus = String(form.get("monitor_status") || comp.monitor_status);
     const notes = trimField(form, "notes", 500);
     const reason = trimField(form, "change_reason", 300);
+    const parentAsin=form.has("parent_asin")?normalizeAsin(form.get("parent_asin")):comp.parent_asin;
+    if(parentAsin!==comp.parent_asin&&parentAsin&&!/^[A-Z0-9]{10}$/.test(parentAsin))return fail("父 ASIN 必须为 10 位字母或数字。",{m4_panel:"competitor",id,ctab:"profile"});
+    if(parentAsin!==comp.parent_asin&&parentAsin&&new Set([scope.asin,product?.asin,product?.parentAsin,...ownAsins].filter(Boolean).map(normalizeAsin)).has(parentAsin))return fail("竞品不能归入自身产品的父子关系。",{m4_panel:"competitor",id,ctab:"profile"});
+    if(parentAsin!==comp.parent_asin&&parentAsin&&parentAsin!==comp.asin){
+      const family=await allRows(db,"SELECT asin,parent_asin FROM market_competitors WHERE owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND monitor_status!='removed'",...selfArgs(owner,scope));
+      if(family.some(r=>r.asin===parentAsin&&r.parent_asin&&r.parent_asin!==r.asin)||family.some(r=>r.asin!==comp.asin&&r.parent_asin===comp.asin))return fail("当前父子档案存在冲突，请先核实关联。",{m4_panel:"competitor",id,ctab:"profile"});
+    }
     if (!internalName) return fail("内部名称不能为空。", {m4_panel:"competitor", id, ctab:"profile"});
     if (!Object.hasOwn(MARKET_CATEGORIES, category) || !Object.hasOwn(WATCH_LEVELS, watchLevel)) return fail("分类或关注等级无效。", {m4_panel:"competitor", id, ctab:"profile"});
     if (!["active", "paused"].includes(monitorStatus)) return fail("实际监控状态只能设为监控中或已暂停；取消关联请使用取消关联操作。", {m4_panel:"competitor", id, ctab:"profile"});
@@ -842,12 +854,13 @@ export async function handleP04Action({db, owner, scope, product, customerName =
     if (watchLevel !== comp.watch_level) changes.push(`关注等级：${WATCH_LEVELS[comp.watch_level]} → ${WATCH_LEVELS[watchLevel]}`);
     if (monitorStatus !== comp.monitor_status) changes.push(`监控状态：${MONITOR_STATUS[comp.monitor_status]} → ${MONITOR_STATUS[monitorStatus]}`);
     if (notes !== comp.notes) changes.push("备注已更新");
+    if(parentAsin!==comp.parent_asin)changes.push(`父 ASIN：${comp.parent_asin||"待核实"} → ${parentAsin||"待核实"}`);
     if (!changes.length) return ok({m4_panel:"competitor", id, ctab:"profile", saved:"no_change"}, "#m4-drawer");
-    await runDb(db, "UPDATE market_competitors SET internal_name=?, category=?, watch_level=?, monitor_status=?, notes=?, updated_at=unixepoch() WHERE id=? AND owner_id=?", internalName, category, watchLevel, monitorStatus, notes, comp.id, owner);
+    await runDb(db, "UPDATE market_competitors SET internal_name=?, category=?, watch_level=?, monitor_status=?, notes=?, parent_asin=?, updated_at=unixepoch() WHERE id=? AND owner_id=?", internalName, category, watchLevel, monitorStatus, notes, parentAsin, comp.id, owner);
     await insertCompetitorHistory(db, owner, scope, comp.id, "edit", "attributes", changes.join("；"), changes.join("；"), reason || "编辑竞品属性");
-    if (monitorStatus !== comp.monitor_status) {
-      const ver = await appendScopeVersion(db, owner, scope, product, "competitor_updated", `${comp.internal_name || comp.asin} 监控状态变更为 ${MONITOR_STATUS[monitorStatus]}`, reason || "编辑实际监控状态");
-      if (monitorStatus === "paused") {
+    if (monitorStatus !== comp.monitor_status || parentAsin!==comp.parent_asin) {
+      const ver = await appendScopeVersion(db, owner, scope, product, "competitor_updated", `${comp.internal_name || comp.asin}：${changes.join("；")}`, reason || "编辑竞品监控状态或父子关系");
+      if (monitorStatus !== comp.monitor_status && monitorStatus === "paused") {
         await runDb(db, "UPDATE market_alerts SET status='resolved', resolution=?, resolved_at=unixepoch(), updated_at=unixepoch() WHERE owner_id=? AND competitor_id=? AND status NOT IN ('resolved')", `竞品已暂停监控（范围版本 v${ver.version}）`, owner, comp.id);
       }
     }
@@ -1977,18 +1990,21 @@ export async function renderMarketPage({url, product, scope, esc, productHref, f
         body = `<dl class="kv drawer-kv">
           <dt>站点 / ASIN</dt><dd>美国站（${esc(comp.marketplace_id || "ATVPDKIKX0DER")}）· 竞品 ASIN ${esc(comp.asin)} · 父 ASIN ${esc(comp.parent_asin || "待核实")}</dd>
           <dt>外部身份</dt><dd>${comp.identity_verified ? "已验证" : "外部身份/站点接口尚未验证接入，当前为人工录入标识，待核实"}</dd>
-          <dt>商品信息（人工录入）</dt><dd>标题：${esc(comp.title || "未录入")} · 品牌：${esc(comp.brand || "未录入")} · 类目：${esc(comp.category_name || "未录入")}${comp.category_id ? "（" + esc(comp.category_id) + "）" : ""}</dd>
+          <dt>父子关系</dt><dd>${esc(competitorRelationship(comp,activeCompetitors,(()=>{try{return JSON.parse(snapshots.find(s=>s.competitor_id===comp.id)?.profile_json||"{}")}catch{return {}}})()).type)}</dd>
+          <dt>商品信息（SIF 或人工录入）</dt><dd>标题：${esc(comp.title || "未录入")} · 品牌：${esc(comp.brand || "未录入")} · 类目：${esc(comp.category_name || "未录入")}${comp.category_id ? "（" + esc(comp.category_id) + "）" : ""}</dd>
           <dt>内部关联</dt><dd>${esc(MARKET_CATEGORIES[comp.category])} · ${esc(WATCH_LEVELS[comp.watch_level])} · ${esc(MONITOR_STATUS[comp.monitor_status])} · 添加于 ${esc(fmtTime(comp.created_at))}${comp.removed_at ? " · 取消于 " + esc(fmtTime(comp.removed_at)) : ""}</dd>
           <dt>添加原因 / 备注</dt><dd>${esc(comp.added_reason || "未填写")}${comp.notes ? " · " + esc(comp.notes) : ""}${comp.removed_reason ? " · 取消原因：" + esc(comp.removed_reason) : ""}</dd></dl>
           ${comp.monitor_status === "removed" ? `<p class="alert info">已取消关联，历史和事实保留，不再计入市场需求。</p>` : `<h3>W11 编辑竞品内部属性</h3><form class="p03-form" method="post" action="${esc(productHref(product, basePath))}">
             ${hiddenPeriod}<input type="hidden" name="action" value="competitor_edit"><input type="hidden" name="id" value="${esc(comp.id)}">
             <label>内部名称<input name="internal_name" maxlength="120" value="${esc(comp.internal_name || "")}" required></label>
+            <label>竞品真实父 ASIN（人工核实）<input name="parent_asin" maxlength="10" value="${esc(comp.parent_asin||"")}" placeholder="子体填写所属父 ASIN；父体填写本 ASIN"></label>
+            <p class="field-note">已核实父体填本 ASIN，子体填真实父 ASIN，未核实留空。不用变体数量猜测关系；修改父 ASIN 会校验市场需求父子重叠。</p>
             <div class="form-grid"><label>分类<select name="category">${Object.entries(MARKET_CATEGORIES).map(([k,v]) => `<option value="${k}"${comp.category===k?" selected":""}>${esc(v)}</option>`).join("")}</select></label>
             <label>关注等级<select name="watch_level">${Object.entries(WATCH_LEVELS).map(([k,v]) => `<option value="${k}"${comp.watch_level===k?" selected":""}>${esc(v)}</option>`).join("")}</select></label>
             <label>实际监控状态<select name="monitor_status"><option value="active"${comp.monitor_status==="active"?" selected":""}>监控中（纳入有效样本）</option><option value="paused"${comp.monitor_status==="paused"?" selected":""}>已暂停（保留关联但不计入样本）</option></select></label>
             <label>修改原因<input name="change_reason" maxlength="300" placeholder="记录修改原因"></label></div>
             <label>备注<textarea name="notes" rows="2" maxlength="500">${esc(comp.notes || "")}</textarea></label>
-            <p class="field-note">内部属性与外部事实分离，不修改外部商品事实；监控状态变更生成市场范围新版本并同步预警。</p>
+            <p class="field-note">仅保存本系统核实的竞品档案，不修改亚马逊商品；监控状态或父 ASIN 变更生成市场范围新版本并同步预警。</p>
             <button type="submit">保存竞品属性</button>
           </form>
           <h3>W13 取消竞品关联</h3><div class="drawer-action"><p><strong>影响提示：</strong>取消后该竞品不再进入市场需求样本并生成新的范围版本，后续巡检不再针对该竞品；历史观察、预警、任务与本产品关联记录保留，不影响该竞品在其他产品的关联，也不删除事实。</p>

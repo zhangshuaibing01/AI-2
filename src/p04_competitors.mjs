@@ -34,8 +34,39 @@ function normalizeRanks(value){
     return rank===null?null:{rank,category,categoryId};
   }).filter(Boolean);
 }
+function sifProfileData(payload){return payload?.data?.data??payload?.data??payload;}
+function explicitParent(row){
+  const values=[...new Set([row?.parent_asin,row?.parentAsin,row?.pasin].map(asinKey).filter(validAsin))];
+  return values.length===1?values[0]:"";
+}
+// A parent can be expanded by SIF; an explicit child→parent field must name the requested parent.
+export function normalizeSifRelationships(payload,asins){
+  const d=sifProfileData(payload), out=new Map();
+  if(!d||d.country&&d.country!=="US"||!Array.isArray(d.list))return out;
+  for(const asin of asins){
+    const exact=d.list.filter(r=>asinKey(r?.asin)===asin);
+    if(exact.length>1)continue;
+    const linked=d.list.some(r=>validAsin(asinKey(r?.asin))&&asinKey(r.asin)!==asin&&explicitParent(r)===asin);
+    const direct=exact.length===1?explicitParent(exact[0]):"";
+    if(direct&&linked&&direct!==asin)continue;
+    if(direct||linked)out.set(asin,direct||asin);
+  }
+  const invalid=[...out].filter(([asin,parent])=>asin!==parent&&out.has(parent)&&out.get(parent)!==parent);for(const [asin] of invalid)out.delete(asin);
+  return out;
+}
+export function competitorRelationship(comp,rows=[],profile={}){
+  const asin=asinKey(comp.asin),parent=asinKey(comp.parent_asin);
+  const valid=validAsin(parent),inferred=rows.some(r=>r.monitor_status!=="removed"&&asinKey(r.asin)!==asin&&asinKey(r.parent_asin)===asin);
+  const conflicting=valid&&parent!==asin&&inferred||validAsin(asinKey(profile.sifParentAsin))&&valid&&asinKey(profile.sifParentAsin)!==parent;
+  const type=conflicting?"关系冲突":valid&&parent!==asin?"子体":valid&&parent===asin||inferred?"父体":"待核实";
+  return {type,parentAsin:valid?parent:inferred?asin:"",variationCount:numeric(profile.variationCount,0,Infinity,true)};
+}
+function relationCell(c,rows,profile,esc){
+  const r=competitorRelationship(c,rows,profile);
+  return `<strong class="mc-relation${r.type==="待核实"||r.type==="关系冲突"?" mc-muted":""}">${esc(r.type)}</strong><span class="mc-cell-sub">父 ASIN：${esc(r.parentAsin||"—")}</span><span class="mc-cell-sub">变体数：${r.variationCount===null?"—":esc(r.variationCount)}</span>${r.type==="关系冲突"&&validAsin(asinKey(profile.sifParentAsin))?`<span class="mc-cell-sub">SIF 父 ASIN：${esc(asinKey(profile.sifParentAsin))}</span>`:""}`;
+}
 export function normalizeSifProfiles(payload,asins){
-  const d=payload?.data?.data??payload?.data??payload;
+  const d=sifProfileData(payload);
   const result=new Map();
   if(!d||d.country&&d.country!=="US"||!Array.isArray(d.list))return result;
   for(const asin of asins){
@@ -45,8 +76,8 @@ export function normalizeSifProfiles(payload,asins){
     const tier=typeof r.bought_in_past_month==="string"?clean(r.bought_in_past_month,40):
       numeric(r.bought_in_past_month,0,Infinity,true)!==null?String(r.bought_in_past_month):"";
     const price=numeric(r.price,0.01);
-    const snapshot={title:clean(r.title,240),image:safeImage(r.img),brand:clean(r.brand,100),price,rank:normalizeRanks(r.bsr_list),salesTier:tier,rating:numeric(r.star_rating,0,5),reviews:numeric(r.rating_num,0,Infinity,true)};
-    if(snapshot.title||snapshot.image||snapshot.brand||price!==null||snapshot.rank.length||tier||snapshot.rating!==null||snapshot.reviews!==null)result.set(asin,snapshot);
+    const snapshot={variationCount:numeric(r.variation_num,0,Infinity,true),sifParentAsin:explicitParent(r),title:clean(r.title,240),image:safeImage(r.img),brand:clean(r.brand,100),price,rank:normalizeRanks(r.bsr_list),salesTier:tier,rating:numeric(r.star_rating,0,5),reviews:numeric(r.rating_num,0,Infinity,true)};
+    if(snapshot.variationCount!==null||snapshot.sifParentAsin||snapshot.title||snapshot.image||snapshot.brand||price!==null||snapshot.rank.length||tier||snapshot.rating!==null||snapshot.reviews!==null)result.set(asin,snapshot);
   }
   return result;
 }
@@ -58,7 +89,7 @@ export async function loadCompetitorSnapshots(db,owner,scope){
 async function saveFailure(db,owner,id,message){
   await db.prepare("INSERT INTO market_competitor_snapshots(competitor_id,owner_id,attempted_at,status,error) VALUES(?,?,unixepoch(),'error',?) ON CONFLICT(competitor_id) DO UPDATE SET attempted_at=unixepoch(),status='error',error=excluded.error WHERE owner_id=excluded.owner_id").bind(id,owner,message).run();
 }
-export async function refreshCompetitors({db,owner,scope,master,ids=null,open=icMcpOpen}){
+export async function refreshCompetitors({db,owner,scope,master,ids=null,ownAsins=[],open=icMcpOpen}){
   const rows=(await db.prepare("SELECT * FROM market_competitors WHERE "+where+" AND monitor_status='active' ORDER BY created_at,id").bind(...args(owner,scope)).all()).results||[];
   const subjects=ids?rows.filter(r=>ids.includes(r.id)):rows;
   if(!subjects.length)return {message:"没有监控中的竞品可更新。",updated:0,failed:0};
@@ -73,18 +104,24 @@ export async function refreshCompetitors({db,owner,scope,master,ids=null,open=ic
     for(const comp of subjects)await saveFailure(db,owner,comp.id,"SIF 连接失败，保留上次有效数据");
     return {message:"SIF 连接失败，已保留上次有效数据。",updated:0,failed:subjects.length};
   }
-  let updated=0,failed=0,partial=0;
+  let updated=0,failed=0,partial=0;const relationshipChanges=[];const ownSet=new Set([scope.asin,...ownAsins].map(asinKey));
   for(let i=0;i<subjects.length;i+=20){
     const chunk=subjects.slice(i,i+20),asins=chunk.map(c=>c.asin),start=Date.now();
-    let profiles=new Map();
+    let profiles=new Map(),relationships=new Map();
     try{
-      const r=await client.call(TOOL,{asins,country:"US",returnFields:["country","list[].asin","list[].title","list[].brand","list[].img","list[].price","list[].star_rating","list[].rating_num","list[].bought_in_past_month","list[].bsr_list"]});
-      profiles=normalizeSifProfiles(r,asins);
+      const r=await client.call(TOOL,{asins,country:"US",returnFields:["country","list"]});
+      profiles=normalizeSifProfiles(r,asins);relationships=normalizeSifRelationships(r,asins);
     }catch{}
     let batchOk=0,batchPartial=0;
     for(const comp of chunk){
-      const snapshot=profiles.get(comp.asin);
-      if(!snapshot){failed++;await saveFailure(db,owner,comp.id,"未返回目标 ASIN 的有效商品数据，保留上次有效数据");continue}
+      const snapshot=profiles.get(comp.asin), parent=relationships.get(comp.asin);
+      // Fill only an unknown relation. Never overwrite a previously asserted or manually verified parent.
+      if(parent&&!comp.parent_asin&&!ownSet.has(parent)){
+        const result=await db.prepare("UPDATE market_competitors SET parent_asin=?,updated_at=unixepoch() WHERE id=? AND parent_asin='' AND monitor_status='active' AND "+where).bind(parent,comp.id,...args(owner,scope)).run();
+        if(result.meta?.changes)relationshipChanges.push({id:comp.id,asin:comp.asin,parentAsin:parent});
+      }
+      if(snapshot&&parent)snapshot.sifParentAsin=parent;
+      if(!snapshot){failed++;await saveFailure(db,owner,comp.id,parent&&comp.parent_asin&&parent!==comp.parent_asin?`SIF 父 ASIN ${parent} 与档案不一致，请核实；保留上次商品数据`:parent&&ownSet.has(parent)?"SIF 父 ASIN 属于自身档案，请核实竞品身份": "未返回目标 ASIN 的有效商品数据，保留上次有效数据");continue}
       const complete=Boolean(snapshot.brand&&snapshot.image&&snapshot.price!==null&&snapshot.rank.length&&snapshot.salesTier&&snapshot.rating!==null&&snapshot.reviews!==null);
       if(!complete){partial++;batchPartial++}
       await db.prepare("INSERT INTO market_competitor_snapshots(competitor_id,owner_id,profile_json,fetched_at,attempted_at,status,error) VALUES(?,?,?,unixepoch(),unixepoch(),?,?) ON CONFLICT(competitor_id) DO UPDATE SET profile_json=excluded.profile_json,fetched_at=unixepoch(),attempted_at=unixepoch(),status=excluded.status,error=excluded.error WHERE owner_id=excluded.owner_id").bind(comp.id,owner,JSON.stringify(snapshot),complete?"success":"partial",complete?"":"SIF 返回部分字段，缺失项未填充").run();
@@ -93,7 +130,7 @@ export async function refreshCompetitors({db,owner,scope,master,ids=null,open=ic
     }
     await recordRun(db,owner,{connectionId:conn.id,toolId:TOOL,customerId:scope.customerId,storeId:scope.storeId,featureKey:"p04.competitor_refresh",status:batchOk===chunk.length&&!batchPartial?"success":batchOk?"partial":"error",durationMs:Date.now()-start,requestSummary:{asins},responseSummary:{updated:batchOk,partial:batchPartial},validObjects:batchOk,expectedObjects:chunk.length,fieldsComplete:batchOk===chunk.length&&!batchPartial?1:0}).catch(()=>{});
   }
-  return {message:`更新完成：${updated} 个已取得数据（其中 ${partial} 个部分缺失），${failed} 个失败。`,updated,failed,partial};
+  return {message:`更新完成：${updated} 个已取得数据（其中 ${partial} 个部分缺失），${failed} 个资料未取得。${relationshipChanges.length?`已确认 ${relationshipChanges.length} 个父子关系。`:""}`,updated,failed,partial,relationshipChanges};
 }
 
 export function renderCompetitorWorkspace({competitors,snapshots,scope,product,esc,href,periodHidden,notice,error,saved}){
@@ -120,8 +157,8 @@ export function renderCompetitorWorkspace({competitors,snapshots,scope,product,e
   .mc-add{display:flex;gap:10px;align-items:stretch;margin-top:18px}.mc-add textarea{flex:1;min-height:52px;max-height:128px;resize:vertical;border:1px solid #c9d9ec;background:#f8fbff;border-radius:9px;padding:13px;outline:none;font-size:14px;min-width:0}.mc-add textarea:focus{border-color:#3677c6;box-shadow:0 0 0 3px #377ac519}
   .mc-shell button.mc-primary{background:#2464ac;color:white;border:1px solid #2464ac;box-shadow:0 3px 6px #2464ac22;border-radius:9px;font-weight:650;font-size:14px;padding:12px 20px;white-space:nowrap}.mc-shell button.mc-secondary{border:1px solid #c8d8e9;color:#285b94;background:white;border-radius:8px;padding:10px 15px;font-weight:600;white-space:nowrap}.mc-shell button:disabled{opacity:.5;cursor:not-allowed}
   .mc-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.mc-summary .mc-card{padding:16px 20px}.mc-summary span{display:block;color:var(--mc-muted);font-size:12px}.mc-summary strong{display:block;font-size:25px;margin-top:8px;font-variant-numeric:tabular-nums;line-height:1.25}.mc-summary small{color:var(--mc-muted);font-size:12px}
-  .mc-list{padding:0!important;overflow:hidden}.mc-table-head{padding:20px 22px 16px}.mc-scroll{overflow:auto}.mc-table{width:100%;min-width:970px;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}.mc-table th{padding:12px 14px;background:#f5f8fc;color:#577088;font-size:12px;font-weight:650;border-top:1px solid var(--mc-border);border-bottom:1px solid var(--mc-border);white-space:nowrap}.mc-table td{padding:15px 14px;border-bottom:1px solid var(--mc-border);vertical-align:middle;font-size:14px}.mc-table tbody tr:hover{background:#f9fbff}.mc-table tr:last-child td{border-bottom:none}
-  .mc-product{display:flex;align-items:center;gap:12px;min-width:220px;max-width:340px}.mc-thumb{width:66px;height:66px;object-fit:contain;background:#f4f7fa;border:1px solid #e4ebf3;border-radius:9px;flex:none}.mc-placeholder{display:grid;place-items:center;color:#879bb1;font-size:11px}.mc-name{min-width:0}.mc-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-weight:650;line-height:1.3}.mc-code{display:block;color:#5e7895;font-size:12px;margin-top:5px;font-family:monospace}.mc-cell-sub{display:block;color:var(--mc-muted);font-size:11px;line-height:1.4;margin-top:5px;max-width:140px}.mc-brand{display:block;min-width:78px;max-width:150px;font-weight:600;color:var(--mc-ink);overflow-wrap:anywhere}.mc-value{font-weight:650;white-space:nowrap}.mc-muted{color:#a3b1c0}.mc-state{font-size:11px;color:#18765a;font-weight:650}.mc-state.warn{color:#ac711c}.mc-row-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.mc-row-actions a{color:#2464ac;font-weight:600;font-size:12px}.mc-row-actions button{font-size:12px;background:#fff;color:#2464ac;border:1px solid #d3e0ed;border-radius:6px;padding:6px 8px}
+  .mc-list{padding:0!important;overflow:hidden}.mc-table-head{padding:20px 22px 16px}.mc-scroll{overflow:auto}.mc-table{width:100%;min-width:1090px;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}.mc-table th{padding:12px 14px;background:#f5f8fc;color:#577088;font-size:12px;font-weight:650;border-top:1px solid var(--mc-border);border-bottom:1px solid var(--mc-border);white-space:nowrap}.mc-table td{padding:15px 14px;border-bottom:1px solid var(--mc-border);vertical-align:middle;font-size:14px}.mc-table tbody tr:hover{background:#f9fbff}.mc-table tr:last-child td{border-bottom:none}
+  .mc-product{display:flex;align-items:center;gap:12px;min-width:220px;max-width:340px}.mc-thumb{width:66px;height:66px;object-fit:contain;background:#f4f7fa;border:1px solid #e4ebf3;border-radius:9px;flex:none}.mc-placeholder{display:grid;place-items:center;color:#879bb1;font-size:11px}.mc-name{min-width:0}.mc-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-weight:650;line-height:1.3}.mc-code{display:block;color:#5e7895;font-size:12px;margin-top:5px;font-family:monospace}.mc-cell-sub{display:block;color:var(--mc-muted);font-size:11px;line-height:1.4;margin-top:5px;max-width:140px}.mc-relation{display:block;font-size:13px;white-space:nowrap}.mc-brand{display:block;min-width:78px;max-width:150px;font-weight:600;color:var(--mc-ink);overflow-wrap:anywhere}.mc-value{font-weight:650;white-space:nowrap}.mc-muted{color:#a3b1c0}.mc-state{font-size:11px;color:#18765a;font-weight:650}.mc-state.warn{color:#ac711c}.mc-row-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.mc-row-actions a{color:#2464ac;font-weight:600;font-size:12px}.mc-row-actions button{font-size:12px;background:#fff;color:#2464ac;border:1px solid #d3e0ed;border-radius:6px;padding:6px 8px}
   .mc-empty{text-align:center;padding:48px 16px;color:var(--mc-muted);background:linear-gradient(#fff,#f9fbfe)}.mc-empty strong{display:block;color:#324f6d;font-size:17px;margin-bottom:8px}.mc-more{border:1px solid var(--mc-border);background:#fff;border-radius:12px;padding:16px 20px;margin-top:5px}.mc-more>summary{font-size:15px;color:#265d9d;font-weight:650;cursor:pointer}.mc-more .m4-page{margin-top:15px}.mc-note{padding:12px 22px;margin:0;border-top:1px solid var(--mc-border);color:var(--mc-muted);font-size:12px}
   @media(max-width:800px){.mc-summary{grid-template-columns:1fr 1fr}.mc-summary .mc-card:last-child{grid-column:1/-1}.mc-shell .mc-card{padding:16px}.mc-add{flex-direction:column}.mc-top{align-items:flex-start}.mc-table-head{padding:16px}.mc-shell h2{font-size:20px}}
   </style><div class="mc-shell" id="mc-workspace">
@@ -130,14 +167,15 @@ export function renderCompetitorWorkspace({competitors,snapshots,scope,product,e
   <p class="mc-sub">每次最多 20 个 ASIN；自动去重，禁止添加自身商品。</p>${error?`<p class="alert error" role="alert">${esc(error)}</p>`:""}${notice?`<p class="alert ok" role="status">${esc(notice)}</p>`:""}${!notice&&saved?`<p class="alert ok">${esc(saved)}</p>`:""}</section>
   <div class="mc-summary"><div class="mc-card"><span>监控竞品</span><strong>${active.length}</strong><small>${rows.length-active.length} 个已暂停</small></div><div class="mc-card"><span>竞品售价区间</span><strong>${esc(range)}</strong><small>${prices.length}/${active.length} 个竞品已取得售价</small></div><div class="mc-card"><span>最近数据更新</span><strong style="font-size:18px">${fetched?esc(new Date(fetched*1000).toISOString().slice(0,16).replace("T"," ")):"尚未更新"}</strong><small>UTC · SIF MCP</small></div></div>
   <section class="mc-card mc-list"><div class="mc-table-head"><div><h3>竞品监控列表 <span style="color:#748ba4;font-size:13px">(${rows.length})</span></h3><p class="mc-sub">按需查询 SIF 商品档案，缺失字段显示 —</p></div><form method="post" action="${action()}" data-market-loading>${periodHidden()}<input type="hidden" name="action" value="competitor_refresh"><button type="submit" class="mc-primary"${active.length?"":" disabled"}>↻ 一键更新全部</button></form></div>
-  ${rows.length?`<div class="mc-scroll"><table class="mc-table"><thead><tr><th>竞品 / ASIN</th><th>品牌</th><th>售价</th><th>排名 (BSR)</th><th>近30天销量</th><th>评分</th><th>评论数</th><th>数据状态</th><th>操作</th></tr></thead><tbody>${rows.map(c=>{
+  ${rows.length?`<div class="mc-scroll"><table class="mc-table"><thead><tr><th>竞品 / ASIN</th><th>品牌</th><th>父子关系</th><th>售价</th><th>排名 (BSR)</th><th>近30天销量</th><th>评分</th><th>评论数</th><th>数据状态</th><th>操作</th></tr></thead><tbody>${rows.map(c=>{
   const p=profile(c),snap=sm.get(c.id),img=safeImage(p.image||c.image_url),brand=clean(p.brand,100)||clean(c.brand,100),rank=p.rank?.[0],status=c.monitor_status==="paused"?"已暂停":snap?.status==="success"?"已更新":snap?.status==="partial"?"部分缺失":snap?.status==="error"?"更新失败":"待获取";
-  return `<tr><td><div class="mc-product">${img?`<img class="mc-thumb" src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'<div class="mc-thumb mc-placeholder">无图片</div>'}<div class="mc-name"><div class="mc-title" title="${esc(p.title||c.title||c.internal_name||c.asin)}">${esc(p.title||c.title||c.internal_name||c.asin)}</div><a class="mc-code" href="https://www.amazon.com/dp/${esc(c.asin)}" target="_blank" rel="noopener noreferrer">${esc(c.asin)}</a></div></div></td><td><span class="mc-brand${brand?"":" mc-muted"}">${esc(brand||"—")}</span></td><td><span class="mc-value">${p.price!=null?"$"+Number(p.price).toFixed(2):"—"}</span></td><td><span class="mc-value">${rank?"#"+fmt(rank.rank):"—"}</span>${rank?.category?`<span class="mc-cell-sub">${esc(rank.category)}</span>`:""}${p.rank?.length>1?`<details><summary class="mc-cell-sub">全部类目 (${p.rank.length})</summary>${p.rank.slice(1).map(x=>`<small class="mc-cell-sub">#${fmt(x.rank)} ${esc(x.category)}</small>`).join("")}</details>`:""}</td><td><span class="mc-value">${esc(p.salesTier||"—")}</span>${p.salesTier?'<span class="mc-cell-sub">前台销量档位</span>':""}</td><td><span class="mc-value">${p.rating!=null?"★ "+fmt(p.rating):"—"}</span></td><td><span class="mc-value">${fmt(p.reviews)}</span></td><td><span class="mc-state ${status==="已更新"?"":"warn"}">${status}</span>${snap?.fetched_at?`<span class="mc-cell-sub">${esc(new Date(snap.fetched_at*1000).toISOString().slice(0,10))} UTC</span>`:""}${snap?.error?`<span class="mc-cell-sub">${esc(snap.error)}</span>`:""}</td><td><div class="mc-row-actions"><a href="${action({m4_panel:"competitor",id:c.id,ctab:"profile"})}#m4-drawer">详情</a>${c.monitor_status==="active"?`<form method="post" action="${action()}" data-market-loading>${periodHidden()}<input type="hidden" name="action" value="competitor_refresh"><input type="hidden" name="id" value="${esc(c.id)}"><button type="submit">更新</button></form>`:""}</div></td></tr>`}).join("")}</tbody></table></div>`:'<div class="mc-empty"><strong>还没有竞品</strong>在上方输入竞品 ASIN，添加后点击一键更新获取商品资料。</div>'}
-  <p class="mc-note">数据来源：SIF MCP 商品快照（基础查询按 2 点/ASIN 消耗额度）。近30天销量为亚马逊前台档位，不是精确销量；不将其用于市场容量合计。BSR 仅同类目可比。更新失败时保留此前有效数据。</p></section></div>`;
+  return `<tr><td><div class="mc-product">${img?`<img class="mc-thumb" src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'<div class="mc-thumb mc-placeholder">无图片</div>'}<div class="mc-name"><div class="mc-title" title="${esc(p.title||c.title||c.internal_name||c.asin)}">${esc(p.title||c.title||c.internal_name||c.asin)}</div><a class="mc-code" href="https://www.amazon.com/dp/${esc(c.asin)}" target="_blank" rel="noopener noreferrer">${esc(c.asin)}</a></div></div></td><td><span class="mc-brand${brand?"":" mc-muted"}">${esc(brand||"—")}</span></td><td>${relationCell(c,rows,p,esc)}<a class="mc-cell-sub" href="${action({m4_panel:"competitor",id:c.id,ctab:"profile"})}#m4-drawer">核实关系</a></td><td><span class="mc-value">${p.price!=null?"$"+Number(p.price).toFixed(2):"—"}</span></td><td><span class="mc-value">${rank?"#"+fmt(rank.rank):"—"}</span>${rank?.category?`<span class="mc-cell-sub">${esc(rank.category)}</span>`:""}${p.rank?.length>1?`<details><summary class="mc-cell-sub">全部类目 (${p.rank.length})</summary>${p.rank.slice(1).map(x=>`<small class="mc-cell-sub">#${fmt(x.rank)} ${esc(x.category)}</small>`).join("")}</details>`:""}</td><td><span class="mc-value">${esc(p.salesTier||"—")}</span>${p.salesTier?'<span class="mc-cell-sub">前台销量档位</span>':""}</td><td><span class="mc-value">${p.rating!=null?"★ "+fmt(p.rating):"—"}</span></td><td><span class="mc-value">${fmt(p.reviews)}</span></td><td><span class="mc-state ${status==="已更新"?"":"warn"}">${status}</span>${snap?.fetched_at?`<span class="mc-cell-sub">${esc(new Date(snap.fetched_at*1000).toISOString().slice(0,10))} UTC</span>`:""}${snap?.error?`<span class="mc-cell-sub">${esc(snap.error)}</span>`:""}</td><td><div class="mc-row-actions"><a href="${action({m4_panel:"competitor",id:c.id,ctab:"profile"})}#m4-drawer">详情</a>${c.monitor_status==="active"?`<form method="post" action="${action()}" data-market-loading>${periodHidden()}<input type="hidden" name="action" value="competitor_refresh"><input type="hidden" name="id" value="${esc(c.id)}"><button type="submit">更新</button></form>`:""}</div></td></tr>`}).join("")}</tbody></table></div>`:'<div class="mc-empty"><strong>还没有竞品</strong>在上方输入竞品 ASIN，添加后点击一键更新获取商品资料。</div>'}
+  <p class="mc-note">数据来源：SIF MCP 商品快照（基础查询按 2 点/ASIN 消耗额度）。近30天销量为亚马逊前台档位，不是精确销量；不将其用于市场容量合计。BSR 仅同类目可比。更新失败时保留此前有效数据。父子关系以明确的父 ASIN 为准；变体数不等于已确认的父子关系。</p></section></div>`;
 }
 
 export async function renderParentCompetitorDocument({db,owner,scope,product,esc,href}){
   const marketScope=parentMarketScope(scope,product);
-  const candidates=(await db.prepare("SELECT asin,title,internal_name,brand,monitor_status FROM market_competitors WHERE "+where+" AND monitor_status!='removed' ORDER BY created_at,id").bind(...args(owner,marketScope)).all()).results||[];
-  return `<section><h3>${marketScope.sku===""?"父体竞品档案":"产品竞品档案"} · ${esc(marketScope.asin)}</h3><p class="field-note">共 ${candidates.length} 个关联竞品。${marketScope.sku===""?"所有同父体子 ASIN 引用同一档案，不重复存储。":"父子关系尚未识别，暂按当前商品独立管理。"}</p><p><a class="button-link" href="${esc(href)}">管理竞品及一键更新 →</a></p>${candidates.length?`<div class="table-scroll"><table class="product-table"><thead><tr><th>竞品 ASIN</th><th>商品名称</th><th>品牌</th><th>监控状态</th></tr></thead><tbody>${candidates.map(c=>`<tr><td>${esc(c.asin)}</td><td>${esc(c.title||c.internal_name||c.asin)}</td><td>${esc(clean(c.brand,100)||"—")}</td><td>${c.monitor_status==="active"?"监控中":"已暂停"}</td></tr>`).join("")}</tbody></table></div>`:"<p>暂无竞品，请在竞品页添加。</p>"}</section>`;
+  const candidates=(await db.prepare("SELECT id,asin,title,internal_name,brand,parent_asin,monitor_status FROM market_competitors WHERE "+where+" AND monitor_status!='removed' ORDER BY created_at,id").bind(...args(owner,marketScope)).all()).results||[];
+  const profiles=new Map((await loadCompetitorSnapshots(db,owner,marketScope)).map(x=>{try{return [x.competitor_id,JSON.parse(x.profile_json||"{}")]}catch{return [x.competitor_id,{}]}}));
+  return `<section><h3>${marketScope.sku===""?"父体竞品档案":"产品竞品档案"} · ${esc(marketScope.asin)}</h3><p class="field-note">共 ${candidates.length} 个关联竞品。${marketScope.sku===""?"所有同父体子 ASIN 引用同一档案，不重复存储。":"父子关系尚未识别，暂按当前商品独立管理。"}</p><p><a class="button-link" href="${esc(href)}">管理竞品及一键更新 →</a></p>${candidates.length?`<div class="table-scroll"><table class="product-table"><thead><tr><th>竞品 ASIN</th><th>商品名称</th><th>品牌</th><th>父子关系</th><th>监控状态</th></tr></thead><tbody>${candidates.map(c=>`<tr><td>${esc(c.asin)}</td><td>${esc(c.title||c.internal_name||c.asin)}</td><td>${esc(clean(c.brand,100)||"—")}</td><td>${relationCell(c,candidates,profiles.get(c.id)||{},esc)}</td><td>${c.monitor_status==="active"?"监控中":"已暂停"}</td></tr>`).join("")}</tbody></table></div>`:"<p>暂无竞品，请在竞品页添加。</p>"}</section>`;
 }
