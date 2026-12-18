@@ -103,20 +103,27 @@ const sifTool="ops_get_asin_traffic_trend";
 // Only retain numeric series summaries. Do not send arbitrary MCP text to the model.
 export function sifSummary(payload,asin,w){
  const d=payload?.data?.data??payload?.data??payload;
- if(!d||typeof d!=="object"||d.asin&&d.asin!==asin||d.country&&d.country!=="US"||d.listingSearch===true)return null;
+ if(!d||typeof d!=="object"||d.asin!==asin||d.country&&d.country!=="US"||d.listingSearch===true)return null;
  const dates=d.dates??d.dateList??d.date??d.days??d.timeList??d.dateStrList??d.times;
  if(!Array.isArray(dates)||!dates.length||dates.length>90||dates.some((v,i)=>!/^\d{4}-\d\d-\d\d$/.test(v)||v<w.start||v>w.end||i&&v<=dates[i-1]))return null;
  const values={};
  for(const [key,list] of Object.entries(d)){
-  if(!/^(?:[a-z]*score|bsr|rank|price|rating|reviewCount|rankList|priceList)$/i.test(key)||!Array.isArray(list)||list.length!==dates.length)continue;
+  if(!/^(?:[a-z]*score|bsr|star|review|dealPrice|buyboxPrice|primePrice|ldPrice|rank|price|rating|reviewCount|rankList|priceList)$/i.test(key)||!Array.isArray(list)||list.length!==dates.length)continue;
   const periods={};
+  const series=list.map(v=>/score$/i.test(key)&&v!==null&&typeof v==="object"?v.score:v);
+  const rank=/^(bsr|rank|rankList)$/i.test(key);
   for(const [label,lo,hi] of [["近7天",-6,0],["近30天",-29,0],["前30天",-59,-30],["第61至90天",-89,-60]]){
-   const valid=list.filter((v,i)=>dates[i]>=dateShift(w.end,lo)&&dates[i]<=dateShift(w.end,hi)&&Number.isFinite(v));
-   if(valid.length)periods[label]={days:valid.length,mean:Number((valid.reduce((a,b)=>a+b,0)/valid.length).toFixed(3))};
+   const valid=series.filter((v,i)=>dates[i]>=dateShift(w.end,lo)&&dates[i]<=dateShift(w.end,hi)&&Number.isFinite(v)&&(!rank||v>0));
+   if(!valid.length)continue;
+   const row=periods[label]={days:valid.length,mean:Number((valid.reduce((a,b)=>a+b,0)/valid.length).toFixed(3))};
+   if(rank){
+    valid.sort((a,b)=>a-b);
+    row.median=(valid[Math.floor((valid.length-1)/2)]+valid[Math.floor(valid.length/2)])/2;
+   }
   }
   if(Object.keys(periods).length)values[key]=periods;
  }
- return Object.keys(values).length?{id:asin+":SIF",source:sifTool,window:w,first:dates[0],last:dates.at(-1),days:dates.length,values,note:"单ASIN市场观察；流量分数不是会话，排名均值不代替同节点BSR中位数"}:null;
+ return Object.keys(values).length?{id:asin+":SIF",source:sifTool,window:w,first:dates[0],last:dates.at(-1),days:dates.length,categoryId:txt(d.catId,60),values,note:"单ASIN市场观察；totalScore总流量、nfScore自然、adScore广告，均为分数而非会话。BSR仅同类目节点比较。空值不计入均值或中位数"}:null;
 }
 async function supplement(db,a,master,open,w,evidence,gaps){
  const candidates=await all(db,`SELECT c.* FROM ic_connections c WHERE c.owner_id=? AND c.source_type='sif_mcp' AND c.config_status='enabled' AND c.auth_status='valid' AND c.conn_status='connected'
@@ -131,7 +138,7 @@ async function supplement(db,a,master,open,w,evidence,gaps){
   const payload=await client.call(sifTool,{asin:a.asin,country:"US",listingSearch:false,granularity:"day",beginDate:w.start,endDate:w.end});
   result=sifSummary(payload,a.asin,w);
  }catch{}
- if(result){evidence.push(result);if(result.days!==90)gaps.push("SIF近90日仅覆盖"+result.days+"个日期")}else gaps.push("SIF近90日无可核对的单体日期序列");
+ if(result){evidence.push(result);for(const key of ["totalScore","nfScore","adScore"]){const counts=["近30天","前30天","第61至90天"].map(label=>result.values[key]?.[label]?.days||0);if(counts.some(n=>n<30))gaps.push("SIF "+key+" 三段30天有效日（近至远）"+counts.join("/"))}if(result.days!==90)gaps.push("SIF近90日仅覆盖"+result.days+"个日期")}else gaps.push("SIF近90日无可核对的单体日期序列");
  await recordRun(db,a.owner_id,{connectionId:c.id,toolId:sifTool,customerId:a.customer_id,storeId:a.store_id,featureKey:"p02.initial_diagnosis",taskId:a.diagnosis_task_id,status:result?"partial":"error",durationMs:Date.now()-start,requestSummary:{asin:a.asin,period:w},responseSummary:{days:result?.days||0},validObjects:result?1:0,expectedObjects:1});
 }
 

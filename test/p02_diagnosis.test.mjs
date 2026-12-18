@@ -111,3 +111,12 @@ test("P02 actual tick collects every window without replacing failed periods by 
  assert.equal(data.evidence.find(e=>e.id.endsWith(":AVG7")).safetyUnits,30);
  assert.ok(data.gaps.some(g=>g.includes("前7天")));
 });
+
+test("SIF actual daily objects: preserve score zero, exclude nulls, calculate BSR median",()=>{
+ const dates=["2026-12-14","2026-12-15","2026-12-16"];
+ const r=sifSummary({asin:"A",dates,nfScore:[{score:0},null,{score:6}],adScore:[{score:2},{score:null},null],totalScore:[{score:2},null,{score:7}],bsr:[21,10,11],star:[4,4,4],dealPrice:[9,null,11]},"A",{start:dates[0],end:dates[2]});
+ assert.deepEqual(r.values.nfScore["近7天"],{days:2,mean:3});
+ assert.equal(r.values.adScore["近30天"].days,1);
+ assert.equal(r.values.bsr["近30天"].median,11);
+ assert.equal(r.values.dealPrice["近30天"].mean,10);
+});
