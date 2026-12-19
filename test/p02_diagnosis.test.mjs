@@ -665,6 +665,52 @@ test("Lingxing MCP concurrent calls keep their own JSON-RPC response IDs",async(
  }finally{releaseFirst();globalThis.fetch=original}
 });
 
+import {trafficStructureCard} from "../src/p02_evidence_overview.mjs";
+test("Manual SIF traffic reads and publishes on targeted tick, skips unrelated profile tool, keeps previous scores on failure",async()=>{
+ const {db,sql}=fixture(),key=btoa("x".repeat(32)),calls=[];
+ sql.exec("INSERT INTO ic_connections(id,owner_id,source_type,remark_name,config_status,conn_status,auth_status) VALUES('s',1,'sif_mcp','SIF','enabled','connected','valid')");
+ sql.exec("INSERT INTO ic_interface_tools(id,owner_id,connection_id,tool_id) VALUES('st',1,'s','ops_get_asin_traffic_trend'),('sp',1,'s','market_get_asin_profile')");
+ const sif=await encryptConfig(key,[1,"s"],{address:"https://mcp.sif.com/mcp",key:"sifmcp-test-only"});
+ sql.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,status) VALUES('sv',1,'s',1,?,'active')").run(sif);
+ let failure=false;
+ const open=async()=>({call:async(name,args)=>{
+  calls.push(name);assert.equal(name,"ops_get_asin_traffic_trend");assert.equal(args.asin,"B000000001");assert.equal(args.country,"US");assert.equal(args.listingSearch,false);
+  if(failure)throw Error("timeout");
+  const dates=Array.from({length:90},(_,i)=>new Date(Date.parse(args.beginDate)+i*86400000).toISOString().slice(0,10));
+  assert.equal(dates.at(-1),args.endDate);
+  return {data:{asin:args.asin,country:"US",dates,nfScore:dates.map(()=>({score:322.672})),adScore:dates.map(()=>({score:891.526})),totalScore:dates.map(()=>({score:1214.198}))}};
+ }});
+ const start=await queueP02Analysis(db,1,"a1","product","traffic");
+ await runP02DiagnosisTick(db,null,key,{open,dataRunId:start.id,owner:2,readyOnly:false});
+ assert.equal(calls.length,0);
+ await runP02DiagnosisTick(db,null,key,{open,dataRunId:start.id,owner:1,readyOnly:false});
+ assert.deepEqual(calls,["ops_get_asin_traffic_trend"]);
+ assert.equal((await readP02DataRefreshStatus(db,1,start.id)).state,"complete");
+ const scope={connectionName:"MCP",customerId:"customer",storeId:"7",asin:"B000000001",sku:"sku1",parentAsin:"B0PARENT01",marketplaceId:"ATVPDKIKX0DER"};
+ const basis=await loadP02OverviewBasis(db,1,scope,{parentAsin:scope.parentAsin});
+ const got=basis.product.rows[0].evidence.find(e=>e.id.endsWith(":SIF"));
+ const html=trafficStructureCard({observation:got});
+ assert.match(html,/广告流量主导/);assert.match(html,/26\.6%/);assert.match(html,/73\.4%/);assert.match(html,/非实际访客占比/);
+ assert.match(html,/322\.67/);assert.match(html,/891\.53/);
+ failure=true;
+ const retry=await queueP02Analysis(db,1,"a1","product","traffic");
+ await runP02DiagnosisTick(db,null,key,{open,dataRunId:retry.id,owner:1,readyOnly:false});
+ const status=await readP02DataRefreshStatus(db,1,retry.id);
+ assert.equal(status.state,"failed");assert.match(status.note,/超时/);
+ const retained=await loadP02OverviewBasis(db,1,scope,{parentAsin:scope.parentAsin});
+ assert.deepEqual(retained.product.rows[0].evidence.find(e=>e.id.endsWith(":SIF")),got);
+ assert.equal(sql.prepare("SELECT count(*) n FROM p02_analysis_documents").get().n,0);
+ sql.close();
+});
+test("Traffic composition distinguishes complete zero and incomplete series",()=>{
+ const o=(a,b,days=30)=>({values:{nfScore:{"近30天":{mean:a,days}},adScore:{"近30天":{mean:b,days:30}}},window:{end:"2026-12-17"}});
+ assert.match(trafficStructureCard({observation:o(0,90)}),/100\.0%/);
+ const missing=trafficStructureCard({observation:o(10,90,29)});
+ assert.match(missing,/构成待核实/);assert.doesNotMatch(missing,/eo-traffic-bar/);
+ assert.doesNotMatch(trafficStructureCard({observation:o(0,0)}),/eo-traffic-bar/);
+ assert.match(trafficStructureCard({refresh:{state:"failed",note:"SIF请求超时"}}),/SIF请求超时/);
+});
+
 test("Market share card follows the requested visual hierarchy and preserves true sample values",()=>{
  const href=path=>path+"?series_days=7",share={month:"2026-11",share:18.6,previous:15.4,change:3.2,valid:20,total:21,rank:3,ties:0,label:"样本头部",leaderShare:26.8,own:186,sampleUnits:1000,points:[{month:"2026-10",share:15.4},{month:"2026-11",share:18.6}]};
  const card=(overrides={})=>marketShareCard({benchmark:{share:{...share,...overrides}},href});

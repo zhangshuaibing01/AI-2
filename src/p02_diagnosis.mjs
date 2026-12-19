@@ -125,13 +125,13 @@ export function sifSummary(payload,asin,w){
  }
  return Object.keys(values).length?{id:asin+":SIF",source:sifTool,window:w,first:dates[0],last:dates.at(-1),days:dates.length,categoryId:txt(d.catId,60),values,note:"单ASIN市场观察；totalScore总流量、nfScore自然、adScore广告，均为分数而非会话。BSR仅同类目节点比较。空值不计入均值或中位数"}:null;
 }
-async function supplement(db,a,master,open,w,evidence,gaps){
+async function supplement(db,a,master,open,w,evidence,gaps,{includeProfile=true}={}){
  const candidates=await all(db,`SELECT c.* FROM ic_connections c WHERE c.owner_id=? AND c.source_type='sif_mcp' AND c.config_status='enabled' AND c.auth_status='valid' AND c.conn_status='connected'
  AND (COALESCE(c.customer_bind,'')='' OR c.customer_bind=?)
  AND NOT EXISTS(SELECT 1 FROM ic_customer_connections b WHERE b.owner_id=c.owner_id AND b.connection_id=c.id AND (b.customer_id<>? OR b.binding_status NOT IN ('verified','active')))
  AND EXISTS(SELECT 1 FROM ic_interface_tools t WHERE t.owner_id=c.owner_id AND t.connection_id=c.id AND t.tool_id=? AND t.tool_type<>'write' AND t.status IN ('discovered','verified','active')) LIMIT 2`,a.owner_id,a.customer_id,a.customer_id,sifTool);
  if(candidates.length!==1){gaps.push("SIF未唯一授权或工具不可用，保留主源数据");return}
- const c=candidates[0],start=Date.now();let result=null;
+ const c=candidates[0],start=Date.now();let result=null,issue="scope_or_shape";
  try{
   const cred=sifTransportConfig(await icConnectionCreds(db,a.owner_id,master,c));
   const client=await open(cred.address,cred.key,12000,cred.header_name,"2025-06-18",true);
@@ -139,7 +139,7 @@ async function supplement(db,a,master,open,w,evidence,gaps){
   result=sifSummary(payload,a.asin,w);
   // This separately documented SIF tool returns a platform listing-date proxy,
   // not a seller first-sellable date. It is not used to replace store sales.
-  if(await one(db,"SELECT 1 ok FROM ic_interface_tools WHERE owner_id=? AND connection_id=? AND tool_id='market_get_asin_profile' AND tool_type<>'write' AND status IN ('discovered','verified','active')",a.owner_id,c.id)){
+  if(includeProfile&&await one(db,"SELECT 1 ok FROM ic_interface_tools WHERE owner_id=? AND connection_id=? AND tool_id='market_get_asin_profile' AND tool_type<>'write' AND status IN ('discovered','verified','active')",a.owner_id,c.id)){
    const t=Date.now();let first=null;
    try{
     const response=await client.call("market_get_asin_profile",{asins:[a.asin],country:"US",returnFields:["country","list[].asin","list[].first_available_day"]});
@@ -151,9 +151,9 @@ async function supplement(db,a,master,open,w,evidence,gaps){
    if(!first)gaps.push("SIF上架时间未取得目标ASIN有效日期");
    await recordRun(db,a.owner_id,{connectionId:c.id,toolId:"market_get_asin_profile",customerId:a.customer_id,storeId:a.store_id,featureKey:"p02.initial_diagnosis",taskId:a.diagnosis_task_id,status:first?"partial":"error",durationMs:Date.now()-t,requestSummary:{asin:a.asin},responseSummary:{dateAvailable:!!first},validObjects:first?1:0,expectedObjects:1});
   }
- }catch{}
- if(result){evidence.push(result);for(const key of ["totalScore","nfScore","adScore"]){const counts=["近30天","前30天","第61至90天"].map(label=>result.values[key]?.[label]?.days||0);if(counts.some(n=>n<30))gaps.push("SIF "+key+" 三段30天有效日（近至远）"+counts.join("/"))}if(result.days!==90)gaps.push("SIF近90日仅覆盖"+result.days+"个日期")}else gaps.push("SIF近90日无可核对的单体日期序列");
- await recordRun(db,a.owner_id,{connectionId:c.id,toolId:sifTool,customerId:a.customer_id,storeId:a.store_id,featureKey:"p02.initial_diagnosis",taskId:a.diagnosis_task_id,status:result?"partial":"error",durationMs:Date.now()-start,requestSummary:{asin:a.asin,period:w},responseSummary:{days:result?.days||0},validObjects:result?1:0,expectedObjects:1});
+ }catch(e){issue=["timeout","network","auth","http","tool","protocol"].includes(e?.message)?e.message:"rpc_error";}
+ if(result){evidence.push(result);for(const key of ["totalScore","nfScore","adScore"]){const counts=["近30天","前30天","第61至90天"].map(label=>result.values[key]?.[label]?.days||0);if(counts.some(n=>n<30))gaps.push("SIF "+key+" 三段30天有效日（近至远）"+counts.join("/"))}if(result.days!==90)gaps.push("SIF近90日仅覆盖"+result.days+"个日期")}else gaps.push(issue==="scope_or_shape"?"SIF近90日无可核对的单体日期序列":({timeout:"SIF请求超时",network:"SIF网络异常",auth:"SIF授权失败",http:"SIF服务异常",tool:"SIF工具未返回有效结果",protocol:"SIF协议异常"}[issue]||"SIF接口调用失败"));
+ await recordRun(db,a.owner_id,{connectionId:c.id,toolId:sifTool,customerId:a.customer_id,storeId:a.store_id,featureKey:"p02.initial_diagnosis",taskId:a.diagnosis_task_id,status:result?"partial":"error",durationMs:Date.now()-start,requestSummary:{asin:a.asin,period:w},responseSummary:{days:result?.days||0},errorType:result?"":issue,errorMessage:result?"":gaps.at(-1),validObjects:result?1:0,expectedObjects:1});
 }
 
 async function collectEvidence(db,a,master,open,runDate=new Date(),only=""){
@@ -169,7 +169,7 @@ async function collectEvidence(db,a,master,open,runDate=new Date(),only=""){
  else gaps.push("Listing 快照缺失");
  if(profile.some(p=>p.positioning))evidence.push({id:a.asin+":PROFILE",source:"人工档案定位",items:profile.map(p=>({sku:p.product_key.split("|").at(-1),positioning:p.positioning})),note:"人工定义，不覆盖"});
  if(only==="traffic"){
-  try{await supplement(db,a,master,open,windows[6],evidence,gaps)}catch{gaps.push("SIF流量数据未取得")}
+  try{await supplement(db,a,master,open,windows[6],evidence,gaps,{includeProfile:false})}catch{gaps.push("SIF流量数据未取得")}
   return {asin:a.asin,route,requested:1,evidence,gaps,perfs,checkedAt:Math.floor(Date.now()/1000)};
  }
  if(route!=="lingxing_mcp")gaps.push(route==="amazon_api"?"已绑定Amazon API，SP-API和Ads取数适配未就绪，不回退领星":"主源绑定冲突、失效或不支持，停止取数");
@@ -427,7 +427,16 @@ async function checkpoint(db,r,token,state,note,extra="",args=[]){
 }
 async function finishDataRefresh(db,r,token,members,dataOnly){
  const collected=members.map(m=>parse(m.evidence_json,{}));
- const usable=collected.filter(d=>dataOnly==="traffic"?array(d.evidence).some(e=>e.id===d.asin+":SIF"&&Object.keys(e.values||{}).length):array(d.perfs).some(p=>Object.values(p.values||{}).some(v=>v.verified)));
+ if(dataOnly==="traffic"){
+  const score=(d,key)=>array(d.evidence).find(e=>e.id===d.asin+":SIF")?.values?.[key]?.["近30天"];
+  const valid=v=>Number.isFinite(v?.mean)&&v.mean>=0;
+  const useful=collected.filter(d=>["nfScore","adScore","totalScore"].some(key=>valid(score(d,key))));
+  const complete=useful.length===members.length&&useful.every(d=>["nfScore","adScore"].every(key=>valid(score(d,key))&&score(d,key).days===30));
+  const gaps=collected.flatMap(d=>array(d.gaps)).filter(x=>typeof x==="string").slice(0,3);
+  await checkpoint(db,r,token,complete?"complete":useful.length?"partial":"failed",complete?"SIF流量更新成功 · 自然与广告流量各覆盖30天":useful.length?"SIF流量已部分更新 · 流量组成数据不完整":("SIF流量更新失败 · 保留上次有效数据"+(gaps.length?" · "+gaps.join("；"):" · 未返回有效流量分数")));
+  return;
+ }
+ const usable=collected.filter(d=>array(d.perfs).some(p=>Object.values(p.values||{}).some(v=>v.verified)));
  await checkpoint(db,r,token,usable.length&&usable.length===members.length?"complete":usable.length?"partial":"failed",(usable.length?"数据更新："+usable.length+"/"+members.length+" 个产品取得有效数据":"本次未取得有效数据，保留上次有效数据")+"；未运行AI综合诊断");
 }
 export async function readP02DataRefreshStatus(db,owner,id){

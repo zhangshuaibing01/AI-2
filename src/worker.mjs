@@ -2681,17 +2681,19 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
           const result=progress?{ok:true,id:previous?.active?previous.id:"",already:true}:await queueP02Analysis(db,owner,basis.admissionId,"product",kind);
           const id=result.id||(result.already&&previous?.active?previous.id:"");
           if(result.ok&&id){
-            // Publish already-collected evidence immediately, without a
-            // new MCP call. Long provider reads belong to scheduled ticks.
-            await runP02DiagnosisTick(db,null,master,{dataRunId:id,owner,readyOnly:true});
+            // A single SIF traffic request can run on explicit update/progress.
+            // The existing owner/group lease prevents concurrent paid reads.
+            // Long multi-window Lingxing requests still use scheduled ticks.
+            await runP02DiagnosisTick(db,null,master,{dataRunId:id,owner,readyOnly:kind!=="traffic"});
             const status=await readP02DataRefreshStatus(db,owner,id);
-            notice=status?.active?(status.running?"正在读取经营数据，请稍候；页面会自动更新。":"已排队，等待数据源可用；页面会自动更新。"):status?.note||"更新状态已同步。";
+            const context=kind==="traffic"?"SIF流量":"经营数据";
+            notice=status?.active?(status.running?"正在读取"+context+"，请稍候；页面会自动更新。":"已有其他任务占用数据源，等待执行；页面会自动更新，也可刷新进度。"):status?.note||"更新状态已同步。";
           }else notice=result.ok?(progress?previous?.note||"当前没有等待中的该项更新。":"当前范围已有更新或分析任务，未重复排队。"):result.error;
         }
       }catch{notice="本次数据更新失败，已保留原有资料，请重试。"}
       const toSummary=action.endsWith("_performance")&&data.update_anchor==="eo-series";
-      const target=toSummary?"series":action==="update_child_keyword_ranks"?"ranks":action==="update_child_market_share"?"share":action==="update_child_sales_benchmark"?"sales":"child";
-      return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:notice,update_target:target})+({series:"#eo-series",share:"#eo-market-share",ranks:"#eo-keyword-ranks",sales:"#eo-sales-performance",child:"#eo-child"}[target]));
+      const target=toSummary?"series":action.endsWith("_traffic")?"traffic":action==="update_child_keyword_ranks"?"ranks":action==="update_child_market_share"?"share":action==="update_child_sales_benchmark"?"sales":"child";
+      return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:notice,update_target:target})+({series:"#eo-series",share:"#eo-market-share",ranks:"#eo-keyword-ranks",sales:"#eo-sales-performance",traffic:"#eo-traffic",child:"#eo-child"}[target]));
     }
     if (view.active[0] === "keyword-library") {
       const result=await handleParentKeywordAction({db,owner,scope:planScope,product:selected,master,form:params});
@@ -2988,7 +2990,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
         var ids=Array.from(new Set(nodes.map(function(n){return n.dataset.eoRefreshId;})));
         for(var id of ids){
           var res=await fetch("/products/data-refresh-status?id="+encodeURIComponent(id),{credentials:"same-origin",cache:"no-store",redirect:"error"});
-          if(!res.ok){if(res.status===404){location.reload();return;}continue;}
+          if(!res.ok){if(res.status===404){location.reload();return;}nodes.filter(function(n){return n.dataset.eoRefreshId===id;}).forEach(function(n){n.textContent="状态读取失败，可刷新进度";});continue;}
           var data=await res.json();
           if(leaving)return;
           if(!data.active){
@@ -2997,7 +2999,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
           }
           nodes.filter(function(n){return n.dataset.eoRefreshId===id;}).forEach(function(n){n.textContent=data.done===data.total&&data.total?"取数完成，正在发布":data.running?"正在读取 "+data.done+"/"+data.total:"排队中，等待数据源";});
         }
-      }catch{}finally{refreshingData=false;}
+      }catch{nodes.forEach(function(n){n.textContent="暂时无法读取状态，可刷新进度";});}finally{refreshingData=false;}
     },8000);
     var dir=document.getElementById("product-directory");
     var toggle=document.querySelector("[data-toggle-directory]");
