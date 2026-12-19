@@ -47,6 +47,7 @@ const modules = [
   "integration_actions.mjs",
   "integration_views.mjs",
   "integration_gateway.mjs",
-  "sif_mcp.mjs"
+  "sif_mcp.mjs",
+  "apify_listing.mjs"
 ];
 for (const file of modules) await copyFile(`src/${file}`, `dist/${file}`);
