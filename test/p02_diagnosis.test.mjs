@@ -229,3 +229,38 @@ test("P02 summary route is registered and protected behind login",async()=>{
  assert.equal(new URL(res.headers.get("Location"),"https://ai-2.sorilo-uk.com").pathname,"/login");
  sql.close();
 });
+
+import {renderP02EvidenceOverview} from "../src/p02_evidence_overview.mjs";
+test("P02 business evidence overview separates parent environmental data and structure from the 11 child dimensions",async()=>{
+ const {sql,db}=fixture();
+ sql.exec("UPDATE ic_discovered_products SET parent_asin='B0PARENT01'");
+ const q={connectionName:"MCP",customerId:"customer",storeId:"7",marketplaceId:"ATVPDKIKX0DER",asin:"B000000001",sku:"sku1",parentAsin:"B0PARENT01"};
+ const product={asin:q.asin,sku:q.sku,parentAsin:q.parentAsin,storeId:q.storeId};
+ const productHref=(p,path,params={})=>path+"?"+new URLSearchParams({asin:p.asin,sku:p.sku,store:p.storeId,...params});
+ const windows=diagnosisWindows(new Date("2026-12-18T12:00:00Z"));
+ const collect=async(_db,a)=>{const perfs=windows.map((window,i)=>({id:a.asin+":PERF"+(i+1),window,values:{units:{field:"volume",value:a.asin.endsWith("1")?33:77,verified:true,unit:"件",currency:"USD"}}}));return {asin:a.asin,requested:12,perfs,evidence:perfs,gaps:[]}};
+ const call=async()=>({ok:true,data:{stage:"成长期",state:"正常",direction:"维持投入",structure:"真实父体结构",roles:[],evidence_ids:["B000000001:PERF1","B000000001:PERF2"],reason:"运营表现待补证"}});
+ await queueP02Analysis(db,1,"a1","parent");
+ for(let i=0;i<5;i++)await runP02DiagnosisTick(db,call,null,{collect,preflightIdle:false});
+ await queueP02Analysis(db,1,"a1","product");
+ for(let i=0;i<3;i++)await runP02DiagnosisTick(db,call,null,{collect,preflightIdle:false});
+ const args={db,owner:1,scope:q,product,products:[product],productHref};
+ let child=await renderP02EvidenceOverview(args);
+ assert.match(child,/产品经营分析/);
+ assert.match(child,/共享父体市场环境/);
+ assert.equal((child.match(/class="eo-tile"/g)||[]).length,11);
+ assert.match(child,/33 件/);
+ assert.doesNotMatch(child,/77 件|<h3>父子体结构|<h3>市场环境/);
+ let parent=await renderP02EvidenceOverview({...args,analysisScope:"parent"});
+ assert.match(parent,/<h3>市场环境/);
+ assert.match(parent,/<h3>父子体结构/);
+ assert.match(parent,/110 件/);
+ assert.match(parent,/B000000002/);
+ assert.doesNotMatch(parent,/B000000003|<h3>产品自身经营/);
+ sql.exec("UPDATE ic_product_admissions SET ops_enabled=0 WHERE id='a2'");
+ parent=await renderP02EvidenceOverview({...args,analysisScope:"parent"});
+ assert.doesNotMatch(parent,/110 件|B000000002/);
+ const forbidden=await renderP02EvidenceOverview({...args,owner:2});
+ assert.doesNotMatch(forbidden,/33 件|class="eo-tile"/);
+ sql.close();
+});

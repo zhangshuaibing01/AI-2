@@ -522,7 +522,7 @@ export async function renderP02Documents(db,owner,q){
  const a=await selectedAdmission(db,owner,q);if(!a)return '<p>当前产品未准入或权限不可用。</p>';
  const kind=q.docScope==="parent"&&a.parent_asin?"parent":a.identity_type==="child"?"child":"single",asin=kind==="parent"?a.parent_asin:a.asin;
  const docs=await all(db,docQuery+" LIMIT 50",...documentArgs(a,asin,kind));
- return '<h3>'+E(kind==="parent"?"父体结构文档":"产品分析文档")+' · '+E(asin)+'</h3><p class="field-note">每次人工分析完成后形成独立版本，保留历史，不覆盖人工运营属性。</p>'+(!docs.length?'<p>尚未归档，返回运营总览开启分析。</p>':docs.map((d,i)=>{
+ return '<h3>'+E(kind==="parent"?"父体结构文档":"产品分析文档")+' · '+E(asin)+'</h3><p class="field-note">每次人工分析完成后形成独立版本，保留历史，不覆盖人工运营属性。</p>'+(!docs.length?'<p>尚未归档，返回产品经营分析开启分析。</p>':docs.map((d,i)=>{
  const v=parse(d.report_json,{});
  return '<details '+(i===0?'open':'')+' style="border:1px solid #dce3ec;border-radius:10px;padding:12px;margin:10px 0"><summary><strong>'+E(new Date(d.created_at*1000).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"}))+'</strong> · '+(i===0?'最新版本':'历史版本')+'</summary>'+(kind==="parent"?'<p>'+E(v.structure||"结构待判定")+'</p><p>准入覆盖 '+E(v.coverage||"")+'</p>'+array(v.roles).map(role=>'<p>'+E(role.asin)+' · '+E(role.role||"待判定")+(role.candidate?'（候选 '+E(role.candidate)+'）':'')+' · '+E(role.reason||"")+'</p>').join("")+reportBlock(v.diagnosis||{}):reportBlock(v))+'</details>';
  }).join(""));
@@ -537,7 +537,7 @@ export async function renderP02Diagnosis(db,owner,q){
  const latest=(asin,type)=>runs.find(x=>x.group_asin===asin&&x.group_type===type);
  const pr=parent?latest(parent,"parent"):null;
  const pd=parent?await parentDocument(db,{...group,group_type:"child"},[a]):null;
- const next="/products/overview?"+new URLSearchParams({store:q.storeId,asin:q.asin,sku:q.sku||""})+"#product-ai";
+ const next="/products/overview?"+new URLSearchParams({store:q.storeId,asin:q.asin,sku:q.sku||"",legacy:"1"})+"#product-ai";
  const longText=(value,key)=>{const text=String(value||"待补证");return text.length>72?'<details class="p02-detail" data-detail-key="'+E(key)+'"><summary><span class="p02-preview">'+E(text)+'</span><span class="p02-expand">展开完整结论</span></summary></details>':'<div class="p02-short">'+E(text)+'</div>';};
  const describe=(x,y)=>x&&x!=="待判定"&&x!=="暂不判定"?{text:x,tone:"confirmed"}:y?{text:"候选 · "+y,tone:"candidate"}:{text:"待补证",tone:"unknown"};
  const metric=(label,value,key)=>'<div class="p02-metric"><span class="p02-metric-label">'+label+'</span><div class="p02-value '+value.tone+'">'+longText(value.text,key)+'</div></div>';
@@ -570,9 +570,10 @@ const summaryList=(label,items,ordered=false)=>{
 };
 export async function renderP02Summary(db,owner,q){
  try{
-  const parentSelected=!!q.parentAsin&&q.parentAsin===q.asin;
-  // Parent listings are not themselves admitted as sellable children. Anchor parent diagnosis to a verified member.
-  const a=parentSelected?await one(db,scopeCols+scopeSql+" AND a.owner_id=? AND a.customer_id=? AND a.store_id=? AND a.connection_name=? AND d.identity_type='child' AND d.parent_asin=? ORDER BY a.asin,a.id LIMIT 1",owner,q.customerId,q.storeId,q.connectionName,q.asin):await selectedAdmission(db,owner,q);
+  const direct=await selectedAdmission(db,owner,q);
+  const parentSelected=!direct&&!!q.parentAsin&&q.parentAsin===q.asin;
+  // An actual standalone admission takes precedence over a source self-parent marker.
+  const a=direct||(parentSelected?await one(db,scopeCols+scopeSql+" AND a.owner_id=? AND a.customer_id=? AND a.store_id=? AND a.connection_name=? AND d.identity_type='child' AND d.parent_asin=? ORDER BY a.asin,a.id LIMIT 1",owner,q.customerId,q.storeId,q.connectionName,q.asin):null);
   if(!a)return '<section class="card"><h2>产品综合诊断</h2><p>当前对象未准入或数据授权不可用。</p></section>';
   const hasParent=a.identity_type==="child"&&!!a.parent_asin,mode=hasParent&&(parentSelected||q.summaryScope==="parent")?"parent":"product";
   const kind=mode==="parent"?"parent":a.identity_type==="child"?"child":"single";
@@ -602,6 +603,35 @@ export async function renderP02Summary(db,owner,q){
    +(hasParent&&!parentSelected?'<nav class="pd-switch" aria-label="诊断对象"><a '+(mode==="parent"?'aria-current="page"':'')+' href="'+E(summaryHref(q,"parent"))+'">父体综合</a><a '+(mode==="product"?'aria-current="page"':'')+' href="'+E(summaryHref(q,"product"))+'">当前子 ASIN</a></nav>':"")
    +(latest?.note?'<p class="pd-note" role="status">'+E(latest.note)+'</p>':"")
    +'<div class="pd-grid">'+answer("产品处于什么生命周期阶段？",rep.stage,rep.stageCandidate,stageDetail)+answer("产品目前处于什么经营状态，为什么形成这种状态？",rep.state,rep.stateCandidate,stateDetail)+answer("产品是否值得继续投入，下一阶段应该如何运营？",rep.direction,rep.directionCandidate,nextDetail)+'</div>'
-   +'<details class="pd-evidence"><summary>查看判断依据与数据缺口'+(gapList.length?'（'+gapList.length+' 项）':'')+'</summary>'+(coverage?'<p>当前证据覆盖：'+E(coverage)+'，不代表17项维度均已完成。</p>':'')+(gapList.length?'<ul>'+gapList.map(x=>'<li>'+E(x)+'</li>').join("")+'</ul>':'<p>尚无已记录缺口，不代表所有维度均已验证。</p>')+(knowledge.length?'<p>知识依据：'+knowledge.map(x=>'<a href="/knowledge/manage?knowledge_no=K'+String(x).padStart(6,"0")+'">K'+String(x).padStart(6,"0")+'</a>').join(" · ")+'</p>':'')+'<div class="pd-links">'+(doc?'<a href="'+E(docHref)+'">原始分析档案</a>':'')+'<a href="'+E("/products/overview?"+new URLSearchParams({store:anchorQ.storeId,asin:anchorQ.asin,sku:anchorQ.sku||""})+"#product-ai")+'">查看分析进度与其他子体</a></div></details></section>';
+   +'<details class="pd-evidence"><summary>查看判断依据与数据缺口'+(gapList.length?'（'+gapList.length+' 项）':'')+'</summary>'+(coverage?'<p>当前证据覆盖：'+E(coverage)+'，不代表17项维度均已完成。</p>':'')+(gapList.length?'<ul>'+gapList.map(x=>'<li>'+E(x)+'</li>').join("")+'</ul>':'<p>尚无已记录缺口，不代表所有维度均已验证。</p>')+(knowledge.length?'<p>知识依据：'+knowledge.map(x=>'<a href="/knowledge/manage?knowledge_no=K'+String(x).padStart(6,"0")+'">K'+String(x).padStart(6,"0")+'</a>').join(" · ")+'</p>':'')+'<div class="pd-links">'+(doc?'<a href="'+E(docHref)+'">原始分析档案</a>':'')+'<a href="'+E("/products/overview?"+new URLSearchParams({store:anchorQ.storeId,asin:anchorQ.asin,sku:anchorQ.sku||"",legacy:"1"})+"#product-ai")+'">查看分析进度与其他子体</a></div></details></section>';
  }catch{return '<section class="card"><h2>产品综合诊断</h2><p>诊断档案暂不可用，请刷新后重试。</p></section>'}
+}
+
+// Read only current admission generations and settled runs; never mix sibling evidence across runs.
+export async function loadP02EvidenceBasis(db,owner,q){
+ const direct=await selectedAdmission(db,owner,q);
+ const parentSelected=!direct&&!!q.parentAsin&&q.parentAsin===q.asin;
+ const a=direct||(parentSelected?await one(db,scopeCols+scopeSql+" AND a.owner_id=? AND a.customer_id=? AND a.store_id=? AND a.connection_name=? AND d.identity_type='child' AND d.parent_asin=? ORDER BY a.asin,a.id LIMIT 1",owner,q.customerId,q.storeId,q.connectionName,q.asin):null);
+ if(!a)return null;
+ const relatedParent=a.identity_type==="child"?a.parent_asin:"";
+ const mode=relatedParent&&(parentSelected||q.analysisScope==="parent")?"parent":"product";
+ const load=async(asin,kind)=>{
+  const g={owner_id:owner,connection_id:a.connection_id,customer_id:a.customer_id,store_id:a.store_id,group_asin:asin,group_type:kind};
+  const members=await getGroup(db,g);
+  if(!members.length||new Set(members.map(m=>m.asin)).size!==members.length||kind!=="parent"&&(members.length!==1||members[0].id!==a.id))return {members:[],rows:[],report:null};
+  const sig=await signature(members);
+  const r=await one(db,"SELECT id,state,created_at FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND group_asin=? AND group_type=? AND signature=? AND state IN ('complete','partial','failed') ORDER BY created_at DESC,rowid DESC LIMIT 1",...documentArgs(a,asin,kind),sig);
+  const doc=await one(db,"SELECT report_json,created_at FROM p02_analysis_documents WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND asin=? AND kind=? AND scope_signature=? ORDER BY created_at DESC,rowid DESC LIMIT 1",...documentArgs(a,asin,kind),sig);
+  let rows=[];
+  if(r){
+   const stored=await all(db,"SELECT admission_id,generation,asin,evidence_json FROM p02_diagnosis_members WHERE owner_id=? AND run_id=? AND state IN ('read','analyzed')",owner,r.id);
+   rows=members.map(m=>{const d=stored.find(x=>x.admission_id===m.id&&x.generation===m.generation&&x.asin===m.asin);const evidence=d?parse(d.evidence_json,{}):null;return evidence?.asin===m.asin?evidence:null}).filter(Boolean);
+  }
+  return {members,rows,report:doc?parse(doc.report_json,{}):null,at:r?.created_at||null};
+ };
+ const parent=relatedParent?await load(relatedParent,"parent"):null;
+ const product=mode==="product"?await load(a.asin,a.identity_type==="child"?"child":"single"):null;
+ const active=mode==="parent"?parent:product;
+ if(!active?.members.length)return null;
+ return {mode,parentSelected,parentAsin:relatedParent,active,role:parent?.report?.roles?.find(x=>x.asin===a.asin)||null};
 }

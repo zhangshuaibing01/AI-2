@@ -595,7 +595,7 @@ try {
     assert.match(searchAsin,/SKU-CHILD-BLACK/);
     assert.match(searchAsin,/SKU-CHILD-HK/);
     const childOverview=await (await req(childUrl,null,cookie)).text();
-    for(const marker of ['产品运营中心 · 当前产品','子体黑色','类型：子体','ASIN B0CHILD001','SKU SKU-CHILD-BLACK','FNSKU FNSKU-CHILD-BLACK','Parent ASIN B0PARENT01','产品档案 W05','新建计划 W06','竞品','运营总览','运营节奏与计划','市场需求','关键词与广告','价格与利润','库存与货件','运营记录','关联任务','当前运营阶段与目标','待制定','AI 运营判断','关联待办','运营进程','过去 · 实际运营','现在 · 生效与正在执行','未来 · 计划与候选']) assert.ok(childOverview.includes(marker),marker);
+    for(const marker of ['产品运营中心 · 当前产品','子体黑色','类型：子体','ASIN B0CHILD001','SKU SKU-CHILD-BLACK','FNSKU FNSKU-CHILD-BLACK','Parent ASIN B0PARENT01','产品档案 W05','新建计划 W06','竞品','产品经营分析','运营节奏与计划','市场需求','关键词与广告','价格与利润','库存与货件','运营记录','关联任务','当前运营阶段与目标','待制定','AI 运营判断','关联待办','运营进程','过去 · 实际运营','现在 · 生效与正在执行','未来 · 计划与候选']) assert.ok(childOverview.includes(marker),marker);
     assert.match(childOverview,new RegExp('href="/products/plan\\?'+childQuery.replace(/&/g,'&amp;')));
     assert.match(childOverview,/\/products\/overview\?store=6366&amp;asin=B0CHILD001&amp;sku=SKU-CHILD-BLACK&amp;archive=1&amp;tab=basic#w05-drawer/);
     const marketChild=await (await req('/products/market?'+childQuery,null,cookie)).text();
@@ -1428,7 +1428,7 @@ const p02Today=new Date().toISOString().slice(0,10);
       assert.match(p04Initial,/id="m4-overview"/);
       const tabHtml=compInitial.match(/<nav class="tabs" aria-label="产品运营页签">([\s\S]*?)<\/nav>/)[1];
       assert.match(tabHtml,/^<a aria-current="page" href="\/products\/competitors\?/);
-      assert.ok(tabHtml.indexOf('>竞品</a>') < tabHtml.indexOf('>运营总览</a>'));
+      assert.ok(tabHtml.indexOf('>竞品</a>') < tabHtml.indexOf('>产品经营分析</a>'));
       assert.match(tabHtml,/>市场需求<\/a>/);
 
       // W01 保存范围版本、相同定义不重复版本、修改生成 v2

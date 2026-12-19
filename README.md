@@ -12,7 +12,7 @@ AI-2 是独立的新线上软件项目，以本仓十二页设计作为开发基
 - [功能需求与业务规则](00_PROJECT/02_REQUIREMENTS.md)：十二页功能映射、统一业务对象、数据、AI、任务、知识与权限。
 - [开发方向、交付与验收](00_PROJECT/03_IMPLEMENTATION_AND_ACCEPTANCE.md)：读取及保存位置、开发路线、独立 Cloudflare 运行方向、验收标准。
 
-- [页面层级、导航与布局规范](00_PROJECT/04_PAGE_STRUCTURE_AND_LAYOUT.md)：明确六个一级模块、十二页归属、产品中心八页签、内部视图与共享框架。
+- [页面层级、导航与布局规范](00_PROJECT/04_PAGE_STRUCTURE_AND_LAYOUT.md)：明确六个一级模块、十二页归属、产品中心内部页签、内部视图与共享框架。
 
 资料读取顺序以 00_PROJECT/00_START_HERE.md 为准：先项目定位与需求，再页面层级布局，再逐页详细规范及原型，最后开发路线与验收和当前实际代码。以本仓文档及真实代码为依据独立建设。
 
@@ -26,7 +26,7 @@ AI-2 是独立的新线上软件项目，以本仓十二页设计作为开发基
 
 P01 阶段入口：[运营工作台详细建设规划](00_PROJECT/STAGES/P01_WORKSPACE.md)，完整详细规范保存在 [第01页 home-spec.md](00_PROJECT/STAGES/P01_WORKSPACE/home-spec.md)。
 
-P02 阶段入口：[运营总览详细建设规划](00_PROJECT/STAGES/P02_PRODUCT_OVERVIEW.md)，完整详细规范保存在 [第02页 product-spec.md](00_PROJECT/STAGES/P02_PRODUCT_OVERVIEW/product-spec.md)。
+P02 阶段入口：[产品经营分析详细建设规划](00_PROJECT/STAGES/P02_PRODUCT_OVERVIEW.md)，完整详细规范保存在 [第02页 product-spec.md](00_PROJECT/STAGES/P02_PRODUCT_OVERVIEW/product-spec.md)。
 
 P03 阶段入口：[运营节奏与计划详细建设规划](00_PROJECT/STAGES/P03_OPERATION_PLAN.md)，完整详细规范保存在 [第03页 calendar-spec.md](00_PROJECT/STAGES/P03_OPERATION_PLAN/calendar-spec.md)。
 
@@ -63,12 +63,12 @@ P14 阶段入口：[正式上线与生产验收规划](00_PROJECT/STAGES/P14_PRO
 | 一级导航 | 业务页面 |
 |---|---|
 | 运营工作台 | 01 运营工作台（登录默认首页） |
-| 产品运营中心 | 02 运营总览（默认）、03 运营节奏与计划、04 市场与竞品、05 关键词与广告、06 价格与利润、07 库存与货件、08 运营记录；另有关联任务页签（复用09） |
+| 产品运营中心 | 02 产品经营分析（默认，原运营总览）、产品综合诊断、03 运营节奏与计划、04 市场与竞品、05 关键词与广告、06 价格与利润、07 库存与货件、08 运营记录；另有关联任务页签（复用09） |
 | 任务与巡检中心 | 09 任务与巡检中心 |
 | 运营知识库 | 10 运营知识库 |
 | AI 智能中心 | 11 AI 智能中心 |
 | 软件对接中心 | 12 软件对接中心 |
 
-十二页是业务设计编号，不是十二个一级导航。02–08共享产品目录、产品身份及八个内部页签；09–12各自的内部视图同样归属本模块。正式导航以[页面层级规范](00_PROJECT/04_PAGE_STRUCTURE_AND_LAYOUT.md)为依据，原型编号选择器仅供设计预览。
+十二页是业务设计编号，不是十二个一级导航。02–08共享产品目录、产品身份及十一个内部页签；09–12各自的内部视图同样归属本模块。正式导航以[页面层级规范](00_PROJECT/04_PAGE_STRUCTURE_AND_LAYOUT.md)为依据，原型编号选择器仅供设计预览。
 
 以各页 Markdown 规范理解业务逻辑，HTML 和 SVG 作为交互及视觉参考，允许在保持业务目标的基础上优化。AI-2 后续独立开发、测试、配置及部署；生产 Worker、数据库、域名、凭证及自动部署配置均独立建设。实际 Cloudflare 资源、AI 和外部软件连接需另行配置验证。当前仅同步设计资产，不表示已开发或上线。

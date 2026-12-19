@@ -1,5 +1,6 @@
 import {listingFacts,loadMcpProfile,refreshMcpProfile,renderMcpProfileCard} from "./profile_mcp.mjs";
 import {loadArchiveCosts,renderArchiveCostSummary,renderArchiveCostPanel,PROFILE_COST_CSS} from "./profile_costs.mjs";
+import {renderP02EvidenceOverview} from "./p02_evidence_overview.mjs";
 import {runP02DiagnosisTick,renderP02Diagnosis,queueP02Analysis,renderP02Documents,renderP02Summary} from "./p02_diagnosis.mjs";
 import {AI_CAPABILITY_CSS,capabilityForAction,governedPrompt,renderCapabilities,saveCapability,saveAiRequestLimits,applyAiRequestLimits} from "./ai_capabilities.mjs";
 import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,prepareP02QuestionLogicTick,handleK00Action,K00_CSS} from "./k00.mjs";
@@ -76,7 +77,7 @@ const modules = [
       ["keyword-library", "关键词库"],
       [
         "overview",
-        "运营总览"
+        "产品经营分析"
       ],
       ["diagnostic-summary", "产品综合诊断"],
       [
@@ -2653,7 +2654,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       <div class="identity-actions"><a class="button-link" href="${escapeText(productHref(selected, url.pathname, {archive:1, tab:"basic"}) + "#w05-drawer")}">产品档案 W05</a><a class="button-link" href="${escapeText(productHref(selected, "/products/plan", {create:1}) + "#new-plan")}">新建计划 W06</a></div>
       ${["overview","diagnostic-summary","market","competitors","keyword-library"].includes(activeTab) ? `<details class="p02-mark-fold"><summary>${selectedMark ? "管理重点关注" : "设为重点运营产品"}</summary>${markBox}</details>` : markBox}
     </div>
-  </section>` : '<section class="product-identity card"><div class="identity-body"><h2>选择产品</h2><p>请从产品目录选择客户、店铺下的商品，查看产品运营总览与各专项页签。</p></section>';
+  </section>` : '<section class="product-identity card"><div class="identity-body"><h2>选择产品</h2><p>请从产品目录选择客户、店铺下的商品，查看产品经营分析与各专项页签。</p></section>';
 
   const directoryQuery = (url.searchParams.get("q") || "").trim().slice(0, 100);
   const directoryTag = (url.searchParams.get("tag") || "").trim().slice(0, 60);
@@ -2786,7 +2787,8 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       </div><p class="field-note">严格区分实际完成、正在执行、计划（待执行）、候选与复核节点；候选草稿不混入正式执行队列，预测影响未评估处如实标注。</p>`;
     } else processHtml = "<p>请选择产品查看过去、现在与未来运营进程。</p>";
     const processSection = `<section class="product-overview card" id="product-process"><div class="section-head"><h2>运营进程</h2></div>${processHtml}<p class="overview-links"><a href="${escapeText(selected ? productHref(selected, "/products/plan") : "/products/plan")}">进入运营节奏与计划（03）</a></p></section>`;
-    sections = `<div class="overview-grid">${stageSection}${aiSection}${relatedSection}${processSection}</div>`;
+    const evidencePage=await renderP02EvidenceOverview({db,owner,scope:planScope,product:selected,products,productHref,analysisScope:url.searchParams.get("analysis_scope")});
+    sections = evidencePage+`<details class="eo-maintenance" ${url.searchParams.get("legacy")==="1"?'open':''}><summary>运营管理与历史分析</summary><div><div class="overview-grid">${stageSection}${aiSection}${relatedSection}${processSection}</div></div></details>`;
   } else if (activeTab === "diagnostic-summary") {
     sections=selected?await renderP02Summary(db,owner,{customerId:scope.customer.id,storeId:selected.storeId,asin:selected.asin,parentAsin:selected.parentAsin,connectionName:scope.connectionName,sku:selected.sku,summaryScope:url.searchParams.get("diagnosis_scope")}):'<section class="card product-placeholder"><h2>产品综合诊断</h2><p>请从产品目录选择已准入商品，查看生命周期、经营状态与下一步运营方向。</p></section>';
   } else if (activeTab === "plan") {
@@ -2851,7 +2853,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       const href = productHref(selected, url.pathname, {[paramName]:paramValue}) + "#w12-drawer";
       return `<li><a href="${escapeText(href)}"><span class="status-tag small">${escapeText(node.badge)}</span><strong>${escapeText(node.title)}</strong></a><small>${escapeText(node.dateText)} · ${escapeText(node.detail)}</small></li>`;
     }).join("")}</ul>` : "<p>暂无实际操作记录。修改产品档案、推进人工任务或启用阶段目标后会在此留下记录。</p>";
-    sections = `<section class="product-overview card" id="product-records"><h2>运营记录</h2><p class="field-note">当前展示 AI-2 已记录的实际人工操作、任务日志与阶段变更；完整 P08 复盘评价、效果验证与知识经验尚未接入。</p>${selected ? pastList : "<p>请选择产品查看运营记录。</p>"}<p class="overview-links"><a href="${escapeText(selected ? productHref(selected, "/products/overview") : "/products/overview")}">返回运营总览</a> · <a href="${escapeText(selected ? productHref(selected, "/products/plan") : "/products/plan")}">进入运营节奏与计划</a></p></section>`;
+    sections = `<section class="product-overview card" id="product-records"><h2>运营记录</h2><p class="field-note">当前展示 AI-2 已记录的实际人工操作、任务日志与阶段变更；完整 P08 复盘评价、效果验证与知识经验尚未接入。</p>${selected ? pastList : "<p>请选择产品查看运营记录。</p>"}<p class="overview-links"><a href="${escapeText(selected ? productHref(selected, "/products/overview") : "/products/overview")}">返回产品经营分析</a> · <a href="${escapeText(selected ? productHref(selected, "/products/plan") : "/products/plan")}">进入运营节奏与计划</a></p></section>`;
   } else {
     const placeholderMeta = {
       market: ["市场与竞品", "P04 市场与竞品", "类目趋势、竞品样本、价格带与市场份额数据"],
