@@ -93,6 +93,35 @@ export async function refreshMcpProfile({db,owner,master,scope,open=icMcpOpen,cr
 }
 const fmtTime=v=>v?new Date(Number(v)*1000).toISOString().slice(0,16).replace('T',' ')+' UTC':'尚未获取';
 const amount=(v,c='USD')=>v===undefined||v===null?'未返回':`${c} ${Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4})}`;
+// Current, exact store/ASIN/SKU Listing facts only. Prefer the most recently
+// acquired valid value; fall back to W05's exact-SKU snapshot with its own timestamp.
+export function identityListingMetrics({live={},checkedAt=null,snapshot=null}={}){
+ const observations=[{facts:live||{},at:Number(checkedAt)||0,source:"领星 Listing 同步",archive:false}];
+ if(snapshot?.listing_at)observations.push({facts:snapshot.listing||{},at:Number(snapshot.listing_at),source:"W05 最近有效档案快照",archive:true});
+ observations.sort((a,b)=>b.at-a.at);
+ const number=(v)=>typeof v==="number"&&Number.isFinite(v);
+ const positive=v=>number(v)&&v>0;
+ const integer=v=>number(v)&&Number.isSafeInteger(v)&&v>=0;
+ const definitions=[
+  {key:"price",label:"当前售价",valid:positive,format:(v,f)=>({value:v.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}),unit:/^[A-Z]{3}$/.test(f.currency||"")?f.currency:"币种待核实"})},
+  {key:"rating",label:"评分",valid:v=>positive(v)&&v<=5,format:v=>({value:v.toLocaleString("en-US",{minimumFractionDigits:1,maximumFractionDigits:2}),unit:"/ 5"})},
+  {key:"reviews",label:"评论数",valid:integer,format:v=>({value:v.toLocaleString("en-US"),unit:"条"})},
+  {key:"bsr",label:"小类排名",valid:v=>integer(v)&&v>0,format:(v,f)=>({value:"#"+v.toLocaleString("en-US"),unit:"",category:f.small_category||""})}
+ ];
+ return definitions.map(d=>{
+  const found=observations.find(o=>d.valid(o.facts[d.key]));
+  return found?{key:d.key,label:d.label,...d.format(found.facts[d.key],found.facts),at:found.at,source:found.source,archive:found.archive}:{key:d.key,label:d.label,value:null,unit:"",at:0,source:"领星未返回有效字段",archive:false};
+ });
+}
+export function renderIdentityListingMetrics(options){
+ const metrics=identityListingMetrics(options),available=metrics.filter(m=>m.value!==null);
+ const stamp=v=>v?new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(new Date(v*1000))+"（北京时间）":"时间待核实";
+ const source=available.length?(available.some(m=>m.archive)?"领星 Listing · 含最近有效档案快照":"领星 Listing · "+stamp(Math.max(...available.map(m=>m.at)))):"领星 Listing 指标尚未获取";
+ return '<div class="identity-metrics" aria-label="当前商品指标">'+metrics.map(m=>{
+  const title=m.value===null?m.source:m.source+" · "+stamp(m.at)+(m.category?" · 小类："+m.category:"");
+  return '<div class="identity-metric" data-identity-metric="'+esc(m.key)+'" title="'+esc(title)+'"><span class="identity-metric-label">'+esc(m.label)+'</span><div class="identity-metric-number'+(m.value===null?' is-missing':'')+'"><strong>'+esc(m.value??"—")+'</strong>'+(m.unit?'<small>'+esc(m.unit)+'</small>':'')+'</div>'+(m.key==="bsr"&&m.category?'<span class="identity-metric-category" title="'+esc(m.category)+'">'+esc(m.category)+'</span>':'')+'</div>';
+ }).join("")+'<span class="identity-metric-source">'+esc(source)+'</span></div>';
+}
 export function renderMcpProfileCard({snapshot,product,action,basePath,tab='basic',lastChecked}){
  const live=product.listingFacts||{},stored=snapshot?.listing||{};const f=snapshot?.listing_at?stored:live;const fees=snapshot?.fees||{},nums=fees.amounts||{};const valid=!!snapshot?.fees_at&&!!fees.window;const status=snapshot?.status;
  const facts=[['外部商品名称',f.title],['FNSKU',f.fnsku],['Parent ASIN',f.parent_asin],['外部状态',f.status],['品牌',f.brand],['类目',f.category],['小类目',f.small_category],['变体属性',f.variation],['配送方式',f.fulfillment],['Listing 上架/创建日期',f.listing_date],['Listing 售价',f.price==null?null:amount(f.price,f.currency||'币种未返回')],['评分',f.rating],['评论数',f.reviews],['小类排名',f.bsr],['FBA 可售库存',f.fba_available]];

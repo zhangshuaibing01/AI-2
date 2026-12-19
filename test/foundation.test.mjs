@@ -3016,6 +3016,16 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     assert.match(ws,/B0CHILD002|P12 儿童杯/);
     assert.doesNotMatch(ws,/B0STAND003|P12 无父体商品/);
     const w05Query='store=6366&asin=B0CHILD002&sku=SKU-A';
+    const headerPage=await (await req('/products/overview?'+w05Query,null,cookie)).text();
+    const headerStart=headerPage.indexOf('<section class="product-identity card identity-compact"');
+    assert.ok(headerStart>=0);
+    const header=headerPage.slice(headerStart,headerPage.indexOf('</section>',headerStart));
+    assert.match(header,/data-identity-metric="price"[^]*?19\.99/);
+    assert.match(header,/data-identity-metric="rating"[^]*?4\.6/);
+    assert.match(header,/data-identity-metric="reviews"[^]*?120/);
+    assert.match(header,/data-identity-metric="bsr"[^]*?#999/);
+    assert.match(header,/人工已命名/);
+    assert.match(header,/产品档案 W05/);
     const w05Refresh=await worker.fetch(new Request(origin+'/products/profile-refresh?'+w05Query,{method:'POST',headers:{Origin:origin,Cookie:cookie,Accept:'application/json'},body:new URLSearchParams({return_path:'/products/overview',return_tab:'basic'})}),{DB,CONNECTION_MASTER_KEY:master});
     assert.equal(w05Refresh.status,200);const w05Body=await w05Refresh.json();assert.equal(w05Body.ok,true,w05Body.note);assert.match(w05Body.html,/USD -35.00/);assert.match(w05Body.html,/领星费用报表/);
     assert.equal(p12row("SELECT sku FROM w05_mcp_snapshots WHERE owner_id=1 AND connection_id=?",mainConn.id).sku,'SKU-A');

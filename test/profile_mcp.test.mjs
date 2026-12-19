@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {listingFacts,matchListing,skuFeeRequest,extractSkuFees,feeWindow,refreshMcpProfile,loadMcpProfile,renderMcpProfileCard} from '../src/profile_mcp.mjs';
+import {listingFacts,matchListing,skuFeeRequest,extractSkuFees,feeWindow,refreshMcpProfile,loadMcpProfile,renderMcpProfileCard,identityListingMetrics,renderIdentityListingMetrics} from '../src/profile_mcp.mjs';
 const scope={connectionName:'MCP',customerId:'10875965',storeId:'7',marketplaceId:'ATVPDKIKX0DER',asin:'B000000001',sku:'SKU-1'};
 const row={store_id:'7',marketplace_id:scope.marketplaceId,mid:'1',principal_uids:['10875965'],asin:scope.asin,msku:scope.sku,brand_name:'Brand <test>',item_name:'title',fnsku:'FN-1',parent_asin:'PARENT',status_text:'active',listing_price:15.2,currency_code:'USD',stars:4.5,reviews_num:0,afn_fulfillable_quantity:0,delivery_method:'AFN',small_rank:10,listing_cdate:'2026-01-12 02:00:00',password:'NO-RAW-SECRET'};
 const window=feeWindow(new Date('2026-12-18T12:00:00Z'));
@@ -44,4 +44,16 @@ test('Refresh persists only current authorized SKU, preserves old snapshot on re
  mode='fail';r=await refreshMcpProfile({db,owner:1,scope,master:'x',open,credentials});assert.equal(r.status,'failed');assert.equal(r.snapshot.listing.brand,'New Brand');
  const count=calls.length;r=await refreshMcpProfile({db,owner:1,scope:{...scope,sku:'UNAUTHORIZED'},master:'x',open,credentials});assert.equal(r.denied,true);assert.equal(calls.length,count);
  mode='revoke';r=await refreshMcpProfile({db,owner:1,scope,master:'x',open,credentials});assert.equal(r.denied,true);assert.equal(await loadMcpProfile(db,1,scope),null);assert.equal(sql.prepare('SELECT status FROM w05_mcp_snapshots').get().status,'failed');
+});
+
+test('Compact identity metrics display fresh exact SKU facts, preserve valid zero reviews and never fabricate missing rank',()=>{
+ const live=listingFacts(row);
+ const m=Object.fromEntries(identityListingMetrics({live,checkedAt:200,snapshot:{listing:{price:999,currency:'USD',reviews:12},listing_at:100}}).map(v=>[v.key,v]));
+ assert.equal(m.price.value,'15.20');assert.equal(m.price.unit,'USD');assert.equal(m.rating.value,'4.5');assert.equal(m.reviews.value,'0');assert.equal(m.bsr.value,'#10');assert.equal(m.price.archive,false);
+ const later=Object.fromEntries(identityListingMetrics({live,checkedAt:200,snapshot:{listing:{price:16,currency:'USD',reviews:12},listing_at:300}}).map(v=>[v.key,v]));
+ assert.equal(later.price.value,'16.00');assert.equal(later.price.archive,true);assert.equal(later.price.at,300);assert.equal(later.rating.at,200);
+ const missing=identityListingMetrics({live:{price:0,rating:0,reviews:0,bsr:-1}});
+ assert.deepEqual(missing.map(v=>v.value),[null,null,'0',null]);
+ assert.match(renderIdentityListingMetrics({live:{...live,small_category:'<x>'},checkedAt:200}),/&lt;x&gt;/);
+ assert.doesNotMatch(renderIdentityListingMetrics({live:{...live,small_category:'<x>'},checkedAt:200}),/<x>/);
 });

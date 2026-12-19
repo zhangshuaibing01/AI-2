@@ -1,4 +1,4 @@
-import {loadP02EvidenceBasis} from "./p02_diagnosis.mjs";
+import {loadP02EvidenceBasis,diagnosisWindows} from "./p02_diagnosis.mjs";
 import {parentMarketScope} from "./p04_competitors.mjs";
 import {parentKeywordScope,loadParentKeywords} from "./p05_parent_keywords.mjs";
 import {computeMarketModel,normalizePeriod} from "./market.mjs";
@@ -18,10 +18,24 @@ const lastCompletedMonth=()=>{
 };
 const verifiedValue=(p,key)=>p?.values?.[key]?.verified&&Number.isFinite(p.values[key].value)?p.values[key]:null;
 const thirty=d=>arr(d?.perfs).find(p=>p.window?.label==="近30天");
-const comparableAggregate=(rows,members,key)=>{
- if(rows.length!==members.length||!rows.length)return null;
- const ps=rows.map(thirty),vs=ps.map(p=>verifiedValue(p,key)),f=vs[0];
- if(!f||vs.some(v=>!v||v.field!==f.field||v.unit!==f.unit||v.currency!==f.currency)||ps.some(p=>p.window?.start!==ps[0].window.start||p.window?.end!==ps[0].window.end))return null;
+const SERIES_DAYS=[7,14,30,90,180];
+const seriesDays=value=>SERIES_DAYS.includes(Number(value))?Number(value):30;
+const selectedPerf=(d,days)=>arr(d?.perfs).find(p=>p.window?.label==="近"+days+"天");
+const validRange=(window,days)=>window&&/^\d{4}-\d{2}-\d{2}$/.test(window.start||"")&&/^\d{4}-\d{2}-\d{2}$/.test(window.end||"")&&(Date.parse(window.end)-Date.parse(window.start))/86400000===days-1;
+export function seriesPeriod(parent,requested,now=new Date()){
+ const days=seriesDays(requested),rows=arr(parent?.rows);
+ const windows=rows.map(r=>selectedPerf(r,days)?.window).filter(w=>validRange(w,days));
+ const unique=new Map(windows.map(w=>[w.start+"|"+w.end,w]));
+ const fallback=diagnosisWindows(parent?.at?new Date(parent.at*1000):now).find(w=>w.label==="近"+days+"天");
+ const comparable=unique.size<=1;
+ const window=unique.size===1?[...unique.values()][0]:fallback;
+ const status=!comparable?"归档区间不一致，待重新分析":unique.size===1?"归档统计区间":parent?.at?"归档目标区间 · 数据待获取":"目标统计区间 · 数据待获取";
+ return {days,window,comparable,status};
+}
+const comparableAggregate=(rows,members,key,selection)=>{
+ if(rows.length!==members.length||!rows.length||!selection.comparable)return null;
+ const ps=rows.map(d=>selectedPerf(d,selection.days)),vs=ps.map(p=>verifiedValue(p,key)),f=vs[0];
+ if(!f||vs.some(v=>!v||v.field!==f.field||v.unit!==f.unit||v.currency!==f.currency)||ps.some(p=>p?.window?.start!==selection.window.start||p?.window?.end!==selection.window.end))return null;
  if(["profit","ad_spend","revenue"].includes(key)&&!f.currency)return null;
  return {...f,value:vs.reduce((s,v)=>s+v.value,0),period:ps[0].window};
 };
@@ -42,7 +56,7 @@ const overviewCSS=`<style>
 .eo-market-head{display:flex;justify-content:space-between;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:10px}.eo-market-head h3{margin:0}.eo-year-nav{display:flex;gap:5px;flex-wrap:wrap;font-size:12px}.eo-year-nav a{color:#526d88;text-decoration:none;border:1px solid #dae4ef;background:#fff;padding:4px 9px;border-radius:5px}.eo-year-nav a[aria-current]{background:#e7f0fa;border-color:#abc4df;color:#235783;font-weight:650}.eo-market-tile{background:#fff;min-height:270px}.eo-market-tile .eo-tile-head{align-items:center}.eo-market-tile .eo-value{margin:10px 0 4px}.eo-market-tile .eo-tile-head h4{font-size:14px;color:#233e59}.eo-market-sub{color:#63788d;font-size:12px;line-height:1.45;margin:2px 0 9px}.eo-market-chart{width:100%;height:auto;display:block;margin:6px auto 10px}.eo-market-chart text{font-size:10px;font-family:system-ui,sans-serif;fill:#6b7e91}.eo-market-chart .gridline{stroke:#e2e9f0;stroke-dasharray:3 3;stroke-width:1}.eo-market-chart .trend-line{stroke:#2b659b;stroke-width:2.4;fill:none;stroke-linejoin:round;stroke-linecap:round}.eo-market-chart .trend-dot{fill:#2b659b;stroke:#fff;stroke-width:1.5}.eo-months{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;margin:9px 0 10px}.eo-month{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;min-height:43px;border-radius:5px;border:1px solid #e4eaf1;background:#f7faff;padding:5px 2px;gap:3px}.eo-month span{font-size:11px;color:#60758b}.eo-month strong{font-size:12px;font-variant-numeric:tabular-nums;color:#294e73;overflow-wrap:anywhere;max-width:100%;text-align:center}.eo-month.none strong{color:#94a2b1;font-weight:500}.eo-market-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:auto;padding-top:9px}.eo-market-actions form{margin:0!important;display:inline-flex}.eo-market-actions button{background:#fff!important;border:1px solid #bbcfdf!important;color:#285d93!important;padding:6px 9px!important;border-radius:6px!important;font-size:12px!important;font-weight:600;white-space:nowrap}.eo-market-actions button:disabled{opacity:.6}.eo-market-actions small{font-size:11px;color:#718398}.eo-market-result{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}.eo-market-result>div{background:#f5f8fc;padding:8px 10px;border-radius:6px;min-width:0}.eo-market-result span{font-size:11px;color:#63788d;display:block}.eo-market-result strong{display:block;font-size:17px;color:#315674;margin-top:4px;overflow-wrap:anywhere}.eo-market-label.high{color:#a14435}.eo-market-label.medium{color:#997121}.eo-market-label.low{color:#23724e}.eo-market-notice{background:#eff6fc;color:#345b7c;font-size:12px;padding:9px 12px;border-radius:7px;margin-bottom:10px}.eo-card-empty{margin:4px 0 8px;font-size:12px;color:#75879a}.eo-market-foot{font-size:11px!important;line-height:1.45!important;margin-top:5px!important}.eo-market-rule{margin:8px 0 0!important;border:0!important;padding:0!important;background:transparent!important;color:#526d88;font-size:11px!important}.eo-market-rule summary{cursor:pointer;color:#2d659e;font-size:12px}.eo-market-rule p{margin-top:5px!important}.eo-market .eo-tile{min-width:0}
 @container(max-width:1000px){.eo-market .eo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.eo-market .eo-market-tile:last-child{grid-column:1/-1}.eo-market .eo-market-result{grid-template-columns:repeat(4,minmax(0,1fr))}}@container(max-width:540px){.eo-market .eo-grid{grid-template-columns:1fr}.eo-market .eo-market-tile:last-child{grid-column:auto}.eo-market .eo-market-result{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .eo-structure{margin-top:16px;background:#f1f6fc;border:1px solid #dce7f3;border-radius:9px;padding:14px 16px}.eo-structure-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}.eo-structure h3{font-size:14px;color:#244a70;margin:0}.eo-structure p{margin:7px 0 0;color:#526b82;font-size:13px;line-height:1.65;overflow-wrap:anywhere}.eo-structure details{border:0!important;background:transparent!important;padding:0!important;margin:7px 0 0!important}.eo-structure summary{font-size:12px;color:#2d659e;cursor:pointer}.eo-roles{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.eo-roles span{background:#fff;border:1px solid #dce7f3;border-radius:5px;padding:4px 8px;font-size:12px;color:#405b76}
-.eo-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px}.eo-series{margin-top:18px}.eo-series .eo-tile{min-height:85px;background:#fff;padding:11px 12px}.eo-series .eo-value{font-size:19px;margin:8px 0 4px}.eo-series .eo-value.missing{font-size:15px}
+.eo-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px}.eo-series{margin-top:18px}.eo-series-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}.eo-series-head h3{margin:0!important}.eo-series-period{display:flex;flex-direction:column;gap:3px}.eo-series-range{font-size:12px;color:#60758b;line-height:1.5;font-variant-numeric:tabular-nums}.eo-series-range strong{font-weight:600;color:#375876}.eo-series-choices{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.eo-series-choices a{font-size:12px;color:#4d6b87;text-decoration:none;border:1px solid #dce6f0;background:#fff;border-radius:5px;padding:5px 9px;white-space:nowrap}.eo-series-choices a[aria-current]{background:#e7f0fa;border-color:#a8c0da;color:#245783;font-weight:650}.eo-series .eo-tile{min-height:85px;background:#fff;padding:11px 12px}.eo-series .eo-value{font-size:19px;margin:8px 0 4px}.eo-series .eo-value.missing{font-size:15px}
 .eo-analysis-action{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0!important}.eo-analysis-action button{background:#285d93!important;color:white!important;border:1px solid #285d93!important;border-radius:7px!important;padding:9px 13px!important;font-size:13px!important;font-weight:650;white-space:nowrap}.eo-analysis-action.parent-action button{background:#fff!important;color:#285d93!important;border-color:#bdd1e4!important}.eo-analysis-action button:disabled{opacity:.68;cursor:not-allowed}.eo-analysis-status{font-size:12px;color:#62788c;white-space:nowrap}.eo-analysis-status.success{color:#16724a}.eo-analysis-status.partial{color:#926213}.eo-analysis-status.error{color:#a63744}.eo-analysis-status.running{color:#285d93}.eo-refresh{color:#2b6399;font-size:12px;white-space:nowrap}.eo-page a:focus-visible,.eo-analysis-action button:focus-visible{outline:2px solid #447db7;outline-offset:2px}.eo-empty{color:#62788c;font-size:13px;line-height:1.6;padding:20px}
 @container(max-width:1100px){.eo-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.eo-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}@container(max-width:780px){.eo-grid,.eo-market .eo-grid,.eo-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.eo-panel{padding:15px}.eo-tile{min-height:100px;padding:12px}}@container(max-width:420px){.eo-grid,.eo-market .eo-grid,.eo-kpis{grid-template-columns:1fr}.eo-panel-head h2{font-size:17px}}
 </style>`;
@@ -72,7 +86,7 @@ async function marketEvidence(db,owner,scope,product,year){
  const keywords=keywordRows||[],competitors=competitorRows||[],observations=observationRows||[];
  const model=computeMarketModel({competitors,observations,period});
  const annual=await loadAnnualMarket({db,owner,scope,product,keywords,competitors,observations,window});
- return {annual,model,month,kScope:!!kScope,keywordRead:keywordRows!==null,competitorRead:competitorRows!==null,observationRead:observationRows!==null};
+ return {annual,model,month,competitors,observations,kScope:!!kScope,keywordRead:keywordRows!==null,competitorRead:competitorRows!==null,observationRead:observationRows!==null};
 }
 const monthLabel=month=>Number(month.slice(5))+"月";
 const compact=v=>v===null?"—":v>=1000000?fmt(v/10000)+"万":fmt(v);
@@ -127,9 +141,9 @@ async function childMetrics(db,owner,scope){
  const lastRank=new Map();for(const r of ranks)if(!lastRank.has(r.keyword_id))lastRank.set(r.keyword_id,r);
  return {ranked:[...lastRank.values()].filter(r=>r.natural_status==="ranked"||r.ad_status==="ranked").length,rankDate:ranks[0]?.observed_date||"",ad:aggregate,month};
 }
-export async function renderP02EvidenceOverview({db,owner,scope,product,productHref,basis:providedBasis,marketYear,marketNotice}){
+export async function renderP02EvidenceOverview({db,owner,scope,product,productHref,basis:providedBasis,marketYear,marketNotice,seriesDays:requestedSeriesDays}){
  if(!product)return overviewCSS+'<div class="eo-panel eo-empty">请从产品目录选择产品，查看经营分析。</div>';
- const href=(path,extra={})=>productHref(product,path,extra);
+ const href=(path,extra={})=>productHref(product,path,path==="/products/overview"?{...(marketYear?{market_year:marketYear}:{}),...(requestedSeriesDays?{series_days:seriesDays(requestedSeriesDays)}:{}),...extra}:extra);
  const basis=providedBasis===undefined?await loadP02OverviewBasis(db,owner,scope,product):providedBasis;
  if(!basis)return overviewCSS+'<div class="eo-panel eo-empty">当前对象未准入，或产品身份待核实。暂无可安全展示的经营数据。</div>';
  const hasParent=!!basis.parentAsin,parentSelected=basis.parentSelected,parent=basis.parentAsin;
@@ -139,9 +153,14 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
  let parentPanel="";
  if(hasParent){
   const members=arr(basis.parent?.members),rows=arr(basis.parent?.rows),report=basis.parent?.report,roles=arr(report?.roles);
-  const agSales=comparableAggregate(rows,members,"units"),agRevenue=comparableAggregate(rows,members,"revenue"),agProfit=comparableAggregate(rows,members,"profit"),agSpend=comparableAggregate(rows,members,"ad_spend");
-  const aggNote=agSales?.period?agSales.period.start+" 至 "+agSales.period.end:"缺少全部已准入子体的同口径数据";
-  const summary='<section class="eo-series eo-group"><h3>系列经营汇总</h3><div class="eo-kpis">'+card("销量",agSales?fmt(agSales.value)+" 件":"",aggNote)+card("销售额",money(agRevenue),agRevenue?"已准入子体同区间汇总":aggNote)+card("广告花费",money(agSpend),agSpend?"已准入子体同区间汇总":aggNote)+card("利润",money(agProfit),agProfit?"已准入子体同区间 · "+profitLabel(agProfit):"利润口径或子体数据待核实")+card("市场份额",market.model.ownShare.status==="ok"&&Number.isFinite(market.model.ownShare.share_pct)?fmt(market.model.ownShare.share_pct)+"%":"",market.model.ownShare.note,href("/products/market"))+'</div></section>';
+  const selection=seriesPeriod(basis.parent,requestedSeriesDays),range=selection.window;
+  const agSales=comparableAggregate(rows,members,"units",selection),agRevenue=comparableAggregate(rows,members,"revenue",selection),agProfit=comparableAggregate(rows,members,"profit",selection),agSpend=comparableAggregate(rows,members,"ad_spend",selection);
+  const model=selection.comparable?computeMarketModel({competitors:market.competitors,observations:market.observations,period:normalizePeriod(new URLSearchParams({period_mode:"custom",ps:range.start,pe:range.end}))}):null;
+  const share=model?.ownShare,shareUrl=href("/products/market",{period_mode:"custom",ps:range.start,pe:range.end});
+  const note=selection.comparable?"缺少全部已准入子体的同区间数据":"归档区间不一致，待重新分析";
+  const choices='<nav class="eo-series-choices" aria-label="系列经营汇总时间范围">'+SERIES_DAYS.map(days=>'<a '+(days===selection.days?'aria-current="page" ':'')+'href="'+E(href("/products/overview",{series_days:days}))+'#eo-series">近'+days+'天</a>').join("")+'</nav>';
+  const rangeLine=range.start+" 至 "+range.end;
+  const summary='<section class="eo-series eo-group" id="eo-series"><div class="eo-series-head"><div class="eo-series-period"><h3>系列经营汇总</h3><div class="eo-series-range"><strong>'+E(rangeLine)+'</strong> · '+selection.days+' 天 · 美西时间 · '+E(selection.status)+'</div></div>'+choices+'</div><div class="eo-kpis">'+card("销量",agSales?fmt(agSales.value)+" 件":"",agSales?"已准入子体同区间汇总":note)+card("销售额",money(agRevenue),agRevenue?"已准入子体同区间汇总":note)+card("广告花费",money(agSpend),agSpend?"已准入子体同区间汇总":note)+card("利润",money(agProfit),agProfit?"已准入子体同区间 · "+profitLabel(agProfit):"利润口径或子体数据待核实")+card("市场份额",share?.status==="ok"&&Number.isFinite(share.share_pct)?fmt(share.share_pct)+"%":"",share?.note||note,shareUrl)+'</div></section>';
   const roleCounts=new Map();
   for(const m of members){const r=roles.find(x=>x.asin===m.asin),role=r?.role&&r.role!=="待判定"?r.role:r?.candidate?"候选 · "+r.candidate:"待判定";roleCounts.set(role,(roleCounts.get(role)||0)+1)}
   const structure='<section class="eo-structure"><div class="eo-structure-head"><h3>父子体结构</h3><a href="'+E(href("/products/diagnostic-summary",{diagnosis_scope:"parent"}))+'">结构详情</a></div><p>'+members.length+' 个已准入子体'+(report?.structure?' · '+(roleCounts.get("待判定")||0)+' 个定位待判定':' · 结构分析待完成')+'</p>'+(roleCounts.size?'<div class="eo-roles">'+[...roleCounts].map(([key,count])=>'<span>'+E(key)+' · '+count+' 个</span>').join("")+'</div>':'')+(report?.structure?'<details><summary>查看结构结论</summary><p>'+E(report.structure)+'</p></details>':'')+'</section>';

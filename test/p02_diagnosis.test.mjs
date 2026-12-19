@@ -230,7 +230,7 @@ test("P02 summary route is registered and protected behind login",async()=>{
  sql.close();
 });
 
-import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction} from "../src/p02_evidence_overview.mjs";
+import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod} from "../src/p02_evidence_overview.mjs";
 test("P02 business evidence overview separates parent environmental data and structure from the 11 child dimensions",async()=>{
  const {sql,db}=fixture();
  sql.exec("UPDATE ic_discovered_products SET parent_asin='B0PARENT01'");
@@ -238,7 +238,7 @@ test("P02 business evidence overview separates parent environmental data and str
  const product={asin:q.asin,sku:q.sku,parentAsin:q.parentAsin,storeId:q.storeId};
  const productHref=(p,path,params={})=>path+"?"+new URLSearchParams({asin:p.asin,sku:p.sku,store:p.storeId,...params});
  const windows=diagnosisWindows(new Date("2026-12-18T12:00:00Z"));
- const collect=async(_db,a)=>{const perfs=windows.map((window,i)=>({id:a.asin+":PERF"+(i+1),window,values:{units:{field:"volume",value:a.asin.endsWith("1")?33:77,verified:true,unit:"件",currency:"USD"}}}));return {asin:a.asin,requested:12,perfs,evidence:perfs,gaps:[]}};
+ const collect=async(_db,a)=>{const perfs=windows.map((window,i)=>({id:a.asin+":PERF"+(i+1),window,values:{units:{field:"volume",value:window.label==="近7天"?(a.asin.endsWith("1")?10:20):(a.asin.endsWith("1")?33:77),verified:true,unit:"件",currency:"USD"}}}));return {asin:a.asin,requested:12,perfs,evidence:perfs,gaps:[]}};
  const call=async()=>({ok:true,data:{stage:"成长期",state:"正常",direction:"维持投入",structure:"真实父体结构",roles:[],evidence_ids:["B000000001:PERF1","B000000001:PERF2"],reason:"运营表现待补证"}});
  await queueP02Analysis(db,1,"a1","parent");
  for(let i=0;i<5;i++)await runP02DiagnosisTick(db,call,null,{collect,preflightIdle:false});
@@ -254,6 +254,19 @@ test("P02 business evidence overview separates parent environmental data and str
  assert.match(childPanel,/33 件/);
  assert.doesNotMatch(childPanel,/77 件|110 件|<h3>父子体结构|<h3>市场环境/);
  assert.match(child,/110 件/);
+ const seven=await renderP02EvidenceOverview({...args,seriesDays:"7"});
+ const sevenPanel=seven.slice(seven.indexOf('id="eo-series"'),seven.indexOf('<section class="eo-panel eo-child-panel">'));
+ const w7=windows.find(w=>w.label==="近7天");
+ assert.match(sevenPanel,/30 件/);assert.doesNotMatch(sevenPanel,/110 件/);
+ assert.ok(sevenPanel.includes(w7.start+" 至 "+w7.end));
+ assert.match(sevenPanel,/aria-current="page" href="[^"]*series_days=7/);
+ assert.ok(sevenPanel.includes("period_mode=custom&amp;ps="+w7.start+"&amp;pe="+w7.end));
+ for(const d of [7,14,30,90,180])assert.ok(sevenPanel.includes("近"+d+"天"));
+ assert.match(seven.slice(seven.indexOf('<section class="eo-panel eo-child-panel">')),/33 件/);
+ const fallback=seriesPeriod(null,7,new Date("2026-12-18T12:00:00Z"));
+ assert.deepEqual(fallback.window,w7);
+ const badWindow={...w7,start:"2026-12-01",end:"2026-12-07"};
+ assert.equal(seriesPeriod({rows:[{perfs:[{window:w7}]},{perfs:[{window:badWindow}]}]},7).comparable,false);
  assert.match(child,/<h3>父子体结构/);
  assert.doesNotMatch(child,/子体逐项分析|eo-head"|B000000002|B000000003/);
  const selectedBasis=await loadP02OverviewBasis(db,1,q,product);
