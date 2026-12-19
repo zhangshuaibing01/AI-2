@@ -22,6 +22,7 @@ test("price tile emphasizes price position and comparison, not bare Listing pric
  assert.match(html,/id="eo-price-competitiveness"/);assert.match(html,/价格偏高/);assert.match(html,/竞品中位价/);assert.match(html,/第 4 \/ 6 位/);assert.match(html,/\+19\.9%/);
  assert.match(html,/竞品价格分布/);assert.match(html,/单独展示，不混入排名/);assert.match(html,/update_child_price_competitiveness/);
  assert.match(priceCompetitionCard({data:get(25,{records:[],total:0}),href:p=>p}),/请先在竞品库录入/);
+ assert.match(priceCompetitionCard({data:get(24.99),href:p=>p}),/-0\.04%/);
 });
 const scope={connectionName:"MCP",customerId:"cust",storeId:"7",marketplaceId:"ATVPDKIKX0DER",asin:"B000000001",sku:"SKU"};
 const product={asin:scope.asin,parentAsin:"B0PARENT01",sku:scope.sku};
