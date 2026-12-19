@@ -1,4 +1,5 @@
-import {renderApifyTestCard, validateApifyListing} from "./apify_listing.mjs";
+import {APIFY_LISTING_PATH,APIFY_ACTIVE} from "./apify_listing.mjs";
+import {saveApifyConfig,startListingBatch,loadListingWorkspace,renderListingWorkspace} from "./apify_listing_workspace.mjs";
 import {listingFacts,loadMcpProfile,refreshMcpProfile,renderMcpProfileCard,renderIdentityListingMetrics} from "./profile_mcp.mjs";
 import {loadArchiveCosts,renderArchiveCostSummary,renderArchiveCostPanel,PROFILE_COST_CSS} from "./profile_costs.mjs";
 import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod,dailySalesChart} from "./p02_evidence_overview.mjs";
@@ -78,6 +79,7 @@ const modules = [
     [
       ["competitors", "竞品"],
       ["keyword-library", "关键词库"],
+      ["listing", "Listing 优化"],
       [
         "overview",
         "产品经营分析"
@@ -3419,11 +3421,10 @@ async function handleIntegrationPost(request, stmt, owner, master, url, db) {
   if (!(request.headers.get("content-type") || "").startsWith("application/x-www-form-urlencoded")) return reply("表单格式无效", 415);
   const form = new URLSearchParams(await request.text());
   const action = String(form.get("action") || "").trim();
-  if (url.pathname === "/integrations/connections" && action === "apify_listing_test") {
-    let result=null,error="";
-    try {result=await validateApifyListing({token:form.get("apify_token"),asin:form.get("asin"),market:form.get("market")});}
-    catch(e){error=e?.message||"Apify 详情验证失败。";}
-    return reply(application(views.get("/integrations/connections"),'<section class="p12-window"><h2>Apify 数据源验证</h2><p><a href="/integrations/connections">返回软件接入</a></p>'+renderApifyTestCard(result,error)+'</section>',isNavCollapsed(request),url.pathname),error?400:200,{"Cache-Control":"no-store"});
+  if (url.pathname === "/integrations/connections" && action === "apify_save_config") {
+    try {await saveApifyConfig(db,owner,master,form.get("apify_token"));}
+    catch(e){return renderIntegrationRoute(request,url,stmt,owner,master,db,e?.message||"Apify 凭证验证失败。","","",400);}
+    return redirect("/integrations/connections?p12_msg="+encodeURIComponent("Apify 凭证已验证并加密保存。可前往 Listing 优化页批量采集。"));
   }
   if (url.pathname === "/integrations/connections" && !action) {
     const legacy = await handleLegacyConnection(db, owner, master, form);
@@ -3605,7 +3606,7 @@ async function handle(request, db, master, browser, searchKey="", ctx) {
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
   const integrationPaths = ["/integrations","/integrations/connections","/integrations/stores","/integrations/mapping","/integrations/permissions","/integrations/history"];
-  if ((request.method==="POST" && ["/products/overview","/products/plan","/products/market","/products/competitors","/products/keyword-library","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/profile-refresh","/products/diagnosis","/products/diagnosis-status","/products/data-refresh-status","/products/daily-sales-status","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/ai/capabilities","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/questions","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings" || path==="/products/daily-sales-status"))) {
+  if ((request.method==="POST" && ["/products/overview","/products/plan","/products/market","/products/competitors","/products/keyword-library","/products/listing","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/profile-refresh","/products/diagnosis","/products/diagnosis-status","/products/data-refresh-status","/products/daily-sales-status","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/ai/capabilities","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/questions","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings" || path==="/products/daily-sales-status"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));
@@ -3691,6 +3692,24 @@ async function handle(request, db, master, browser, searchKey="", ctx) {
       const id=url.searchParams.get("id")||"";
       const status=await readP02DataRefreshStatus(db,session.admin_id,id);
       return new Response(JSON.stringify(status||{active:false,state:"unavailable",note:"任务状态或授权已变化"}),{status:status?200:404,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
+    }
+    if (path===APIFY_LISTING_PATH) {
+      let error="", status=200,formInput=null;
+      if(request.method==="POST"){
+        if(request.headers.get("Origin")!==url.origin)return reply("请求来源无效",403);
+        if(!request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded"))return reply("表单格式无效",415);
+        const form=new URLSearchParams(await request.text());
+        if(form.get("action")!=="start")return reply("请求无效",400);
+        try{const id=await startListingBatch(db,session.admin_id,master,form);return redirect(APIFY_LISTING_PATH+"?batch="+encodeURIComponent(id));}
+        catch(e){error=e?.message||"未能启动采集。";status=400;formInput={asins:String(form.get("asins")||"").slice(0,3000),market:form.get("market")};}
+      }
+      const data=await loadListingWorkspace(db,session.admin_id,master,url);
+      const nonce=crypto.randomUUID();
+      const polling=data.batch&&APIFY_ACTIVE.includes(data.batch.status);
+      const script=polling?`<script nonce="${nonce}">setTimeout(()=>location.reload(),6000);</script>`:"";
+      const response=reply(application(views.get(path),renderListingWorkspace({...data,formInput},error)+script,navCollapsed,path),status);
+      if(script)response.headers.set("Content-Security-Policy",response.headers.get("Content-Security-Policy")+"; script-src 'nonce-"+nonce+"'");
+      return response;
     }
     if ((get || request.method==="POST") && views.get(path)?.module==="products") return productWorkspace(request,stmt,session.admin_id,master,url,views.get(path),navCollapsed,db,ctx);
     if (get && path==="/workspace") return renderWorkspace(request, stmt, session.admin_id, master, url);

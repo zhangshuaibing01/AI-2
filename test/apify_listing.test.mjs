@@ -1,42 +1,86 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {validateApifyListing,normalizeApifyListing,renderApifyTestCard} from "../src/apify_listing.mjs";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {parseApifyAsins,verifyApifyToken,startApifyRun,normalizeApifyListing,renderApifyConfigCard} from "../src/apify_listing.mjs";
+import {saveApifyConfig,getApifyConfig,startListingBatch,loadListingWorkspace,renderListingWorkspace,refreshListingBatch} from "../src/apify_listing_workspace.mjs";
 const TOKEN="apify_api_fake_token_12345";
 const product={status:"ok",asin:"B012345678",marketplace:"amazon.co.jp",title:"<script>example</script>",bullets:["first"],description:"Long description",specs:{size:"L"},parent_asin:"B012345679",variants:[{asin:"B012345678"}],category_path:["A","B"],category_nodes:["1","2"],aplus_text:"A+ original",aplus_images:["https://example.test/image.jpg"],top_reviews:[{title:"Review",text:"Body",author:"not needed"}]};
-test("single ASIN reads account then fixed actor with strict cap and bearer",async()=>{
+const fixture=()=>{
+ const sqlite=new DatabaseSync(":memory:");
+ sqlite.exec(readFileSync(new URL("../migrations/0001_admin.sql",import.meta.url),"utf8"));
+ sqlite.exec(readFileSync(new URL("../migrations/0041_apify_listing_batches.sql",import.meta.url),"utf8"));
+ sqlite.exec("INSERT INTO admin(id) VALUES(1)");
+ const db={prepare(sql){return {bind(...args){const s=sqlite.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){sqlite.exec("BEGIN");try{const r=stmts.map(s=>s.run());sqlite.exec("COMMIT");return r;}catch(e){sqlite.exec("ROLLBACK");throw e;}}};
+ return {sqlite,db,master:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")};
+};
+test("parses multiple ASINs and de-duplicates, rejects invalid and over-limit",()=>{
+ assert.deepEqual(parseApifyAsins("b012345678, B012345679\nB012345678；B012345670"),["B012345678","B012345679","B012345670"]);
+ assert.throws(()=>parseApifyAsins("https://example.test/product"),/格式不正确/);
+ assert.throws(()=>parseApifyAsins(Array.from({length:51},(_,i)=>"B"+String(i).padStart(9,"0")).join(" ")),/最多 50/);
+});
+test("separate account verification and fixed batched actor call, no extra variants",async()=>{
  const calls=[];
- const result=await validateApifyListing({token:TOKEN,asin:"b012345678",market:"JP"},async (url,opts)=>{
-   calls.push([url,opts]);
-   return Response.json(calls.length===1?{data:{id:"test-user",email:"do-not-expose"}}:[product]);
- });
- assert.equal(calls.length,2);
+ const request=async(url,opts)=>{calls.push([url,opts]);return Response.json(calls.length===1?{data:{id:"test-user",email:"do-not-expose"}}:{data:{id:"run-1"}});};
+ assert.equal(await verifyApifyToken(TOKEN,request),"test-user");
+ const run=await startApifyRun(TOKEN,"JP",["B012345678","B012345679"],request);
+ assert.equal(run.id,"run-1");
  assert.equal(calls[0][0],"https://api.apify.com/v2/users/me");
- assert.equal(calls[0][1].headers.Authorization,"Bearer "+TOKEN);
- const [url,opts]=calls[1]; const parsed=new URL(url);
- assert.equal(parsed.hostname,"api.apify.com");
- assert.equal(parsed.searchParams.get("maxTotalChargeUsd"),"0.01");
- assert.equal(parsed.searchParams.get("restartOnError"),"false");
+ const [url,opts]=calls[1], parsed=new URL(url);
+ assert.equal(parsed.pathname,"/v2/actors/hyperbach~amazon-product-details-scraper/runs");
+ assert.equal(parsed.searchParams.get("maxTotalChargeUsd"),"0.02");
+ assert.equal(opts.headers.Authorization,"Bearer "+TOKEN);
  assert.equal(opts.redirect,"error");
- assert.deepEqual(JSON.parse(opts.body),{products:["B012345678"],marketplace:"co.jp",marketplaces:[],maxItems:1,maxVariantsPerProduct:0,includeSellerDetails:false});
+ assert.deepEqual(JSON.parse(opts.body),{products:["B012345678","B012345679"],marketplace:"co.jp",marketplaces:[],maxItems:2,maxVariantsPerProduct:0,includeSellerDetails:false});
+});
+test("normalizes strict identity and data gaps without author or unconfirmed QA",()=>{
+ const result=normalizeApifyListing([product],"B012345678","JP");
  assert.equal(result.fields.find(f=>f.key==="aplus_text").status,"returned");
  assert.equal(result.fields.find(f=>f.key==="qa").status,"unsupported");
  assert.equal(result.fields.find(f=>f.key==="brand_story_text").status,"missing");
- assert.equal(JSON.stringify(result).includes("do-not-expose"),false);
  assert.equal(JSON.stringify(result).includes("not needed"),false);
- const html=renderApifyTestCard(result);
- assert.ok(html.includes("&lt;script&gt;example&lt;/script&gt;"));
- assert.equal(html.includes(TOKEN),false);
-});
-test("rejects wrong identity, failed rows, invalid input and invalid authentication",async()=>{
  assert.throws(()=>normalizeApifyListing([product],"B012345678","US"),/完全一致/);
- assert.throws(()=>normalizeApifyListing([{...product,status:"failed"}],"B012345678","JP"),/完全一致/);
- let called=0;
- await assert.rejects(validateApifyListing({token:TOKEN,asin:"https://bad.invalid",market:"JP"},()=>{called++;}),/10 位/);
- assert.equal(called,0);
- await assert.rejects(validateApifyListing({token:TOKEN,asin:"B012345678",market:"JP"},async()=>{called++;return Response.json({error:{message:TOKEN}},{status:401})}),/凭证无效/);
- assert.equal(called,1);
+ assert.throws(()=>normalizeApifyListing([{...product,title:""}],"B012345678","JP"),/没有标题/);
 });
-test("malformed actor replies and empty titles do not pass validation",()=>{
- assert.throws(()=>normalizeApifyListing({}, "B012345678","JP"),/格式错误/);
- assert.throws(()=>normalizeApifyListing([{...product,title:""}], "B012345678","JP"),/没有标题/);
+test("encrypted config, no ASIN on connection card, asynchronous batch partial results and owner isolation",async()=>{
+ const {db,sqlite,master}=fixture(); const calls=[];
+ const req=async(url,opts)=>{
+   calls.push([url,opts]);
+   if(url.endsWith("users/me"))return Response.json({data:{id:"account1"}});
+   if(url.includes("/actors/"))return Response.json({data:{id:"remote1"}});
+   if(url.includes("/actor-runs/"))return Response.json({data:{id:"remote1",userId:"account1",status:"SUCCEEDED",defaultDatasetId:"dataset1",usageTotalUsd:0.005}});
+   return Response.json([product,{...product,asin:"B012345679",status:"failed"}]);
+ };
+ await saveApifyConfig(db,1,master,TOKEN,req);
+ assert.equal(calls.length,1);
+ const stored=sqlite.prepare("SELECT * FROM apify_listing_config").get();
+ assert.ok(stored.encrypted_config&&!stored.encrypted_config.includes(TOKEN));
+ const config=await getApifyConfig(db,1);
+ assert.ok(config.masked_hint);
+ const card=renderApifyConfigCard(config);assert.doesNotMatch(card,/name="asin"|name="market"/);assert.ok(!card.includes(TOKEN));
+ const id=await startListingBatch(db,1,master,new URLSearchParams({market:"JP",asins:"B012345678\nB012345679"}),req);
+ assert.equal(calls.length,2);
+ assert.equal(sqlite.prepare("SELECT count(*) n FROM apify_listing_items WHERE status='pending'").get().n,2);
+ await assert.rejects(startListingBatch(db,1,master,new URLSearchParams({market:"JP",asins:"B012345670"}),req),/已有批次/);
+ await assert.rejects(saveApifyConfig(db,1,master,TOKEN,req),/尚未结束/);
+ let data=await loadListingWorkspace(db,1,master,new URL("https://ai-2.test/products/listing?batch="+id),req);
+ assert.equal(data.batch.status,"partial");
+ assert.deepEqual(data.items.map(x=>[x.asin,x.status]),[["B012345678","returned"],["B012345679","failed"]]);
+ const html=renderListingWorkspace(data);assert.match(html,/&lt;script&gt;example&lt;\/script&gt;/);assert.match(html,/Long description/);assert.match(html,/未确认支持/);assert.ok(!html.includes(TOKEN));
+ const other=await loadListingWorkspace(db,2,master,new URL("https://ai-2.test/products/listing?batch="+id),req);
+ assert.equal(other.batch,null);assert.deepEqual(other.items,[]);
+ assert.equal(calls.length,4);
+ assert.equal(await refreshListingBatch(db,2,master,id,req),null);
+});
+test("failed verify never sends actor run and preserves existing credential; unknown start is not retried",async()=>{
+ const {db,sqlite,master}=fixture();
+ await saveApifyConfig(db,1,master,TOKEN,async()=>Response.json({data:{id:"account1"}}));
+ const old=sqlite.prepare("SELECT encrypted_config FROM apify_listing_config").get().encrypted_config;
+ await assert.rejects(saveApifyConfig(db,1,master,TOKEN+"new",async()=>Response.json({error:{message:TOKEN}},{status:401})),/凭证无效/);
+ assert.equal(sqlite.prepare("SELECT encrypted_config FROM apify_listing_config").get().encrypted_config,old);
+ let called=0;
+ const id=await startListingBatch(db,1,master,new URLSearchParams({market:"JP",asins:"B012345678"}),async()=>{called++;throw Error("network")});
+ assert.equal(called,1);
+ assert.equal((await refreshListingBatch(db,1,master,id,()=>{called++;})).status,"unknown");
+ assert.equal(called,1);
 });

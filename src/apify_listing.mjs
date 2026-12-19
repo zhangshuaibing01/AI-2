@@ -1,6 +1,5 @@
-// Stage 1: read-only, bounded real-source validation. No credential or product data persistence.
+// Apify read-only source, explicit batched listing collection.
 export const APIFY_ACTOR = "hyperbach~amazon-product-details-scraper";
-export const APIFY_TEST_CHARGE_USD = 0.01;
 export const APIFY_MARKETS = {US:"com",UK:"co.uk",JP:"co.jp",DE:"de",FR:"fr",IT:"it",ES:"es",CA:"ca",AU:"com.au",IN:"in",MX:"com.mx",BR:"com.br",NL:"nl",SE:"se",PL:"pl",SG:"sg",AE:"ae",SA:"sa",TR:"com.tr",EG:"eg",BE:"com.be"};
 const escape = v => String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const available = v => v!==null && v!==undefined && (typeof v==="string"?!!v.trim():Array.isArray(v)?v.length>0:typeof v==="object"?Object.keys(v).length>0:true);
@@ -33,31 +32,72 @@ export function normalizeApifyListing(rows, asin, market) {
   if(!available(row.title))throw Error("返回商品没有标题，不能认定为有效详情。");
   return {asin,market,domain,source:"Apify / Hyperbach",scrapedAt:typeof row.scraped_at==="string"?row.scraped_at:null,fields};
 }
-export async function validateApifyListing({token,asin,market}, request=fetch) {
-  token=String(token||"").trim();asin=String(asin||"").trim().toUpperCase();market=String(market||"").trim().toUpperCase();
-  if(!/^apify_api_[A-Za-z0-9_-]{10,200}$/.test(token))throw Error("请填写有效的 Apify API token。");
-  if(!/^[A-Z0-9]{10}$/.test(asin))throw Error("请输入 10 位有效 ASIN（不接受 URL 或多个 ASIN）。");
-  if(!Object.hasOwn(APIFY_MARKETS,market))throw Error("请选择有效站点。");
-  const headers={Authorization:"Bearer "+token, "Content-Type":"application/json","Accept":"application/json"};
-  async function call(url, options) {
-    let res;
-    try {res=await request(url,{...options,headers,redirect:"error",signal:AbortSignal.timeout(70000)});} catch {throw Error("Apify 请求超时或网络异常；请先在 Apify 控制台核查运行记录，不要连续重试。");}
-    if(!res.ok)throw Error(res.status===401||res.status===403?"Apify 凭证无效或权限不足。":res.status===402||res.status===429?"Apify 额度不足或请求受限。":"Apify 返回 HTTP "+res.status+"，未获得可验收的数据。");
-    try{return await res.json();}catch{throw Error("Apify 返回非 JSON 数据。");}
-  }
-  // Verify account without starting an Actor. Do not retain or return any user account data.
-  const account=await call("https://api.apify.com/v2/users/me",{method:"GET"});
-  if(!account?.data?.id)throw Error("Apify 账号认证尚未验证。");
-  const url=new URL("https://api.apify.com/v2/actors/"+APIFY_ACTOR+"/run-sync-get-dataset-items");
-  url.searchParams.set("maxTotalChargeUsd",String(APIFY_TEST_CHARGE_USD));
-  url.searchParams.set("timeout","60");
-  url.searchParams.set("restartOnError","false");
-  const rows=await call(url.toString(),{method:"POST",body:JSON.stringify({products:[asin],marketplace:APIFY_MARKETS[market],marketplaces:[],maxItems:1,maxVariantsPerProduct:0,includeSellerDetails:false})});
-  return normalizeApifyListing(rows,asin,market);
+
+export const APIFY_BATCH_MAX=50;
+export const APIFY_ROW_CAP_USD=0.01;
+export const APIFY_LISTING_PATH="/products/listing";
+export const APIFY_ACTIVE=["starting","running"];
+export function parseApifyAsins(value) {
+  const input=String(value||"").trim();
+  if(input.length>3000)throw Error("输入内容过长，请分批采集。");
+  const values=[...new Set(input.toUpperCase().split(/[\s,，;；、]+/).filter(Boolean))];
+  if(!values.length)throw Error("请输入至少一个竞品 ASIN。");
+  if(values.length>APIFY_BATCH_MAX)throw Error("每批最多 "+APIFY_BATCH_MAX+" 个不同 ASIN，请分批输入。");
+  const bad=values.filter(a=>!(/^[A-Z0-9]{10}$/).test(a));
+  if(bad.length)throw Error("ASIN 格式不正确："+bad.slice(0,3).join("、")+"；请填写 10 位 ASIN，不要填写网址。");
+  return values;
 }
-export function renderApifyTestCard(result=null,error="") {
-  const option=Object.entries(APIFY_MARKETS).map(([k,v])=>`<option value="${k}"${result?.market===k?" selected":""}>${k} · amazon.${v}</option>`).join("");
-  const message=error?`<p class="m5-alert error" role="alert">${escape(error)}</p>`:"";
-  const validation=result?`<section class="p12-window" style="margin-top:12px"><h3>商品详情验证 · ${escape(result.asin)} · ${escape(result.domain)}</h3><p>来源：${escape(result.source)} · 获取时间：${escape(result.scrapedAt||"上游未提供")}。返回字段不代表已经独立核对准确性；未返回不代表商品页面必然没有内容。</p><div class="p12-table-wrap"><table class="m5-table"><thead><tr><th>字段</th><th>真实返回状态</th><th>内容</th></tr></thead><tbody>${result.fields.map(f=>`<tr><td>${escape(f.label)}</td><td>${f.status==="returned"?"已返回":f.status==="unsupported"?"当前接口未确认支持":"未返回"}</td><td><details><summary>查看内容</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;max-height:300px;overflow:auto">${escape(f.value===null?"—":typeof f.value==="string"?f.value:JSON.stringify(f.value,null,2))}</pre></details></td></tr>`).join("")}</tbody></table></div></section>`:"";
-  return `<section class="p12-connect-card"><h3>Apify · 竞品商品详情验证</h3><p class="p12-mini">仅单个 ASIN 只读验证。一次运行费用上限 $0.01；不自动重试、不批量采集。API token 只用于本次请求，不写入数据库、链接或日志。</p><p><a href="https://console.apify.com/settings/integrations" target="_blank" rel="noopener noreferrer">获取 Apify API token</a></p>${message}<form method="post" action="/integrations/connections" autocomplete="off" class="m5-form"><input type="hidden" name="action" value="apify_listing_test"><div class="p12-connect-fields"><label>API token<input name="apify_token" required type="password" maxlength="220" autocomplete="new-password"></label><label>站点<select name="market">${option}</select></label><label>竞品 ASIN<input name="asin" required maxlength="10" pattern="[A-Za-z0-9]{10}" value="${escape(result?.asin||"")}" autocomplete="off"></label></div><button type="submit" class="primary">验证并获取商品详情（单次限额 $0.01）</button></form>${validation}</section>`;
+function checkedToken(token) {
+  token=String(token||"").trim();
+  if(!/^apify_api_[A-Za-z0-9_-]{10,200}$/.test(token))throw Error("请填写有效的 Apify API token。");
+  return token;
+}
+export async function apifyRequest(token,path,options={},request=fetch) {
+  const url=new URL("https://api.apify.com/v2/"+path);
+  if(url.origin!=="https://api.apify.com"||!url.pathname.startsWith("/v2/"))throw Error("数据源地址无效。");
+  const headers={Authorization:"Bearer "+checkedToken(token),"Content-Type":"application/json","Accept":"application/json"};
+  let res;
+  try {res=await request(url.toString(),{...options,headers,redirect:"error",signal:AbortSignal.timeout(25000)});}
+  catch {throw Error("Apify 网络异常或超时，请检查 Apify 控制台运行记录，不要连续重试。");}
+  if(!res.ok)throw Error(res.status===401||res.status===403?"Apify 凭证无效或权限不足。":res.status===402||res.status===429?"Apify 额度不足或请求受限。":"Apify 返回 HTTP "+res.status+"，请检查控制台。");
+  try {
+    const length=Number(res.headers.get("content-length")||0);
+    if(length>12000000)throw Error("size");
+    const text=await res.text();
+    if(text.length>12000000)throw Error("size");
+    return JSON.parse(text);
+  }catch{throw Error("Apify 返回的数据格式不正确或数据过大。");}
+}
+const idPattern=/^[A-Za-z0-9_-]{1,100}$/;
+export async function verifyApifyToken(token,request=fetch) {
+  const response=await apifyRequest(token,"users/me",{method:"GET"},request);
+  if(!idPattern.test(String(response?.data?.id||"")))throw Error("Apify 账号认证尚未验证。");
+  return String(response.data.id);
+}
+export async function startApifyRun(token,market,asins,request=fetch) {
+  if(!Object.hasOwn(APIFY_MARKETS,market))throw Error("请选择正确的亚马逊站点。");
+  asins=parseApifyAsins(asins.join(" "));
+  const q=new URLSearchParams({maxTotalChargeUsd:(asins.length*APIFY_ROW_CAP_USD).toFixed(2),timeout:"300",restartOnError:"false",waitForFinish:"0"});
+  const body={products:asins,marketplace:APIFY_MARKETS[market],marketplaces:[],maxItems:asins.length,maxVariantsPerProduct:0,includeSellerDetails:false};
+  const response=await apifyRequest(token,"actors/"+APIFY_ACTOR+"/runs?"+q,{method:"POST",body:JSON.stringify(body)},request);
+  if(!idPattern.test(String(response?.data?.id||"")))throw Error("Apify 未返回有效运行 ID，请先核查控制台。");
+  return response.data;
+}
+export async function getApifyRun(token,id,request=fetch) {
+  if(!idPattern.test(id))throw Error("运行 ID 无效。");
+  const response=await apifyRequest(token,"actor-runs/"+encodeURIComponent(id),{method:"GET"},request);
+  if(response?.data?.id!==id)throw Error("运行身份不一致，未采纳结果。");
+  return response.data;
+}
+export async function getApifyItems(token,id,limit,request=fetch) {
+  if(!idPattern.test(id)||!Number.isInteger(limit)||limit<1||limit>APIFY_BATCH_MAX)throw Error("数据集参数无效。");
+  const rows=await apifyRequest(token,"datasets/"+encodeURIComponent(id)+"/items?format=json&limit="+limit,{method:"GET"},request);
+  if(!Array.isArray(rows))throw Error("数据集格式不正确。");
+  return rows;
+}
+
+export function renderApifyConfigCard(config=null,error="") {
+  const connected=!!config?.verified_at;
+  const hint=connected?"已验证并加密保存 · "+escape(config.masked_hint||"••••"):"未连接";
+  return `<section class="p12-connect-card"><h3>Apify · 竞品商品详情</h3><p class="p12-mini"><strong>${hint}</strong></p><p class="p12-mini">这里只负责连接与凭证验证，不采集 ASIN、不启动付费运行。Token 由服务器加密保存，不在页面回显。</p><p><a href="https://console.apify.com/settings/integrations" target="_blank" rel="noopener noreferrer">获取 Apify API token</a> · <a href="${APIFY_LISTING_PATH}">打开 Listing 优化页面</a></p>${error?`<p class="m5-alert error" role="alert">${escape(error)}</p>`:""}<form method="post" action="/integrations/connections" autocomplete="off" class="m5-form"><input type="hidden" name="action" value="apify_save_config"><div class="p12-connect-fields"><label>API token<input name="apify_token" required type="password" maxlength="220" autocomplete="new-password" placeholder="${connected?"输入新 Token 以替换":"粘贴 Apify Token"}"></label></div><button type="submit" class="primary">${connected?"验证并替换凭证":"验证并保存凭证"}</button></form></section>`;
 }

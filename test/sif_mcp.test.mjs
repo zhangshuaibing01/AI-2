@@ -28,7 +28,7 @@ function fakeFetch(t, {rejectKey="",tools}={}) {
 function makeDb() {
   const sqlite=new DatabaseSync(":memory:");
   sqlite.exec("PRAGMA foreign_keys=ON");
-  for(const path of ["0001_admin.sql","0003_connections.sql","0017_p12_integration_center.sql"]) sqlite.exec(readFileSync(new URL("../migrations/"+path,import.meta.url),"utf8"));
+  for(const path of ["0001_admin.sql","0003_connections.sql","0017_p12_integration_center.sql","0041_apify_listing_batches.sql"]) sqlite.exec(readFileSync(new URL("../migrations/"+path,import.meta.url),"utf8"));
   sqlite.exec("INSERT INTO admin(id) VALUES(1); INSERT INTO ic_apps(id,owner_id,name,software_type) VALUES('app_old',1,'old','lingxing_mcp'); INSERT INTO ic_connections(id,owner_id,app_id,source_type,remark_name) VALUES('conn_old',1,'app_old','lingxing_mcp','old');");
   sqlite.exec(readFileSync(new URL("../migrations/0031_p12_sif_mcp.sql",import.meta.url),"utf8"));
   function prepare(sql){return {bind(...args){const statement=sqlite.prepare(sql); return {first:async()=>statement.get(...args),all:async()=>({results:statement.all(...args)}),run:async()=>statement.run(...args),runSync:()=>statement.run(...args)};}}}

@@ -41,6 +41,7 @@ db.exec(readFileSync(new URL('../migrations/0033_p04_competitor_snapshot.sql', i
 db.exec(readFileSync(new URL('../migrations/0034_p05_parent_keyword_snapshot.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0035_w05_profile_mcp.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0036_p05_keyword_history.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0041_apify_listing_batches.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -62,7 +63,35 @@ const result=await req('/login',{password});assert.equal(result.status,303);
 const cookie=result.headers.get('set-cookie').split(';')[0];
 assert.equal((await req('/api/session',null,cookie)).status,200);
 assert.equal((await req('/workspace',null,cookie)).status,200);
-for (const path of ['/workspace','/products','/products/plan','/products/market','/products/keywords-ads','/products/price-profit','/products/inventory','/products/records','/products/tasks','/tasks','/knowledge','/ai','/integrations']) {
+// Apify production route: only real authenticated POST initiates a bounded run; account validation has no paid run.
+{
+ const original=globalThis.fetch;const token="apify_api_foundation_fixture_12345";let actorCalls=0;
+ try{
+  globalThis.fetch=async(url,opts)=>{
+   const value=String(url);
+   assert.equal(opts.headers.Authorization,"Bearer "+token);
+   if(value.endsWith("/users/me"))return Response.json({data:{id:"fixtureAccount"}});
+   if(value.includes("/actors/")){actorCalls++;return Response.json({data:{id:"fixtureRun"}});}
+   if(value.includes("/actor-runs/"))return Response.json({data:{id:"fixtureRun",userId:"fixtureAccount",status:"SUCCEEDED",defaultDatasetId:"fixtureDataset",usageTotalUsd:0.0025}});
+   if(value.includes("/datasets/"))return Response.json([{status:"ok",asin:"B0FIXTURE1",marketplace:"amazon.co.jp",title:"Fixture listing",bullets:["Real fixture bullet"]}]);
+   throw Error("unexpected upstream");
+  };
+  const anonymous=await req("/products/listing",{action:"start",market:"JP",asins:"B0FIXTURE1"});
+  assert.equal(anonymous.status,303);assert.equal(actorCalls,0);
+  const saved=await req("/integrations/connections",{action:"apify_save_config",apify_token:token},cookie);
+  assert.equal(saved.status,303);assert.equal(actorCalls,0);
+  const body=await (await req("/integrations/connections",null,cookie)).text();
+  assert.match(body,/Apify · 竞品商品详情/);assert.ok(!body.includes(token));
+  const started=await req("/products/listing",{action:"start",market:"JP",asins:"B0FIXTURE1,B0FIXTURE2"},cookie);
+  assert.equal(started.status,303);assert.equal(actorCalls,1);
+  const loaded=await req(started.headers.get("location"),null,cookie);
+  assert.equal(loaded.status,200);
+  const html=await loaded.text();
+  assert.match(html,/Fixture listing/);assert.match(html,/B0FIXTURE2/);assert.match(html,/部分采集完成/);assert.ok(!html.includes(token));
+ }finally{globalThis.fetch=original;}
+}
+
+for (const path of ['/workspace','/products','/products/listing','/products/plan','/products/market','/products/keywords-ads','/products/price-profit','/products/inventory','/products/records','/products/tasks','/tasks','/knowledge','/ai','/integrations']) {
   assert.equal((await req(path)).status,303);
   const page = await req(path,null,cookie);
   assert.equal(page.status,200);
@@ -2774,14 +2803,16 @@ db.exec("DELETE FROM ic_product_admissions WHERE id LIKE 'workspace-fixture-%'")
     assert.match(mainIntegrationPage, /已接入的软件/);
     const connectCards=[...mainIntegrationPage.matchAll(/<section class="p12-connect-card">([\s\S]*?)<\/section>/g)].map(m=>m[1]);
     assert.equal(connectCards.length,5);
-    assert.deepEqual(connectCards.map(card=>[...card.matchAll(/<input\b[^>]*>/g)].filter(m=>!m[0].includes('type="hidden"')).length),[4,3,2,5,4]);
+    assert.deepEqual(connectCards.map(card=>[...card.matchAll(/<input\b[^>]*>/g)].filter(m=>!m[0].includes('type="hidden"')).length),[4,3,1,5,4]);
     assert.match(connectCards[0],/name="header_name"/);
     assert.match(connectCards[1],/name="source_type" value="sif_mcp"/);
     assert.match(connectCards[1],/https:\/\/mcp\.sif\.com\/mcp/);
     assert.match(connectCards[1],/name="key" type="password"/);
     assert.doesNotMatch(connectCards[1],/name="header_name"/);
-    assert.match(connectCards[2],/name="action" value="apify_listing_test"/);
+    assert.match(connectCards[2],/name="action" value="apify_save_config"/);
     assert.match(connectCards[2],/name="apify_token" required type="password"/);
+    assert.doesNotMatch(connectCards[2],/name="asin"|name="market"/);
+    assert.match(connectCards[2],/\/products\/listing/);
     assert.doesNotMatch(connectCards[3],/name="refresh_token"|name="legal_owner"/);
     assert.doesNotMatch(mainIntegrationPage, /<h3>店铺与商品接入<\/h3>|data-window="U0[1-7]"|data-window="W0[3-7]"|data-window="W1[5-9]"|data-window="W20"/);
     assert.match(await getP12('/stores'), /<h3>店铺与商品接入<\/h3>/);

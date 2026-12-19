@@ -58,7 +58,8 @@ const modules = [
   "integration_views.mjs",
   "integration_gateway.mjs",
   "sif_mcp.mjs",
-  "apify_listing.mjs"
+  "apify_listing.mjs",
+  "apify_listing_workspace.mjs"
 ];
 // Idempotent additive migration, before publishing the Worker that reads the table.
 const archiveMigration = await readFile("migrations/0018_p12_archive_numbers.sql","utf8");
@@ -160,6 +161,9 @@ if(!dailyMigration.ok||!(await dailyMigration.json()).success)throw Error("P02 d
 const keywordRankSql=await readFile("migrations/0040_p02_keyword_rank_snapshot.sql","utf8");
 const keywordRankMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:keywordRankSql})});
 if(!keywordRankMigration.ok||!(await keywordRankMigration.json()).success)throw Error("P02 keyword rank snapshot migration failed");
+const listingSql=await readFile("migrations/0041_apify_listing_batches.sql","utf8");
+const listingMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:listingSql})});
+if(!listingMigration.ok||!(await listingMigration.json()).success)throw Error("Apify Listing migration failed");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {
