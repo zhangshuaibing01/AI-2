@@ -1061,12 +1061,13 @@ export async function loadP02EvidenceBasis(db,owner,q){
   const sig=await signature(members);
   const latest=await one(db,"SELECT id,state,note,lease_until,created_at FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND group_asin=? AND group_type=? AND signature=? AND substr(id,1,7)='manual-' AND substr(id,1,12)<>'manual-data-' ORDER BY created_at DESC,rowid DESC LIMIT 1",...documentArgs(a,asin,kind),sig);
   const r=await one(db,"SELECT id,state,created_at FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND group_asin=? AND group_type=? AND signature=? AND substr(id,1,12)<>'manual-data-' AND state IN ('complete','partial','failed') ORDER BY created_at DESC,rowid DESC LIMIT 1",...documentArgs(a,asin,kind),sig);
-  const doc=await one(db,"SELECT report_json,created_at FROM p02_analysis_documents WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND asin=? AND kind=? AND scope_signature=? ORDER BY created_at DESC,rowid DESC LIMIT 1",...documentArgs(a,asin,kind),sig);
+  const doc=await one(db,"SELECT report_json,created_at,run_id FROM p02_analysis_documents WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND asin=? AND kind=? AND scope_signature=? ORDER BY created_at DESC,rowid DESC LIMIT 1",...documentArgs(a,asin,kind),sig);
   let rows=[];
   if(r){
    const stored=await all(db,"SELECT admission_id,generation,asin,evidence_json FROM p02_diagnosis_members WHERE owner_id=? AND run_id=? AND state IN ('read','analyzed')",owner,r.id);
    rows=members.map(m=>{const d=stored.find(x=>x.admission_id===m.id&&x.generation===m.generation&&x.asin===m.asin);const evidence=d?parse(d.evidence_json,{}):null;return evidence?.asin===m.asin?evidence:null}).filter(Boolean);
   }
+  const reportWindows=kind==="parent"&&doc?.run_id===r?.id?[...new Map(rows.flatMap(d=>array(d.perfs)).filter(p=>p.window?.start&&p.window?.end&&Object.values(p.values||{}).some(v=>v.verified)).map(p=>[p.window.start+"|"+p.window.end,p.window])).values()]:[];
   const refreshes={};let at=r?.created_at||null;
   for(const kind of ["performance","traffic"]){
    if(kind==="traffic"&&g.group_type==="parent")continue;
@@ -1096,7 +1097,7 @@ export async function loadP02EvidenceBasis(db,owner,q){
    rows=members.map(m=>merged.get(m.asin)).filter(Boolean);
    at=Math.max(at||0,good.created_at);
   }
-  return {members,rows,report:doc?parse(doc.report_json,{}):null,at,refreshes,run:latest?{state:latest.state,label:runLabel(latest),active:!!activeRun(latest),tone:tone(latest)}:null};
+  return {members,rows,report:doc?parse(doc.report_json,{}):null,reportAt:doc?.created_at||0,reportWindows,at,refreshes,run:latest?{state:latest.state,label:runLabel(latest),active:!!activeRun(latest),tone:tone(latest)}:null};
  };
  const parent=relatedParent?await load(relatedParent,"parent"):null;
  const product=mode==="product"?await load(a.asin,a.identity_type==="child"?"child":"single"):null;

@@ -86,7 +86,7 @@ function series(records,window,{cohort=true}={}){
   return {month,value:valid.length?valid.reduce((sum,r)=>sum+r.values[month],0):null,count:valid.length,future:month>window.last};
  });
  const total=complete.length&&closed.length===12&&points.every(p=>p.value!==null)?points.reduce((sum,p)=>sum+p.value,0):null;
- return {points,total,complete:complete.length,totalCount:records.length,sampleCount:sample.length,consistent:complete.length>0,closed:closed.length};
+ return {points,total,complete:complete.length,totalCount:records.length,sampleCount:sample.length,consistent:complete.length>0,closed:closed.length,fetchedTimes:sample.filter(r=>closed.some(m=>finite(r.values[m]))).map(r=>r.fetchedAt).filter(Boolean)};
 }
 function quantile(xs,q){if(!xs.length)return null;const a=[...xs].sort((a,b)=>a-b),i=(a.length-1)*q,l=Math.floor(i);return a[l]+(a[Math.ceil(i)]-a[l])*(i-l)}
 export function judgeCompetition(records,profiles,month){
@@ -121,8 +121,8 @@ export async function loadAnnualMarket({db,owner,scope,product,keywords,competit
   loadScopedHistory(db,owner,comps.map(r=>r.id),"sales").catch(()=>new Map()),
   loadCompetitorSnapshots(db,owner,parent).catch(()=>[])
  ]);
- const keys=selected.map(r=>({id:r.id,values:kh.get(r.id)?.values||{}}));
- const records=comps.map(r=>({id:r.id,values:sh.get(r.id)?.values||{}}));
+ const keys=selected.map(r=>({id:r.id,values:kh.get(r.id)?.values||{},fetchedAt:kh.get(r.id)?.fetched_at||0}));
+ const records=comps.map(r=>({id:r.id,values:sh.get(r.id)?.values||{},fetchedAt:sh.get(r.id)?.fetched_at||0}));
  // Fallback to existing exact calendar-month observations only if NO SIF
  // history has been obtained. Use one nature/source/unit for all periods.
  let source="SIF 月度销量历史";
@@ -135,7 +135,7 @@ export async function loadAnnualMarket({db,owner,scope,product,keywords,competit
   }
  }
  const profiles=new Map(snapshots.map(r=>[r.competitor_id,parse(r.profile_json)]));
- return {window,trend:series(keys,window),capacity:series(records,window),competition:judgeCompetition(records,profiles,window.last),source,core:keywords.some(r=>r.value==="core"),overlaps:excluded.size,active:model.active.length,keywordCount:selected.length,salesCount:comps.length};
+ return {window,trend:series(keys,window),capacity:series(records,window),competition:{...judgeCompetition(records,profiles,window.last),salesFetchedTimes:records.filter(r=>finite(r.values[window.last])).map(r=>r.fetchedAt).filter(Boolean),profileFetchedTimes:snapshots.filter(s=>records.some(r=>r.id===s.competitor_id&&finite(r.values[window.last]))).map(s=>s.fetched_at).filter(Boolean)},source,core:keywords.some(r=>r.value==="core"),overlaps:excluded.size,active:model.active.length,keywordCount:selected.length,salesCount:comps.length};
 }
 // Compare the selected ASIN with direct, individually scoped competitors.
  // Own and competitor estimates both come from SIF boughtHistory; actual sales
@@ -209,7 +209,7 @@ export async function loadSalesBenchmark({db,owner,scope,product,member,competit
  const own=ownRows[0];
  const inputs={month,own:parse(own?.history_json),records:records.map(r=>({id:r.id,values:history.get(r.id)?.values||{}})),total:records.length};
  const result=salesBenchmark(inputs);
- return {...result,share:marketSharePerformance(inputs),ownStatus:own?.status||"pending",ownFetchedAt:own?.fetched_at||0};
+ return {...result,share:marketSharePerformance(inputs),ownStatus:own?.status||"pending",ownFetchedAt:own?.fetched_at||0,peerFetchedTimes:records.filter(r=>unitValue(history.get(r.id)?.values?.[month])!==null).map(r=>history.get(r.id)?.fetched_at).filter(Boolean)};
 }
 export async function refreshSelfSalesBenchmark({db,owner,scope,member,master,open=icMcpOpen,now=new Date(),force=false}){
  if(scope.marketplaceId!==US||!ownSalesMember(member,scope)||!validSelfAsin(scope.asin))return "当前子ASIN身份或数据授权待核实。";

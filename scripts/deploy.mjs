@@ -20,6 +20,7 @@ const modules = [
   "p02_keyword_analysis.mjs",
   "p02_period_traffic.mjs",
   "p02_evidence_overview.mjs",
+  "p02_data_time.mjs",
   "p02_market_annual.mjs",
   "p02_keyword_ranks.mjs",
   "p02_inventory_health.mjs",

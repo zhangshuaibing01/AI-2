@@ -256,12 +256,15 @@ test("P02 business evidence overview separates parent environmental data and str
  const summaryEnd=childPanel.indexOf('<h3>产品自身经营');
  const summaryPanel=childPanel.slice(summaryStart,summaryEnd);
  assert.equal((summaryPanel.match(/class="eo-tile"/g)||[]).length,4);
+ assert.equal((summaryPanel.match(/class="eo-data-time"/g)||[]).length,4);
  assert.doesNotMatch(summaryPanel,/<h4>市场份额<\/h4>/);
  assert.equal((child.match(/<h4>市场份额<\/h4>/g)||[]).length,1);
  assert.doesNotMatch(childPanel,/<h3>产品竞争力<\/h3>/);
  const ownPanel=childPanel.slice(summaryEnd);
  for(const name of ["销量表现","市场份额","关键词排名","流量结构","转化能力","广告表现","关键词分析","库存健康","产品差异化","价格竞争力","评论与口碑"]){
   assert.equal((ownPanel.match(new RegExp("<h4>"+name+"</h4>","g"))||[]).length,1,name);
+  const cardStart=ownPanel.indexOf("<h4>"+name+"</h4>"),cardEnd=ownPanel.indexOf("</article>",cardStart);
+  assert.match(ownPanel.slice(cardStart,cardEnd),/class="eo-data-time"/,name+" requires visible data period");
  }
  assert.match(childPanel,/class="eo-group eo-own"><h3>产品自身经营<\/h3><div class="eo-grid"><article class="eo-tile" id="eo-sales-performance"/);
  assert.ok(ownPanel.indexOf('id="eo-sales-performance"')<ownPanel.indexOf('id="eo-market-share"'));
@@ -283,6 +286,8 @@ test("P02 business evidence overview separates parent environmental data and str
  assert.match(sevenPanel,/update_child_performance/);
  assert.doesNotMatch(sevenPanel,/update_parent_performance/);
  assert.ok(sevenPanel.includes(w7.start+" 至 "+w7.end));
+ for(const id of ["eo-sales-performance","eo-conversion","eo-ad-performance","eo-keyword-analysis"]){const start=seven.indexOf('id="'+id+'"'),end=seven.indexOf("</article>",start);assert.ok(seven.slice(start,end).includes(w7.start+" 至 "+w7.end),id+" selected range");}
+ const traffic=seven.slice(seven.indexOf('id="eo-traffic"'),seven.indexOf("</article>",seven.indexOf('id="eo-traffic"')));assert.match(traffic,/SIF 原生周期，起止日期未返回/);
  assert.match(sevenPanel,/series_days=7"[^>]*><input[^>]*value="select_child_daily_period"><button[^>]*aria-current="page"[^>]*>近7天/);
  assert.match(seven,/近7天销量趋势/);assert.match(seven,/0\/7 天/);assert.doesNotMatch(seven,/最近三段30天销量/);
  const shareTile=seven.slice(seven.indexOf('id="eo-market-share"'),seven.indexOf('id="eo-market-share"')+seven.slice(seven.indexOf('id="eo-market-share"')).indexOf("</article>"));
@@ -312,6 +317,7 @@ test("P02 business evidence overview separates parent environmental data and str
  let parent=await renderP02EvidenceOverview(parentArgs);
  assert.match(parent,/<h3>市场环境/);
  assert.match(parent,/<h3>父子体结构/);
+ assert.equal((parent.match(/class="eo-data-time"/g)||[]).length,4);
  assert.doesNotMatch(parent,/110 件|id="eo-series"|子ASIN经营汇总/);
  assert.doesNotMatch(parent,/<h2>当前子ASIN分析|<h3>产品自身经营/);
  await queueP02Analysis(db,1,"a1","product");
