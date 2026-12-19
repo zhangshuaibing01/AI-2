@@ -3,6 +3,7 @@ import {parentMarketScope} from "./p04_competitors.mjs";
 import {parentKeywordScope,loadParentKeywords} from "./p05_parent_keywords.mjs";
 import {computeMarketModel,normalizePeriod} from "./market.mjs";
 import {annualWindow,loadAnnualMarket,loadSalesBenchmark} from "./p02_market_annual.mjs";
+import {loadKeywordRanks} from "./p02_keyword_ranks.mjs";
 import {aggregateMetrics,fmtPct,selfArgs,SCOPE_SQL} from "./keywords_core.mjs";
 import {identityListingMetrics} from "./profile_mcp.mjs";
 
@@ -119,6 +120,15 @@ function marketShareCard({benchmark,href,notice}){
  const breakdown=valid?'<div class="eo-share-bar" role="img" aria-label="'+E("自身 "+pct(b.share)+"，其他有效竞品 "+pct(100-b.share))+'"><span style="width:'+b.share.toFixed(5)+'%"></span></div><div class="eo-share-legend"><span>自身 '+E(pct(b.share))+'</span><span>其他 '+E(pct(100-b.share))+'</span></div><div class="eo-share-rank"><strong>'+E(b.label)+'</strong><span>'+E(rank)+'</span></div><p class="eo-share-direction '+tone+'">'+E(direction+' · '+pp(b.change))+'</p><p>头部份额 '+E(pct(b.leaderShare))+' · 有效竞品 '+E(b.valid+'/'+b.total)+'</p>':'<p>'+E(b.note||benchmark?.note||"市场份额数据待获取")+'</p><p>有效直接竞品 '+E((b.valid||0)+'/'+(b.total||0))+' · 占有水平待判定</p>';
  return '<article class="eo-tile" id="eo-market-share"><div class="eo-tile-head"><h4>市场份额</h4></div>'+(notice?'<p class="eo-refresh-notice" role="status">'+E(notice)+'</p>':"")+'<div class="eo-value'+(!valid?' missing':'')+'">'+E(valid?pct(b.share):"待获取")+'</div><p>'+E((b.month||benchmark?.month||"最近完整月")+" · SIF预估 · 监控样本")+'</p>'+breakdown+'<details class="eo-sales-basis"><summary>查看详情</summary>'+(valid?'<p>自身预估 '+E(fmt(b.own))+' 件 · 有效样本合计 '+E(fmt(b.sampleUnits))+' 件（含自身）</p><p>上月份额 '+E(pct(b.previous))+' · 近12个月（固定 '+b.valid+' 个直接竞品）</p>'+history:'')+'<p>月销量预估：自身 ÷（自身＋有效直接竞品），仅为监控样本份额，非 Amazon 全市场份额。至少5个竞品且覆盖80%；前25%为头部，后25%为尾部，其余中游。历史仅在固定样本齐全且分母大于0时计算，不补零。排除自身父子体、重复及父子重叠样本。</p></details>'+form+'</article>';
 }
+// Display each manually entered keyword, not unrelated ASIN signal rows.
+function keywordRankCard({data,href,notice}){
+ const d=data||{},rows=arr(d.rows);
+ const rankCell=(value,date,observed)=>'<td><strong class="'+(value==null?'eo-rank-empty':'')+'">'+E(value==null?(observed?"未观测":d.attemptedAt?"未取得":"待更新"):typeof value==="number"?"#"+value:value)+'</strong>'+(value!=null?'<small>'+E(date||"抓取日未返回")+'</small>':"")+'</td>';
+ const table=rows.length?'<div class="eo-rank-scroll" tabindex="0" aria-label="已录入关键词排名列表，可滚动查看全部"><table class="eo-rank-table"><thead><tr><th scope="col">关键词</th><th scope="col">自然排名</th><th scope="col">广告排名<br><small>SP常规</small></th></tr></thead><tbody>'+rows.map(r=>'<tr><th scope="row">'+E(r.keyword)+(r.stale?'<small class="eo-rank-old">上次数据</small>':"")+'</th>'+rankCell(r.natural,r.naturalDate,r.naturalObserved)+rankCell(r.sp,r.spDate,r.spObserved)+'</tr>').join("")+'</tbody></table></div>':'<p>'+E(d.note||"尚未录入关键词，请先在关键词库维护。")+'</p>';
+ const update=rows.length?'<div class="eo-update"><form method="post" data-market-loading action="'+E(href("/products/overview"))+'"><input type="hidden" name="action" value="update_child_keyword_ranks"><button type="submit">更新关键词排名</button></form><small>SIF · 最多3页/约9点</small></div>':'<div class="eo-update"><a href="'+E(href(d.sourceScope==="当前ASIN词库"?"/products/keywords-ads":"/products/keyword-library"))+'">录入关键词</a></div>';
+ const count='<div class="eo-rank-count"><div><small>自然位已观测</small><strong>'+E(d.natural||0)+' / '+rows.length+'</strong></div><div><small>SP广告位已观测</small><strong>'+E(d.sp||0)+' / '+rows.length+'</strong></div></div>';
+ return '<article class="eo-tile" id="eo-keyword-ranks"><div class="eo-tile-head"><h4>关键词排名</h4><a href="'+E(href(d.sourceScope==="当前ASIN词库"?"/products/keywords-ads":"/products/keyword-library"))+'">关键词库 ↗</a></div>'+(notice?'<p class="eo-refresh-notice" role="status">'+E(notice)+'</p>':"")+'<p>SIF · 当前ASIN近7天最后一次抓取 · '+E(d.sourceScope||"词库")+'</p>'+(rows.length?count:"")+table+(rows.length?'<p>本次已匹配 '+E(d.matched||0)+'/'+rows.length+' 个词；未观测/未取得不等于无排名或未投广告。'+(d.fetchedAt?' 上次有效获取：'+E(new Date(d.fetchedAt*1000).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false})):"")+'</p>':"")+update+'</article>';
+}
 const money=v=>v&&v.currency?fmt(v.value)+" "+v.currency:"";
 const profitLabel=v=>v?.field==="net_profit"?"净利润":v?.field==="gross_profit"?"毛利润":"已映射利润口径";
 const periodText=p=>p?.window?.start&&p?.window?.end?p.window.start+" 至 "+p.window.end:"未取得所选经营区间";
@@ -224,16 +234,12 @@ function marketAnnualCards(market,href,notice){
 async function childMetrics(db,owner,scope){
  const args=selfArgs(owner,scope);
  const month=lastCompletedMonth(),period=normalizePeriod(new URLSearchParams({month}));
- const [ranks,ads]=await Promise.all([
-  all(db,"SELECT keyword_id,natural_status,natural_rank,ad_status,ad_rank,observed_date FROM kw_rank_observations WHERE "+SCOPE_SQL+" ORDER BY observed_date DESC,created_at DESC LIMIT 1000",...args).catch(()=>[]),
-  all(db,"SELECT * FROM kw_ad_daily_metrics WHERE "+SCOPE_SQL+" AND granularity='campaign' AND stat_date>=? AND stat_date<=? AND nature='actual' AND maturity IN ('mature','revised') ORDER BY created_at DESC,id DESC LIMIT 2500",...args,period.start,period.end).catch(()=>[])
- ]);
+ const ads=await all(db,"SELECT * FROM kw_ad_daily_metrics WHERE "+SCOPE_SQL+" AND granularity='campaign' AND stat_date>=? AND stat_date<=? AND nature='actual' AND maturity IN ('mature','revised') ORDER BY created_at DESC,id DESC LIMIT 2500",...args,period.start,period.end).catch(()=>[]);
  // Do not add revised duplicates or mix attribution windows/currencies.
  const map=new Map();for(const r of ads){const key=r.campaign_id+"|"+r.stat_date; if(!map.has(key))map.set(key,r)}
  const unique=[...map.values()],same=unique.length>0&&new Set(unique.map(r=>r.currency+"|"+r.attribution_window)).size===1;
  const aggregate=same?aggregateMetrics(unique):null;
- const lastRank=new Map();for(const r of ranks)if(!lastRank.has(r.keyword_id))lastRank.set(r.keyword_id,r);
- return {ranked:[...lastRank.values()].filter(r=>r.natural_status==="ranked"||r.ad_status==="ranked").length,rankDate:ranks[0]?.observed_date||"",ad:aggregate,month};
+ return {ad:aggregate,month};
 }
 const manualLink=(url,title="手动录入 / 更新")=>'<div class="eo-update"><a href="'+E(url)+'">'+E(title)+'</a></div>';
 const pendingUpdate=reason=>'<div class="eo-update"><button type="button" disabled title="'+E(reason)+'">手动更新</button><small>'+E(reason)+'</small></div>';
@@ -288,6 +294,7 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
  const feedback=[listing.rating?.value!==null?listing.rating.value+" / 5":"",listing.reviews?.value!==null?listing.reviews.value+" 条评论":""].filter(Boolean).join(" · ");
  const available=listingSnapshot?.listing_at>=Number(listingCheckedAt||0)&&Number.isFinite(listingSnapshot?.listing?.fba_available)?listingSnapshot.listing.fba_available:Number.isFinite(product.listingFacts?.fba_available)?product.listingFacts.fba_available:stock?.available;
  const ads=await childMetrics(db,owner,scope);
+ const keywordRanks=await loadKeywordRanks({db,owner,scope,product,member:basis.product?.members?.[0]}).catch(()=>({note:"关键词排名资料读取异常，请重试"}));
  const ad=ads.ad,role=basis.role?.role!=="待判定"?basis.role?.role:null;
  const adUpdate=manualLink(href("/products/keywords-ads",{m5_panel:"ad_data",dtab:"metrics"})+"#m5-drawer");
  const benchmark=await loadSalesBenchmark({db,owner,scope,product,member:basis.product?.members?.[0],competitors:market.competitors,now:benchmarkNow}).catch(()=>({note:"市场对比数据读取异常，请重试"}));
@@ -302,7 +309,7 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
  const dailyUpdate='<div class="eo-update"><form method="post" data-daily-loading action="'+E(href("/products/overview",{series_days:selection.days}))+'"><input type="hidden" name="action" value="update_child_daily_sales"><button type="submit">更新曲线</button></form><small>领星 · 逐日销量</small></div>';
  const own=group("产品自身经营",
   salesPerformanceCard({trend:salesPerformance(data),benchmark,update:productUpdate(),dailyUpdate,daily:{...daily,days:selection.days,window:range},marketUpdate,marketHref:href("/products/overview")+"#eo-market",notice:updateTarget==="sales"||updateTarget==="daily"?updateNotice:""})+
-  childCard("关键词排名",ads.ranked?ads.ranked+" 个词有排名":"",ads.rankDate?"当前子ASIN已记录排名 · 最近 "+ads.rankDate:"等待该子ASIN排名数据，不使用父体关键词排名代替",href("/products/keywords-ads"),manualLink(href("/products/keywords-ads",{m5_panel:"library"})+"#m5-drawer"))+
+  keywordRankCard({data:keywordRanks,href,notice:updateTarget==="ranks"?updateNotice:""})+
   childCard("流量结构",Number.isFinite(score?.mean)?fmt(score.mean):"",Number.isFinite(score?.mean)?"SIF近30天自然流量分数"+(Number.isFinite(adScore?.mean)?" · 广告分数 "+fmt(adScore.mean):"")+"（非会话数）":"SIF 该ASIN流量观察待取得",href("/products/keywords-ads"),productUpdate("traffic"))+
   childCard("转化能力",ad?.cvr!=null?fmtPct(ad.cvr):"",ads.month+" · 广告转化率，非全站转化率"+(ad?.ctr!=null?" · CTR "+fmtPct(ad.ctr):""),href("/products/keywords-ads"),adUpdate)+
   childCard("广告表现",ad?.acos!=null?fmtPct(ad.acos):"",ad?ads.month+" · ACOS"+(ad?.cost!=null?" · 花费 "+fmt(ad.cost)+" "+ad.currency:"")+(ad?.cpc!=null?" · CPC "+fmt(ad.cpc):"")+(ad?.cpa!=null?" · CPA "+fmt(ad.cpa):"")+" · 同口径成熟实际广告数据":ads.month+" · 该子体广告数据待获取",href("/products/keywords-ads"),adUpdate)+

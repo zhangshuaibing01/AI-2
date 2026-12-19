@@ -17,6 +17,7 @@ const modules = [
   "p02_diagnosis.mjs",
   "p02_evidence_overview.mjs",
   "p02_market_annual.mjs",
+  "p02_keyword_ranks.mjs",
   "ai_capabilities.mjs",
   "k00.mjs",
   "plans.mjs",
@@ -155,6 +156,9 @@ if(!benchmarkMigration.ok||!(await benchmarkMigration.json()).success)throw Erro
 const dailySql=await readFile("migrations/0039_p02_daily_sales.sql","utf8");
 const dailyMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:dailySql})});
 if(!dailyMigration.ok||!(await dailyMigration.json()).success)throw Error("P02 daily sales migration failed");
+const keywordRankSql=await readFile("migrations/0040_p02_keyword_rank_snapshot.sql","utf8");
+const keywordRankMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:keywordRankSql})});
+if(!keywordRankMigration.ok||!(await keywordRankMigration.json()).success)throw Error("P02 keyword rank snapshot migration failed");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

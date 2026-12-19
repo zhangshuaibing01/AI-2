@@ -2,6 +2,7 @@ import {listingFacts,loadMcpProfile,refreshMcpProfile,renderMcpProfileCard,rende
 import {loadArchiveCosts,renderArchiveCostSummary,renderArchiveCostPanel,PROFILE_COST_CSS} from "./profile_costs.mjs";
 import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod} from "./p02_evidence_overview.mjs";
 import {refreshAnnualMarket,refreshSelfSalesBenchmark} from "./p02_market_annual.mjs";
+import {refreshKeywordRanks} from "./p02_keyword_ranks.mjs";
 import {runP02DiagnosisTick,readP02DataRefreshStatus,refreshP02DailySales,renderP02Diagnosis,queueP02Analysis,renderP02Documents,renderP02Summary} from "./p02_diagnosis.mjs";
 import {AI_CAPABILITY_CSS,capabilityForAction,governedPrompt,renderCapabilities,saveCapability,saveAiRequestLimits,applyAiRequestLimits} from "./ai_capabilities.mjs";
 import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,prepareP02QuestionLogicTick,handleK00Action,K00_CSS} from "./k00.mjs";
@@ -2625,7 +2626,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     const data = Object.fromEntries(params);
     if (view.active[0] === "overview") {
       const action=data.action||"";
-      const valid=["annual_market_keywords","annual_market_sales","annual_market_competition","update_parent_performance","update_child_performance","update_child_traffic","update_child_listing","refresh_child_performance","refresh_child_traffic","update_child_sales_benchmark","update_child_market_share","select_child_daily_period","update_child_daily_sales"];
+      const valid=["annual_market_keywords","annual_market_sales","annual_market_competition","update_parent_performance","update_child_performance","update_child_traffic","update_child_listing","refresh_child_performance","refresh_child_traffic","update_child_sales_benchmark","update_child_market_share","select_child_daily_period","update_child_daily_sales","update_child_keyword_ranks"];
       if(!valid.includes(action))return reply("请求无效",400);
       const basis=await loadP02OverviewBasis(db,owner,planScope,selected);
       if(basis?.unavailable)return reply("经营数据读取异常，请刷新重试",503);
@@ -2658,7 +2659,9 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       }
       let notice;
       try{
-        if(action==="update_child_market_share"){
+        if(action==="update_child_keyword_ranks"){
+          notice=await refreshKeywordRanks({db,owner,scope:planScope,product:selected,member:basis.product.members[0],master});
+        }else if(action==="update_child_market_share"){
           const member=basis.product.members[0];
           const ownNotice=await refreshSelfSalesBenchmark({db,owner,scope:planScope,member,master});
           // Reload the admission before any further paid provider reads.
@@ -2687,8 +2690,8 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
         }
       }catch{notice="本次数据更新失败，已保留原有资料，请重试。"}
       const toSummary=action.endsWith("_performance")&&data.update_anchor==="eo-series";
-      const target=toSummary?"series":action==="update_child_market_share"?"share":action==="update_child_sales_benchmark"?"sales":"child";
-      return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:notice,update_target:target})+({series:"#eo-series",share:"#eo-market-share",sales:"#eo-sales-performance",child:"#eo-child"}[target]));
+      const target=toSummary?"series":action==="update_child_keyword_ranks"?"ranks":action==="update_child_market_share"?"share":action==="update_child_sales_benchmark"?"sales":"child";
+      return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:notice,update_target:target})+({series:"#eo-series",share:"#eo-market-share",ranks:"#eo-keyword-ranks",sales:"#eo-sales-performance",child:"#eo-child"}[target]));
     }
     if (view.active[0] === "keyword-library") {
       const result=await handleParentKeywordAction({db,owner,scope:planScope,product:selected,master,form:params});

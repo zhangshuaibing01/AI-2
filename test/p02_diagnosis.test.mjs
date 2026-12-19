@@ -504,6 +504,65 @@ test("Market benchmark fetches only the authorized selected ASIN, reuses scoped 
  sql.close();
 });
 
+import {normalizeSifKeywordRanks,loadKeywordRanks,refreshKeywordRanks} from "../src/p02_keyword_ranks.mjs";
+test("SIF keyword ranks parse exact natural/SP fields, distinct dates, null and conflicting rows",()=>{
+ const asin="B000000001";
+ const testData={summary:{asin,country:"US"},top_keywords:[
+  {keyword:" Steel  Cup ",organic_rank:5,organic_rank_time_date:"2026-12-17",sp_rank:12,sp_rank_time_date:"2026-12-18",rank:999},
+  {keyword:"zero",organic_rank:null,sp_rank:0},
+  {keyword:"page",organic_rank:"P2-14",sp_rank:"500+"},
+  {keyword:"conflict",organic_rank:1},{keyword:"conflict",organic_rank:2},
+  {keyword:"bad identity",asin:"B000000002",organic_rank:1}
+ ]};
+ const result=normalizeSifKeywordRanks(testData,asin);
+ assert.deepEqual(result.rows.get("steel cup"),{natural:5,sp:12,naturalObserved:true,spObserved:true,naturalDate:"2026-12-17",spDate:"2026-12-18"});
+ assert.equal(result.rows.get("zero").naturalObserved,true);assert.equal(result.rows.get("zero").spObserved,false);
+ assert.equal(result.rows.get("page").natural,"第2页第14位");assert.equal(result.rows.get("page").sp,null);
+ assert.ok(result.ambiguous.has("conflict"));assert.ok(!result.rows.has("bad identity"));
+ assert.equal(normalizeSifKeywordRanks({...testData,summary:{asin:"B000000002"}},asin),null);
+});
+test("P02 keyword ranking refresh matches entered parent words to selected child only and preserves observations",async()=>{
+ const {sql,db}=fixture();
+ sql.exec("UPDATE ic_discovered_products SET parent_asin='B0PARENT01'; INSERT INTO ic_apps(id,owner_id,name,software_type) VALUES('app-rank',1,'SIF','sif_mcp'); INSERT INTO ic_connections(id,owner_id,app_id,source_type,remark_name,config_status,conn_status,auth_status) VALUES('sif-rank',1,'app-rank','sif_mcp','SIF','enabled','connected','valid'); INSERT INTO ic_interface_tools(id,owner_id,connection_id,tool_id,tool_type) VALUES('tool-rank',1,'sif-rank','market_get_asin_keyword_signals','read')");
+ const master=Buffer.alloc(32,5).toString("base64"),sealed=await encryptConfig(master,[1,"sif-rank"],{address:"https://mcp.sif.com/mcp",key:"sifmcp_test_not_real"});
+ sql.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,masked_hint,status) VALUES('rank-cred',1,'sif-rank',1,?,'masked','active')").run(sealed);
+ const kw=sql.prepare("INSERT INTO kw_keywords(id,owner_id,connection_name,customer_id,store_id,marketplace_id,asin,sku,keyword,normalized_key,value,archived) VALUES(?,1,'MCP','customer',?,'ATVPDKIKX0DER','B0PARENT01','',?,?,?,?)");
+ kw.run("k1","7","steel cup","steel cup","core",0);kw.run("k2","7","coffee cup","coffee cup","normal",0);kw.run("k3","7","rare term","rare term","normal",0);kw.run("old","7","archived term","archived term","normal",1);kw.run("k-other","8","other store","other store","normal",0);
+ const scope={connectionName:"MCP",customerId:"customer",storeId:"7",marketplaceId:"ATVPDKIKX0DER",asin:"B000000001",sku:"sku1",parentAsin:"B0PARENT01"};
+ const product={asin:scope.asin,sku:scope.sku,parentAsin:scope.parentAsin,storeId:"7"};
+ const basis=await loadP02OverviewBasis(db,1,scope,product),member=basis.product.members[0];
+ const args={db,owner:1,scope,product,member};
+ let pages=[],fail=false;
+ const open=async()=>({call:async(name,input)=>{
+  if(name==="query_quota")return {remainingTotal:6};
+  assert.equal(name,"market_get_asin_keyword_signals");assert.equal(input.asin,scope.asin);assert.equal(input.listingSearch,false);assert.equal(input.time_value,"7");pages.push(input.pageNum);
+  if(fail)throw Error("timeout");
+  if(input.pageNum===1)return {summary:{asin:scope.asin,country:"US"},top_keywords:[{keyword:"steel cup",organic_rank:3,organic_rank_time_date:"2026-12-18",sp_rank:null},...Array.from({length:99},(_,i)=>({keyword:"extra "+i,organic_rank:1,sp_rank:1}))]};
+  return {top_keywords:[{keyword:"coffee cup",organic_rank:15,sp_rank:4,sp_rank_time_date:"2026-12-19"},{keyword:"other store",organic_rank:1}]};
+ }});
+ const now=new Date("2026-12-19T06:50:00Z");
+ const refresh=(n=now)=>refreshKeywordRanks({...args,master,open,now:n});
+ assert.equal((await loadKeywordRanks(args)).rows.length,3);
+ assert.match(await refresh(),/2\/3/);assert.deepEqual(pages,[1,2]);
+ let result=await loadKeywordRanks(args);
+ assert.equal(result.natural,2);assert.equal(result.sp,1);assert.equal(result.matched,2);assert.equal(result.rows.find(r=>r.id==="k1").natural,3);assert.equal(result.rows.find(r=>r.id==="k1").spObserved,true);
+ assert.equal(result.rows.find(r=>r.id==="k3").matched,false);
+ const siblingScope={...scope,asin:"B000000002",sku:"sku2"},sibling={...product,asin:siblingScope.asin,sku:siblingScope.sku};
+ const siblingBasis=await loadP02OverviewBasis(db,1,siblingScope,sibling);
+ assert.equal((await loadKeywordRanks({db,owner:1,scope:siblingScope,product:sibling,member:siblingBasis.product.members[0]})).matched,0);
+ const html=await renderP02EvidenceOverview({db,owner:1,scope,product,basis,productHref:(p,path,params={})=>path+"?"+new URLSearchParams({asin:p.asin,sku:p.sku,store:p.storeId,...params})});
+ const start=html.indexOf('id="eo-keyword-ranks"'),tile=html.slice(start,html.indexOf("</article>",start));
+ assert.match(tile,/自然排名/);assert.match(tile,/广告排名/);assert.match(tile,/steel cup/);assert.match(tile,/#3/);assert.match(tile,/#4/);assert.match(tile,/rare term/);assert.match(tile,/未观测/);assert.doesNotMatch(tile,/extra 0|other store|archived term/);assert.match(tile,/update_child_keyword_ranks/);
+ assert.match(await refresh(),/近10分钟/);assert.deepEqual(pages,[1,2]);
+ fail=true;assert.match(await refresh(new Date(now.getTime()+601000)),/失败/);
+ result=await loadKeywordRanks(args);assert.equal(result.rows.find(r=>r.id==="k1").natural,3);assert.equal(result.rows.find(r=>r.id==="k1").stale,true);assert.equal(result.natural,0);
+ sql.exec("UPDATE kw_keywords SET archived=1 WHERE id='k1'");
+ assert.equal((await loadKeywordRanks(args)).rows.some(r=>r.id==="k1"),false);
+ sql.exec("UPDATE ic_product_admissions SET generation=generation+1 WHERE id='a1'");
+ assert.match(await refresh(new Date(now.getTime()+1202000)),/授权已变化/);
+ const newBasis=await loadP02OverviewBasis(db,1,scope,product);assert.equal((await loadKeywordRanks({...args,member:newBasis.product.members[0]})).matched,0);
+ sql.close();
+});
 
 import {dailyDates,buildDailySalesParams,extractDailySales,loadP02DailySales,refreshP02DailySales} from "../src/p02_diagnosis.mjs";
 import {dailySalesChart} from "../src/p02_evidence_overview.mjs";
