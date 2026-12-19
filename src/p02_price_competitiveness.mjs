@@ -85,7 +85,7 @@ export async function refreshPriceCompetitiveness({db,owner,scope,product,member
  const connections=await all(db,`SELECT c.* FROM ic_connections c WHERE c.owner_id=? AND c.source_type='sif_mcp' AND c.config_status='enabled' AND c.auth_status='valid' AND c.conn_status='connected'
  AND (COALESCE(c.customer_bind,'')='' OR c.customer_bind=?)
  AND NOT EXISTS(SELECT 1 FROM ic_customer_connections b WHERE b.owner_id=c.owner_id AND b.connection_id=c.id AND (b.customer_id<>? OR b.binding_status NOT IN ('verified','active')))
- AND EXISTS(SELECT 1 FROM ic_interface_tools t WHERE t.owner_id=c.owner_id AND t.connection_id=c.id AND t.tool_id=? AND t.tool_type='read' AND t.status IN ('discovered','verified')) LIMIT 2`,owner,scope.customerId,scope.customerId,TOOL);
+ AND EXISTS(SELECT 1 FROM ic_interface_tools t WHERE t.owner_id=c.owner_id AND t.connection_id=c.id AND t.tool_id=? AND t.tool_type<>'write' AND t.status IN ('discovered','verified')) LIMIT 2`,owner,scope.customerId,scope.customerId,TOOL);
  if(connections.length!==1)return "SIF 价格工具未唯一授权，请检查软件对接中心。";
  const c=connections[0];let client,quota;
  try{
