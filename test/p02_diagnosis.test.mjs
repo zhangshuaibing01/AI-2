@@ -268,6 +268,9 @@ test("P02 business evidence overview separates parent environmental data and str
  }
  assert.match(childPanel,/class="eo-group eo-own"><h3>产品自身经营<\/h3><div class="eo-grid"><article class="eo-tile" id="eo-sales-performance"/);
  assert.ok(ownPanel.indexOf('id="eo-sales-performance"')<ownPanel.indexOf('id="eo-market-share"'));
+ const jump=child.match(/<nav class="eo-jump"[^>]*>(.*?)<\/nav>/)?.[1]||"";
+ assert.equal((jump.match(/href="#eo-/g)||[]).length,7);
+ for(const [,id] of jump.matchAll(/href="#([^"]+)"/g))assert.ok(child.includes('id="'+id+'"'),id+" shortcut needs an existing target");
  const salesTile=ownPanel.slice(ownPanel.indexOf('id="eo-sales-performance"'),ownPanel.indexOf("</article>"));
  assert.doesNotMatch(salesTile,/竞品月销量|竞品销量对比|市场判断标准|更新市场对比|SIF|市场份额/);
  assert.match(salesTile,/更新曲线|查看趋势依据/);

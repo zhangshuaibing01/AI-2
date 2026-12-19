@@ -357,6 +357,124 @@ const overviewCSS=`<style>
 .eo-price-main{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:4px 0 12px;flex-wrap:wrap}.eo-price-main>div{display:flex;flex-direction:column;gap:5px}.eo-price-main>div:last-child{text-align:right}.eo-price-main span,.eo-price-metrics span{font-size:11px;color:#64788a}.eo-price-main strong{font-size:23px;color:#244663;font-weight:700;font-variant-numeric:tabular-nums}
 .eo-price-track{margin:15px 7px 10px}.eo-price-line{position:relative;height:10px;border-radius:9px;background:#dbe4e9;overflow:visible}.eo-price-middle{position:absolute;top:0;height:100%;background:#87b7c9;border-radius:4px;min-width:2px}.eo-price-median{position:absolute;width:2px;height:16px;background:#547485;top:-3px;transform:translateX(-50%)}.eo-price-own-dot{position:absolute;width:15px;height:15px;background:#14769a;border:2px solid white;border-radius:50%;top:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 1px #14769a}.eo-price-range,.eo-price-legend{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:11px;color:#657b8a;margin-top:7px;font-variant-numeric:tabular-nums}.eo-price-legend{justify-content:flex-start;gap:10px}.eo-price-legend i{display:inline-block;width:9px;height:9px;background:#14769a;border-radius:50%;vertical-align:middle}.eo-price-legend .eo-price-legend-middle{width:13px;background:#87b7c9;border-radius:2px}.eo-price-legend .eo-price-legend-median{width:2px;height:10px;background:#547485;border-radius:0}
 .eo-price-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;margin:8px 0}.eo-price-metrics>div{display:flex;flex-direction:column;gap:4px;border-top:1px solid #e1e7eb;padding:10px 0;min-width:0}.eo-price-metrics strong{font-size:15px;color:#244663;font-weight:650;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.eo-price-metrics small{font-size:11px;color:#738695}.eo-price-card .eo-price-judgment{color:#374f62;font-size:13px;line-height:1.55}.eo-price-card .eo-price-listing{font-size:11px;color:#748391}.eo-price-details{margin-top:7px;color:#55728b;font-size:12px}.eo-price-details summary{cursor:pointer;font-weight:600}.eo-price-table{overflow:auto;max-height:265px;margin:8px 0}.eo-price-table table{width:100%;border-collapse:collapse;font-size:11px;white-space:nowrap}.eo-price-table th,.eo-price-table td{padding:6px;border-bottom:1px solid #e1e7eb;text-align:left}.eo-price-table th{background:#f1f5f7;position:sticky;top:0}
+
+/* P02 presentation only: a responsive analysis workspace with intrinsic-height
+   cards, readable date metadata, and full-width complex reports. */
+.eo-page{--eo-ink:#18324b;--eo-muted:#586d80;--eo-line:#dce5ec;--eo-accent:#146b86;--eo-blue:#245b88;--eo-surface:#fff;--eo-soft:#f5f8fa;gap:24px;line-height:1.55;font-variant-numeric:tabular-nums}
+.eo-page>.eo-panel{border:0;background:transparent;box-shadow:none;padding:0!important;margin:0;min-width:0}
+.eo-page .eo-panel-head{margin:0 0 16px;padding:17px 20px;border:1px solid var(--eo-line);border-left:4px solid var(--eo-accent);border-radius:12px;background:linear-gradient(110deg,#f0f7fa 0%,#fff 65%);box-shadow:0 2px 8px #18324b06}
+.eo-page .eo-panel-head h2{font-size:21px;color:var(--eo-ink);font-weight:750;letter-spacing:.01em}
+.eo-page .eo-panel-head p{font-size:12px;color:var(--eo-muted);margin-top:3px}
+.eo-page .eo-group{background:transparent;border:0;box-shadow:none;padding:0!important;margin:0 0 18px;min-width:0}
+.eo-page .eo-group+.eo-group{margin-top:24px}
+.eo-page .eo-group h3{font-size:17px;color:var(--eo-ink);font-weight:700;margin:0 0 12px;line-height:1.4}
+.eo-page .eo-market-head{margin:0 0 12px;padding:0 2px}
+.eo-page .eo-market-head h3,.eo-page .eo-series-head h3{margin:0}
+.eo-page .eo-grid{gap:16px;min-width:0}
+.eo-page .eo-tile{background:var(--eo-surface);border:1px solid var(--eo-line);border-radius:12px;padding:18px;min-height:0;min-width:0;box-shadow:0 2px 6px #18324b05;align-self:start}
+.eo-page .eo-tile-head{align-items:center;gap:8px 16px;padding-bottom:11px;margin:0;border-bottom:1px solid #edf1f4}
+.eo-page .eo-tile-head h4{font-size:16px;line-height:1.35;letter-spacing:.01em;color:var(--eo-ink);font-weight:700}
+.eo-page .eo-tile a,.eo-page .eo-structure a{font-size:12px;color:var(--eo-blue);font-weight:600;white-space:normal;overflow-wrap:anywhere}
+.eo-page .eo-tile p{font-size:12px;line-height:1.65;color:var(--eo-muted)}
+.eo-page .eo-tile .eo-value{font-size:26px;line-height:1.2;letter-spacing:-.025em;color:var(--eo-ink);margin:12px 0 6px;font-weight:720}
+.eo-page .eo-tile .eo-value.missing{font-size:17px;color:#748698;font-weight:600;letter-spacing:0}
+.eo-page .eo-data-time{display:grid;gap:3px;margin:10px 0 12px;background:#f5f8fa;border:0;border-left:2px solid #b9d2dd;border-radius:0 6px 6px 0;padding:8px 10px;font-size:11px;line-height:1.55;color:var(--eo-muted)}
+.eo-page .eo-data-time>div{display:flex;flex-wrap:wrap;align-items:baseline;gap:1px 8px;min-width:0}
+.eo-page .eo-data-time span{color:#617689;font-weight:400}
+.eo-page .eo-data-time strong{color:#354f65;font-weight:600;overflow-wrap:anywhere;min-width:0}
+.eo-page .eo-market .eo-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.eo-page .eo-market .eo-market-tile:last-child{grid-column:1/-1}
+.eo-page .eo-market .eo-market-result{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.eo-page .eo-market-tile{min-height:0}
+.eo-page .eo-market-chart{max-height:210px;object-fit:contain}
+.eo-page .eo-market-sub{color:var(--eo-muted);font-size:12px}
+.eo-page .eo-market-tile .eo-market-sub+svg,.eo-page .eo-capacity-scroll{margin-top:12px}
+.eo-page .eo-capacity-chart{min-width:360px}
+.eo-page .eo-capacity-bar{background:#237f9b;max-width:26px;border-radius:3px 3px 0 0}
+.eo-page .eo-market-result>div,.eo-page .eo-rank-count>div,.eo-page .eo-cvr-metric,.eo-page .eo-review-metric{background:#f5f8fa;border:1px solid #e6edf2;border-radius:9px;padding:12px}
+.eo-page .eo-market-result strong,.eo-page .eo-rank-count strong,.eo-page .eo-cvr-metric strong,.eo-page .eo-review-metric>strong{color:var(--eo-ink)}
+.eo-page .eo-structure{margin:0;padding:17px 18px;background:white;border:1px solid var(--eo-line);border-radius:12px;box-shadow:0 2px 6px #18324b05}
+.eo-page .eo-structure h3{font-size:16px;color:var(--eo-ink)}
+.eo-page .eo-roles{gap:8px}
+.eo-page .eo-roles span{background:#f4f8fa;border:1px solid #e3ebf1;border-radius:6px;font-size:12px;padding:5px 9px}
+.eo-page .eo-series.eo-group{padding:18px!important;background:#fff;border:1px solid var(--eo-line);border-radius:12px;margin:16px 0 22px;box-shadow:0 2px 6px #18324b05}
+.eo-page .eo-series-head{gap:12px;margin:0 0 14px}
+.eo-page .eo-series-period{gap:4px}
+.eo-page .eo-series-range strong{color:var(--eo-ink);font-size:13px}
+.eo-page .eo-series-scope{font-size:12px;line-height:1.55;color:var(--eo-muted)}
+.eo-page .eo-series-tools{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;width:100%;padding-top:4px}
+.eo-page .eo-series-choices,.eo-page .eo-year-nav{gap:3px;padding:3px;border-radius:8px;background:#eff4f7;border:1px solid #e0e8ed;align-items:center;width:max-content;max-width:100%}
+.eo-page .eo-series-choices button,.eo-page .eo-year-nav a{border:1px solid transparent!important;border-radius:6px!important;background:transparent!important;padding:6px 10px!important;font-size:12px!important;min-height:30px;font-weight:600;color:#526d80!important;line-height:1.4;box-shadow:none}
+.eo-page .eo-series-choices button[aria-current="page"],.eo-page .eo-year-nav a[aria-current]{background:white!important;color:#175a82!important;border-color:#cddde7!important;box-shadow:0 1px 4px #18324b12;font-weight:700}
+.eo-page .eo-kpis{gap:12px;grid-template-columns:repeat(4,minmax(0,1fr));align-items:stretch}
+.eo-page .eo-kpis>.eo-tile{background:linear-gradient(160deg,#f7fafc,#fff 70%);padding:14px;align-self:stretch;box-shadow:none;border-radius:9px;min-width:0}
+.eo-page .eo-kpis .eo-tile-head{border:0;padding-bottom:0;order:0}
+.eo-page .eo-kpis .eo-tile-head h4{font-size:13px;color:#526a80}
+.eo-page .eo-kpis .eo-value{order:1;font-size:25px;line-height:1.25;margin:8px 0;font-variant-numeric:tabular-nums}
+.eo-page .eo-kpis .eo-data-time{order:2;background:transparent;border:0;border-top:1px solid #e4ebf0;border-radius:0;padding:9px 0 0;margin:2px 0 5px}
+.eo-page .eo-kpis .eo-tile>p{order:3;font-size:11px;line-height:1.5}
+.eo-page .eo-own>.eo-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px}
+.eo-page .eo-own>.eo-grid>.eo-tile{grid-column:auto;align-self:start;min-height:0}
+.eo-page .eo-own #eo-sales-performance,.eo-page .eo-own #eo-market-share{grid-column:auto}
+.eo-page .eo-own #eo-traffic,.eo-page .eo-own #eo-ad-performance,.eo-page .eo-own #eo-keyword-analysis{grid-column:1/-1}
+.eo-page .eo-own #eo-sales-performance .eo-daily-plot{max-width:680px;width:100%;margin-inline:auto}
+.eo-page .eo-daily-svg{width:100%;height:auto}
+.eo-page .eo-daily-head strong,.eo-page .eo-flow-section h5,.eo-page .eo-cvr-market h5{font-size:14px;color:var(--eo-ink)}
+.eo-page .eo-sales-head{margin-top:16px;padding-top:14px;border-top:1px solid #e7edf1}
+.eo-page .eo-share-card .eo-tile-head h4{font-size:16px;color:var(--eo-ink)}
+.eo-page .eo-share-value,.eo-page .eo-flow-score{font-size:32px;font-weight:740;color:var(--eo-ink);letter-spacing:-.035em}
+.eo-page .eo-share-bar{background:#e1e9ee;height:10px}
+.eo-page .eo-share-bar>span{background:#197b94}
+.eo-page .eo-flow-groups{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.eo-page .eo-flow-section{background:#f7fafb;border:1px solid #e3ebf0;border-radius:10px;padding:14px;margin:0}
+.eo-page .eo-flow-section:last-child{grid-column:auto}
+.eo-page .eo-flow-donut{width:128px;height:128px;margin:14px auto}
+.eo-page .eo-flow-donut>span{width:88px;height:88px}
+.eo-page .eo-flow-line,.eo-page .eo-flow-legend-head{grid-template-columns:minmax(0,1fr) minmax(46px,auto) minmax(38px,auto);font-size:11px;gap:6px}
+.eo-page .eo-rank-scroll{max-height:440px;border-color:#dde6ed;border-radius:8px}
+.eo-page .eo-rank-table{font-size:12px}
+.eo-page .eo-rank-table thead th,.eo-page .eo-rank-table td,.eo-page .eo-rank-table tbody th{padding:9px 10px}
+.eo-page .eo-rank-table thead th{background:#eef4f7;line-height:1.4;color:#425d73}
+.eo-page .eo-rank-table tbody tr:nth-child(even){background:#f8fafb}
+.eo-page .eo-rank-table tbody tr:hover{background:#eef5f8}
+.eo-page .eo-cvr-market{padding:14px;border-radius:10px}
+.eo-page .eo-ad-diagnostics{border:0!important;background:transparent!important;box-shadow:none;padding:0!important;margin:0!important;min-width:0}
+.eo-page .eo-ad-diagnostics>.eo-cvr-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.eo-page .eo-ad-campaign-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;margin:14px 0;align-items:start;min-width:0}
+.eo-page .eo-ad-campaign-grid>.eo-ad-campaign-item{background:#f8fafc;border:1px solid #dfe8ee;border-radius:9px;padding:14px;min-width:0;overflow-wrap:anywhere}
+.eo-page .eo-ad-campaign-item>div:first-child{font-size:13px;line-height:1.55;color:var(--eo-ink);margin-bottom:6px}
+.eo-page .eo-ad-campaign-item>strong{font-size:12px;display:inline-block;margin-bottom:4px}
+.eo-page .eo-ad-campaign-item>small{display:block;color:var(--eo-muted);font-size:11px;line-height:1.6;margin-top:6px}
+.eo-page .eo-ad-campaign-item details,.eo-page .eo-ad-campaign-grid>details{border:1px solid #e1e9ee;border-radius:8px;background:#fff;padding:9px 11px!important;margin:8px 0 0!important;font-size:12px;min-width:0}
+.eo-page .eo-ad-campaign-grid>details{grid-column:1/-1;margin:0!important}
+.eo-page .eo-ad-campaign-grid>details>summary{color:var(--eo-blue);font-weight:600}
+.eo-page .eo-keyword-analysis-scroll,.eo-page .eo-review-table,.eo-page .eo-price-table{max-width:100%;overflow:auto}
+.eo-page .eo-review-metrics{gap:8px}
+.eo-page .eo-review-metric{padding:10px}
+.eo-page .eo-inventory-metrics,.eo-page .eo-price-metrics{gap:0 15px}
+.eo-page .eo-inventory-metrics strong,.eo-page .eo-price-metrics strong,.eo-page .eo-share-metrics strong{font-size:18px;color:var(--eo-ink)}
+.eo-page .eo-review-issues{background:#f7f9fb;border:1px solid #e4ebf0;padding:12px;border-radius:9px;margin:10px 0 0}
+.eo-page .eo-tile .eo-update,.eo-page .eo-structure .eo-update,.eo-page .eo-market-actions{border-top:1px solid #e8edf1;padding-top:12px;margin-top:14px;gap:8px 12px;align-items:center}
+.eo-page .eo-series-tools .eo-update{border:0;padding:0;margin:0}
+.eo-page .eo-update button,.eo-page .eo-update a,.eo-page .eo-market-actions button{display:inline-flex;align-items:center;justify-content:center;min-height:32px;background:#f0f6fa!important;border:1px solid #c5dbe9!important;color:#215e85!important;border-radius:7px!important;padding:6px 12px!important;font:600 12px/1.45 system-ui,sans-serif!important;white-space:normal;text-align:center;cursor:pointer}
+.eo-page .eo-update button:disabled,.eo-page .eo-market-actions button:disabled{background:#f2f4f6!important;border-color:#dce3e8!important;color:#8995a0!important;cursor:not-allowed;opacity:1}
+.eo-page .eo-update button:not(:disabled):hover,.eo-page .eo-update a:hover,.eo-page .eo-market-actions button:not(:disabled):hover{background:#e1eef5!important;border-color:#9abed4!important}
+.eo-page .eo-update small,.eo-page .eo-market-actions small{color:#637789;font-size:11px}
+.eo-page .eo-refresh-notice{background:#edf5fa;border:1px solid #dbeaf4;border-radius:8px;padding:9px 12px;color:#365d7a;margin:8px 0!important;font-size:12px;line-height:1.55}
+.eo-page .eo-refresh-notice[hidden]{display:none}
+.eo-page .eo-sales-basis summary,.eo-page .eo-market-rule summary,.eo-page .eo-price-details summary,.eo-page .eo-structure summary{font-size:12px;color:var(--eo-blue);font-weight:600;padding:4px 0;line-height:1.5}
+.eo-page :is(a,button,summary):focus-visible{outline:2px solid #2b83ae;outline-offset:2px}
+.eo-jump{position:sticky;top:8px;z-index:9;display:flex;align-items:center;gap:4px;padding:6px;background:#fff;border:1px solid #dce5ec;border-radius:10px;box-shadow:0 3px 14px #18324b0a;overflow-x:auto;scrollbar-width:thin;min-width:0}
+.eo-jump a{flex:0 0 auto;color:#49677f;text-decoration:none;font-size:12px;font-weight:600;padding:7px 10px;border-radius:6px;white-space:nowrap}
+.eo-jump a:hover,.eo-jump a:focus-visible{background:#edf5fa;color:#185b85}
+.eo-page [id^="eo-"]{scroll-margin-top:64px}
+@container(min-width:1460px){.eo-page .eo-market .eo-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.eo-page .eo-market .eo-market-tile:last-child{grid-column:auto}.eo-page .eo-market .eo-market-result{grid-template-columns:repeat(2,minmax(0,1fr))}.eo-page .eo-ad-campaign-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container(min-width:1100px){.eo-page .eo-series-tools{width:auto;margin-left:auto}.eo-page .eo-kpis .eo-value{font-size:26px}}
+@container(max-width:1020px){.eo-page .eo-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.eo-page .eo-own #eo-keyword-ranks,.eo-page .eo-own #eo-conversion{grid-column:1/-1}}
+@container(max-width:820px){.eo-page .eo-market .eo-grid{grid-template-columns:minmax(0,1fr)}.eo-page .eo-ad-diagnostics>.eo-cvr-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container(max-width:690px){.eo-page .eo-own>.eo-grid{grid-template-columns:minmax(0,1fr)}.eo-page .eo-own>.eo-grid>.eo-tile{grid-column:1/-1}.eo-page .eo-flow-groups{grid-template-columns:repeat(2,minmax(0,1fr))}.eo-page .eo-flow-section:last-child{grid-column:1/-1}}
+@container(max-width:570px){.eo-page{gap:18px}.eo-page .eo-panel-head{padding:13px 14px}.eo-page .eo-panel-head h2{font-size:19px}.eo-page .eo-grid,.eo-page .eo-own>.eo-grid{gap:12px}.eo-page .eo-tile,.eo-page .eo-series.eo-group{padding:13px!important}.eo-page .eo-market .eo-market-result,.eo-page .eo-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.eo-page .eo-kpis>.eo-tile{padding:11px!important}.eo-page .eo-kpis .eo-value{font-size:21px}.eo-page .eo-flow-groups,.eo-page .eo-ad-campaign-grid{grid-template-columns:minmax(0,1fr)}.eo-page .eo-flow-section:last-child{grid-column:auto}.eo-page .eo-review-metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr))}.eo-page .eo-jump{position:static}.eo-page [id^="eo-"]{scroll-margin-top:12px}}
+@container(max-width:350px){.eo-page .eo-kpis,.eo-page .eo-market .eo-market-result{grid-template-columns:minmax(0,1fr)}}
 </style>`;
 export function renderP02SelectedAnalysisAction(basis,returnTo,mode="product",manualLabel=""){
  const data=mode==="parent"?basis?.parent:basis?.product;
@@ -554,5 +672,6 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
   await differentiationCard(db,owner,scope,product,market.competitors,href)+
   priceCompetitionCard({data:priceCompetition,listingPrice:listing.price,href,notice:updateTarget==="price"?updateNotice:""})+
   reviewReputationCard({data:reputation,href,window:range,notice:updateTarget==="reviews"?updateNotice:""}), "eo-own");
- return overviewCSS+'<div class="eo-page">'+(!updateTarget?notice:"")+parentPanel+'<section class="eo-panel eo-child-panel" id="eo-child">'+panelHead(hasParent?"当前子ASIN分析":"当前ASIN分析","ASIN "+product.asin+" · "+dateNote(basis.product)+(role?" · 定位："+role:""))+(updateTarget==="child"?notice:"")+refreshStatus(basis.product)+(!hasParent?marketCards:"")+summary+own+'</section></div>';
+ const overviewJump='<nav class="eo-jump" aria-label="经营分析板块导航">'+(hasParent?'<a href="#eo-market">父级市场</a>':'')+'<a href="#eo-series">经营汇总</a><a href="#eo-sales-performance">销量与份额</a><a href="#eo-traffic">流量与排名</a><a href="#eo-conversion">转化与广告</a><a href="#eo-keyword-analysis">关键词分析</a><a href="#eo-inventory">库存与口碑</a></nav>';
+ return overviewCSS+'<div class="eo-page">'+(!updateTarget?notice:"")+overviewJump+parentPanel+'<section class="eo-panel eo-child-panel" id="eo-child">'+panelHead(hasParent?"当前子ASIN分析":"当前ASIN分析","ASIN "+product.asin+" · "+dateNote(basis.product)+(role?" · 定位："+role:""))+(updateTarget==="child"?notice:"")+refreshStatus(basis.product)+(!hasParent?marketCards:"")+summary+own+'</section></div>';
 }
