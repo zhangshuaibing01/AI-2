@@ -1,7 +1,7 @@
 import {listingFacts,loadMcpProfile,refreshMcpProfile,renderMcpProfileCard,renderIdentityListingMetrics} from "./profile_mcp.mjs";
 import {loadArchiveCosts,renderArchiveCostSummary,renderArchiveCostPanel,PROFILE_COST_CSS} from "./profile_costs.mjs";
 import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction} from "./p02_evidence_overview.mjs";
-import {refreshAnnualMarket} from "./p02_market_annual.mjs";
+import {refreshAnnualMarket,refreshSelfSalesBenchmark} from "./p02_market_annual.mjs";
 import {runP02DiagnosisTick,readP02DataRefreshStatus,renderP02Diagnosis,queueP02Analysis,renderP02Documents,renderP02Summary} from "./p02_diagnosis.mjs";
 import {AI_CAPABILITY_CSS,capabilityForAction,governedPrompt,renderCapabilities,saveCapability,saveAiRequestLimits,applyAiRequestLimits} from "./ai_capabilities.mjs";
 import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,prepareP02QuestionLogicTick,handleK00Action,K00_CSS} from "./k00.mjs";
@@ -2625,7 +2625,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     const data = Object.fromEntries(params);
     if (view.active[0] === "overview") {
       const action=data.action||"";
-      const valid=["annual_market_keywords","annual_market_sales","annual_market_competition","update_parent_performance","update_child_performance","update_child_traffic","update_child_listing","refresh_child_performance","refresh_child_traffic"];
+      const valid=["annual_market_keywords","annual_market_sales","annual_market_competition","update_parent_performance","update_child_performance","update_child_traffic","update_child_listing","refresh_child_performance","refresh_child_traffic","update_child_sales_benchmark"];
       if(!valid.includes(action))return reply("请求无效",400);
       const basis=await loadP02OverviewBasis(db,owner,planScope,selected);
       if(basis?.unavailable)return reply("经营数据读取异常，请刷新重试",503);
@@ -2650,7 +2650,9 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       if(parent?!basis.parentAsin||!basis.parent?.members?.length:basis.parentSelected||!basis.product?.members?.length)return reply("当前分析对象不匹配",403);
       let notice;
       try{
-        if(action==="update_child_listing"){
+        if(action==="update_child_sales_benchmark"){
+          notice=await refreshSelfSalesBenchmark({db,owner,scope:planScope,member:basis.product.members[0],master});
+        }else if(action==="update_child_listing"){
           const result=await refreshMcpProfile({db,owner,master,scope:planScope,listingOnly:true});
           notice=result.note;
         }else{
@@ -2669,7 +2671,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
         }
       }catch{notice="本次数据更新失败，已保留原有资料，请重试。"}
       const toSummary=action.endsWith("_performance")&&data.update_anchor==="eo-series";
-      return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:notice,update_target:toSummary?"series":"child"})+(toSummary?"#eo-series":"#eo-child"));
+      return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:notice,update_target:toSummary?"series":action==="update_child_sales_benchmark"?"sales":"child"})+(toSummary?"#eo-series":action==="update_child_sales_benchmark"?"#eo-sales-performance":"#eo-child"));
     }
     if (view.active[0] === "keyword-library") {
       const result=await handleParentKeywordAction({db,owner,scope:planScope,product:selected,master,form:params});

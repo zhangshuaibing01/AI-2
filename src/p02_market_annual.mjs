@@ -137,6 +137,79 @@ export async function loadAnnualMarket({db,owner,scope,product,keywords,competit
  const profiles=new Map(snapshots.map(r=>[r.competitor_id,parse(r.profile_json)]));
  return {window,trend:series(keys,window),capacity:series(records,window),competition:judgeCompetition(records,profiles,window.last),source,core:keywords.some(r=>r.value==="core"),overlaps:excluded.size,active:model.active.length,keywordCount:selected.length,salesCount:comps.length};
 }
+// Compare the selected ASIN with direct, individually scoped competitors.
+ // Own and competitor estimates both come from SIF boughtHistory; actual sales
+ // remain separate. Never substitute parent totals or manufacture missing units.
+export function salesBenchmark({month,own={},records=[],total=records.length}){
+ const valid=records.filter(r=>unitValue(r.values?.[month])!==null);
+ const result={month,valid:valid.length,total,own:unitValue(own[month]),label:"市场表现待判定",rank:null,median:null,growth:null,peerGrowth:null,relative:null};
+ if(!total){result.note="暂无符合口径的直接竞品";return result}
+ if(result.own===null){result.note="当前 ASIN 的 SIF 月度销量预估待获取";return result}
+ if(valid.length<5||valid.length/total<.8){result.note="同口径直接竞品覆盖不足（至少5个且覆盖80%）";return result}
+ const values=valid.map(r=>r.values[month]),ownValue=result.own;
+ if(!ownValue&&values.every(v=>v===0)){result.note="同口径样本均无销量，无法判断相对表现";return result}
+ result.median=quantile(values,.5);
+ result.rank=1+values.filter(v=>v>ownValue).length;
+ result.ties=values.filter(v=>v===ownValue).length;
+ // Midrank percentile avoids labeling a tied cohort as market-leading.
+ const percentile=(values.filter(v=>v<ownValue).length+result.ties*.5)/values.length;
+ result.percentile=percentile;
+ result.label=percentile>=.75?"样本领先":percentile<.25?"样本落后":"样本中游";
+ const prev=monthAt(month,-1),fixed=valid.filter(r=>unitValue(r.values?.[prev])!==null);
+ const priorOwn=unitValue(own[prev]),base=fixed.reduce((a,r)=>a+r.values[prev],0);
+ if(priorOwn!==null&&priorOwn>0&&fixed.length>=5&&fixed.length/total>=.8&&base>0){
+  const current=fixed.reduce((a,r)=>a+r.values[month],0);
+  result.fixedCount=fixed.length;result.growth=(ownValue/priorOwn-1)*100;result.peerGrowth=(current/base-1)*100;
+  result.relative=result.growth-result.peerGrowth;
+ }
+ result.note="同一SIF自然月估算；仅代表直接竞品监控样本";
+ return result;
+}
+function ownSalesMember(member,scope){
+ return member?.id&&Number.isInteger(member.generation)&&member.asin===scope.asin&&member.store_id===scope.storeId&&member.customer_id===scope.customerId&&member.connection_name===scope.connectionName;
+}
+export async function loadSalesBenchmark({db,owner,scope,product,member,competitors,now=new Date()}){
+ const month=recentMonth(now);
+ if(!ownSalesMember(member,scope))return salesBenchmark({month});
+ const siblings=await all(db,"SELECT asin FROM ic_discovered_products WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_key=? AND parent_asin=? AND parent_asin<>''",owner,member.connection_id,scope.customerId,scope.storeId,product.parentAsin||"");
+ const ownAsins=new Set([product.asin,product.parentAsin,...siblings.map(r=>r.asin)].filter(Boolean));
+ const candidates=arr(competitors).filter(c=>c.monitor_status==="active"&&c.category==="direct"&&!ownAsins.has(c.asin)&&!ownAsins.has(c.parent_asin)&&c.parent_asin!==c.asin);
+ const model=computeMarketModel({competitors:candidates,observations:[],period:normalizePeriod(new URLSearchParams({month}))});
+ const excluded=new Set(model.overlaps.flatMap(x=>[x.parent_id,x.child_id]));
+ const records=model.active.filter(c=>!excluded.has(c.id));
+ const [history,ownRows]=await Promise.all([loadScopedHistory(db,owner,records.map(r=>r.id),"sales"),all(db,"SELECT * FROM p02_self_sales_history WHERE owner_id=? AND admission_id=? AND generation=?",owner,member.id,member.generation)]);
+ const own=ownRows[0];
+ const result=salesBenchmark({month,own:parse(own?.history_json),records:records.map(r=>({id:r.id,values:history.get(r.id)?.values||{}})),total:records.length});
+ return {...result,ownStatus:own?.status||"pending",ownFetchedAt:own?.fetched_at||0};
+}
+export async function refreshSelfSalesBenchmark({db,owner,scope,member,master,open=icMcpOpen,now=new Date()}){
+ if(scope.marketplaceId!==US||!ownSalesMember(member,scope)||!validSelfAsin(scope.asin))return "当前子ASIN身份或数据授权待核实。";
+ const check=async()=>{const rows=await all(db,"SELECT a.id FROM ic_product_admissions a JOIN ic_connections c ON c.id=a.connection_id AND c.owner_id=a.owner_id JOIN ic_stores s ON s.owner_id=a.owner_id AND s.connection_id=a.connection_id AND s.customer_id=a.customer_id AND s.store_key=a.store_id WHERE a.owner_id=? AND a.id=? AND a.generation=? AND a.asin=? AND a.customer_id=? AND a.store_id=? AND a.connection_name=? AND a.connection_id=? AND a.ops_enabled=1 AND a.external_accessible=1 AND a.identity_verified=1 AND a.status NOT IN ('disabled','blocked','auth_invalid') AND c.config_status='enabled' AND c.auth_status='valid' AND c.conn_status<>'error' AND s.auth_status='valid' AND s.mapping_status<>'conflict'",owner,member.id,member.generation,scope.asin,scope.customerId,scope.storeId,scope.connectionName,member.connection_id);return rows.length===1};
+ if(!await check())return "当前 ASIN 授权已变化，请重新选择。";
+ const old=(await all(db,"SELECT * FROM p02_self_sales_history WHERE owner_id=? AND admission_id=? AND generation=?",owner,member.id,member.generation))[0];
+ const month=recentMonth(now),day=Math.floor(now.getTime()/86400000)*86400;
+ if(old&&old.attempted_at>=day&&!(["error","pending"].includes(old.status)&&old.attempted_at<now.getTime()/1000-600))return "当前ASIN今日已尝试更新市场对比；失败项10分钟后可重试。";
+ const conns=await authorized(db,owner,scope,SALES);
+ if(conns.length!==1)return "SIF 销量工具未唯一授权，请检查软件对接中心。";
+ let client;
+ try{
+  const t=sifTransportConfig(await icConnectionCreds(db,owner,master,conns[0]));client=await open(t.address,t.key,16000,t.header_name,"2025-06-18",true);
+  const q=dataOf(await client.call("query_quota",{}));if(q?.remainingTotal==null||!Number.isFinite(Number(q.remainingTotal))||Number(q.remainingTotal)<1)return "SIF 可用额度不足或未核实，未查询。";
+ }catch{return "SIF 连接或额度查询失败。"}
+ // Reserve the attempt atomically before making the paid tool call.
+ const stamp=Math.floor(now.getTime()/1000);
+ const reservation=await db.prepare("INSERT INTO p02_self_sales_history(admission_id,owner_id,generation,attempted_at,status) VALUES(?,?,?,?,'pending') ON CONFLICT(admission_id,owner_id,generation) DO UPDATE SET attempted_at=excluded.attempted_at,status='pending' WHERE p02_self_sales_history.attempted_at<? OR (p02_self_sales_history.status IN ('error','pending') AND p02_self_sales_history.attempted_at<?)").bind(member.id,owner,member.generation,stamp,day,stamp-600).run();
+ if(!reservation.meta.changes)return "当前ASIN已有更新请求，不重复扣点。";
+ const started=Date.now();let safe={};
+ try{const r=await client.call(SALES,{asins:[scope.asin],country:"US",dimension:"asin",pageNum:1,pageSize:100,timePieceType:"month",timePieceValue:month+"-01"});safe=Object.fromEntries(Object.entries(normalizeMonthlySales(r,[scope.asin]).get(scope.asin)||{}).filter(([m])=>m<=month));}catch{}
+ if(!await check())return "取数期间授权已变化，结果未发布。";
+ const usable=Object.keys(safe).length>0;
+ if(usable)await db.prepare("UPDATE p02_self_sales_history SET history_json=?,fetched_at=?,status=? WHERE admission_id=? AND owner_id=? AND generation=? AND attempted_at=?").bind(JSON.stringify({...parse(old?.history_json),...safe}),stamp,safe[month]!==undefined?"success":"partial",member.id,owner,member.generation,stamp).run();
+ else await db.prepare("UPDATE p02_self_sales_history SET status='error' WHERE admission_id=? AND owner_id=? AND generation=? AND attempted_at=?").bind(member.id,owner,member.generation,stamp).run();
+ await recordRun(db,owner,{connectionId:conns[0].id,toolId:SALES,customerId:scope.customerId,storeId:scope.storeId,featureKey:"p02.self_sales_benchmark",status:usable?"success":"error",durationMs:Date.now()-started,requestSummary:{asin:scope.asin,month},responseSummary:{latestMonth:safe[month]!==undefined},validObjects:usable?1:0,expectedObjects:1}).catch(()=>{});
+ return usable?(safe[month]!==undefined?"当前ASIN的 SIF 月度预估已更新。":"已取得历史预估；最近完整月尚无数据。"):"本次未获得有效的自身月度预估，保留历史结果。";
+}
+const validSelfAsin=v=>/^[A-Z0-9]{10}$/.test(v||"");
 async function authorized(db,owner,scope,tool){
  return all(db,`SELECT c.* FROM ic_connections c WHERE c.owner_id=? AND c.source_type='sif_mcp' AND c.config_status='enabled' AND c.auth_status='valid' AND c.conn_status='connected'
  AND (COALESCE(c.customer_bind,'')='' OR c.customer_bind=?)

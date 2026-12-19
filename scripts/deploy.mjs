@@ -149,6 +149,9 @@ if(!p05HistoryMigration.ok||!(await p05HistoryMigration.json()).success)throw Er
 const annualSql=await readFile("migrations/0037_p02_market_annual.sql","utf8");
 const annualMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:annualSql})});
 if(!annualMigration.ok||!(await annualMigration.json()).success)throw Error("P02 annual market evidence migration failed");
+const benchmarkSql=await readFile("migrations/0038_p02_sales_benchmark.sql","utf8");
+const benchmarkMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:benchmarkSql})});
+if(!benchmarkMigration.ok||!(await benchmarkMigration.json()).success)throw Error("P02 sales benchmark migration failed");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

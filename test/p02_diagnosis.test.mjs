@@ -231,7 +231,7 @@ test("P02 summary route is registered and protected behind login",async()=>{
  sql.close();
 });
 
-import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod,childSampleShare} from "../src/p02_evidence_overview.mjs";
+import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod,childSampleShare,salesPerformance} from "../src/p02_evidence_overview.mjs";
 test("P02 business evidence overview separates parent environmental data and structure from the 11 child dimensions",async()=>{
  const {sql,db}=fixture();
  sql.exec("UPDATE ic_discovered_products SET parent_asin='B0PARENT01'");
@@ -426,4 +426,56 @@ test("Child share uses only current ASIN same-period verified sales, not parent 
  share=childSampleShare({market:{...market,observations:[own,{...rival,nature:"estimated"}]},product,perf,period,hasParent:true});assert.equal(share.share_pct,null);
  share=childSampleShare({market,product,perf:{...perf,window:{...perf.window,start:"2026-11-02"}},period,hasParent:true});assert.equal(share.share_pct,null);
  share=childSampleShare({market:{...market,competitors:[...market.competitors,{id:"c2",asin:"B000000008",monitor_status:"active"}]},product,perf,period,hasParent:true});assert.equal(share.share_pct,null);
+});
+
+
+import {salesBenchmark,loadSalesBenchmark,refreshSelfSalesBenchmark} from "../src/p02_market_annual.mjs";
+test("Sales performance compares disjoint verified actual windows and never invents growth",()=>{
+ const windows=diagnosisWindows(new Date("2026-12-19T06:30:00Z"));
+ const vals={"近30天":608,"前30天":125,"近90天":872,"近7天":156,"近14天":342};
+ const data={perfs:windows.filter(w=>Object.hasOwn(vals,w.label)).map(window=>({window,source:"lingxing",values:{units:{verified:true,value:vals[window.label],unit:"件",field:"volume",currency:"USD"}}}))};
+ let t=salesPerformance(data);
+ assert.equal(t.label,"明显增长");assert.ok(Math.abs(t.delta-386.4)<1e-8);
+ assert.equal(t.far.value,139);assert.equal(t.far.derived,true);assert.equal(t.weekly.previous,186);assert.ok(t.weekly.delta< -15);
+ const prior=data.perfs.find(p=>p.window.label==="前30天");
+ prior.values.units.verified=false;t=salesPerformance(data);assert.equal(t.label,"趋势待判定");assert.equal(t.delta,null);assert.equal(t.far,null);
+ prior.values.units.verified=true;prior.values.units.value=0;t=salesPerformance(data);assert.equal(t.label,"从零恢复出单");assert.equal(t.delta,null);
+ prior.values.units.value=125;prior.window={...prior.window,start:"2026-10-01",end:"2026-10-30"};assert.equal(salesPerformance(data).delta,null);
+});
+test("SIF relative sales rank uses only same month and sufficient direct sample; zero base and ties stay explicit",()=>{
+ const records=[100,200,300,400,500,600,700,800].map((v,i)=>({id:String(i),values:{"2026-11":v,"2026-10":v/2}}));
+ let b=salesBenchmark({month:"2026-11",own:{"2026-11":650,"2026-10":325},records});
+ assert.equal(b.label,"样本领先");assert.equal(b.rank,3);assert.equal(b.median,450);assert.equal(b.relative,0);
+ b=salesBenchmark({month:"2026-11",own:{"2026-11":100},records});assert.equal(b.label,"样本落后");assert.equal(b.ties,1);assert.equal(b.growth,null);
+ b=salesBenchmark({month:"2026-11",own:{"2026-11":800},records,total:12});assert.equal(b.rank,null);
+ b=salesBenchmark({month:"2026-11",own:{"2026-10":800},records});assert.equal(b.rank,null);
+ b=salesBenchmark({month:"2026-11",own:{"2026-11":10},records:records.map(r=>({...r,values:{"2026-11":10}}))});assert.equal(b.label,"样本中游");
+});
+test("Market benchmark fetches only the authorized selected ASIN, reuses scoped rival histories and preserves previous result",async()=>{
+ const {sql,db}=fixture();
+ sql.exec("UPDATE ic_discovered_products SET parent_asin='B0PARENT01'; INSERT INTO ic_apps(id,owner_id,name,software_type) VALUES('app-bench',1,'SIF','sif_mcp'); INSERT INTO ic_connections(id,owner_id,app_id,source_type,remark_name,config_status,conn_status,auth_status) VALUES('sif-bench',1,'app-bench','sif_mcp','SIF','enabled','connected','valid'); INSERT INTO ic_interface_tools(id,owner_id,connection_id,tool_id,tool_type) VALUES('tool-bench',1,'sif-bench','ops_get_asin_sales_list','read')");
+ const master=Buffer.alloc(32,3).toString("base64"),sealed=await encryptConfig(master,[1,"sif-bench"],{address:"https://mcp.sif.com/mcp",key:"sifmcp_test_not_real"});
+ sql.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,masked_hint,status) VALUES('bench-cred',1,'sif-bench',1,?,'masked','active')").run(sealed);
+ const scope={connectionName:"MCP",customerId:"customer",storeId:"7",marketplaceId:"ATVPDKIKX0DER",asin:"B000000001",sku:"sku1",parentAsin:"B0PARENT01"};
+ const product={asin:scope.asin,sku:scope.sku,parentAsin:scope.parentAsin,storeId:"7"};
+ const member=(await loadP02OverviewBasis(db,1,scope,product)).product.members[0];
+ const comp=sql.prepare("INSERT INTO market_competitors(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,asin,parent_asin,category,watch_level,monitor_status) VALUES(?,1,'MCP','customer','7','ATVPDKIKX0DER','B0PARENT01','',?,?,?,'normal','active')");
+ for(let i=0;i<6;i++){comp.run("r"+i,"B00000001"+i,"","direct");sql.prepare("INSERT INTO market_competitor_sales_history(competitor_id,owner_id,history_json,status) VALUES(?,1,?,'success')").run("r"+i,JSON.stringify({"2026-11":100+i*100,"2026-10":100}))}
+ comp.run("sibling","B000000002","B0PARENT01","direct");comp.run("target","B000000020","","target");comp.run("parent","B000000021","B000000021","direct");
+ const competitors=sql.prepare("SELECT * FROM market_competitors").all(),now=new Date("2026-12-19T06:30:00Z");
+ let n=0,fail=false;
+ const open=async()=>({call:async(name,args)=>{if(name==="query_quota")return {remainingTotal:10};assert.equal(name,"ops_get_asin_sales_list");assert.deepEqual(args.asins,[scope.asin]);n++;if(fail)throw Error("timeout");return {country:"US",asins:[{asin:scope.asin,boughtHistoryDates:["2026-10-01","2026-11-01"],boughtHistory:[200,700]}]}}});
+ const get=()=>loadSalesBenchmark({db,owner:1,scope,product,member,competitors,now});
+ const refresh=(extra={})=>refreshSelfSalesBenchmark({db,owner:1,scope,member,master,now,open,...extra});
+ assert.equal((await get()).rank,null);
+ assert.match(await refresh(),/已更新/);
+ let b=await get();assert.equal(b.total,6);assert.equal(b.valid,6);assert.equal(b.rank,1);assert.equal(b.own,700);
+ assert.match(await refresh(),/今日已尝试/);assert.equal(n,1);
+ sql.exec("UPDATE p02_self_sales_history SET attempted_at=0");fail=true;assert.match(await refresh(),/保留历史/);assert.equal(n,2);assert.equal((await get()).own,700);
+ const basis=await loadP02OverviewBasis(db,1,scope,product);
+ const html=await renderP02EvidenceOverview({db,owner:1,scope,product,basis,benchmarkNow:now,productHref:(p,path,params={})=>path+"?"+new URLSearchParams({store:"7",asin:p.asin,sku:p.sku,...params})});
+ assert.match(html,/更新市场对比/);assert.match(html,/样本领先/);assert.match(html,/第1 \/ 7位/);
+ sql.exec("UPDATE ic_product_admissions SET ops_enabled=0 WHERE id='a1'");
+ assert.match(await refresh(),/授权已变化/);assert.equal(n,2);
+ sql.close();
 });
