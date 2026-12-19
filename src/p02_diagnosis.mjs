@@ -129,13 +129,14 @@ export function sifSummary(payload,asin,w){
 const trafficOverviewTool="ops_get_listing_traffic_overview";
 // The four documented sections use period exposure scores and parent-relative
 // ratios. Do not substitute daily averages or rescale an incomplete group.
-export function sifTrafficOverviewSummary(payload,asin,checkedAt=Math.floor(Date.now()/1000)){
+export function sifTrafficOverviewSummary(payload,asin,checkedAt=Math.floor(Date.now()/1000),days=30){
+ if(![7,30].includes(days))return null;
  const d=payload?.data?.data??payload?.data??payload;
  if(!d||typeof d!=="object"||Array.isArray(d)||d.error||d.success===false)return null;
  for(const c of [d,d.query,d.query_context,d.params,d.summary]){
   if(!c||typeof c!=="object")continue;
   if(c.asin!=null&&String(c.asin).toUpperCase()!==asin||c.country!=null&&String(c.country).toUpperCase()!=="US"||c.isListingSearch===true||c.listingSearch===true||c.is_listing_search===true)return null;
-  if(c.timePieceType!=null&&c.timePieceType!=="latelyDay"||c.timePieceValue!=null&&String(c.timePieceValue)!=="30")return null;
+  if(c.timePieceType!=null&&c.timePieceType!=="latelyDay"||c.timePieceValue!=null&&String(c.timePieceValue)!==String(days))return null;
  }
  const number=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0?v:typeof v==="string"&&/^\d+(?:\.\d+)?$/.test(v.trim())&&Number.isFinite(Number(v))?Number(v):null;
  const row=(x,key)=>{
@@ -153,7 +154,7 @@ export function sifTrafficOverviewSummary(payload,asin,checkedAt=Math.floor(Date
  };
  const total=number(d.total?.score??d.total),overview=group(d.overview),ad=group(d.ad),recommend=group(d.recommend);
  if(total===null&&!overview.length&&!ad.length&&!recommend.length)return null;
- return {id:asin+":SIF_TRAFFIC_OVERVIEW",source:trafficOverviewTool,asin,country:"US",period:"近30天",checkedAt,total,overview,ad,recommend,note:"SIF 周期流量得分；各渠道 ratio 为所属上层的比例，不是实际访客或广告点击。缺失不计为零。"};
+ return {id:asin+":SIF_TRAFFIC_OVERVIEW",source:trafficOverviewTool,asin,country:"US",period:"近"+days+"天",checkedAt,total,overview,ad,recommend,note:"SIF 周期流量得分；各渠道 ratio 为所属上层的比例，不是实际访客或广告点击。缺失不计为零。"};
 }
 async function collectTrafficOverview(db,a,master,open,evidence,gaps){
  const candidates=await all(db,`SELECT c.* FROM ic_connections c WHERE c.owner_id=? AND c.source_type='sif_mcp' AND c.config_status='enabled' AND c.auth_status='valid' AND c.conn_status='connected'
@@ -693,7 +694,7 @@ export async function refreshP02DailySales(db,owner,scope,window,master,{open=ic
  if(!conn)return "当前商品没有有效的领星 MCP 主数据源。";
  const cached=await loadP02DailySales(db,owner,scope,window);
  if(!force&&cached.valid===dates.length)return "该周期逐日销量已取得。";
- const targets=force&&cached.valid===dates.length?dates:cached.points.filter(p=>p.units===null).map(p=>p.date),fetchWindow={start:targets[0],end:targets.at(-1)};
+ const targets=force?dates:cached.points.filter(p=>p.units===null).map(p=>p.date),fetchWindow={start:targets[0],end:targets.at(-1)};
  const token=crypto.randomUUID();
  const claimed=await run(db,"INSERT INTO p02_daily_sales_refresh(owner_id,admission_id,generation,lease_until,lease_token,updated_at) VALUES(?,?,?,unixepoch()+40,?,unixepoch()) ON CONFLICT(owner_id,admission_id,generation) DO UPDATE SET lease_until=excluded.lease_until,lease_token=excluded.lease_token,updated_at=excluded.updated_at WHERE p02_daily_sales_refresh.lease_until<=unixepoch()",owner,a.id,a.generation,token);
  if(!claimed.meta?.changes)return "本商品的逐日销量正在读取，曲线将自动更新。";
@@ -731,12 +732,20 @@ export async function refreshP02DailySales(db,owner,scope,window,master,{open=ic
     try{incoming=extractDailySales(await client.call("action",{toolId:TOOL,params:args}),a.store_id,a.asin,fetchWindow,{fieldVerified:!!mapping,contract});}
     catch{groupFailed=true}
    }
+   if(args&&!incoming.length&&schema.properties?.date_view_order_type&&(!schema.properties.date_view_order_type.enum||schema.properties.date_view_order_type.enum.includes(2))&&await acquired()&&Date.now()-started<10000){
+    try {
+     const alternate=extractDailySales(await client.call("action",{toolId:TOOL,params:{...args,date_view_order_type:2}}),a.store_id,a.asin,fetchWindow,{fieldVerified:!!mapping,contract});
+     const first=new Map(incoming.map(p=>[p.date,p.units])),conflict=new Set(alternate.filter(p=>first.has(p.date)&&first.get(p.date)!==p.units).map(p=>p.date));
+     incoming=[...new Map([...incoming,...alternate].filter(p=>!conflict.has(p.date)).map(p=>[p.date,p])).values()];
+    }catch{}
+   }
    const byDate=new Map(incoming.map(p=>[p.date,p]));
    count+=await save(incoming);
    // A grouped response without dated rows is not a daily series. Fetch at
    // most seven exact days per manual update, three at a time, and publish as
    // they arrive. Keep the background run short and never assume omitted=0.
-   const missing=targets.filter(d=>!byDate.has(d)).slice(-7).reverse();
+   const absent=new Set(cached.points.filter(p=>p.units===null).map(p=>p.date));
+   const missing=targets.filter(d=>!byDate.has(d)).reverse().sort((a,b)=>Number(absent.has(b))-Number(absent.has(a))).slice(0,14);
    for(let i=0;i<missing.length;i+=3){
     if(Date.now()-started>19500||!await acquired())break;
     await Promise.all(missing.slice(i,i+3).map(async d=>{
@@ -859,6 +868,24 @@ export async function loadP02Conversion(db,owner,scope,window){
  const market=await marketConversionWithWeek(db,owner,a,scope,window,r).catch(()=>({note:"市场关键词转化资料读取异常，请稍后刷新。"}));
  return {market,admissionId:a.id,generation:a.generation,window,priorWindow:conversionPrior(window),current:parse(r?.current_json,{}),previous:parse(r?.prior_json,{}),currentAt:r?.fetched_at||0,priorAt:r?.prior_fetched_at||0,active,note:active?"正在读取领星经营与广告数据…":r?.lease_token?"上次读取超时，已保留有效资料，请重试。":r?.note||""};
 }
+// Shared exact-date query: retain only independently verified operating fields.
+// Sales mapping is the approved Lingxing purchase-date contract; profit never
+// uses an unverified generic profit alias or estimated costs.
+export function periodOperatingValues(payload,store,asin,window,conversion,verified=[],salesContract=false){
+ const p=extractPerformance(payload,store,asin,window),out={};
+ if(!p||!conversion)return out;
+ const usd=p.currency==="USD"&&conversion.advertising?.currency==="USD";
+ const definitions={units:["sales.units","volume","件"],revenue:["sales.revenue","amount","币种"],ad_spend:["ad.spend","spend","币种"]};
+ for(const [key,[metric,field,unit]] of Object.entries(definitions)){
+  const v=p.values[key],map=verified.find(x=>x.metric_id===metric&&x.field_path===field&&/^store\/asin(?:\/|$)/.test(x.grain));
+  const value=key==="units"?conversion.units:key==="revenue"?conversion.advertising?.totalSales:conversion.advertising?.spend;
+  if(!Number.isFinite(value)||value<0||key==="units"&&!Number.isSafeInteger(value)||key!=="units"&&!usd)continue;
+  if(key==="ad_spend"||v?.field===field&&(map||salesContract&&usd))out[key]={value,field,unit,currency:usd?"USD":"",verified:true};
+ }
+ const profit=p.values.profit;
+ if(usd&&profit&&["gross_profit","net_profit"].includes(profit.field)&&verified.some(x=>x.metric_id===(profit.field==="net_profit"?"profit.net_profit":"profit.gross_profit")&&x.field_path===profit.field&&/^store\/asin(?:\/|$)/.test(x.grain)&&(!x.currency||x.currency==="USD")))out.profit={...profit,verified:true,currency:"USD",unit:"币种"};
+ return out;
+}
 export async function refreshP02Conversion(db,owner,{admission,sku,start,end,includeMarket=true},master,{open=icMcpOpen,now=new Date()}={}){
  const window={start,end},days=dailyDates(window).length;
  if(!conversionDates(window)||end>perfWindows(now)[0].end||typeof admission!=="string"||!admission||admission.length>160||typeof sku!=="string"||sku.length>300)return null;
@@ -879,6 +906,9 @@ export async function refreshP02Conversion(db,owner,{admission,sku,start,end,inc
   const ad=await preflight(db,conn,master,open);
   if(ad.state!=="ready")throw Error("领星只读接口预检未通过");
   const schema=parse(ad.schema_json,{}),cred=await icConnectionCreds(db,owner,master,conn),client=await open(cred.address,cred.key,10000,cred.header_name,undefined,true);
+  const verified=await all(db,"SELECT metric_id,field_path,unit,currency,grain FROM ic_capabilities WHERE owner_id=? AND connection_id=? AND tool_id=? AND status='verified'",owner,a.connection_id,TOOL);
+  const ref=await one(db,knowledgeCols+latest+" AND k.rule_key='lifecycle:map' AND c.kind='数据来源对照表'",owner);
+  const salesContract=!!ref&&ref.evidence.includes(TOOL)&&ref.evidence.includes("L表purchase→volume、amount");
   const prior=conversionPrior(window),m=includeMarket?await marketConversionScope(db,owner,a,scope,window).catch(()=>null):null,mw=m?.window;
   const targets=[["current",window],["prior",prior]];
   if(m?.adequate&&m.recent&&mw&&![window,prior].some(w=>w.start===mw.start&&w.end===mw.end))targets.push(["market",mw]);
@@ -886,11 +916,13 @@ export async function refreshP02Conversion(db,owner,{admission,sku,start,end,inc
    if(!await authorized())break;
    const args=buildScopedParams(schema,a.store_id,a.asin,w);
    if(!dailyRequestScope(args,a,w)||args.date_view_order_type!==0)throw Error("统计范围无法核实");
-   if(schema.properties?.query_order_profit)args.query_order_profit=false;
+   if(schema.properties?.query_order_profit)args.query_order_profit=kind!=="market"&&verified.some(x=>["profit.gross_profit","profit.net_profit"].includes(x.metric_id)&&["gross_profit","net_profit"].includes(x.field_path));
    if(kind==="market")marketAttempted=true;
    try{
-    const value=extractP02Conversion(await client.call("action",{toolId:TOOL,params:args}),a.store_id,a.asin,w);
+    const payload=await client.call("action",{toolId:TOOL,params:args});
+    const value=extractP02Conversion(payload,a.store_id,a.asin,w);
     if(!value||!await authorized())continue;
+    value.operating=periodOperatingValues(payload,a.store_id,a.asin,w,value,verified,salesContract);
     if(kind==="market"){
      // Same week's independently queried own ASIN counts, never competitor data.
      // Respect both the parent request lease and any concurrent exact-week refresh.

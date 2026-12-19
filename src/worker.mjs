@@ -1,3 +1,4 @@
+import {loadPeriodTraffic,refreshPeriodTraffic} from "./p02_period_traffic.mjs";
 import {loadAdCampaigns,refreshAdCampaigns} from "./p02_ad_campaigns.mjs";
 import {refreshReviewReputation} from "./p02_review_reputation.mjs";
 import {APIFY_LISTING_PATH,APIFY_ACTIVE} from "./apify_listing.mjs";
@@ -8,7 +9,7 @@ import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysis
 import {refreshPriceCompetitiveness} from "./p02_price_competitiveness.mjs";
 import {refreshAnnualMarket,refreshSelfSalesBenchmark} from "./p02_market_annual.mjs";
 import {refreshKeywordRanks} from "./p02_keyword_ranks.mjs";
-import {runP02DiagnosisTick,readP02DataRefreshStatus,readP02DailySalesStatus,refreshP02DailySales,refreshP02Conversion,renderP02Diagnosis,queueP02Analysis,renderP02Documents,renderP02Summary} from "./p02_diagnosis.mjs";
+import {runP02DiagnosisTick,readP02DataRefreshStatus,readP02DailySalesStatus,refreshP02DailySales,loadP02Conversion,refreshP02Conversion,renderP02Diagnosis,queueP02Analysis,renderP02Documents,renderP02Summary} from "./p02_diagnosis.mjs";
 import {AI_CAPABILITY_CSS,capabilityForAction,governedPrompt,renderCapabilities,saveCapability,saveAiRequestLimits,applyAiRequestLimits} from "./ai_capabilities.mjs";
 import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,prepareP02QuestionLogicTick,handleK00Action,K00_CSS} from "./k00.mjs";
 import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Data, handleP03Action, renderP03Page} from "./plans.mjs";
@@ -2655,33 +2656,67 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       const parent=action==="update_parent_performance";
       if(parent)return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:"经营汇总已迁移至子ASIN，请选择要更新的子ASIN。"}));
       if(parent?!basis.parentAsin||!basis.parent?.members?.length:basis.parentSelected||!basis.product?.members?.length)return reply("当前分析对象不匹配",403);
-      if(action==="select_child_daily_period"||action==="update_child_daily_sales"){
+      if(["select_child_daily_period","update_child_daily_sales","update_child_performance","refresh_child_performance","update_child_traffic","refresh_child_traffic"].includes(action)){
         const raw=Number(url.searchParams.get("series_days")||30);
         if(![7,14,30,90,180].includes(raw))return reply("时间范围无效",400);
-        const selection=seriesPeriod(basis.product,raw);
-        let result;
-        try{result=await refreshP02DailySales(db,owner,planScope,selection.window,master,{force:action==="update_child_daily_sales",defer:ctx?.waitUntil?promise=>ctx.waitUntil(promise):null})}catch{result="逐日销量更新失败，已保留历史数据。"}
-        return redirect(productHref(selected,"/products/overview",{...preserve,series_days:raw,update_notice:result,update_target:"daily"})+(action==="select_child_daily_period"?"#eo-series":"#eo-sales-performance"));
+        const selection=seriesPeriod(basis.product,raw),window=selection.window,member=basis.product.members[0];
+        const requestPeriod={admission:member.id,sku:planScope.sku||"",start:window.start,end:window.end};
+        const out=(notice,target,anchor)=>redirect(productHref(selected,"/products/overview",{...preserve,series_days:raw,update_notice:notice,update_target:target})+anchor);
+        if(action.endsWith("_traffic")){
+          const note=await refreshPeriodTraffic({db,owner,scope:planScope,window,master,force:action==="update_child_traffic"}).catch(()=>"SIF 流量更新失败，保留本周期有效资料。");
+          return out(note,"traffic","#eo-traffic");
+        }
+        const selecting=action==="select_child_daily_period",curveOnly=action==="update_child_daily_sales";
+        const defer=ctx?.waitUntil?promise=>ctx.waitUntil(promise):null;
+        const daily=refreshP02DailySales(db,owner,planScope,window,master,{force:!selecting,defer}).catch(()=>"逐日销量更新失败，已保留本周期有效资料。");
+        if(curveOnly)return out(await daily,"daily","#eo-sales-performance");
+        // One exact-window Lingxing request supplies KPI, sales trend,
+        // conversion and advertising totals. It never depends on AI execution.
+        const current=await refreshP02Conversion(db,owner,{...requestPeriod,includeMarket:false},master).catch(()=>null);
+        const result=current?.data?.note||"本期经营接口尚未返回有效资料。";
+        if(selecting){
+          // Reuse recent exact-window campaign cache or read the selected window
+          // in background. No advertising mutations are performed.
+          const old=await loadAdCampaigns(db,owner,planScope,window).catch(()=>({}));
+          if(!old.fetchedAt||Date.now()/1000-old.fetchedAt>21600){
+            const work=refreshAdCampaigns(db,owner,requestPeriod,master,{detailLimit:2}).catch(()=>null);
+            if(defer)defer(work);else await work;
+          }
+          // Traffic is scoped to this exact selection; a fresh cached SIF read
+          // is reused (6h) to avoid repeated point charges when switching tabs.
+          const traffic=await refreshPeriodTraffic({db,owner,scope:planScope,window,master,force:false}).catch(()=>"SIF读取失败。");
+          return out(result+" "+traffic+" "+await daily,"series","#eo-series");
+        }
+        const atSales=data.update_anchor==="eo-sales-performance";
+        return out(result+" "+await daily,atSales?"sales":"series",atSales?"#eo-sales-performance":"#eo-series");
       }
       let notice;
       try{
         if(action==="update_child_keyword_ranks"){
-          notice=await refreshKeywordRanks({db,owner,scope:planScope,product:selected,member:basis.product.members[0],master});
+          notice=await refreshKeywordRanks({db,owner,scope:planScope,product:selected,member:basis.product.members[0],master,force:true});
         }else if(action==="update_child_market_share"){
           const member=basis.product.members[0];
-          const ownNotice=await refreshSelfSalesBenchmark({db,owner,scope:planScope,member,master});
+          const ownNotice=await refreshSelfSalesBenchmark({db,owner,scope:planScope,member,master,force:true});
           // Reload the admission before any further paid provider reads.
           const verified=await loadP02OverviewBasis(db,owner,planScope,selected);
           const current=verified?.product?.members?.[0];
-          const peerNotice=current?.id===member.id&&current?.generation===member.generation?await refreshAnnualMarket({db,owner,scope:planScope,product:selected,master,kind:"sales",shareMember:current}):"授权已变化，停止竞品更新。";
+          const peerNotice=current?.id===member.id&&current?.generation===member.generation?await refreshAnnualMarket({db,owner,scope:planScope,product:selected,master,kind:"sales",shareMember:current,force:true}):"授权已变化，停止竞品更新。";
           notice="自身："+ownNotice+" 竞品："+peerNotice;
         }else if(action==="update_child_sales_benchmark"){
-          notice=await refreshSelfSalesBenchmark({db,owner,scope:planScope,member:basis.product.members[0],master});
+          notice=await refreshSelfSalesBenchmark({db,owner,scope:planScope,member:basis.product.members[0],master,force:true});
         }else if(action==="update_child_reviews"){
           const results=await Promise.allSettled([refreshMcpProfile({db,owner,master,scope:planScope,listingOnly:true}),refreshReviewReputation({db,owner,scope:planScope,master})]);
-          notice="自身评分："+(results[0].status==="fulfilled"?results[0].value.note:"读取失败，保留历史资料。")+" 差评总结："+(results[1].status==="fulfilled"?results[1].value.note:"读取失败，保留历史总结。")+" 竞品评分引用竞品库最近有效快照。";
+          const ps=parentMarketScope(planScope,selected),checked=await loadP02OverviewBasis(db,owner,planScope,selected);
+          let peers="竞品准入已变化，未查询。";
+          if(checked?.product?.members?.[0]?.id===basis.product.members[0].id&&checked.product.members[0].generation===basis.product.members[0].generation){
+            const list=(await db.prepare("SELECT c.id FROM market_competitors c LEFT JOIN market_competitor_snapshots t ON t.competitor_id=c.id AND t.owner_id=c.owner_id WHERE c.owner_id=? AND c.connection_name=? AND c.customer_id=? AND c.store_id=? AND c.marketplace_id=? AND c.self_asin=? AND c.self_sku=? AND c.monitor_status='active' AND c.category='direct' ORDER BY COALESCE(t.attempted_at,0),c.id LIMIT 41").bind(owner,ps.connectionName,ps.customerId,ps.storeId,ps.marketplaceId,ps.asin,ps.sku).all()).results||[];
+            const ownAsins=products.filter(p=>p.storeId===selected.storeId).flatMap(p=>[p.asin,p.parentAsin]).filter(Boolean);
+            const peerResult=await refreshCompetitors({db,owner,scope:ps,master,ids:list.slice(0,40).map(r=>r.id),ownAsins}).catch(()=>null);
+            peers=(peerResult?.message||"竞品更新失败，保留最近有效资料。")+(list.length>40?" 单次最多40个，其他竞品可再次更新。":"");
+          }
+          notice="自身评分："+(results[0].status==="fulfilled"?results[0].value.note:"读取失败，保留历史资料。")+" 差评总结："+(results[1].status==="fulfilled"?results[1].value.note:"读取失败，保留历史总结。")+" 竞品："+peers;
         }else if(action==="update_child_price_competitiveness"){
-          notice=await refreshPriceCompetitiveness({db,owner,scope:planScope,product:selected,member:basis.product.members[0],master});
+          notice=await refreshPriceCompetitiveness({db,owner,scope:planScope,product:selected,member:basis.product.members[0],master,force:true});
         }else if(action==="update_child_listing"||action==="update_child_inventory"){
           const result=await refreshMcpProfile({db,owner,master,scope:planScope,listingOnly:true,inventoryOnly:action==="update_child_inventory"});
           notice=result.note;
@@ -3043,6 +3078,9 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     (${installCompetitorSelection.toString()})(root);
     root.addEventListener("submit",function(event){var f=event.target;if(!f.matches("form[data-daily-loading]"))return;leaving=true;var b=f.querySelector("button");if(b&&!b.disabled){b.disabled=true;b.textContent="读取中…";}});
     var pollingDaily=false;
+    var campaignReload=setInterval(function(){
+      if(!leaving&&!document.hidden&&root.querySelector("[data-ad-period-active='1']")){leaving=true;location.reload();}
+    },8000);
     setInterval(async function(){
       var card=root.querySelector("#eo-sales-performance[data-daily-active='1']");
       if(!card||!card.dataset.dailyStatusUrl||pollingDaily||leaving||document.hidden)return;
@@ -3747,6 +3785,10 @@ async function handle(request, db, master, browser, searchKey="", ctx) {
         catch(e){error=e?.message||"未能启动采集。";status=400;formInput={asins:String(form.get("asins")||"").slice(0,3000),market:form.get("market")};}
       }
       const data=await loadListingWorkspace(db,session.admin_id,master,url);
+      if(get&&url.searchParams.has("asins")){
+        const asins=[...new Set((url.searchParams.get("asins")||"").split(/\s+/).filter(x=>/^[A-Z0-9]{10}$/.test(x)))].slice(0,50);
+        formInput={asins:asins.join("\n"),market:"US"};
+      }
       const nonce=crypto.randomUUID();
       const polling=data.batch&&APIFY_ACTIVE.includes(data.batch.status);
       const script=polling?`<script nonce="${nonce}">setTimeout(()=>location.reload(),6000);</script>`:"";

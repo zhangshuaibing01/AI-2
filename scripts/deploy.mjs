@@ -16,6 +16,7 @@ const modules = [
   "profile_mcp.mjs",
   "p02_diagnosis.mjs",
   "p02_ad_campaigns.mjs",
+  "p02_period_traffic.mjs",
   "p02_evidence_overview.mjs",
   "p02_market_annual.mjs",
   "p02_keyword_ranks.mjs",
@@ -180,6 +181,9 @@ if(!reviewMigration.ok||!(await reviewMigration.json()).success)throw Error("P02
 const adCampaignSql=await readFile("migrations/0045_p02_ad_campaign_diagnostics.sql","utf8");
 const adCampaignMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:adCampaignSql})});
 if(!adCampaignMigration.ok||!(await adCampaignMigration.json()).success)throw Error("P02 ad campaign migration failed");
+const periodTrafficSql=await readFile("migrations/0046_p02_period_traffic.sql","utf8");
+const periodTrafficMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:periodTrafficSql})});
+if(!periodTrafficMigration.ok||!(await periodTrafficMigration.json()).success)throw Error("P02 period traffic migration failed");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

@@ -211,13 +211,13 @@ export async function loadSalesBenchmark({db,owner,scope,product,member,competit
  const result=salesBenchmark(inputs);
  return {...result,share:marketSharePerformance(inputs),ownStatus:own?.status||"pending",ownFetchedAt:own?.fetched_at||0};
 }
-export async function refreshSelfSalesBenchmark({db,owner,scope,member,master,open=icMcpOpen,now=new Date()}){
+export async function refreshSelfSalesBenchmark({db,owner,scope,member,master,open=icMcpOpen,now=new Date(),force=false}){
  if(scope.marketplaceId!==US||!ownSalesMember(member,scope)||!validSelfAsin(scope.asin))return "当前子ASIN身份或数据授权待核实。";
  const check=async()=>{const rows=await all(db,"SELECT a.id FROM ic_product_admissions a JOIN ic_connections c ON c.id=a.connection_id AND c.owner_id=a.owner_id JOIN ic_stores s ON s.owner_id=a.owner_id AND s.connection_id=a.connection_id AND s.customer_id=a.customer_id AND s.store_key=a.store_id WHERE a.owner_id=? AND a.id=? AND a.generation=? AND a.asin=? AND a.customer_id=? AND a.store_id=? AND a.connection_name=? AND a.connection_id=? AND a.ops_enabled=1 AND a.external_accessible=1 AND a.identity_verified=1 AND a.status NOT IN ('disabled','blocked','auth_invalid') AND c.config_status='enabled' AND c.auth_status='valid' AND c.conn_status<>'error' AND s.auth_status='valid' AND s.mapping_status<>'conflict'",owner,member.id,member.generation,scope.asin,scope.customerId,scope.storeId,scope.connectionName,member.connection_id);return rows.length===1};
  if(!await check())return "当前 ASIN 授权已变化，请重新选择。";
  const old=(await all(db,"SELECT * FROM p02_self_sales_history WHERE owner_id=? AND admission_id=? AND generation=?",owner,member.id,member.generation))[0];
  const month=recentMonth(now),day=Math.floor(now.getTime()/86400000)*86400;
- if(old&&old.attempted_at>=day&&!(["error","pending"].includes(old.status)&&old.attempted_at<now.getTime()/1000-600))return "当前ASIN今日已尝试更新市场对比；失败项10分钟后可重试。";
+ if(old&&old.attempted_at>=(force?now.getTime()/1000-60:day)&&!(["error","pending"].includes(old.status)&&old.attempted_at<now.getTime()/1000-600))return force?"刚刚已查询市场对比，请1分钟后重试。":"当前ASIN今日已尝试更新市场对比；失败项10分钟后可重试。";
  const conns=await authorized(db,owner,scope,SALES);
  if(conns.length!==1)return "SIF 销量工具未唯一授权，请检查软件对接中心。";
  let client;
@@ -227,7 +227,7 @@ export async function refreshSelfSalesBenchmark({db,owner,scope,member,master,op
  }catch{return "SIF 连接或额度查询失败。"}
  // Reserve the attempt atomically before making the paid tool call.
  const stamp=Math.floor(now.getTime()/1000);
- const reservation=await db.prepare("INSERT INTO p02_self_sales_history(admission_id,owner_id,generation,attempted_at,status) VALUES(?,?,?,?,'pending') ON CONFLICT(admission_id,owner_id,generation) DO UPDATE SET attempted_at=excluded.attempted_at,status='pending' WHERE p02_self_sales_history.attempted_at<? OR (p02_self_sales_history.status IN ('error','pending') AND p02_self_sales_history.attempted_at<?)").bind(member.id,owner,member.generation,stamp,day,stamp-600).run();
+ const reservation=await db.prepare("INSERT INTO p02_self_sales_history(admission_id,owner_id,generation,attempted_at,status) VALUES(?,?,?,?,'pending') ON CONFLICT(admission_id,owner_id,generation) DO UPDATE SET attempted_at=excluded.attempted_at,status='pending' WHERE p02_self_sales_history.attempted_at<? OR (p02_self_sales_history.status IN ('error','pending') AND p02_self_sales_history.attempted_at<?)").bind(member.id,owner,member.generation,stamp,force?stamp-60:day,stamp-600).run();
  if(!reservation.meta.changes)return "当前ASIN已有更新请求，不重复扣点。";
  const started=Date.now();let safe={};
  try{const r=await client.call(SALES,{asins:[scope.asin],country:"US",dimension:"asin",pageNum:1,pageSize:100,timePieceType:"month",timePieceValue:month+"-01"});safe=Object.fromEntries(Object.entries(normalizeMonthlySales(r,[scope.asin]).get(scope.asin)||{}).filter(([m])=>m<=month));}catch{}
@@ -245,7 +245,7 @@ async function authorized(db,owner,scope,tool){
  AND NOT EXISTS(SELECT 1 FROM ic_customer_connections b WHERE b.owner_id=c.owner_id AND b.connection_id=c.id AND (b.customer_id<>? OR b.binding_status NOT IN ('verified','active')))
  AND EXISTS(SELECT 1 FROM ic_interface_tools t WHERE t.owner_id=c.owner_id AND t.connection_id=c.id AND t.tool_id=? AND t.tool_type<>'write' AND t.status IN ('discovered','verified')) LIMIT 2`,owner,scope.customerId,scope.customerId,tool);
 }
-export async function refreshAnnualMarket({db,owner,scope,product,master,kind,shareMember,open=icMcpOpen,now=new Date()}){
+export async function refreshAnnualMarket({db,owner,scope,product,master,kind,shareMember,open=icMcpOpen,now=new Date(),force=false}){
  if(!["keywords","sales"].includes(kind)||scope.marketplaceId!==US)return "当前范围或更新类型无效。";
  const parent=parentMarketScope(scope,product),ks=parentKeywordScope(scope,product);
  const isWords=kind==="keywords",tool=isWords?HISTORY:SALES;
@@ -263,8 +263,8 @@ export async function refreshAnnualMarket({db,owner,scope,product,master,kind,sh
  if(!rows.length)return isWords?"请先录入关键词。":"没有不重叠的有效竞品；请检查竞品库及父子关系。";
  const history=await loadScopedHistory(db,owner,rows.map(r=>r.id),kind);
  const day=Math.floor(now.getTime()/86400000)*86400;
- const eligible=rows.filter(r=>{const h=history.get(r.id);return !h||h.attempted_at<day||h.status==="error"&&h.attempted_at<now.getTime()/1000-600;}).sort((a,b)=>(history.get(a.id)?.attempted_at||0)-(history.get(b.id)?.attempted_at||0));
- if(!eligible.length)return "今日已尝试更新全部样本，已保留结果；失败项10分钟后可重试。";
+ const eligible=rows.filter(r=>{const h=history.get(r.id);return !h||h.attempted_at<(force?now.getTime()/1000-60:day)||h.status==="error"&&h.attempted_at<now.getTime()/1000-600;}).sort((a,b)=>(history.get(a.id)?.attempted_at||0)-(history.get(b.id)?.attempted_at||0));
+ if(!eligible.length)return force?"样本刚刚更新，请1分钟后重试。":"今日已尝试更新全部样本，已保留结果；失败项10分钟后可重试。";
  const connections=await authorized(db,owner,scope,tool);
  if(connections.length!==1)return "SIF 工具未唯一授权，请检查软件对接中心。";
  const conn=connections[0],limit=isWords?50:40,batchSize=10;

@@ -75,13 +75,13 @@ async function storeQuote(db,owner,subject,price,at){
  await db.prepare(`INSERT INTO p02_price_quotes(owner_id,subject_type,subject_id,generation,asin,price,fetched_at,attempted_at,status) VALUES(?,?,?,?,?,?,?,?,?)
  ON CONFLICT(owner_id,subject_type,subject_id,generation) DO UPDATE SET price=COALESCE(excluded.price,p02_price_quotes.price),fetched_at=CASE WHEN excluded.price IS NULL THEN p02_price_quotes.fetched_at ELSE excluded.fetched_at END,attempted_at=excluded.attempted_at,status=excluded.status WHERE p02_price_quotes.asin=excluded.asin AND p02_price_quotes.attempted_at<=excluded.attempted_at`).bind(owner,subject.type,subject.id,subject.generation,subject.asin,price,price===null?0:at,at,price===null?"error":"success").run();
 }
-export async function refreshPriceCompetitiveness({db,owner,scope,product,member,master,open=icMcpOpen,credentials=icConnectionCreds,now=new Date()}){
+export async function refreshPriceCompetitiveness({db,owner,scope,product,member,master,open=icMcpOpen,credentials=icConnectionCreds,now=new Date(),force=false}){
  if(scope.marketplaceId!==US||!await checkMember(db,owner,scope,member))return "当前子ASIN身份或授权待核实，未读取 SIF。";
  const input=await readInputs({db,owner,scope,product,member,now});
  if(!input.total)return "暂无符合条件的直接竞品，请先在竞品库录入。";
  const at=Math.floor(now.getTime()/1000);
  if(input.ownAttempt&&at-input.ownAttempt<60)return "刚刚已尝试更新价格对比，请1分钟后重试。";
- const candidates=input.records.filter(r=>(!positive(r.price)||!fresh(r.at,at))&&(!r.attempted||at-r.attempted>=60)).sort((a,b)=>a.at-b.at||a.asin.localeCompare(b.asin));
+ const candidates=input.records.filter(r=>(force||!positive(r.price)||!fresh(r.at,at))&&(!r.attempted||at-r.attempted>=60)).sort((a,b)=>a.at-b.at||a.asin.localeCompare(b.asin));
  const connections=await all(db,`SELECT c.* FROM ic_connections c WHERE c.owner_id=? AND c.source_type='sif_mcp' AND c.config_status='enabled' AND c.auth_status='valid' AND c.conn_status='connected'
  AND (COALESCE(c.customer_bind,'')='' OR c.customer_bind=?)
  AND NOT EXISTS(SELECT 1 FROM ic_customer_connections b WHERE b.owner_id=c.owner_id AND b.connection_id=c.id AND (b.customer_id<>? OR b.binding_status NOT IN ('verified','active')))

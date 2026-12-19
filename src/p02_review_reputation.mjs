@@ -132,14 +132,27 @@ const themes=[
  ["包装或运输损坏",/\b(?:damaged (?:package|packaging|box)|box (?:was|arrived) damaged|arrived (?:damaged|broken|open)|poor packaging|crushed box)\b|包装破损|到货损坏|外盒破损/i],
  ["价格或性价比",/\b(?:not worth|overpriced|waste of money|too expensive|poor value|not worth the price)\b|不值|浪费钱|太贵|性价比低/i]
 ];
-export function summarizeReviews({rows=[],total=0,rawCount=0,unmatched=0,unrated=0,window,complete=false}={}){
+export function summarizeReviews({rows=[],total=0,rawCount=0,unmatched=0,unrated=0,window,complete=false,includeDays=true}={}){
  const unique=new Map();for(const r of rows){const key=r.id?"id:"+r.id:JSON.stringify([r.rating,r.date,r.text]);if(!unique.has(key))unique.set(key,r);}
  const accepted=[...unique.values()],low=accepted.filter(r=>r.rating<=3),withText=low.filter(r=>r.text),counts=new Map();let categorized=0;
  for(const r of withText){const hit=themes.filter(([,re])=>re.test(r.text));if(hit.length)categorized++;
   // A precise functional defect supersedes the generic failure label.
   for(const [label] of hit.filter(([name])=>name!=="无法使用或故障"||!hit.some(([n])=>/计数、显示|充电、电池/.test(n))))counts.set(label,(counts.get(label)||0)+1);
  }
- return {window,total,sampled:accepted.length,rawCount,unmatched,unrated,duplicates:rows.length-accepted.length,complete:complete&&unmatched===0&&unrated===0&&rows.length===accepted.length&&accepted.length===total,low:low.length,withText:withText.length,unclassified:withText.length-categorized,distribution:[1,2,3,4,5].map(star=>accepted.filter(r=>r.rating===star).length),themes:[...counts].map(([label,count])=>({label,count})).sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label)).slice(0,10)};
+ const byDay={};if(includeDays)for(const day of [...new Set(accepted.map(r=>r.date).filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)))]){const rs=accepted.filter(r=>r.date===day);byDay[day]=summarizeReviews({rows:rs,total:rs.length,rawCount:rs.length,window:{start:day,end:day},complete:true,includeDays:false});}
+ return {window,total,sampled:accepted.length,...(includeDays?{byDay,undated:accepted.filter(r=>!r.date).length}:{}),rawCount,unmatched,unrated,duplicates:rows.length-accepted.length,complete:complete&&unmatched===0&&unrated===0&&rows.length===accepted.length&&accepted.length===total,low:low.length,withText:withText.length,unclassified:withText.length-categorized,distribution:[1,2,3,4,5].map(star=>accepted.filter(r=>r.rating===star).length),themes:[...counts].map(([label,count])=>({label,count})).sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label)).slice(0,10)};
+}
+// Derive only from actual dated review aggregates; old 365-day totals without
+// dates cannot be reused as a shorter period. Partial upstream data stays partial.
+export function reviewPeriodSummary(summary,window){
+ if(!summary?.window||!window)return null;
+ if(summary.window.start===window.start&&summary.window.end===window.end)return summary;
+ if(!summary.byDay||window.start<summary.window.start||window.end>summary.window.end)return null;
+ const rows=Object.entries(summary.byDay).filter(([d])=>d>=window.start&&d<=window.end).map(([,v])=>v);
+ const sum=k=>rows.reduce((n,r)=>n+(Number(r[k])||0),0);
+ const themes=new Map();for(const r of rows)for(const t of r.themes||[])themes.set(t.label,(themes.get(t.label)||0)+t.count);
+ const complete=!!summary.complete&&!summary.undated;
+ return {window,total:complete?sum("sampled"):null,sampled:sum("sampled"),low:sum("low"),withText:sum("withText"),unclassified:sum("unclassified"),themes:[...themes].map(([label,count])=>({label,count})).sort((a,b)=>b.count-a.count),complete};
 }
 // Snapshot contains only counts/themes, no buyer names, IDs, individual review
 // text or order/customer metadata. Explicit update only; no background paid call.

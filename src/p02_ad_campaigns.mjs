@@ -121,9 +121,9 @@ export function recommendAd(row,reference,{group=false}={}){
 export async function loadAdCampaigns(db,owner,scope,window){
  const a=await selectedAdmission(db,owner,scope);if(!a||!dailyDates(window).length)return {};
  const r=await one(db,"SELECT * FROM p02_ad_campaign_diagnostics WHERE owner_id=? AND admission_id=? AND generation=? AND start_date=? AND end_date=?",owner,a.id,a.generation,window.start,window.end);
- return {...parse(r?.snapshot_json,{}),admissionId:a.id,note:r?.lease_until>Date.now()/1000?"正在读取广告活动与广告组…":r?.note||"",fetchedAt:r?.fetched_at||0};
+ return {...parse(r?.snapshot_json,{}),admissionId:a.id,active:r?.lease_until>Date.now()/1000,note:r?.lease_until>Date.now()/1000?"正在读取广告活动与广告组…":r?.note||"",fetchedAt:r?.fetched_at||0};
 }
-export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},master,{open=icMcpOpen,now=new Date()}={}){
+export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},master,{open=icMcpOpen,now=new Date(),detailLimit=6}={}){
  const window={start,end},days=dailyDates(window).length;if(!days||end>perfWindows(now)[0].end||!admission||admission.length>160||typeof sku!=="string"||sku.length>300)return null;
  const r=await one(db,"SELECT * FROM ic_product_admissions WHERE owner_id=? AND id=?",owner,admission);if(!r)return null;
  const scope={customerId:r.customer_id,connectionName:r.connection_name,storeId:r.store_id,asin:r.asin,sku},a=await selectedAdmission(db,owner,scope);if(a?.id!==r.id||a.generation!==r.generation)return null;
@@ -176,8 +176,8 @@ export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},mast
   // When ASIN-filtered group report is available, use it to restrict campaign list; still require product report to propose any changes.
   if(groupCandidates){for(const c of campaigns){c.groups=groupCandidates.rows.filter(x=>cid(x)===c.id).map(x=>record(x,"group")).filter(Boolean).map(x=>({...x,belongs:true,exclusive:false}));c.detailNote="按 ASIN 筛选的广告组，待广告商品报告核验归属。"}}
 
-  const prior=await one(db,"SELECT snapshot_json FROM p02_ad_campaign_diagnostics WHERE owner_id=? AND admission_id=? AND generation=? AND start_date=? AND end_date=?",...key);
-  const old=parse(prior?.snapshot_json,{}),resume=old.profile===profile&&old.campaigns?.some(c=>!c.detailComplete)&&old.campaigns?.every(c=>campaigns.some(v=>v.id===c.id));
+  const prior=await one(db,"SELECT snapshot_json,fetched_at FROM p02_ad_campaign_diagnostics WHERE owner_id=? AND admission_id=? AND generation=? AND start_date=? AND end_date=?",...key);
+  const old=parse(prior?.snapshot_json,{}),resume=now.getTime()/1000-(prior?.fetched_at||0)<=600&&old.profile===profile&&old.campaigns?.some(c=>!c.detailComplete)&&old.campaigns?.every(c=>campaigns.some(v=>v.id===c.id));
   const oldById=new Map(resume?old.campaigns.map(c=>[c.id,c]):[]);
   const skus=await all(db,"SELECT sku FROM ic_product_skus WHERE owner_id=? AND discovery_product_id=? AND asin=?",owner,a.discovery_product_id,a.asin);
   const ownSkus=new Set(skus.map(x=>x.sku));
@@ -185,10 +185,11 @@ export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},mast
   const queue=campaigns.map((_,i)=>i).sort((i,j)=>Number(!!oldById.get(campaigns[i].id)?.detailAttempted)-Number(!!oldById.get(campaigns[j].id)?.detailAttempted));
   for(const i of queue){
    const c=campaigns[i],prev=oldById.get(c.id);
-   if(prev?.detailComplete){campaigns[i]={...c,groups:prev.groups,exclusive:prev.exclusive,detailComplete:true,detailAttempted:true};continue}
+   if(prev?.detailComplete){campaigns[i]={...c,groups:prev.groups,exclusive:prev.exclusive,detailComplete:true,detailAttempted:true,detailAt:prev.detailAt||0};continue}
    if(stateDisabled(c.state))continue;
-   if(count++>=6){if(prev?.detailAttempted)c.detailAttempted=true;continue}
+   if(count++>=Math.max(0,Math.min(6,detailLimit))){if(prev?.detailAttempted)c.detailAttempted=true;continue}
    c.detailAttempted=true;
+   c.detailAt=Math.floor(now.getTime()/1000);
    try{
     const [gr,pr]=await Promise.all([query("group",{profile,campaign:c.id}),query("product",{profile,campaign:c.id})]);
     const scoped=x=>(!pid(x)||pid(x)===profile)&&(!cid(x)||cid(x)===c.id);
@@ -212,7 +213,7 @@ export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},mast
  return result;
 }
 export function adCampaignSection({adData={},reference={},sku="",window,marketYear}){
- const rows=adData.campaigns||[],form=adData.admissionId&&window?'<div class="eo-update"><form method="post" action="/products/ad-campaign-refresh" onsubmit="this.querySelector(\'button\').disabled=true;this.querySelector(\'button\').textContent=\'正在读取广告活动…\'">'+Object.entries({admission:adData.admissionId,sku,start:window.start,end:window.end,market_year:marketYear||""}).map(([k,v])=>'<input type="hidden" name="'+E(k)+'" value="'+E(v)+'">').join("")+'<button type="submit">更新广告表现</button></form><small>领星 · 仅查询，不执行广告修改</small></div>':"";
+ const rows=adData.campaigns||[],form=adData.admissionId&&window?'<div class="eo-update"><form method="post" action="/products/ad-campaign-refresh" data-eo-refresh-form>'+Object.entries({admission:adData.admissionId,sku,start:window.start,end:window.end,market_year:marketYear||""}).map(([k,v])=>'<input type="hidden" name="'+E(k)+'" value="'+E(v)+'">').join("")+'<button type="submit">更新广告表现</button></form><small>领星 · 仅查询，不执行广告修改</small></div>':"";
  const show=v=>Number.isFinite(v)?v.toLocaleString("zh-CN",{maximumFractionDigits:2}):"—",pct=v=>Number.isFinite(v)?(v*100).toFixed(1)+"%":"—";
  const advice=(r,g)=>recommendAd(r,reference,{group:g});
  const label=s=>stateEnabled(s)?"投放中":stateDisabled(s)?"已暂停 / 归档":"状态待核实";

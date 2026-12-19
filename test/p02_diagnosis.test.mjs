@@ -245,7 +245,7 @@ test("P02 business evidence overview separates parent environmental data and str
  for(let i=0;i<5;i++)await runP02DiagnosisTick(db,call,null,{collect,preflightIdle:false});
  await queueP02Analysis(db,1,"a1","product");
  for(let i=0;i<3;i++)await runP02DiagnosisTick(db,call,null,{collect,preflightIdle:false});
- const args={db,owner:1,scope:q,product,products:[product],productHref};
+ const args={db,owner:1,scope:q,product,products:[product],productHref,benchmarkNow:new Date("2026-12-18T12:00:00Z")};
  let child=await renderP02EvidenceOverview(args);
  assert.match(child,/<h2>父级分析<\/h2>/);
  assert.match(child,/<h2>当前子ASIN分析<\/h2>/);
@@ -296,7 +296,7 @@ test("P02 business evidence overview separates parent environmental data and str
  const fallback=seriesPeriod(null,7,new Date("2026-12-18T12:00:00Z"));
  assert.deepEqual(fallback.window,w7);
  const badWindow={...w7,start:"2026-12-01",end:"2026-12-07"};
- assert.equal(seriesPeriod({rows:[{perfs:[{window:w7}]},{perfs:[{window:badWindow}]}]},7).comparable,false);
+ assert.deepEqual(seriesPeriod({rows:[{perfs:[{window:w7}]},{perfs:[{window:badWindow}]}]},7,new Date("2026-12-18T12:00:00Z")).window,w7);
  assert.match(child,/<h3>父子体结构/);
  assert.doesNotMatch(child,/子体逐项分析|eo-head"|B000000002|B000000003/);
  const selectedBasis=await loadP02OverviewBasis(db,1,q,product);
@@ -395,8 +395,8 @@ test("Manual refresh is prioritized, publishes immediately, and recovers already
  sql.prepare("UPDATE p02_diagnosis_runs SET lease_until=unixepoch()+100,lease_token='parent-lease' WHERE id=?").run(parent.id);
  let basis=await loadP02OverviewBasis(db,1,scope,product);
  const html=await renderP02EvidenceOverview({db,owner:1,scope,product,basis,seriesDays:7,productHref:(p,path,params={})=>path+"?"+new URLSearchParams({store:"7",asin:p.asin,sku:p.sku,...params})});
- assert.match(html,/refresh_child_performance/);
- assert.match(html,/data-eo-refresh-id="manual-data-performance-/);
+ assert.match(html,/update_child_performance/);
+ assert.doesNotMatch(html,/data-eo-refresh-id="manual-data-performance-/); // exact-window updates are independent of AI queue
  assert.match(html,/series_days=7/);
  await runP02DiagnosisTick(db,model,null,{collect,dataRunId:stale.id,owner:1,readyOnly:true});
  assert.equal(calls,1);

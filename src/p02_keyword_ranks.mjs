@@ -141,7 +141,7 @@ export async function loadKeywordRanks({db,owner,scope,product,member}){
  const status=old?.status==="partial"&&allRecognized&&anyRank?"success":old?.status||"unobserved";
  return {rows,sourceScope:ks?.sku?"当前ASIN词库":ks?"父ASIN词库":"词库归属待核实",attemptedAt:old?.attempted_at||0,fetchedAt:old?.fetched_at||0,status,matched:rows.filter(r=>r.matched&&!r.stale).length,natural:rows.filter(r=>r.natural!=null&&!r.stale&&!r.naturalOld).length,sp:rows.filter(r=>r.sp!=null&&!r.stale&&!r.spOld).length};
 }
-export async function refreshKeywordRanks({db,owner,scope,product,member,master,open=icMcpOpen,now=new Date()}){
+export async function refreshKeywordRanks({db,owner,scope,product,member,master,open=icMcpOpen,now=new Date(),force=false}){
  if(scope.marketplaceId!==US||!validAsin(scope.asin)||!memberMatches(member,scope))return "当前ASIN或授权待核实。";
  const ks=libraryScope(scope,product);
  if(!ks)return "父ASIN词库归属待核实。";
@@ -153,8 +153,8 @@ export async function refreshKeywordRanks({db,owner,scope,product,member,master,
  if(!await verify())return "当前ASIN授权已变化，请重新选择。";
  const words=await wordsFor(db,owner,ks);
  if(!words.length)return "请先在关键词库中录入关键词。";
- const old=await snapshot(db,owner,member,ks),stamp=Math.floor(now.getTime()/1000),cutoff=stamp-600;
- if(old?.attempted_at>cutoff)return "近10分钟已尝试更新，保留已有结果，请稍后重试。";
+ const old=await snapshot(db,owner,member,ks),stamp=Math.floor(now.getTime()/1000),cutoff=stamp-(force?60:600);
+ if(old?.attempted_at>cutoff)return force?"近1分钟已尝试更新，保留已有结果，请稍后重试。":"近10分钟已尝试更新，保留已有结果，请稍后重试。";
  const conns=await authorized(db,owner,scope);
  if(conns.length!==1)return "SIF 关键词排名工具未唯一授权，请检查软件对接中心。";
  const conn=conns[0];let client,quota=0;
