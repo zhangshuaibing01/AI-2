@@ -530,6 +530,9 @@ test("SIF keyword ranks parse exact natural/SP fields, distinct dates, null and 
   {keyword:" Steel  Cup ",organic_rank:5,organic_rank_time_date:"2026-12-17",sp_rank:12,sp_rank_time_date:"2026-12-18",rank:999},
   {keyword:"zero",organic_rank:null,sp_rank:0},
   {keyword:"page",organic_rank:"P2-14",sp_rank:"500+"},
+  {keyword:"live sif shape",organic_rank:"p1,35/48",sp_rank:"p3,9/12"},
+  {keyword:"live variable",organic_rank:"p1,41/48",sp_rank:"p1,3/11"},
+  {keyword:"invalid live",organic_rank:"p1,49/48",sp_rank:"p0,9/12"},
   {keyword:"cn",organic_rank:"第１页，第１２位",sp_rank:"Page 2, Position 15"},
   {keyword:"object",organic_rank:{page:2,position:3},sp_rank:{rank:34}},
   {keyword:"slash",organic_rank:"P1/19",sp_rank:"P3:4"},
@@ -541,6 +544,8 @@ test("SIF keyword ranks parse exact natural/SP fields, distinct dates, null and 
  assert.deepEqual(result.rows.get("steel cup"),{natural:5,sp:12,naturalObserved:true,spObserved:true,naturalDate:"2026-12-17",spDate:"2026-12-18"});
  assert.equal(result.rows.get("zero").naturalObserved,true);assert.equal(result.rows.get("zero").spObserved,false);
  assert.equal(result.rows.get("page").natural,"第2页第14位");assert.equal(result.rows.get("page").sp,null);assert.equal(result.rows.get("page").spRaw,"500+");
+ assert.equal(result.rows.get("live sif shape").natural,"第1页第35位（本页48位）");assert.equal(result.rows.get("live sif shape").sp,"第3页第9位（本页12位）");
+ assert.equal(result.rows.get("live variable").sp,"第1页第3位（本页11位）");assert.equal(result.rows.get("invalid live").natural,null);assert.equal(result.rows.get("invalid live").sp,null);
  assert.equal(result.rows.get("cn").natural,"第1页第12位");assert.equal(result.rows.get("cn").sp,"第2页第15位");
  assert.equal(result.rows.get("object").natural,"第2页第3位");assert.equal(result.rows.get("object").sp,34);
  assert.equal(result.rows.get("slash").natural,"第1页第19位");assert.equal(result.rows.get("slash").sp,"第3页第4位");
@@ -586,6 +591,13 @@ test("P02 keyword ranking refresh matches entered parent words to selected child
  result=await loadKeywordRanks(args);assert.equal(result.status,"partial");assert.equal(result.rows.find(r=>r.id==="k1").natural,3);assert.equal(result.rows.find(r=>r.id==="k1").naturalOld,true);assert.equal(result.rows.find(r=>r.id==="k1").naturalRaw,"500+");assert.equal(result.natural,0);
  fail=true;assert.match(await refresh(new Date(now.getTime()+1202000)),/失败/);
  result=await loadKeywordRanks(args);assert.equal(result.rows.find(r=>r.id==="k1").natural,3);assert.equal(result.rows.find(r=>r.id==="k1").stale,true);assert.equal(result.natural,0);
+ const row=sql.prepare("SELECT ranks_json FROM p02_keyword_rank_snapshot WHERE admission_id='a1'").get();
+ const legacy=JSON.parse(row.ranks_json);
+ legacy.k1={key:"steel cup",at:Math.floor(now.getTime()/1000)+1202,natural:null,sp:null,naturalObserved:false,spObserved:false,naturalDate:"2026-12-14",spDate:"2026-12-17",naturalRaw:"p1,35/48",spRaw:"p3,9/12"};
+ legacy.k2={key:"coffee cup",at:legacy.k1.at,natural:null,sp:null,naturalObserved:true,spObserved:false,spRaw:"p1,3/11"};
+ legacy.k3={key:"rare term",at:legacy.k1.at,natural:null,sp:null,naturalObserved:true,spObserved:true};
+ sql.prepare("UPDATE p02_keyword_rank_snapshot SET ranks_json=?,status='partial' WHERE admission_id='a1'").run(JSON.stringify(legacy));
+ result=await loadKeywordRanks(args);assert.equal(result.natural,1);assert.equal(result.sp,2);assert.equal(result.status,"success");assert.equal(result.rows.find(r=>r.id==="k1").natural,"第1页第35位（本页48位）");assert.equal(result.rows.find(r=>r.id==="k1").naturalRaw,"");
  sql.exec("UPDATE kw_keywords SET archived=1 WHERE id='k1'");
  assert.equal((await loadKeywordRanks(args)).rows.some(r=>r.id==="k1"),false);
  sql.exec("UPDATE ic_product_admissions SET generation=generation+1 WHERE id='a1'");

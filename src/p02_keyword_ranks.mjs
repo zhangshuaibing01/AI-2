@@ -33,6 +33,11 @@ function rank(v){
  const n=positive(v);if(n!==null)return n;
  if(typeof v==="string"){
   const s=v.normalize("NFKC").trim();
+  // Actual SIF MCP returns p1,35/48 (page, slot / slots on this page).
+  // SP and organic page sizes differ, and can vary from page to page; never
+  // multiply a single page size into an invented absolute ranking.
+  const sif=s.match(/^p(\d+)\s*[,，]\s*(\d+)\s*\/\s*(\d+)$/i);
+  if(sif){const p=positive(sif[1]),i=positive(sif[2]),size=positive(sif[3]);const pos=pagePosition(p,i);return pos&&size&&size<=9999&&i<=size?pos+"（本页"+size+"位）":null}
   const absolute=s.match(/^(?:#|第\s*)(\d+)\s*(?:名|位)?$/);if(absolute)return positive(absolute[1]);
   const page=s.match(/^(?:P(?:age)?\s*)?(\d+)\s*[-–—/:.,，、]\s*(?:P(?:osition)?\s*|(?:rank|pos)\s*[:=]?\s*|#\s*)?(\d+)$/i);
   const cn=s.match(/^第?\s*(\d+)\s*页\s*[,，、:：;；/\- ]*\s*(?:第|#)?\s*(\d+)\s*(?:位|名|个|条|排名)?$/);
@@ -116,12 +121,25 @@ export async function loadKeywordRanks({db,owner,scope,product,member}){
  const ks=libraryScope(scope,product),words=await wordsFor(db,owner,ks);
  const old=memberMatches(member,scope)&&ks?await snapshot(db,owner,member,ks):null;
  const records=parse(old?.ranks_json);
+ // Re-decode the stored rank-only source string on read. This heals existing
+ // snapshots from the prior parser without calling SIF or spending points.
+ for(const x of Object.values(records)){
+  for(const channel of ["natural","sp"]){
+   if(x&&x[channel]==null&&!x[channel+"Old"]&&typeof x[channel+"Raw"]==="string"){
+    const recovered=rank(x[channel+"Raw"]);
+    if(recovered!==null){x[channel]=recovered;x[channel+"Observed"]=true;delete x[channel+"Raw"]}
+   }
+  }
+ }
  const rows=words.map(w=>{
   const x=Object.hasOwn(records,w.id)?records[w.id]:null;
   const same=x?.key===phraseKey(w.keyword);
   return {id:w.id,keyword:w.keyword,natural:same?x.natural:null,sp:same?x.sp:null,naturalDate:same?x.naturalDate:"",spDate:same?x.spDate:"",naturalObserved:same&&x.naturalObserved,spObserved:same&&x.spObserved,naturalRaw:same?x.naturalRaw||"": "",spRaw:same?x.spRaw||"": "",naturalOld:same&&!!x.naturalOld,spOld:same&&!!x.spOld,matched:same,stale:same&&x.at<Number(old?.attempted_at||0)};
  });
- return {rows,sourceScope:ks?.sku?"当前ASIN词库":ks?"父ASIN词库":"词库归属待核实",attemptedAt:old?.attempted_at||0,fetchedAt:old?.fetched_at||0,status:old?.status||"unobserved",matched:rows.filter(r=>r.matched&&!r.stale).length,natural:rows.filter(r=>r.natural!=null&&!r.stale&&!r.naturalOld).length,sp:rows.filter(r=>r.sp!=null&&!r.stale&&!r.spOld).length};
+ const fresh=rows.filter(r=>r.matched&&!r.stale),allRecognized=fresh.length===rows.length&&fresh.length>0&&fresh.every(r=>r.naturalObserved&&r.spObserved&&!r.naturalOld&&!r.spOld);
+ const anyRank=fresh.some(r=>r.natural!=null||r.sp!=null);
+ const status=old?.status==="partial"&&allRecognized&&anyRank?"success":old?.status||"unobserved";
+ return {rows,sourceScope:ks?.sku?"当前ASIN词库":ks?"父ASIN词库":"词库归属待核实",attemptedAt:old?.attempted_at||0,fetchedAt:old?.fetched_at||0,status,matched:rows.filter(r=>r.matched&&!r.stale).length,natural:rows.filter(r=>r.natural!=null&&!r.stale&&!r.naturalOld).length,sp:rows.filter(r=>r.sp!=null&&!r.stale&&!r.spOld).length};
 }
 export async function refreshKeywordRanks({db,owner,scope,product,member,master,open=icMcpOpen,now=new Date()}){
  if(scope.marketplaceId!==US||!validAsin(scope.asin)||!memberMatches(member,scope))return "当前ASIN或授权待核实。";
