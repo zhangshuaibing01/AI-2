@@ -550,6 +550,122 @@ async function selectedAdmission(db,owner,q){
  const rows=await all(db,scopeCols+scopeSql+" AND a.owner_id=? AND a.customer_id=? AND a.store_id=? AND a.asin=? AND a.connection_name=?"+(sku?" AND EXISTS(SELECT 1 FROM ic_product_skus k WHERE k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND k.asin=d.asin AND k.sku=?)":"")+" LIMIT 2",owner,q.customerId,q.storeId,q.asin,q.connectionName,...(sku?[sku]:[]));
  return rows.length===1?rows[0]:null;
 }
+// A grouped request must explicitly constrain the selected store, ASIN,
+ // purchase-date interval and daily grouping. Never allocate an aggregate.
+const DAILY_MAX=180;
+const dailyValidDate=value=>typeof value==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(Date.parse(value)).toISOString().slice(0,10)===value;
+export function dailyDates(window){
+ if(!dailyValidDate(window?.start)||!dailyValidDate(window?.end))return [];
+ const n=(Date.parse(window.end)-Date.parse(window.start))/86400000+1;
+ return Number.isInteger(n)&&n>=1&&n<=DAILY_MAX?Array.from({length:n},(_,i)=>dateShift(window.start,i)):[];
+}
+function dailyRequestScope(args,a,w){return args&&args.date_type==="purchase"&&args.summary_field==="asin"&&args.turn_on_summary===0&&args.date_range_type===0&&args.currency_code==="USD"&&args.sids===String(a.store_id)&&args.search_field==="asin"&&Array.isArray(args.search_value)&&args.search_value.length===1&&args.search_value[0]===a.asin&&args.start_date===w.start&&args.end_date===w.end}
+export function buildDailySalesParams(schema,a,window){
+ const args=buildScopedParams(schema,a.store_id,a.asin,window),props=schema?.properties||{};
+ if(!dailyRequestScope(args,a,window)||!props.date_view_type||!props.date_view_order_type||!props.length||dailyDates(window).length===0)return null;
+ if(props.date_view_type.enum&&!props.date_view_type.enum.includes("day")||props.date_view_order_type.enum&&!props.date_view_order_type.enum.includes(1))return null;
+ const max=Number(props.length.maximum||500);
+ if(max<dailyDates(window).length)return null;
+ return {...args,date_view_type:"day",date_view_order_type:1,...(props.date_sort_type?{date_sort_type:"asc"}:{}),length:dailyDates(window).length};
+}
+const rowDate=r=>{
+ const direct=[r.date,r.day,r.stat_date,r.statDate,r.date_view,r.dateView,r.date_key,r.date_str,r.dateStr,r.purchase_date,r.time_date,r.date_time,r.time,r.dateValue,r.date_value].filter(dailyValidDate);
+ const start=r.start_date??r.startDate??r.date_start,end=r.end_date??r.endDate??r.date_end;
+ if(dailyValidDate(start)&&start===end)direct.push(start);
+ const set=new Set(direct);
+ return set.size===1?[...set][0]:null;
+};
+function rowStore(r){return r.sid??r.store_id??r.storeId??r.shop_id??(Array.isArray(r.sids)&&r.sids.length===1?r.sids[0]:r.sids)}
+// Accept explicitly dated, identity-bound rows or an explicitly scoped nested
+// date group. No use of array index, date labels inferred from request, or totals.
+export function extractDailySales(payload,store,asin,window,{fieldVerified=false,contract=false}={}){
+ const data=payload?.data?.data??payload?.data??payload,dates=new Set(dailyDates(window)),found=new Map(),conflicts=new Set();
+ const keys=["list","records","rows","children","items","data","dataList","data_list","dateList","date_list","dateDataList","date_data_list","detail","details","date_data","day_list","dayList","daily","daily_list","dailyList"];
+ let visited=0;
+ function walk(r,ctx,depth){
+  if(!r||typeof r!=="object"||depth>6||++visited>8000)return;
+  if(Array.isArray(r)){for(const x of r)walk(x,ctx,depth+1);return}
+  const a=String(r.asin??r.ASIN??ctx.asin??"").toUpperCase(),s=String(rowStore(r)??ctx.store??"");
+  if(a&&a!==asin.toUpperCase()||s&&s!==String(store))return;
+  const explicitDate=rowDate(r),date=explicitDate||ctx.date||"",currency=String(r.currency??r.currency_code??ctx.currency??"");
+  const hasDateFields=["date","day","stat_date","statDate","date_view","dateView","date_key","date_str","dateStr","purchase_date","time_date","date_time","time","dateValue","date_value"].some(k=>r[k]!=null&&r[k]!=="");
+  const rangeStart=r.start_date??r.startDate??r.date_start,rangeEnd=r.end_date??r.endDate??r.date_end;
+  // Conflicting/invalid explicit dates or multi-day child totals are not inherited.
+  const safeDate=hasDateFields&&!explicitDate||rangeStart&&rangeEnd&&rangeStart!==rangeEnd?"":date;
+  const children=keys.filter(k=>r[k]&&typeof r[k]==="object");
+  const value=num(r.volume);
+  if(!children.length&&a===asin.toUpperCase()&&s===String(store)&&dates.has(safeDate)&&Number.isSafeInteger(value)&&value>=0&&(fieldVerified||contract&&currency==="USD")){
+   if(found.has(safeDate)&&found.get(safeDate)!==value)conflicts.add(safeDate);
+   else found.set(safeDate,value);
+  }
+  for(const k of children)walk(r[k],{asin:a,store:s,date:safeDate,currency},depth+1);
+ }
+ walk(data,{},0);
+ for(const d of conflicts)found.delete(d);
+ return [...found].sort(([a],[b])=>a.localeCompare(b)).map(([date,units])=>({date,units}));
+}
+export async function loadP02DailySales(db,owner,scope,window){
+ const dates=dailyDates(window);if(!dates.length)return {points:[],valid:0,total:0};
+ const a=await selectedAdmission(db,owner,scope);
+ if(!a)return {points:dates.map(date=>({date,units:null})),valid:0,total:dates.length};
+ const rows=await all(db,"SELECT sales_date,units,fetched_at FROM p02_daily_sales WHERE owner_id=? AND admission_id=? AND generation=? AND sales_date>=? AND sales_date<=?",owner,a.id,a.generation,window.start,window.end);
+ const map=new Map(rows.map(r=>[r.sales_date,r])),points=dates.map(date=>{const row=map.get(date);return {date,units:Number.isSafeInteger(row?.units)&&row.units>=0?row.units:null}});
+ return {points,valid:points.filter(p=>p.units!==null).length,total:dates.length,updatedAt:Math.max(0,...rows.map(r=>r.fetched_at||0))};
+}
+export async function refreshP02DailySales(db,owner,scope,window,master,{open=icMcpOpen,force=false}={}){
+ const dates=dailyDates(window);
+ if(!dates.length)return "日期区间无效。";
+ const a=await selectedAdmission(db,owner,scope);
+ if(!a)return "当前商品准入或授权待核实。";
+ const conn=await one(db,"SELECT * FROM ic_connections WHERE owner_id=? AND id=? AND source_type='lingxing_mcp' AND config_status='enabled' AND auth_status='valid' AND conn_status<>'error'",owner,a.connection_id);
+ if(!conn)return "当前商品没有有效的领星 MCP 主数据源。";
+ const cached=await loadP02DailySales(db,owner,scope,window);
+ if(!force&&cached.valid===dates.length)return "该周期逐日销量已取得。";
+ const targets=force&&cached.valid===dates.length?dates:cached.points.filter(p=>p.units===null).map(p=>p.date),fetchWindow={start:targets[0],end:targets.at(-1)};
+ const token=crypto.randomUUID();
+ const claimed=await run(db,"INSERT INTO p02_daily_sales_refresh(owner_id,admission_id,generation,lease_until,lease_token,updated_at) VALUES(?,?,?,unixepoch()+100,?,unixepoch()) ON CONFLICT(owner_id,admission_id,generation) DO UPDATE SET lease_until=excluded.lease_until,lease_token=excluded.lease_token,updated_at=excluded.updated_at WHERE p02_daily_sales_refresh.lease_until<unixepoch()",owner,a.id,a.generation,token);
+ if(!claimed.meta.changes)return "本商品的逐日销量正在读取，请稍候再刷新。";
+ let count=0,err="",started=Date.now();
+ try{
+  const adapter=await preflight(db,conn,master,open);
+  if(adapter.state!=="ready"){err="领星只读接口尚未通过预检。";return err}
+  const schema=parse(adapter.schema_json,{}),args=buildDailySalesParams(schema,a,fetchWindow);
+  const ref=await one(db,knowledgeCols+latest+" AND k.rule_key='lifecycle:map' AND c.kind='数据来源对照表'",owner);
+  const contract=!!ref&&ref.evidence.includes(TOOL)&&ref.evidence.includes("L表purchase→volume、amount");
+  const mapping=await one(db,"SELECT id FROM ic_capabilities WHERE owner_id=? AND connection_id=? AND tool_id=? AND metric_id='sales.units' AND field_path='volume' AND unit='件' AND grain LIKE 'store/asin/%' AND status='verified' LIMIT 1",owner,a.connection_id,TOOL);
+  if(!contract&&!mapping){err="销量字段尚未核实，请先更新经营数据。";return err}
+  const cred=await icConnectionCreds(db,owner,master,conn),client=await open(cred.address,cred.key,8500,cred.header_name,undefined,true);
+  let incoming=[];
+  if(args){try{incoming=extractDailySales(await client.call("action",{toolId:TOOL,params:args}),a.store_id,a.asin,fetchWindow,{fieldVerified:!!mapping,contract});}catch{err="领星按日分组查询未成功。"}}
+  const byDate=new Map(incoming.map(p=>[p.date,p]));
+  // If the grouped adapter omits days or returns only an aggregate, explicitly
+  // query missing individual days, bounded to seven extra requests and 42s.
+  // An omitted row never means zero sales.
+  const missing=targets.filter(d=>!byDate.has(d)).slice(-7).reverse();
+  for(const d of missing){
+   if(Date.now()-started>42000)break;
+   const w={start:d,end:d},q=buildScopedParams(schema,a.store_id,a.asin,w);
+   if(!dailyRequestScope(q,a,w))break;
+   try{const payload=await client.call("action",{toolId:TOOL,params:q}),daily=extractDailySales(payload,a.store_id,a.asin,w,{fieldVerified:!!mapping,contract});if(daily.length){byDate.set(d,daily[0]);continue}const p=extractPerformance(payload,a.store_id,a.asin,w),v=p?.values?.units;
+    if(v?.field==="volume"&&Number.isSafeInteger(v.value)&&v.value>=0&&(mapping||contract&&p.currency==="USD"))byDate.set(d,{date:d,units:v.value});
+   }catch{}
+  }
+  const current=await selectedAdmission(db,owner,scope);
+  if(!current||current.id!==a.id||current.generation!==a.generation){err="读取期间商品授权变化，本次未发布。";return err}
+  const safe=[...byDate.values()].filter(p=>dates.includes(p.date));
+  // Each write is fenced by the active admission generation and current lease.
+  for(let i=0;i<safe.length;i+=40){
+   const batch=safe.slice(i,i+40).map(p=>db.prepare("INSERT INTO p02_daily_sales(owner_id,admission_id,generation,sales_date,units,source,fetched_at) SELECT ?,?,?,?,?,?,unixepoch() WHERE EXISTS(SELECT 1 FROM p02_daily_sales_refresh r JOIN ic_product_admissions a ON a.owner_id=r.owner_id AND a.id=r.admission_id AND a.generation=r.generation WHERE r.owner_id=? AND r.admission_id=? AND r.generation=? AND r.lease_token=? AND a.ops_enabled=1 AND a.external_accessible=1) ON CONFLICT(owner_id,admission_id,generation,sales_date) DO UPDATE SET units=excluded.units,source=excluded.source,fetched_at=excluded.fetched_at").bind(owner,a.id,a.generation,p.date,p.units,TOOL,owner,a.id,a.generation,token));
+   if(batch.length){const result=await db.batch(batch);count+=result.reduce((n,r)=>n+Number(r.meta?.changes||0),0)}
+  }
+  const published=await loadP02DailySales(db,owner,scope,window);
+  return published.valid===dates.length?(count?"逐日销量已读取 "+count+" 天，当前覆盖 ":"本次未取得新的有效逐日销量，保留历史覆盖 ")+published.valid+"/"+dates.length+" 天。":(count?"已读取逐日销量 ":"尚未取得更多有效逐日销量 ")+published.valid+"/"+dates.length+" 天；缺失日期不补零，可点击更新曲线继续补齐。";
+ }catch{err="逐日销量读取失败，已保留历史数据。";return err}
+ finally{
+  await run(db,"UPDATE p02_daily_sales_refresh SET lease_until=0,lease_token='',updated_at=unixepoch() WHERE owner_id=? AND admission_id=? AND generation=? AND lease_token=?",owner,a.id,a.generation,token).catch(()=>{});
+  await recordRun(db,owner,{connectionId:a.connection_id,toolId:TOOL,customerId:a.customer_id,storeId:a.store_id,featureKey:"p02.daily_sales",taskId:a.diagnosis_task_id,status:count===dates.length?"success":count?"partial":"error",durationMs:Date.now()-started,requestSummary:{asin:a.asin,period:window,granularity:"day"},responseSummary:{validDays:count},validObjects:count,expectedObjects:dates.length,errorMessage:err}).catch(()=>{});
+ }
+}
 async function preferredAdmissionSku(db,a){
  const row=await one(db,"SELECT sku FROM ic_product_skus WHERE owner_id=? AND discovery_product_id=? AND asin=? ORDER BY CASE WHEN status_text IN ('在售','active','Active') THEN 0 WHEN status_text LIKE '%删除%' OR lower(status_text) IN ('deleted','removed') THEN 2 ELSE 1 END,sku LIMIT 1",a.owner_id,a.discovery_product_id,a.asin);
  return row?.sku||"";

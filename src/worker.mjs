@@ -1,8 +1,8 @@
 import {listingFacts,loadMcpProfile,refreshMcpProfile,renderMcpProfileCard,renderIdentityListingMetrics} from "./profile_mcp.mjs";
 import {loadArchiveCosts,renderArchiveCostSummary,renderArchiveCostPanel,PROFILE_COST_CSS} from "./profile_costs.mjs";
-import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction} from "./p02_evidence_overview.mjs";
+import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod} from "./p02_evidence_overview.mjs";
 import {refreshAnnualMarket,refreshSelfSalesBenchmark} from "./p02_market_annual.mjs";
-import {runP02DiagnosisTick,readP02DataRefreshStatus,renderP02Diagnosis,queueP02Analysis,renderP02Documents,renderP02Summary} from "./p02_diagnosis.mjs";
+import {runP02DiagnosisTick,readP02DataRefreshStatus,refreshP02DailySales,renderP02Diagnosis,queueP02Analysis,renderP02Documents,renderP02Summary} from "./p02_diagnosis.mjs";
 import {AI_CAPABILITY_CSS,capabilityForAction,governedPrompt,renderCapabilities,saveCapability,saveAiRequestLimits,applyAiRequestLimits} from "./ai_capabilities.mjs";
 import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,prepareP02QuestionLogicTick,handleK00Action,K00_CSS} from "./k00.mjs";
 import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Data, handleP03Action, renderP03Page} from "./plans.mjs";
@@ -2625,7 +2625,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     const data = Object.fromEntries(params);
     if (view.active[0] === "overview") {
       const action=data.action||"";
-      const valid=["annual_market_keywords","annual_market_sales","annual_market_competition","update_parent_performance","update_child_performance","update_child_traffic","update_child_listing","refresh_child_performance","refresh_child_traffic","update_child_sales_benchmark","update_child_market_share"];
+      const valid=["annual_market_keywords","annual_market_sales","annual_market_competition","update_parent_performance","update_child_performance","update_child_traffic","update_child_listing","refresh_child_performance","refresh_child_traffic","update_child_sales_benchmark","update_child_market_share","select_child_daily_period","update_child_daily_sales"];
       if(!valid.includes(action))return reply("请求无效",400);
       const basis=await loadP02OverviewBasis(db,owner,planScope,selected);
       if(basis?.unavailable)return reply("经营数据读取异常，请刷新重试",503);
@@ -2648,6 +2648,14 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       const parent=action==="update_parent_performance";
       if(parent)return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:"经营汇总已迁移至子ASIN，请选择要更新的子ASIN。"}));
       if(parent?!basis.parentAsin||!basis.parent?.members?.length:basis.parentSelected||!basis.product?.members?.length)return reply("当前分析对象不匹配",403);
+      if(action==="select_child_daily_period"||action==="update_child_daily_sales"){
+        const raw=Number(url.searchParams.get("series_days")||30);
+        if(![7,14,30,90,180].includes(raw))return reply("时间范围无效",400);
+        const selection=seriesPeriod(basis.product,raw);
+        let result;
+        try{result=await refreshP02DailySales(db,owner,planScope,selection.window,master,{force:action==="update_child_daily_sales"})}catch{result="逐日销量更新失败，已保留历史数据。"}
+        return redirect(productHref(selected,"/products/overview",{...preserve,series_days:raw,update_notice:result,update_target:"daily"})+(action==="select_child_daily_period"?"#eo-series":"#eo-sales-performance"));
+      }
       let notice;
       try{
         if(action==="update_child_market_share"){
@@ -2999,6 +3007,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       catch{msg.textContent="获取连接失败；当前已显示资料未清除，请稍后重试。";}finally{b.disabled=false;b.textContent="从领星 MCP 获取 / 更新";}
     });
     (${installCompetitorSelection.toString()})(root);
+    root.querySelectorAll("form[data-daily-loading]").forEach(function(f){f.addEventListener("submit",function(){leaving=true;var b=f.querySelector("button");if(b&&!b.disabled){b.disabled=true;b.textContent="读取中…";}});});
     root.querySelectorAll("form[data-market-loading]").forEach(function(f){f.addEventListener("submit",function(){var btn=f.querySelector("button[type=submit]");if(btn&&!btn.disabled){btn.disabled=true;btn.textContent="正在处理，请稍候…";}});});
     var form=document.getElementById("product-analysis-form");
     if(form){form.addEventListener("submit",function(){var btn=form.querySelector("button[type=submit]");if(btn&&!btn.disabled){btn.disabled=true;btn.textContent="正在调用模型分析，请稍候（最长约 45 秒）…";}});}

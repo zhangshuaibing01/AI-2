@@ -271,7 +271,8 @@ test("P02 business evidence overview separates parent environmental data and str
  assert.match(sevenPanel,/update_child_performance/);
  assert.doesNotMatch(sevenPanel,/update_parent_performance/);
  assert.ok(sevenPanel.includes(w7.start+" 至 "+w7.end));
- assert.match(sevenPanel,/aria-current="page" href="[^"]*series_days=7/);
+ assert.match(sevenPanel,/series_days=7"[^>]*><input[^>]*value="select_child_daily_period"><button[^>]*aria-current="page"[^>]*>近7天/);
+ assert.match(seven,/近7天销量趋势/);assert.match(seven,/0\/7 天/);assert.doesNotMatch(seven,/最近三段30天销量/);
  const shareTile=seven.slice(seven.indexOf('id="eo-market-share"'),seven.indexOf('id="eo-market-share"')+seven.slice(seven.indexOf('id="eo-market-share"')).indexOf("</article>"));
  assert.match(shareTile,/name="action" value="update_child_market_share"/);
  assert.match(shareTile,/action="\/products\/overview\?[^"]*series_days=7/);
@@ -501,4 +502,43 @@ test("Market benchmark fetches only the authorized selected ASIN, reuses scoped 
  sql.exec("UPDATE ic_product_admissions SET ops_enabled=0 WHERE id='a1'");
  assert.match(await refresh(),/授权已变化/);assert.equal(n,2);
  sql.close();
+});
+
+
+import {dailyDates,buildDailySalesParams,extractDailySales,loadP02DailySales,refreshP02DailySales} from "../src/p02_diagnosis.mjs";
+import {dailySalesChart} from "../src/p02_evidence_overview.mjs";
+const dailySchema={type:"object",properties:{offset:{type:"integer"},length:{type:"integer",maximum:500},sids:{type:"string"},search_field:{type:"string",enum:["asin","msku"]},search_value:{type:"array"},summary_field:{type:"string",enum:["asin","msku"]},summary_field_level1:{type:"string"},summary_field_level2:{type:"string"},turn_on_summary:{type:"integer"},date_type:{type:"string"},date_range_type:{type:"integer"},currency_code:{type:"string"},query_order_profit:{type:"boolean"},date_view_order_type:{type:"integer"},date_view_type:{type:"string"},date_sort_type:{type:"string"},start_date:{type:"string"},end_date:{type:"string"}},required:["offset","length"]};
+test("Daily sales request explicitly groups verified ASIN/store by day; aggregate, mismatches and duplicate conflicts never become dates",()=>{
+ const a={asin:"B000000001",store_id:"7"},window={start:"2026-12-11",end:"2026-12-17"};
+ const args=buildDailySalesParams(dailySchema,a,window);assert.equal(args.date_view_type,"day");assert.equal(args.date_view_order_type,1);assert.equal(args.length,7);assert.deepEqual(args.search_value,[a.asin]);
+ assert.equal(dailyDates({start:"2026-01-01",end:"2026-12-31"}).length,0);assert.equal(dailyDates({start:"2026-02-30",end:"2026-03-01"}).length,0);
+ const r=(date,volume,extra={})=>({asin:a.asin,sid:"7",currency_code:"USD",date,volume,...extra});
+ const payload={data:{list:[r("2026-12-11",8),r("2026-12-12",0),r("2026-12-13",8),r("2026-12-13",9),r("2026-12-14",22,{sid:"8"}),r("2026-12-15",5,{asin:"B000000002"}),r("2026-12-18",20),{asin:a.asin,sid:"7",currency_code:"USD",volume:150},{date:"2026-12-17",children:[{asin:a.asin,sid:"7",currency_code:"USD",volume:5}]}]}};
+ assert.deepEqual(extractDailySales(payload,"7",a.asin,window,{contract:true}),[{date:"2026-12-11",units:8},{date:"2026-12-12",units:0},{date:"2026-12-17",units:5}]);
+ assert.deepEqual(extractDailySales(payload,"7",a.asin,window),[]);
+ const html=dailySalesChart({points:dailyDates(window).map((date,i)=>({date,units:[8,0,null,null,3,4,5][i]})),valid:5,total:7,days:7,window});
+ assert.equal((html.match(/class="eo-daily-line"/g)||[]).length,2);assert.match(html,/2026-12-12 · 0 件/);assert.match(html,/缺失日期留空/);assert.match(html,/近7天销量趋势/);
+});
+test("Period switching reads and caches real daily sales, uses single-day fallback and refuses revoked ASINs",async()=>{
+ const {sql,db}=fixture();sql.exec("UPDATE ic_discovered_products SET parent_asin='B0PARENT01'");
+ const key=Buffer.alloc(32,4).toString("base64"),enc=await encryptConfig(key,[1,"c"],{address:"https://example.invalid",key:"test"});
+ sql.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,masked_hint,status) VALUES('daily-cred',1,'c',1,?,'masked','active')").run(enc);
+ sql.prepare("INSERT INTO p02_data_preflight(owner_id,connection_id,tool_id,state,note,schema_json,checked_at) VALUES(1,'c','query_product_performance_asin_lists','ready','ok',?,unixepoch())").run(JSON.stringify(dailySchema));
+ sql.prepare("INSERT INTO ic_capabilities(id,owner_id,connection_id,tool_id,metric_id,field_path,grain,unit,currency,status) VALUES('daily-units',1,'c','query_product_performance_asin_lists','sales.units','volume','store/asin/period','件','USD','verified')").run();
+ const scope={connectionName:"MCP",customerId:"customer",storeId:"7",marketplaceId:"ATVPDKIKX0DER",asin:"B000000001",sku:"sku1",parentAsin:"B0PARENT01"},window={start:"2026-12-11",end:"2026-12-17"};
+ let calls=[],fail=false;
+ const open=async()=>({call:async(name,arg)=>{const p=arg.params;calls.push(p);assert.equal(name,"action");assert.deepEqual(p.search_value,[scope.asin]);if(fail)throw Error("timeout");
+  if(p.date_view_type==="day")return {data:{list:dailyDates(window).slice(0,6).map((date,i)=>({asin:scope.asin,sid:"7",date,volume:i,currency_code:"USD"}))}};
+  assert.equal(p.start_date,p.end_date);return {data:{list:[{asin:scope.asin,sid:"7",currency_code:"USD",volume:9}]}};
+ }});
+ const read=()=>loadP02DailySales(db,1,scope,window),refresh=(extra={})=>refreshP02DailySales(db,1,scope,window,key,{open,...extra});
+ assert.equal((await read()).valid,0);
+ assert.match(await refresh(),/7\/7 天/);assert.equal(calls.length,2);
+ let d=await read();assert.deepEqual(d.points.map(p=>p.units),[0,1,2,3,4,5,9]);
+ assert.match(await refresh(),/已取得/);assert.equal(calls.length,2);
+ assert.equal((await loadP02DailySales(db,1,scope,{start:"2026-12-13",end:"2026-12-17"})).valid,5);
+ assert.equal((await loadP02DailySales(db,2,scope,window)).valid,0);
+ fail=true;assert.match(await refresh({force:true}),/保留历史覆盖/);assert.equal((await read()).valid,7);
+ sql.exec("UPDATE ic_product_admissions SET ops_enabled=0 WHERE id='a1'");assert.equal((await read()).valid,0);
+ assert.match(await refresh(),/授权待核实/);sql.close();
 });

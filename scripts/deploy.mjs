@@ -152,6 +152,9 @@ if(!annualMigration.ok||!(await annualMigration.json()).success)throw Error("P02
 const benchmarkSql=await readFile("migrations/0038_p02_sales_benchmark.sql","utf8");
 const benchmarkMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:benchmarkSql})});
 if(!benchmarkMigration.ok||!(await benchmarkMigration.json()).success)throw Error("P02 sales benchmark migration failed");
+const dailySql=await readFile("migrations/0039_p02_daily_sales.sql","utf8");
+const dailyMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:dailySql})});
+if(!dailyMigration.ok||!(await dailyMigration.json()).success)throw Error("P02 daily sales migration failed");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {
