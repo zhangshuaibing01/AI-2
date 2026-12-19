@@ -82,12 +82,23 @@ assert.equal((await req('/workspace',null,cookie)).status,200);
   assert.equal(saved.status,303);assert.equal(actorCalls,0);
   const body=await (await req("/integrations/connections",null,cookie)).text();
   assert.match(body,/Apify · 竞品商品详情/);assert.ok(!body.includes(token));
+  const software=body.slice(body.indexOf('data-window="W01"'));
+  assert.match(software,/data-software-source="apify"/);
+  assert.match(software,/凭证已验证/);
+  assert.match(software,/尚未采集，数据能力待实测/);
+  assert.match(software,/\/integrations\/connections#apify-connection/);
+  assert.match(software,/\/products\/listing/);
   const started=await req("/products/listing",{action:"start",market:"JP",asins:"B0FIXTURE1,B0FIXTURE2"},cookie);
   assert.equal(started.status,303);assert.equal(actorCalls,1);
   const loaded=await req(started.headers.get("location"),null,cookie);
   assert.equal(loaded.status,200);
   const html=await loaded.text();
   assert.match(html,/Fixture listing/);assert.match(html,/B0FIXTURE2/);assert.match(html,/部分采集完成/);assert.ok(!html.includes(token));
+  const updated=await (await req("/integrations/connections",null,cookie)).text();
+  const updatedInventory=updated.slice(updated.indexOf('data-window="W01"'));
+  assert.match(updatedInventory,/最近批次：部分成功 · 1\/2 已返回/);
+  assert.ok(!updated.includes(token));assert.equal(actorCalls,1);
+
  }finally{globalThis.fetch=original;}
 }
 

@@ -10,6 +10,17 @@ export async function getApifyConfig(db,owner) {
   const row=await icOne(db,"SELECT masked_hint,verified_at FROM apify_listing_config WHERE owner_id=?",owner);
   return row||null;
 }
+// Read-only projection for P12 software inventory. Never select or decrypt the credential.
+export async function getApifyConnectionSummary(db,owner) {
+  const row=await icOne(db,`SELECT c.masked_hint,c.verified_at,r.status AS last_run_status,r.created_at AS last_run_at,
+    (SELECT count(*) FROM apify_listing_items i WHERE i.owner_id=c.owner_id AND i.run_id=r.id) AS total_count,
+    (SELECT count(*) FROM apify_listing_items i WHERE i.owner_id=c.owner_id AND i.run_id=r.id AND i.status='returned') AS returned_count,
+    (SELECT count(*) FROM apify_listing_items i WHERE i.owner_id=c.owner_id AND i.run_id=r.id AND i.status='failed') AS failed_count
+    FROM apify_listing_config c
+    LEFT JOIN apify_listing_runs r ON r.id=(SELECT r2.id FROM apify_listing_runs r2 WHERE r2.owner_id=c.owner_id AND r2.account_id=c.account_id ORDER BY r2.created_at DESC,r2.rowid DESC LIMIT 1)
+    WHERE c.owner_id=?`,owner);
+  return row||null;
+}
 async function configSecret(db,owner,master) {
   if(!master)throw Error("凭证加密服务暂不可用。");
   const row=await icOne(db,"SELECT encrypted_config,account_id FROM apify_listing_config WHERE owner_id=?",owner);

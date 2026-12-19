@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {parseApifyAsins,verifyApifyToken,startApifyRun,normalizeApifyListing,renderApifyConfigCard} from "../src/apify_listing.mjs";
-import {saveApifyConfig,getApifyConfig,startListingBatch,loadListingWorkspace,renderListingWorkspace,refreshListingBatch} from "../src/apify_listing_workspace.mjs";
+import {saveApifyConfig,getApifyConfig,getApifyConnectionSummary,startListingBatch,loadListingWorkspace,renderListingWorkspace,refreshListingBatch} from "../src/apify_listing_workspace.mjs";
 const TOKEN="apify_api_fake_token_12345";
 const product={status:"ok",asin:"B012345678",marketplace:"amazon.co.jp",title:"<script>example</script>",bullets:["first"],description:"Long description",specs:{size:"L"},parent_asin:"B012345679",variants:[{asin:"B012345678"}],category_path:["A","B"],category_nodes:["1","2"],aplus_text:"A+ original",aplus_images:["https://example.test/image.jpg"],top_reviews:[{title:"Review",text:"Body",author:"not needed"}]};
 const fixture=()=>{
@@ -57,6 +57,13 @@ test("encrypted config, no ASIN on connection card, asynchronous batch partial r
  assert.ok(stored.encrypted_config&&!stored.encrypted_config.includes(TOKEN));
  const config=await getApifyConfig(db,1);
  assert.ok(config.masked_hint);
+ const initial=await getApifyConnectionSummary(db,1);
+ assert.equal(initial.masked_hint,config.masked_hint);
+ assert.equal(initial.last_run_status,null);
+ assert.equal(initial.total_count,0);
+ assert.equal(await getApifyConnectionSummary(db,2),null);
+ assert.ok(!JSON.stringify(initial).includes(TOKEN));
+ assert.ok(!Object.hasOwn(initial,"encrypted_config"));
  const card=renderApifyConfigCard(config);assert.doesNotMatch(card,/name="asin"|name="market"/);assert.ok(!card.includes(TOKEN));
  const id=await startListingBatch(db,1,master,new URLSearchParams({market:"JP",asins:"B012345678\nB012345679"}),req);
  assert.equal(calls.length,2);
@@ -65,6 +72,13 @@ test("encrypted config, no ASIN on connection card, asynchronous batch partial r
  await assert.rejects(saveApifyConfig(db,1,master,TOKEN,req),/尚未结束/);
  let data=await loadListingWorkspace(db,1,master,new URL("https://ai-2.test/products/listing?batch="+id),req);
  assert.equal(data.batch.status,"partial");
+ const summary=await getApifyConnectionSummary(db,1);
+ assert.equal(summary.last_run_status,"partial");
+ assert.equal(summary.total_count,2);
+ assert.equal(summary.returned_count,1);
+ assert.equal(summary.failed_count,1);
+ assert.ok(!JSON.stringify(summary).includes(TOKEN));
+ assert.equal(await getApifyConnectionSummary(db,2),null);
  assert.deepEqual(data.items.map(x=>[x.asin,x.status]),[["B012345678","returned"],["B012345679","failed"]]);
  const html=renderListingWorkspace(data);assert.match(html,/&lt;script&gt;example&lt;\/script&gt;/);assert.match(html,/Long description/);assert.match(html,/未确认支持/);assert.ok(!html.includes(TOKEN));
  const other=await loadListingWorkspace(db,2,master,new URL("https://ai-2.test/products/listing?batch="+id),req);
