@@ -99,7 +99,26 @@ test("P05 shared parent records, exact scoped refresh, failure retains data, arc
   assert.match(only.params.pk_notice,/趋势更新：0 个取得历史数据/);
   assert.equal(only.params.pkwindow,52);assert.equal(batchSizes.length,5);assert.equal(historySizes.length,20);
   assert.equal(sqlite.prepare("SELECT history_json FROM kw_parent_keyword_history WHERE keyword_id=?").get(chosen[0].id).history_json,retained);
-  assert.equal(parentKeywordView(new URLSearchParams("pkwindow=999")).pkwindow,13);
+  assert.equal(parentKeywordView(new URLSearchParams("pkwindow=999")).pkwindow,52);
+  for(const tool of ["market_get_keyword_demand","market_get_keyword_root_trend","market_get_keyword_competition"])
+    sqlite.prepare("INSERT INTO ic_interface_tools(id,owner_id,connection_id,tool_id,tool_type) VALUES(?,1,'sif',?,'read')").run(tool,tool);
+  const seen=[];
+  const demo=async()=>({call:async(name,args)=>{
+    seen.push(name);
+    if(name==="market_assess_keyword_promotion")return {assessments:[{keyword:args.keywords[0],supporting_signals:{cpa_fixed_exact:3.25,actual_acos_fixed_exact:"18%",unlisted_metric:12345}}]};
+    if(name==="market_get_keyword_history")return historyPayload(args);
+    if(name==="market_get_keyword_demand")return {profiles:[{keyword:args.keywords[0],diagnosis:"健康增长",action_phase:"hiddenTest",seasonality:{peak_months:[11,12]}}]};
+    if(name==="market_get_keyword_root_trend")return {keyword_root:args.keyword_root,latest:{ext_search_volume:9832}};
+    if(name==="market_get_keyword_competition")return {keyword:args.keyword,top_competitors:[{asin:"B0TEST1234",title:"<script>test</script>"}]};
+  }});
+  await run({action:"parent_keyword_refresh",ids:chosen[0].id},{open:demo});
+  assert.equal(new Set(seen).size,5);
+  for(const [i,pattern] of [/unlisted_metric/,/周搜索量/,/健康增长/,/9832/,/B0TEST1234/].entries()){
+    const screen=await render("pkgroup="+(i+1));
+    assert.match(screen,pattern);assert.doesNotMatch(screen,/hiddenTest|<script>test/);
+    assert.match(screen,/全年 · 52 周/);
+  }
+  assert.match(await render(""),/5 \/ 5 已获取/);
   // Deletion never affects a sibling store, a different parent, or child-SKU records.
   sqlite.exec("INSERT INTO kw_keywords(id,owner_id,connection_name,customer_id,store_id,marketplace_id,asin,sku,keyword,normalized_key) VALUES('other-store',1,'lingxing','cust','other','ATVPDKIKX0DER','B0PARENT01','','other','other'),('other-parent',1,'lingxing','cust','store','ATVPDKIKX0DER','B0PARENT02','','other','other'),('child-sku',1,'lingxing','cust','store','ATVPDKIKX0DER','B0PARENT01','first','other','other')");
   const matched=new URLSearchParams({action:"parent_keyword_delete_selected",confirmed:"1",pksize:"100",pkpage:"1"});
