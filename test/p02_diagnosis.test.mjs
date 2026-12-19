@@ -564,7 +564,7 @@ test("P02 keyword ranking refresh matches entered parent words to selected child
  sql.close();
 });
 
-import {dailyDates,buildDailySalesParams,extractDailySales,loadP02DailySales,refreshP02DailySales} from "../src/p02_diagnosis.mjs";
+import {dailyDates,buildDailySalesParams,extractDailySales,loadP02DailySales,readP02DailySalesStatus,refreshP02DailySales} from "../src/p02_diagnosis.mjs";
 import {dailySalesChart} from "../src/p02_evidence_overview.mjs";
 const dailySchema={type:"object",properties:{offset:{type:"integer"},length:{type:"integer",maximum:500},sids:{type:"string"},search_field:{type:"string",enum:["asin","msku"]},search_value:{type:"array"},summary_field:{type:"string",enum:["asin","msku"]},summary_field_level1:{type:"string"},summary_field_level2:{type:"string"},turn_on_summary:{type:"integer"},date_type:{type:"string"},date_range_type:{type:"integer"},currency_code:{type:"string"},query_order_profit:{type:"boolean"},date_view_order_type:{type:"integer"},date_view_type:{type:"string"},date_sort_type:{type:"string"},start_date:{type:"string"},end_date:{type:"string"}},required:["offset","length"]};
 test("Daily sales request explicitly groups verified ASIN/store by day; aggregate, mismatches and duplicate conflicts never become dates",()=>{
@@ -627,9 +627,15 @@ test("Daily refresh survives navigation, commits days incrementally, reports rea
  assert.match(await refreshP02DailySales(db,1,scope,window,key,{open,defer:p=>{job=p}}),/自动更新/);
  await entered;
  const mid=await read();assert.equal(mid.active,true);assert.equal(mid.valid,1);assert.equal(mid.points[0].units,12);
+ const statusArgs={admission:"a1",sku:"sku1",...window};
+ assert.equal((await readP02DailySalesStatus(db,1,statusArgs)).valid,1);
+ assert.equal(await readP02DailySalesStatus(db,2,statusArgs),null);
+ assert.equal(await readP02DailySalesStatus(db,1,{...statusArgs,sku:"sku2"}),null);
+ assert.equal(await readP02DailySalesStatus(db,1,{...statusArgs,end:"2026-12-13"}),null);
  assert.match(await refreshP02DailySales(db,1,scope,window,key,{open}),/正在读取/);
  finishFallback();assert.match(await job,/5\/7 天/);
  const end=await read();assert.equal(end.active,false);assert.equal(end.valid,5);assert.match(end.note,/5\/7 天/);assert.equal(calls,7);
+ assert.equal((await readP02DailySalesStatus(db,1,statusArgs)).active,false);
  assert.equal(end.points[5].units,null);assert.equal(end.points[6].units,null);
  assert.equal(sql.prepare("SELECT valid_objects FROM ic_runs WHERE feature_key='p02.daily_sales'").get().valid_objects,5);
  assert.match(dailySalesChart({...mid,days:7,window}),/1\/7 天/);

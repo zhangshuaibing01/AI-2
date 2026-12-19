@@ -618,7 +618,16 @@ export async function loadP02DailySales(db,owner,scope,window){
   const last=await one(db,"SELECT response_summary_json,error_message FROM ic_runs WHERE owner_id=? AND connection_id=? AND store_id=? AND feature_key='p02.daily_sales' AND json_extract(request_summary_json,'$.admission')=? AND json_extract(request_summary_json,'$.generation')=? AND json_extract(request_summary_json,'$.period.start')=? AND json_extract(request_summary_json,'$.period.end')=? ORDER BY created_at DESC,rowid DESC LIMIT 1",owner,a.connection_id,a.store_id,a.id,a.generation,window.start,window.end);
   note=parse(last?.response_summary_json,{}).note||last?.error_message||"";
  }
- return {points,valid:points.filter(p=>p.units!==null).length,total:dates.length,updatedAt:Math.max(0,...rows.map(r=>r.fetched_at||0)),active,note};
+ return {points,valid:points.filter(p=>p.units!==null).length,total:dates.length,updatedAt:Math.max(0,...rows.map(r=>r.fetched_at||0)),active,note,admissionId:a.id,generation:a.generation};
+}
+export async function readP02DailySalesStatus(db,owner,{admission,sku,start,end}){
+ const window={start,end},days=dailyDates(window).length;
+ if(![7,14,30,90,180].includes(days)||typeof admission!=="string"||!admission||admission.length>160||typeof sku!=="string"||sku.length>300)return null;
+ const a=await one(db,"SELECT id,generation,customer_id,connection_name,store_id,asin FROM ic_product_admissions WHERE owner_id=? AND id=? AND ops_enabled=1 AND external_accessible=1",owner,admission);
+ if(!a)return null;
+ const d=await loadP02DailySales(db,owner,{customerId:a.customer_id,connectionName:a.connection_name,storeId:a.store_id,asin:a.asin,sku},window);
+ if(d.admissionId!==a.id||d.generation!==a.generation)return null;
+ return {...d,window,days};
 }
 export async function refreshP02DailySales(db,owner,scope,window,master,{open=icMcpOpen,force=false,defer=null}={}){
  const dates=dailyDates(window);
