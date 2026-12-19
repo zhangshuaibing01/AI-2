@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readdirSync,readFileSync} from "node:fs";
-import {queueP02Analysis,renderP02Documents,buildScopedParams,extractPerformance,perfWindows,runP02DiagnosisTick,renderP02Diagnosis} from "../src/p02_diagnosis.mjs";
+import {queueP02Analysis,renderP02Documents,buildScopedParams,extractPerformance,perfWindows,runP02DiagnosisTick,readP02DataRefreshStatus,renderP02Diagnosis} from "../src/p02_diagnosis.mjs";
 function fixture(){
  const sql=new DatabaseSync(":memory:");
  for(const file of readdirSync(new URL("../migrations/",import.meta.url)).filter(f=>f.endsWith(".sql")).sort()){
@@ -328,7 +328,7 @@ test("Manual data-only updates run independently from AI diagnostics and preserv
  assert.ok((await queueP02Analysis(db,1,"a1","product","performance")).already);
  const running=await loadP02OverviewBasis(db,1,scope,{parentAsin:scope.parentAsin});
  assert.equal(running.product.refreshes.performance.active,true);
- for(let i=0;i<2;i++)await runP02DiagnosisTick(db,model,null,{collect,preflightIdle:false});
+ await runP02DiagnosisTick(db,model,null,{collect,preflightIdle:false});
  let basis=await loadP02OverviewBasis(db,1,scope,{parentAsin:scope.parentAsin});
  assert.equal(basis.product.rows[0].perfs[0].values.units.value,51);
  assert.equal(basis.product.run,null);
@@ -347,6 +347,48 @@ test("Manual data-only updates run independently from AI diagnostics and preserv
  assert.equal(basis.product.rows[0].perfs[0].values.units.value,51);
  assert.equal(modelCalls,0);
  assert.equal(await loadP02OverviewBasis(db,2,scope,{parentAsin:scope.parentAsin}),null);
+ sql.close();
+});
+
+test("Manual refresh is prioritized, publishes immediately, and recovers already-read evidence even during a parent AI lease",async()=>{
+ const {sql,db}=fixture();
+ sql.exec("UPDATE ic_discovered_products SET parent_asin='B0PARENT01'");
+ const scope={connectionName:"MCP",customerId:"customer",storeId:"7",marketplaceId:"ATVPDKIKX0DER",asin:"B000000001",sku:"sku1",parentAsin:"B0PARENT01"};
+ const product={asin:scope.asin,sku:scope.sku,parentAsin:scope.parentAsin,storeId:"7"};
+ const parent=await queueP02Analysis(db,1,"a1","parent");
+ sql.prepare("UPDATE p02_diagnosis_runs SET updated_at=unixepoch()-100 WHERE id=?").run(parent.id);
+ const data=await queueP02Analysis(db,1,"a1","product","performance");
+ let calls=0;
+ const collect=async(_db,a,_master,_open,date,kind)=>{
+  calls++;assert.equal(kind,"performance");
+  return {asin:a.asin,perfs:[{id:a.asin+":PERF1",window:diagnosisWindows(date)[0],values:{units:{value:608,field:"volume",verified:true,unit:"件"}}}],evidence:[]};
+ };
+ const model=()=>{throw Error("Unexpected AI call")};
+ await runP02DiagnosisTick(db,model,null,{collect,dataRunId:data.id,owner:2,readyOnly:true});
+ await runP02DiagnosisTick(db,model,null,{collect,dataRunId:data.id,owner:1,readyOnly:true});
+ assert.equal(calls,0);
+ await runP02DiagnosisTick(db,model,null,{collect});
+ assert.equal(calls,1);
+ assert.equal((await readP02DataRefreshStatus(db,1,data.id)).state,"complete");
+ assert.equal(await readP02DataRefreshStatus(db,2,data.id),null);
+ assert.equal(sql.prepare("SELECT state FROM p02_diagnosis_runs WHERE id=?").get(parent.id).state,"collect");
+ const stale=await queueP02Analysis(db,1,"a1","product","performance");
+ const archived=sql.prepare("SELECT evidence_json FROM p02_diagnosis_members WHERE run_id=?").get(data.id).evidence_json;
+ sql.prepare("UPDATE p02_diagnosis_members SET state='read',evidence_json=? WHERE run_id=?").run(archived,stale.id);
+ sql.prepare("UPDATE p02_diagnosis_runs SET lease_until=unixepoch()+100,lease_token='parent-lease' WHERE id=?").run(parent.id);
+ let basis=await loadP02OverviewBasis(db,1,scope,product);
+ const html=await renderP02EvidenceOverview({db,owner:1,scope,product,basis,seriesDays:7,productHref:(p,path,params={})=>path+"?"+new URLSearchParams({store:"7",asin:p.asin,sku:p.sku,...params})});
+ assert.match(html,/refresh_child_performance/);
+ assert.match(html,/data-eo-refresh-id="manual-data-performance-/);
+ assert.match(html,/series_days=7/);
+ await runP02DiagnosisTick(db,model,null,{collect,dataRunId:stale.id,owner:1,readyOnly:true});
+ assert.equal(calls,1);
+ assert.equal((await readP02DataRefreshStatus(db,1,stale.id)).state,"complete");
+ assert.equal(sql.prepare("SELECT lease_token FROM p02_diagnosis_runs WHERE id=?").get(parent.id).lease_token,"parent-lease");
+ basis=await loadP02OverviewBasis(db,1,scope,product);
+ assert.equal(basis.product.rows[0].perfs[0].values.units.value,608);
+ assert.equal(basis.product.refreshes.performance.active,false);
+ assert.equal(sql.prepare("SELECT count(*) n FROM p02_analysis_documents").get().n,0);
  sql.close();
 });
 

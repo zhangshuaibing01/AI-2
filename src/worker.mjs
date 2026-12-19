@@ -2,7 +2,7 @@ import {listingFacts,loadMcpProfile,refreshMcpProfile,renderMcpProfileCard,rende
 import {loadArchiveCosts,renderArchiveCostSummary,renderArchiveCostPanel,PROFILE_COST_CSS} from "./profile_costs.mjs";
 import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction} from "./p02_evidence_overview.mjs";
 import {refreshAnnualMarket} from "./p02_market_annual.mjs";
-import {runP02DiagnosisTick,renderP02Diagnosis,queueP02Analysis,renderP02Documents,renderP02Summary} from "./p02_diagnosis.mjs";
+import {runP02DiagnosisTick,readP02DataRefreshStatus,renderP02Diagnosis,queueP02Analysis,renderP02Documents,renderP02Summary} from "./p02_diagnosis.mjs";
 import {AI_CAPABILITY_CSS,capabilityForAction,governedPrompt,renderCapabilities,saveCapability,saveAiRequestLimits,applyAiRequestLimits} from "./ai_capabilities.mjs";
 import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,prepareP02QuestionLogicTick,handleK00Action,K00_CSS} from "./k00.mjs";
 import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Data, handleP03Action, renderP03Page} from "./plans.mjs";
@@ -2625,7 +2625,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     const data = Object.fromEntries(params);
     if (view.active[0] === "overview") {
       const action=data.action||"";
-      const valid=["annual_market_keywords","annual_market_sales","annual_market_competition","update_parent_performance","update_child_performance","update_child_traffic","update_child_listing"];
+      const valid=["annual_market_keywords","annual_market_sales","annual_market_competition","update_parent_performance","update_child_performance","update_child_traffic","update_child_listing","refresh_child_performance","refresh_child_traffic"];
       if(!valid.includes(action))return reply("请求无效",400);
       const basis=await loadP02OverviewBasis(db,owner,planScope,selected);
       if(basis?.unavailable)return reply("经营数据读取异常，请刷新重试",503);
@@ -2654,11 +2654,21 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
           const result=await refreshMcpProfile({db,owner,master,scope:planScope,listingOnly:true});
           notice=result.note;
         }else{
-          const result=await queueP02Analysis(db,owner,basis.admissionId,parent?"parent":"product",action==="update_child_traffic"?"traffic":"performance");
-          notice=result.ok?(result.already?"当前范围已有更新或分析任务，未重复排队。":"已提交手动数据更新，后台读取中；不触发AI综合诊断。"):result.error;
+          const kind=action.endsWith("_traffic")?"traffic":"performance";
+          const previous=basis.product?.refreshes?.[kind];
+          const progress=action.startsWith("refresh_child_");
+          const result=progress?{ok:true,id:previous?.active?previous.id:"",already:true}:await queueP02Analysis(db,owner,basis.admissionId,"product",kind);
+          const id=result.id||(result.already&&previous?.active?previous.id:"");
+          if(result.ok&&id){
+            // Publish already-collected evidence immediately, without a
+            // new MCP call. Long provider reads belong to scheduled ticks.
+            await runP02DiagnosisTick(db,null,master,{dataRunId:id,owner,readyOnly:true});
+            const status=await readP02DataRefreshStatus(db,owner,id);
+            notice=status?.active?(status.running?"正在读取经营数据，请稍候；页面会自动更新。":"已排队，等待数据源可用；页面会自动更新。"):status?.note||"更新状态已同步。";
+          }else notice=result.ok?(progress?previous?.note||"当前没有等待中的该项更新。":"当前范围已有更新或分析任务，未重复排队。"):result.error;
         }
       }catch{notice="本次数据更新失败，已保留原有资料，请重试。"}
-      const toSummary=action==="update_child_performance"&&data.update_anchor==="eo-series";
+      const toSummary=action.endsWith("_performance")&&data.update_anchor==="eo-series";
       return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:notice,update_target:toSummary?"series":"child"})+(toSummary?"#eo-series":"#eo-child"));
     }
     if (view.active[0] === "keyword-library") {
@@ -2946,6 +2956,27 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       updating=true;
       try{var res=await fetch("/products/diagnosis-status",{method:"POST",body:new URLSearchParams({admission:node.querySelector("input[name=admission]").value,sku:new URLSearchParams(location.search).get("sku")||""}),credentials:"same-origin",cache:"no-store",redirect:"error"});if(res.ok){var next=new DOMParser().parseFromString(await res.text(),"text/html").getElementById("p02-manual");if(next&&document.getElementById("p02-manual")===node){var opened=new Set(Array.from(node.querySelectorAll("details[open][data-detail-key]"),function(d){return d.dataset.detailKey;}));next.querySelectorAll("details[data-detail-key]").forEach(function(d){d.open=opened.has(d.dataset.detailKey);});node.replaceWith(next);}}}catch{}finally{updating=false;}
     },30000);
+    var refreshingData=false,leaving=false;
+    root.querySelectorAll("form[data-eo-refresh-form]").forEach(function(f){f.addEventListener("submit",function(){leaving=true;var b=f.querySelector("button");if(b){b.disabled=true;b.textContent="正在同步…";}});});
+    setInterval(async function(){
+      var nodes=Array.from(root.querySelectorAll("[data-eo-refresh-id]"));
+      if(!nodes.length||refreshingData||leaving||document.hidden)return;
+      refreshingData=true;
+      try{
+        var ids=Array.from(new Set(nodes.map(function(n){return n.dataset.eoRefreshId;})));
+        for(var id of ids){
+          var res=await fetch("/products/data-refresh-status?id="+encodeURIComponent(id),{credentials:"same-origin",cache:"no-store",redirect:"error"});
+          if(!res.ok){if(res.status===404){location.reload();return;}continue;}
+          var data=await res.json();
+          if(leaving)return;
+          if(!data.active){
+            var nextUrl=new URL(location.href);nextUrl.searchParams.delete("update_notice");nextUrl.searchParams.delete("update_target");
+            location.replace(nextUrl.href);return;
+          }
+          nodes.filter(function(n){return n.dataset.eoRefreshId===id;}).forEach(function(n){n.textContent=data.done===data.total&&data.total?"取数完成，正在发布":data.running?"正在读取 "+data.done+"/"+data.total:"排队中，等待数据源";});
+        }
+      }catch{}finally{refreshingData=false;}
+    },8000);
     var dir=document.getElementById("product-directory");
     var toggle=document.querySelector("[data-toggle-directory]");
     if(dir&&toggle){toggle.addEventListener("click",function(){var collapsed=root.querySelector(".product-layout").classList.toggle("directory-collapsed");toggle.querySelector("span:first-child").textContent=collapsed?"›":"‹";toggle.querySelector(".directory-collapse-word").textContent=collapsed?"展开":"收起";toggle.setAttribute("aria-expanded",String(!collapsed));toggle.setAttribute("aria-label",collapsed?"展开目录":"收起目录");toggle.title=collapsed?"展开目录":"收起目录";});}
@@ -3510,7 +3541,7 @@ async function handle(request, db, master, browser, searchKey="") {
   if(path==="/knowledge/rules"&&get)return redirect("/knowledge/manage"+url.search);
   const navCollapsed = isNavCollapsed(request);
   if (get && path==="/") return reply(home);
-  if (path!=="/workspace/tasks" && path!=="/workspace/tasks/analyze" && path!=="/workspace/products/mark" && !["/products/profile","/products/profile-refresh","/products/diagnosis","/products/diagnosis-status","/products/stage-target","/products/analyze","/products/report-task"].includes(path) && !views.has(path) && !["/login","/activate","/workspace","/api/session","/logout","/settings","/nav/toggle","/workspace/scope","/workspace/scope/sync"].includes(path)) return reply("页面不存在",404);
+  if (path!=="/workspace/tasks" && path!=="/workspace/tasks/analyze" && path!=="/workspace/products/mark" && !["/products/profile","/products/profile-refresh","/products/diagnosis","/products/diagnosis-status","/products/data-refresh-status","/products/stage-target","/products/analyze","/products/report-task"].includes(path) && !views.has(path) && !["/login","/activate","/workspace","/api/session","/logout","/settings","/nav/toggle","/workspace/scope","/workspace/scope/sync"].includes(path)) return reply("页面不存在",404);
   const stmt = (sql,...args) => db.prepare(sql).bind(...args);
   if (get && ["/login","/activate"].includes(path)) {
     const activate = path==="/activate";
@@ -3521,7 +3552,7 @@ async function handle(request, db, master, browser, searchKey="") {
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
   const integrationPaths = ["/integrations","/integrations/connections","/integrations/stores","/integrations/mapping","/integrations/permissions","/integrations/history"];
-  if ((request.method==="POST" && ["/products/overview","/products/plan","/products/market","/products/competitors","/products/keyword-library","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/profile-refresh","/products/diagnosis","/products/diagnosis-status","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/ai/capabilities","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/questions","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
+  if ((request.method==="POST" && ["/products/overview","/products/plan","/products/market","/products/competitors","/products/keyword-library","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/profile-refresh","/products/diagnosis","/products/diagnosis-status","/products/data-refresh-status","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/ai/capabilities","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/questions","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));
@@ -3598,6 +3629,11 @@ async function handle(request, db, master, browser, searchKey="") {
     if (request.method==="POST" && path==="/products/stage-target") return saveStageTarget(request,stmt,session.admin_id,master,url);
     if (request.method==="POST" && path==="/products/analyze") return analyzeProduct(request,stmt,session.admin_id,master,url,db);
     if (request.method==="POST" && path==="/products/report-task") return convertReportSuggestion(request,stmt,session.admin_id,master,url);
+    if (get && path==="/products/data-refresh-status") {
+      const id=url.searchParams.get("id")||"";
+      const status=await readP02DataRefreshStatus(db,session.admin_id,id);
+      return new Response(JSON.stringify(status||{active:false,state:"unavailable",note:"任务状态或授权已变化"}),{status:status?200:404,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
+    }
     if ((get || request.method==="POST") && views.get(path)?.module==="products") return productWorkspace(request,stmt,session.admin_id,master,url,views.get(path),navCollapsed,db);
     if (get && path==="/workspace") return renderWorkspace(request, stmt, session.admin_id, master, url);
     if (request.method==="POST" && path==="/workspace/tasks/analyze") return analyzeTask(request, stmt, session.admin_id, master, url);

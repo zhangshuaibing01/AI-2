@@ -160,12 +160,16 @@ async function childMetrics(db,owner,scope){
 }
 const manualLink=(url,title="手动录入 / 更新")=>'<div class="eo-update"><a href="'+E(url)+'">'+E(title)+'</a></div>';
 const pendingUpdate=reason=>'<div class="eo-update"><button type="button" disabled title="'+E(reason)+'">手动更新</button><small>'+E(reason)+'</small></div>';
-function manualUpdate(href,action,anchor,caption="",busy=false){
- return '<div class="eo-update"><form method="post" action="'+E(href("/products/overview"))+'"><input type="hidden" name="action" value="'+E(action)+'"><input type="hidden" name="update_anchor" value="'+E(anchor)+'"><button type="submit"'+(busy?' disabled':'')+'>'+E(busy?"更新中":"手动更新")+'</button></form>'+(busy?'<a href="'+E(href("/products/overview")+"#"+anchor)+'">刷新进度</a>':caption?'<small>'+E(caption)+'</small>':"")+'</div>';
+function manualUpdate(href,action,anchor,caption="",busy=false,refresh=null){
+ const form=(a,label,disabled=false)=>'<form method="post" data-eo-refresh-form action="'+E(href("/products/overview"))+'"><input type="hidden" name="action" value="'+E(a)+'"><input type="hidden" name="update_anchor" value="'+E(anchor)+'"><button type="submit"'+(disabled?' disabled':'')+'>'+E(label)+'</button></form>';
+ if(refresh?.active){
+  return '<div class="eo-update">'+form(action,"更新中",true)+form(action.replace("update_child_","refresh_child_"),"刷新进度")+'<small data-eo-refresh-id="'+E(refresh.id)+'" role="status">'+E(refresh.running?"正在读取":"排队中")+'</small></div>';
+ }
+ return '<div class="eo-update">'+form(action,busy?"其他任务进行中":"手动更新",busy)+(busy?'<a href="'+E(href("/products/overview")+"#"+anchor)+'">查看进度</a>':caption?'<small>'+E(caption)+'</small>':"")+'</div>';
 }
 const refreshStatus=(data)=>{
  const list=Object.entries(data?.refreshes||{});
- return list.length?'<p class="eo-refresh-notice" role="status">'+E(list.map(([key,r])=>(key==="traffic"?"流量":"经营数据")+"："+(r.active?"正在更新；点击刷新进度":r.note||r.state)).join(" · "))+'</p>':"";
+ return list.length?'<p class="eo-refresh-notice" role="status">'+E(list.map(([key,r])=>(key==="traffic"?"流量":"经营数据")+"："+(r.active?(r.running?"读取中":"等待执行")+" · "+r.note:r.note||r.state)).join(" · "))+'</p>':"";
 };
 export async function renderP02EvidenceOverview({db,owner,scope,product,productHref,basis:providedBasis,marketYear,marketNotice,updateNotice,updateTarget,seriesDays:requestedSeriesDays,listingSnapshot,listingCheckedAt}){
  if(!product)return overviewCSS+'<div class="eo-panel eo-empty">请从产品目录选择产品，查看经营分析。</div>';
@@ -179,7 +183,7 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
  const marketCards=marketAnnualCards(market,href,marketNotice);
  const notice=updateNotice?'<p class="eo-refresh-notice" role="status">'+E(updateNotice)+'</p>':"";
  const busy=data=>!!(data?.run?.active||Object.values(data?.refreshes||{}).some(r=>r.active));
- const productUpdate=(kind="performance",anchor="eo-child")=>manualUpdate(href,"update_child_"+kind,anchor,kind==="traffic"?"SIF":"领星 · 经营数据",busy(basis.product));
+ const productUpdate=(kind="performance",anchor="eo-child")=>manualUpdate(href,"update_child_"+kind,anchor,kind==="traffic"?"SIF":"领星 · 经营数据",busy(basis.product),basis.product?.refreshes?.[kind]);
  const listingUpdate=()=>manualUpdate(href,"update_child_listing","eo-child","领星 Listing");
  const shareUpdate=(period)=>manualLink(href("/products/market",{m4_panel:"data",...(period?{period_mode:"custom",ps:period.start,pe:period.end}:{})})+"#m4-drawer"); 
  const childCard=(title,value,note,link,update,label="查看详情")=>card(title,value,note,link,label,"",update);

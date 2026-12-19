@@ -425,12 +425,28 @@ async function supersede(db,r,token){
 async function checkpoint(db,r,token,state,note,extra="",args=[]){
  return run(db,"UPDATE p02_diagnosis_runs SET state=?,note=?"+extra+",lease_until=0,lease_token='',updated_at=unixepoch() WHERE id=? AND lease_token=?",state,txt(note,500),...args,r.id,token);
 }
-export async function runP02DiagnosisTick(db,caller,master,{open=icMcpOpen,collect=collectEvidence,preflightIdle=true}={}){
- let r=await one(db,"SELECT * FROM p02_diagnosis_runs WHERE substr(id,1,7)='manual-' AND state IN ('collect','parent','children','summary') AND lease_until<unixepoch() ORDER BY updated_at,id LIMIT 1");
+async function finishDataRefresh(db,r,token,members,dataOnly){
+ const collected=members.map(m=>parse(m.evidence_json,{}));
+ const usable=collected.filter(d=>dataOnly==="traffic"?array(d.evidence).some(e=>e.id===d.asin+":SIF"&&Object.keys(e.values||{}).length):array(d.perfs).some(p=>Object.values(p.values||{}).some(v=>v.verified)));
+ await checkpoint(db,r,token,usable.length&&usable.length===members.length?"complete":usable.length?"partial":"failed",(usable.length?"数据更新："+usable.length+"/"+members.length+" 个产品取得有效数据":"本次未取得有效数据，保留上次有效数据")+"；未运行AI综合诊断");
+}
+export async function readP02DataRefreshStatus(db,owner,id){
+ const r=await one(db,"SELECT * FROM p02_diagnosis_runs WHERE id=? AND owner_id=? AND substr(id,1,12)='manual-data-'",id,owner);
+ if(!r||!await validScope(db,r))return null;
+ const progress=await one(db,"SELECT count(*) total,sum(CASE WHEN state<>'queued' THEN 1 ELSE 0 END) done FROM p02_diagnosis_members WHERE run_id=? AND owner_id=?",id,owner);
+ return {state:r.state,note:r.note,active:r.state==="collect",done:Number(progress?.done||0),total:Number(progress?.total||0),running:r.lease_until>Date.now()/1000};
+}
+export async function runP02DiagnosisTick(db,caller,master,{open=icMcpOpen,collect=collectEvidence,preflightIdle=true,dataRunId="",owner=null,readyOnly=false}={}){
+ // Publishing collected data does not contact MCP or the model; it can safely
+ // finish even while another run for this owner holds a network-work lease.
+ const ready="(substr(r.id,1,12)='manual-data-' AND NOT EXISTS(SELECT 1 FROM p02_diagnosis_members m WHERE m.run_id=r.id AND m.state='queued'))";
+ const free="NOT EXISTS(SELECT 1 FROM p02_diagnosis_runs x WHERE x.owner_id=r.owner_id AND x.id<>r.id AND x.lease_until>unixepoch())";
+ if((dataRunId&&!owner)||(readyOnly&&!dataRunId))return;
+ const target=dataRunId?" AND r.id=? AND r.owner_id=? AND substr(r.id,1,12)='manual-data-' AND r.state='collect'":"";
+ let r=await one(db,"SELECT r.* FROM p02_diagnosis_runs r WHERE substr(r.id,1,7)='manual-' AND r.state IN ('collect','parent','children','summary') AND r.lease_until<unixepoch() AND ("+ready+" OR "+free+")"+target+(readyOnly?" AND "+ready:"")+" ORDER BY CASE WHEN "+ready+" THEN 0 WHEN substr(r.id,1,12)='manual-data-' THEN 1 ELSE 2 END,r.updated_at,r.id LIMIT 1",...(dataRunId?[dataRunId,owner]:[]));
  if(!r)return;
- if(!["collect","parent","children","summary"].includes(r.state))return;
  const dataOnly=r.id.startsWith("manual-data-performance-")?"performance":r.id.startsWith("manual-data-traffic-")?"traffic":"";
- const token=crypto.randomUUID(),locked=await run(db,"UPDATE p02_diagnosis_runs SET lease_until=unixepoch()+180,lease_token=?,updated_at=unixepoch() WHERE id=? AND state=? AND lease_until<unixepoch() AND NOT EXISTS(SELECT 1 FROM p02_diagnosis_runs x WHERE x.owner_id=? AND x.id<>? AND x.lease_until>unixepoch())",token,r.id,r.state,r.owner_id,r.id);
+ const token=crypto.randomUUID(),locked=await run(db,"UPDATE p02_diagnosis_runs SET lease_until=unixepoch()+180,lease_token=?,updated_at=unixepoch() WHERE id=? AND state=? AND lease_until<unixepoch() AND ((?=1 AND NOT EXISTS(SELECT 1 FROM p02_diagnosis_members m WHERE m.run_id=? AND m.state='queued')) OR NOT EXISTS(SELECT 1 FROM p02_diagnosis_runs x WHERE x.owner_id=? AND x.id<>? AND x.lease_until>unixepoch()))",token,r.id,r.state,dataOnly?1:0,r.id,r.owner_id,r.id);
  if(!locked.meta.changes)return;
  try{
   let scope=await validScope(db,r);if(!scope){await supersede(db,r,token);return}
@@ -442,14 +458,13 @@ export async function runP02DiagnosisTick(db,caller,master,{open=icMcpOpen,colle
     const a=scope.find(x=>x.id===m.admission_id),data=await collect(db,a,master,open,new Date(r.created_at*1000),dataOnly);
     if(!await validScope(db,r)){await supersede(db,r,token);return}
     await run(db,"UPDATE p02_diagnosis_members SET state='read',evidence_json=?,updated_at=unixepoch() WHERE run_id=? AND admission_id=?",JSON.stringify(data),r.id,m.admission_id);
-    await checkpoint(db,r,token,"collect","已读取 "+(members.filter(x=>x.state!=="queued").length+1)+"/"+members.length+" 个产品；不将缺失值填零");return;
+    m.evidence_json=JSON.stringify(data);m.state="read";
+    if(dataOnly&&!members.some(x=>x.state==="queued")){
+     await finishDataRefresh(db,r,token,members,dataOnly);return;
+    }
+    await checkpoint(db,r,token,"collect","已读取 "+members.filter(x=>x.state!=="queued").length+"/"+members.length+" 个产品；不将缺失值填零");return;
    }
-   if(dataOnly){
-    const collected=members.map(m=>parse(m.evidence_json,{}));
-    const usable=collected.filter(d=>dataOnly==="traffic"?array(d.evidence).some(e=>e.id===d.asin+":SIF"&&Object.keys(e.values||{}).length):array(d.perfs).some(p=>Object.values(p.values||{}).some(v=>v.verified)));
-    await checkpoint(db,r,token,usable.length===members.length?"complete":usable.length?"partial":"failed",(usable.length?"数据更新："+usable.length+"/"+members.length+" 个产品取得有效数据":"本次未取得有效数据，保留上次有效数据")+"；未运行AI综合诊断");
-    return;
-   }
+   if(dataOnly){await finishDataRefresh(db,r,token,members,dataOnly);return}
    const k=await loadDiagnosisKnowledge(db,r.owner_id,r.group_type!=="single");
    const nextState=r.group_type==="parent"?"parent":"children";
    const saved=await run(db,"UPDATE p02_diagnosis_runs SET state=?,note=?,knowledge_json=?,updated_at=unixepoch() WHERE id=? AND lease_token=? AND state='collect'",nextState,"数据收集完成；已读取 Q/K 版本和缺口",JSON.stringify(k),r.id,token);
@@ -655,9 +670,9 @@ export async function loadP02EvidenceBasis(db,owner,q){
   const refreshes={};let at=r?.created_at||null;
   for(const kind of ["performance","traffic"]){
    if(kind==="traffic"&&g.group_type==="parent")continue;
-   const recent=await all(db,"SELECT id,state,note,created_at,updated_at FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND group_asin=? AND group_type=? AND signature=? AND id LIKE ? ORDER BY rowid DESC LIMIT 12",...documentArgs(a,asin,g.group_type),sig,"manual-data-"+kind+"-%");
+   const recent=await all(db,"SELECT id,state,note,created_at,updated_at,lease_until FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND group_asin=? AND group_type=? AND signature=? AND id LIKE ? ORDER BY rowid DESC LIMIT 12",...documentArgs(a,asin,g.group_type),sig,"manual-data-"+kind+"-%");
    const last=recent[0];
-   if(last)refreshes[kind]={state:last.state,note:last.note,active:last.state==="collect",at:last.updated_at};
+   if(last)refreshes[kind]={id:last.id,state:last.state,note:last.note,active:last.state==="collect",at:last.updated_at,running:last.lease_until>Date.now()/1000};
    const good=await one(db,"SELECT id,created_at FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND group_asin=? AND group_type=? AND signature=? AND id LIKE ? AND state IN ('complete','partial') AND created_at>=? ORDER BY rowid DESC LIMIT 1",...documentArgs(a,asin,g.group_type),sig,"manual-data-"+kind+"-%",r?.created_at||0);
    if(!good)continue;
    const stored=await all(db,"SELECT admission_id,generation,asin,evidence_json FROM p02_diagnosis_members WHERE owner_id=? AND run_id=? AND state IN ('read','analyzed')",owner,good.id);
