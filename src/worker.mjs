@@ -1,3 +1,4 @@
+import {loadKeywordAnalysis,refreshKeywordAnalysis,keywordReference,keywordAnalysisCard} from "./p02_keyword_analysis.mjs";
 import {loadPeriodTraffic,refreshPeriodTraffic} from "./p02_period_traffic.mjs";
 import {loadAdCampaigns,refreshAdCampaigns} from "./p02_ad_campaigns.mjs";
 import {refreshReviewReputation} from "./p02_review_reputation.mjs";
@@ -3057,6 +3058,28 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       try{var res=await fetch(f.action,{method:"POST",body:new URLSearchParams(new FormData(f)),headers:{Accept:"application/json"},credentials:"same-origin",cache:"no-store",redirect:"error"});var data=await res.json();if(data.html){var next=new DOMParser().parseFromString(data.html,"text/html").getElementById("w05-mcp-card");if(next)card.replaceWith(next);else msg.textContent=data.note||"获取未完成，请重试。";}else msg.textContent=data.note||"获取未完成，请重试。";}
       catch{msg.textContent="获取连接失败；当前已显示资料未清除，请稍后重试。";}finally{b.disabled=false;b.textContent="从领星 MCP 获取 / 更新";}
     });
+    var keywordAnalysisLoading=false;
+    root.addEventListener("submit",async function(event){
+      var f=event.target;if(!f.matches("form[data-kw-analysis-form]"))return;
+      event.preventDefault();if(keywordAnalysisLoading)return;
+      keywordAnalysisLoading=true;
+      var card=root.querySelector("#eo-keyword-analysis"),body=new URLSearchParams(new FormData(f)),action=f.action;
+      try{
+        for(var round=0;round<20&&!leaving;round++){
+          var btn=card.querySelector("button[type=submit]"),note=card.querySelector("[data-kw-note]");
+          if(btn){btn.disabled=true;btn.textContent="正在分析…";}if(note){note.hidden=false;note.textContent="第 "+(round+1)+" 批：核实广告归属并读取关键词与搜索词，请稍候。";}
+          var res=await fetch(action,{method:"POST",body,headers:{Accept:"application/json"},credentials:"same-origin",cache:"no-store",redirect:"error"});
+          if(!res.ok)throw Error("request");
+          var data=await res.json(),next=data.html&&new DOMParser().parseFromString(data.html,"text/html").getElementById("eo-keyword-analysis");
+          if(leaving)return;
+          if(next){card.replaceWith(next);card=next;}else throw Error("display");
+          if(!data.more||!data.runId)break;
+          body.set("continuation",data.runId);
+          if(round===19){var n=card.querySelector("[data-kw-note]");if(n){n.hidden=false;n.textContent="本次分批读取已到上限，已保留结果；再次更新继续核实。";}}
+        }
+      }catch{var n=card.querySelector("[data-kw-note]");if(n){n.hidden=false;n.textContent="连接或报告读取异常；已显示资料保留，可再次更新。";}}
+      finally{keywordAnalysisLoading=false;var b=card.querySelector("button[type=submit]");if(b){b.disabled=false;b.textContent="更新关键词分析";}}
+    });
     var conversionLoading=false;
     root.addEventListener("submit",async function(event){
       var f=event.target;if(!f.matches("form[data-conversion-loading]"))return;
@@ -3659,7 +3682,7 @@ async function handle(request, db, master, browser, searchKey="", ctx) {
   if(path==="/knowledge/rules"&&get)return redirect("/knowledge/manage"+url.search);
   const navCollapsed = isNavCollapsed(request);
   if (get && path==="/") return reply(home);
-  if (path!=="/workspace/tasks" && path!=="/workspace/tasks/analyze" && path!=="/workspace/products/mark" && !["/products/profile","/products/profile-refresh","/products/diagnosis","/products/diagnosis-status","/products/data-refresh-status","/products/daily-sales-status","/products/conversion-refresh","/products/ad-campaign-refresh","/products/stage-target","/products/analyze","/products/report-task"].includes(path) && !views.has(path) && !["/login","/activate","/workspace","/api/session","/logout","/settings","/nav/toggle","/workspace/scope","/workspace/scope/sync"].includes(path)) return reply("页面不存在",404);
+  if (path!=="/workspace/tasks" && path!=="/workspace/tasks/analyze" && path!=="/workspace/products/mark" && !["/products/profile","/products/profile-refresh","/products/diagnosis","/products/diagnosis-status","/products/data-refresh-status","/products/daily-sales-status","/products/conversion-refresh","/products/ad-campaign-refresh","/products/keyword-analysis-refresh","/products/stage-target","/products/analyze","/products/report-task"].includes(path) && !views.has(path) && !["/login","/activate","/workspace","/api/session","/logout","/settings","/nav/toggle","/workspace/scope","/workspace/scope/sync"].includes(path)) return reply("页面不存在",404);
   const stmt = (sql,...args) => db.prepare(sql).bind(...args);
   if (get && ["/login","/activate"].includes(path)) {
     const activate = path==="/activate";
@@ -3670,7 +3693,7 @@ async function handle(request, db, master, browser, searchKey="", ctx) {
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
   const integrationPaths = ["/integrations","/integrations/connections","/integrations/stores","/integrations/mapping","/integrations/permissions","/integrations/history"];
-  if ((request.method==="POST" && ["/products/overview","/products/plan","/products/market","/products/competitors","/products/keyword-library","/products/listing","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/profile-refresh","/products/diagnosis","/products/diagnosis-status","/products/data-refresh-status","/products/daily-sales-status","/products/conversion-refresh","/products/ad-campaign-refresh","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/ai/capabilities","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/questions","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings" || path==="/products/daily-sales-status"))) {
+  if ((request.method==="POST" && ["/products/overview","/products/plan","/products/market","/products/competitors","/products/keyword-library","/products/listing","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/profile-refresh","/products/diagnosis","/products/diagnosis-status","/products/data-refresh-status","/products/daily-sales-status","/products/conversion-refresh","/products/ad-campaign-refresh","/products/keyword-analysis-refresh","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/ai/capabilities","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/questions","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings" || path==="/products/daily-sales-status"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));
@@ -3747,6 +3770,19 @@ async function handle(request, db, master, browser, searchKey="", ctx) {
     if (request.method==="POST" && path==="/products/stage-target") return saveStageTarget(request,stmt,session.admin_id,master,url);
     if (request.method==="POST" && path==="/products/analyze") return analyzeProduct(request,stmt,session.admin_id,master,url,db);
     if (request.method==="POST" && path==="/products/report-task") return convertReportSuggestion(request,stmt,session.admin_id,master,url);
+    if(request.method==="POST" && path==="/products/keyword-analysis-refresh"){
+      if(request.headers.get("Origin")!==url.origin)return reply("请求来源无效",403);
+      if(!request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded"))return reply("表单格式无效",415);
+      const f=new URLSearchParams(await request.text()),sku=f.get("sku")||"",year=/^20\d{2}$/.test(f.get("market_year")||"")?f.get("market_year"):"";
+      const r=await refreshKeywordAnalysis(db,session.admin_id,{admission:f.get("admission"),sku,start:f.get("start"),end:f.get("end"),continuation:f.get("continuation")||""},master);
+      if(!r)return reply("商品授权或统计周期已变化，请重新选择。",404);
+      if(request.headers.get("Accept")?.includes("application/json")){
+        const w={start:f.get("start"),end:f.get("end")};
+        const [data,conversion]=await Promise.all([loadKeywordAnalysis(db,session.admin_id,r.scope,w).catch(()=>({note:"读取结果异常，请刷新页面。"})),loadP02Conversion(db,session.admin_id,r.scope,w).catch(()=>({}))]);
+        return new Response(JSON.stringify({html:keywordAnalysisCard({data,reference:keywordReference(conversion),sku,asin:r.product.asin,window:w,marketYear:year}),more:r.more,runId:r.runId}),{headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
+      }
+      return redirect(productHref(r.product,"/products/overview",{series_days:r.days,market_year:year})+"#eo-keyword-analysis");
+    }
     if(request.method==="POST" && path==="/products/ad-campaign-refresh"){
       if(request.headers.get("Origin")!==url.origin)return reply("请求来源无效",403);
       if(!request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded"))return reply("表单格式无效",415);

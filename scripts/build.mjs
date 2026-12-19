@@ -6,6 +6,7 @@ const modules = [
   "profile_mcp.mjs",
   "p02_diagnosis.mjs",
   "p02_ad_campaigns.mjs",
+  "p02_keyword_analysis.mjs",
   "p02_period_traffic.mjs",
   "p02_evidence_overview.mjs",
   "p02_market_annual.mjs",

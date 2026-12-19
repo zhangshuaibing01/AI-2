@@ -1,3 +1,4 @@
+import {loadKeywordAnalysis,keywordReference,keywordAnalysisCard} from "./p02_keyword_analysis.mjs";
 import {loadAdCampaigns,adCampaignSection} from "./p02_ad_campaigns.mjs";
 import {loadPeriodTraffic} from "./p02_period_traffic.mjs";
 import {loadReviewReputation,reviewPeriodSummary} from "./p02_review_reputation.mjs";
@@ -298,11 +299,11 @@ const overviewCSS=`<style>
 .eo-own .eo-grid{grid-template-columns:repeat(6,minmax(0,1fr));align-items:stretch}
 .eo-own .eo-grid>.eo-tile{grid-column:span 2}
 .eo-own #eo-sales-performance,.eo-own #eo-market-share{grid-column:span 3}
-.eo-own #eo-traffic{grid-column:1/-1}
+.eo-own #eo-traffic,.eo-own #eo-keyword-analysis{grid-column:1/-1}
 .eo-own #eo-sales-performance .eo-daily-plot{max-width:100%}
 .eo-share-comparison{border-top:1px solid #e1e7ee;padding-top:10px;margin-top:10px}
 .eo-share-comparison h5{font-size:12px;font-weight:650;color:#435e76;margin:0 0 8px}
-@container(max-width:780px){.eo-own .eo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.eo-own .eo-grid>.eo-tile{grid-column:span 1}.eo-own #eo-sales-performance,.eo-own #eo-market-share,.eo-own #eo-traffic{grid-column:1/-1}}
+@container(max-width:780px){.eo-own .eo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.eo-own .eo-grid>.eo-tile{grid-column:span 1}.eo-own #eo-sales-performance,.eo-own #eo-market-share,.eo-own #eo-traffic,.eo-own #eo-keyword-analysis{grid-column:1/-1}}
 @container(max-width:420px){.eo-own .eo-grid{grid-template-columns:1fr}}
 .eo-share-card{background:#fff;border-color:#e4e5e7;border-radius:15px;padding:17px 16px;color:#202124;min-height:0;gap:0}
 .eo-share-card .eo-tile-head{align-items:center;gap:8px;margin-bottom:11px}
@@ -520,6 +521,7 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
  const daily=await loadP02DailySales(db,owner,scope,range).catch(()=>({points:dailyDates(range).map(date=>({date,units:null})),valid:0,total:selection.days}));
  
  const adCampaigns=await loadAdCampaigns(db,owner,scope,range).catch(()=>({note:"广告活动诊断读取异常，请重试。"}));
+ const keywordAnalysis=await loadKeywordAnalysis(db,owner,scope,range,adCampaigns).catch(()=>({admissionId:conversion.admissionId,note:"关键词分析读取异常，可重试。"}));
  const dailyStatusUrl=daily.admissionId?"/products/daily-sales-status?"+new URLSearchParams({admission:daily.admissionId,sku:scope.sku||"",start:range.start,end:range.end}):"";
  const dailyUpdate='<div class="eo-update"><form method="post" data-daily-loading action="'+E(href("/products/overview",{series_days:selection.days}))+'"><input type="hidden" name="action" value="update_child_daily_sales"><button type="submit" '+(daily.active?'disabled aria-disabled="true"':'')+'>'+(daily.active?"读取中…":"更新曲线")+'</button></form><small>领星 · 逐日销量</small></div>';
  const own=group("产品自身经营",
@@ -529,6 +531,7 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
   keywordRankCard({data:keywordRanks,href,notice:updateTarget==="ranks"?updateNotice:""})+
   conversionCard({data:conversion,sku:scope.sku,window:range,marketYear})+
   advertisingPerformanceCard({data:conversion,sku:scope.sku,window:range,marketYear,adData:adCampaigns})+
+  keywordAnalysisCard({data:keywordAnalysis,reference:keywordReference(conversion),sku:scope.sku,asin:product.asin,window:range,marketYear})+
   inventoryHealthCard({health:inventoryHealth,href,notice:updateTarget==="inventory"?updateNotice:""})+
   await differentiationCard(db,owner,scope,product,market.competitors,href)+
   priceCompetitionCard({data:priceCompetition,listingPrice:listing.price,href,notice:updateTarget==="price"?updateNotice:""})+
