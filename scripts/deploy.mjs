@@ -141,6 +141,9 @@ const w05McpSql=await readFile("migrations/0035_w05_profile_mcp.sql","utf8");
 const w05McpMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:w05McpSql})});
 if(!w05McpMigration.ok||!(await w05McpMigration.json()).success)throw Error("W05 MCP profile snapshot migration failed");
 console.log("W05 MCP profile snapshot migration verified");
+const p05HistorySql=await readFile("migrations/0036_p05_keyword_history.sql","utf8");
+const p05HistoryMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:p05HistorySql})});
+if(!p05HistoryMigration.ok||!(await p05HistoryMigration.json()).success)throw Error("P05 keyword history migration failed");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

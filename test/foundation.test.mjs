@@ -40,6 +40,7 @@ db.exec(readFileSync(new URL('../migrations/0031_p12_sif_mcp.sql', import.meta.u
 db.exec(readFileSync(new URL('../migrations/0033_p04_competitor_snapshot.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0034_p05_parent_keyword_snapshot.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0035_w05_profile_mcp.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0036_p05_keyword_history.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
