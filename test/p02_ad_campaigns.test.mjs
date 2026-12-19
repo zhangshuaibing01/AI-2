@@ -37,3 +37,11 @@ test("recommend bid and budget only with reference, evidence, status and scope",
  assert.equal(recommendAd({...row,state:"paused"},ref).code,"off");
  assert.match(adCampaignSection({adData:{admissionId:"a",campaigns:[{...row,groups:[]}]},reference:ref,window}),/测试活动.*降竞价候选/);
 });
+test("Lingxing explicit total row is excluded but unrelated or ambiguous rows are not silently discarded",async()=>{
+ const {detailRows}=await import("../src/p02_ad_campaigns.mjs");
+ assert.deepEqual(detailRows({total:1,rows:[{spends:60},{campaign_id:"c1",spends:60}]},"campaign"),[{campaign_id:"c1",spends:60}]);
+ assert.equal(detailRows({total:1,rows:[{campaign_id:"c1",spends:60},{campaign_id:"c2",spends:90}]},"campaign").length,2);
+ assert.deepEqual(detailRows({total:1,rows:[{spends:60},{ad_group_id:"g1",campaign_id:"c1"}]},"group"),[{ad_group_id:"g1",campaign_id:"c1"}]);
+ const schema={properties:{profile_ids:{type:"array"},report_date:{type:"string"},campaign_id:{type:"array"},asin:{type:"array"},with_ring:{type:"integer",default:0}},required:["report_date","profile_ids","with_ring"]};
+ assert.deepEqual(adReportParams(schema,"group",{profile:"12",productAsin:"B012345678",window}),{profile_ids:["12"],report_date:"2026-11-18 - 2026-12-17",asin:["B012345678"],with_ring:0});
+});
