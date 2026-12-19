@@ -44,3 +44,10 @@ test("card separates keyword and search reports, with old data labeled and no cu
  const html=keywordAnalysisCard({data:{admissionId:"a",window:w,entries:{keyword:[row],search:[{...row,latest:true}]}},reference:ref,asin:"B012345678"});
  assert.match(html,/广告投放关键词/);assert.match(html,/买家搜索词/);assert.match(html,/精准否词候选/);assert.match(html,/上次有效资料 · 待更新/);assert.match(html,/&lt;unsafe&gt;/);assert.doesNotMatch(html,/<unsafe>/);assert.match(html,/更新关键词分析/);
 });
+test("search-term report excludes advertised product ASIN positions and protects existing negative terms",()=>{
+ const scope={profile:"123",campaign:"c",groups:[group],asin:"B012345678"};
+ const base={profile_id:"123",campaign_id:"c",ad_group_id:"g",keyword_id:"k",query:"crochet needles",target_state:"enabled",spends:30,orders:0,clicks:60};
+ const e=extractKeywordRows({data:{recordsFiltered:3,data:[{...base,query:"B012345678",is_asin:1},{...base,query:"another placement",is_asin:true},{...base,st_negative:1}]}},"search",scope);
+ assert.equal(e.rows.length,1);assert.equal(recommendKeyword(e.rows[0],ref,"search").code,"off");
+ assert.equal(recommendKeyword({...e.rows[0],negative:false,state:"paused"},ref,"search").code,"off");
+});

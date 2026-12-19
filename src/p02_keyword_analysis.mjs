@@ -15,12 +15,14 @@ const enabled=s=>["enabled","active","enable"].includes(s);
 const disabled=s=>["paused","archived","disabled","pause","archive"].includes(s);
 const asinValue=r=>str(pick(r,["asin","advertised_asin","advertisedAsin"])).toUpperCase();
 const currencyOk=r=>{const x=pick(r,["currency_code","currencyCode","currency"]);return !x||["USD","$","US$"].includes(String(x).toUpperCase())};
+const isAsinTerm=v=>/^[Bb]0[A-Z0-9]{8}$/i.test(String(v||"").trim());
+const affirmative=v=>[true,1,"1","true"].includes(v);
 const fresh=(at,now)=>Number.isFinite(at)&&at>0&&now-at<=3600&&at<=now+60;
 const signature=c=>JSON.stringify(c.groups.map(g=>g.id).sort());
 const PAGE_CAP=3, BATCH=4;
-export function eligibleKeywordCampaigns(adData,now=Math.floor(Date.now()/1000)){
- if(!sid(adData?.profile)||!fresh(adData.fetchedAt,now))return [];
- return (adData.campaigns||[]).filter(c=>enabled(c.state)&&c.detailComplete===true&&fresh(c.detailAt||adData.fetchedAt,now))
+export function eligibleKeywordCampaigns(adData,now=Math.floor(Date.now()/1000),{allowStale=false}={}){
+ if(!sid(adData?.profile)||(!allowStale&&!fresh(adData.fetchedAt,now)))return [];
+ return (adData.campaigns||[]).filter(c=>enabled(c.state)&&c.detailComplete===true&&(allowStale||fresh(c.detailAt||adData.fetchedAt,now)))
  .map(c=>({...c,groups:(c.groups||[]).filter(g=>g.belongs===true&&g.exclusive===true&&enabled(g.state)&&sid(g.id))})).filter(c=>c.groups.length>0&&sid(c.id));
 }
 // Live schema preflight: require exact shop profile, full interval and campaign identity.
@@ -73,12 +75,12 @@ export function extractKeywordRows(value,kind,{profile,campaign,groups,asin}){
   if(asinValue(r)&&asinValue(r)!==asin)continue;
   const text=term(r,kind),keywordId=kid(r);
   if(kind==="keyword"&&!keywordId)continue;
-  if(kind==="keyword"&&/^B0[A-Z0-9]{8}$/i.test(text))continue;
+  if(isAsinTerm(text)||affirmative(r.is_asin))continue;
   const spend=number(r,["spends","spend","cost","ad_spend"]),sales=number(r,["sales","ad_sales","adSales","attributed_sales"]),orders=number(r,["orders","ad_orders","purchases","attributed_orders"]),clicks=number(r,["clicks","ad_clicks"]),impressions=number(r,["impressions","ad_impressions"]);
   const matchType=str(pick(r,["match_type","matchType","keyword_match_type","target_match_type"])),keywordText=kind==="search"?term(r,"keyword"):"";
   const state=str(pick(r,kind==="keyword"?["keyword_state","keyword_status","state","status"]:["keyword_state","target_state","state","status"])).toLowerCase();
   const bid=number(r,["bid","keyword_bid","keywordBid","target_bid","targetBid","current_bid"]);
-  const negative=!!(r.is_negative===true||r.is_negative===1||r.is_negative==="1"||r.negative===true||/negative/i.test(matchType));
+  const negative=!!(affirmative(r.is_negative)||affirmative(r.negative)||affirmative(r.st_negative)||affirmative(r.kw_negative)||/negative/i.test(matchType));
   rows.push({term:text,groupId:group.id,groupName:group.name,keywordId,keywordText,matchType,state,negative,bid,spend,sales,orders,clicks,impressions,acos:ratio(spend,sales),cvr:ratio(orders,clicks),cpc:ratio(spend,clicks),cpa:ratio(spend,orders),ctr:ratio(clicks,impressions)});
  }
  return {rows,total:e.total,received:records.length,more:e.more,invalid:false,shape:{keys:Object.keys(records.find(r=>gid(r))||{}).slice(0,170),total:e.total,records:records.length,matched:rows.length}};
@@ -96,6 +98,8 @@ export function recommendKeyword(row,ref,kind="keyword"){
  const waste=row.orders===0&&row.clicks>=minClicks&&Number.isFinite(ref?.cpa)&&ref.cpa>0&&row.spend>=2*ref.cpa;
  const cost=row.orders>=3&&Number.isFinite(row.acos)&&Number.isFinite(ref?.acos)&&ref.acos>0&&row.acos>ref.acos*1.3;
  if(kind==="search"){
+  if(disabled(row.state)&&waste)return out("off","对应投放已暂停","无需针对已暂停的投放重复否词，重新启用前再核实。");
+  if(waste&&!enabled(row.state))return out("investigate","无转化 · 核实投放状态","当前投放状态不明确，核实后再决定是否精准否词。");
   if(waste)return out("negative","精准否词候选",`${row.clicks} 点击、0订单、花费 $${row.spend.toFixed(2)}，超过自身参考CPA两倍；先查相关性和归因，确认后在所属广告组添加精准否定，不直接广泛否词。`);
   if(row.orders>=3&&Number.isFinite(row.acos)&&Number.isFinite(ref?.acos)&&ref.acos>0&&row.acos<ref.acos*.8)return out("harvest","提取为精准投放候选","搜索词有实际转化且相对效率较好；核实是否已有精准投放，不重复添加。");
   if(row.orders===0&&row.clicks>=minClicks)return out("investigate","排查无转化搜索词","点击样本较多且无订单，但未满足精准否定候选条件。");
@@ -116,16 +120,16 @@ const keyFields="owner_id=? AND admission_id=? AND generation=? AND start_date=?
 export async function loadKeywordAnalysis(db,owner,scope,window,adData=null,now=Math.floor(Date.now()/1000)){
  const a=await selectedAdmission(db,owner,scope);if(!a||!dailyDates(window).length)return {};
  adData=adData||await loadAdCampaigns(db,owner,scope,window);
- const campaigns=eligibleKeywordCampaigns(adData,now),map=new Map(campaigns.map(c=>[c.id,c])),key=[owner,a.id,a.generation,window.start,window.end];
+ const campaigns=eligibleKeywordCampaigns(adData,now),historical=eligibleKeywordCampaigns(adData,now,{allowStale:true}),map=new Map(historical.map(c=>[c.id,c])),currentScope=new Set(campaigns.map(c=>c.id)),key=[owner,a.id,a.generation,window.start,window.end];
  const session=await one(db,"SELECT * FROM p02_keyword_analysis_runs WHERE "+keyFields,...key);
  const reports=await all(db,"SELECT * FROM p02_keyword_analysis_reports WHERE "+keyFields,...key),entries={keyword:[],search:[]},coverage={keyword:0,search:0},partial={keyword:0,search:0};
  for(const r of reports){const c=map.get(r.campaign_id);if(!c||r.profile_id!==adData.profile||r.group_signature!==signature(c)||!TOOLS[r.report_type])continue;
-  const latest=r.run_id===session?.run_id;
-  for(const k of parse(r.data_json,[])){if(!c.groups.some(g=>g.id===k.groupId))continue;entries[r.report_type].push({...k,campaignId:c.id,campaignName:c.name,fetchedAt:r.fetched_at,latest,complete:!!r.complete})}
+  const latest=r.run_id===session?.run_id&&currentScope.has(r.campaign_id)&&fresh(r.fetched_at,now);
+  for(const k of parse(r.data_json,[])){if(!c.groups.some(g=>g.id===k.groupId)||isAsinTerm(k.term))continue;entries[r.report_type].push({...k,campaignId:c.id,campaignName:c.name,fetchedAt:r.fetched_at,latest,complete:!!r.complete})}
   if(latest&&r.complete)coverage[r.report_type]++;else if(latest)partial[r.report_type]++;
  }
  const active=(adData.campaigns||[]).filter(c=>enabled(c.state));
- return {admissionId:a.id,window,entries,coverage,partial,eligible:campaigns.length,active:active.length,groupCount:campaigns.reduce((sum,c)=>sum+c.groups.length,0),verified:active.filter(c=>c.detailComplete).length,runId:session?.run_id||"",note:session?.lease_until>now?"正在获取关键词和搜索词…":session?.note||"",finished:!!session?.finished,updatedAt:session?.updated_at||0,sourceAt:adData.fetchedAt||0};
+ return {admissionId:a.id,window,entries,coverage,partial,eligible:campaigns.length,active:active.length,groupCount:campaigns.reduce((sum,c)=>sum+c.groups.length,0),verified:active.filter(c=>c.detailComplete).length,runId:session?.run_id||"",note:session?.lease_until>now?"正在获取关键词和搜索词…":historical.length&&!campaigns.length?"广告归属核验已过期，显示原周期上次有效资料；更新后重新判断。":session?.note||"",finished:!!session?.finished,updatedAt:session?.updated_at||0,sourceAt:adData.fetchedAt||0};
 }
 export async function refreshKeywordAnalysis(db,owner,{admission,sku,start,end,continuation=""},master,{open=icMcpOpen,now=new Date()}={}){
  const window={start,end},days=dailyDates(window).length,at=Math.floor(now.getTime()/1000);
@@ -214,10 +218,10 @@ export function keywordAnalysisCard({data={},reference={},sku="",asin="",window=
  const priority={pause:0,negative:1,down:2,investigate:3,up:4,harvest:5,keep:6,observe:7,unknown:8,off:9};
  const rating=a=>({pause:"#a43737",negative:"#a43737",down:"#9a6017",investigate:"#9a6017",up:"#157353",harvest:"#157353",keep:"#157353"}[a.code]||"#455f6e");
  const tally=code=>allRows.filter(r=>r.latest&&r.advice.code===code).length;
- const form=data.admissionId&&window?'<div class="eo-update"><form method="post" action="/products/keyword-analysis-refresh" data-kw-analysis-form>'+Object.entries({admission:data.admissionId,sku,start:window.start,end:window.end,market_year:marketYear}).map(([k,v])=>'<input type="hidden" name="'+E(k)+'" value="'+E(v)+'">').join("")+'<button type="submit">更新关键词分析</button></form><small>领星 · 仅分析，不执行修改</small></div>':"";
+ const form=data.admissionId&&window?'<div class="eo-update"><form method="post" action="/products/keyword-analysis-refresh" data-kw-analysis-form>'+Object.entries({admission:data.admissionId,sku,start:window.start,end:window.end,market_year:marketYear,...(!data.finished&&data.runId?{continuation:data.runId}:{})}).map(([k,v])=>'<input type="hidden" name="'+E(k)+'" value="'+E(v)+'">').join("")+'<button type="submit">更新关键词分析</button></form><small>领星 · 仅分析，不执行修改</small></div>':"";
  const rows=k=>allRows.filter(r=>r.kind===k).sort((a,b)=>Number(b.latest)-Number(a.latest)||priority[a.advice.code]-priority[b.advice.code]||(b.spend??-1)-(a.spend??-1));
  const table=(rs,k)=>'<div style="max-height:440px;overflow:auto;border:1px solid #e0e6e9;border-radius:6px"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead style="position:sticky;top:0;background:#f1f5f7;z-index:1"><tr><th style="text-align:left;padding:8px">关键词 / 所属投放</th><th style="text-align:left;padding:8px">实际指标</th><th style="text-align:left;padding:8px">运营建议</th></tr></thead><tbody>'+rs.map(r=>'<tr style="border-top:1px solid #e0e6e9;vertical-align:top"><td style="padding:8px;overflow-wrap:anywhere"><b>'+E(r.term)+'</b><small style="display:block">'+E(r.matchType||"匹配方式待获取")+'</small><small style="display:block">'+E(r.campaignName)+'<br>'+E(r.groupName)+'</small>'+(k==="search"&&r.keywordText?'<small>对应投放词：'+E(r.keywordText)+'</small>':'')+(!r.latest?'<small>上次有效报告 · 本轮未更新</small>':!r.complete?'<small>报告部分读取</small>':'')+'</td><td style="padding:8px;white-space:nowrap">'+(k==="keyword"?'竞价 $'+E(fmt(r.bid))+'<br>':'')+'点击 '+E(fmt(r.clicks))+'<br>订单 '+E(fmt(r.orders))+'<br>花费 $'+E(fmt(r.spend))+'<br>ACOS '+E(pct(r.acos))+'<br>CVR '+E(pct(r.cvr))+'<br>CPC $'+E(fmt(r.cpc))+'</td><td style="padding:8px"><strong style="color:'+rating(r.advice)+'">'+E(r.advice.label)+'</strong><small style="display:block">'+E(r.advice.reason)+'</small></td></tr>').join("")+'</tbody></table></div>';
  const pages=(rs,k,max)=>table(rs.slice(0,max),k)+Array.from({length:Math.max(0,Math.ceil(rs.length/max)-1)},(_,i)=>'<details class="eo-sales-basis"><summary>第 '+(i+2)+' 页（'+(max*(i+1)+1)+'–'+Math.min(rs.length,max*(i+2))+'）</summary>'+table(rs.slice(max*(i+1),max*(i+2)),k)+'</details>').join("");
  const section=(kind,title)=>{const rs=rows(kind),needs=rs.filter(r=>["pause","negative","down","investigate","up","harvest"].includes(r.advice.code)),others=rs.filter(r=>!needs.includes(r));return '<div style="margin-top:12px"><div class="eo-tile-head"><h5>'+title+'</h5><small>'+rs.length+' 项</small></div><p>已完整读取 '+(data.coverage?.[kind]||0)+' / '+(data.eligible||0)+' 个可分析活动'+(data.partial?.[kind]?' · '+data.partial[kind]+' 份报告部分读取':'')+'</p>'+(needs.length?pages(needs,kind,120):'<p>'+E(rs.length?"暂未识别达到操作门槛的词。":"尚未取得可核验报告。")+'</p>')+(others.length?'<details class="eo-sales-basis"><summary>维持、观察及其他词（'+others.length+'）</summary>'+pages(others,kind,150)+'</details>':'')+'</div>'};
- return '<article class="eo-tile" id="eo-keyword-analysis"><div class="eo-tile-head"><h4>关键词分析</h4></div><p>'+E(asin?"当前 ASIN "+asin:"当前 ASIN")+(window?' · '+E(window.start+" 至 "+window.end):'')+' · 领星实际投放</p><p class="eo-refresh-notice" data-kw-note role="status" '+(!data.note?'hidden':'')+'>'+E(data.note||"")+'</p>'+(allRows.length?'<div class="eo-cvr-grid">'+[["暂停 / 删除候选",tally("pause")],["降低竞价候选",tally("down")],["精准否词候选",tally("negative")],["提价测试 / 精准投放",tally("up")+tally("harvest")]].map(([label,v])=>'<div class="eo-cvr-metric"><span>'+E(label)+'</span><strong>'+E(v)+'</strong></div>').join("")+'</div>':'<div class="eo-ad-judgement">关键词诊断待更新</div>')+'<p>可分析 '+(data.eligible||0)+' / '+(data.active||0)+' 个在投活动 · '+(data.groupCount||0)+' 个已核验独占广告组</p><p>自身参考 ACOS '+E(pct(reference.acos))+' · CPA $'+E(fmt(reference.cpa))+'；并非盈利目标。</p>'+section("keyword","广告投放关键词")+section("search","买家搜索词")+'<details class="eo-sales-basis"><summary>分析规则及范围</summary><p>只读取准确店铺、所选周期、当前 ASIN 已核验独占的在投广告组，不使用父体词库或其他子体数据。点击至少30次（按自身转化率推高门槛）、无订单且花费达到参考 CPA 两倍才进入暂停/精准否定候选。至少3单且ACOS超过参考值1.3倍进入降价候选；至少5单且低于参考值0.8倍进入提价测试候选。近期广告归因可能回补；筛选词及广告组归属不足时不作全组判断。所有操作人工确认。缺失不补零。</p></details>'+form+'</article>';
+ return '<article class="eo-tile" id="eo-keyword-analysis"><div class="eo-tile-head"><h4>关键词分析</h4></div><p>'+E(asin?"当前 ASIN "+asin:"当前 ASIN")+(window?' · '+E(window.start+" 至 "+window.end):'')+' · 领星实际投放</p><p class="eo-refresh-notice" data-kw-note role="status" '+(!data.note?'hidden':'')+'>'+E(data.note||"")+'</p>'+(allRows.length?'<div class="eo-cvr-grid">'+[["暂停 / 删除候选",tally("pause")],["降低竞价候选",tally("down")],["精准否词候选",tally("negative")],["提价测试 / 精准投放",tally("up")+tally("harvest")]].map(([label,v])=>'<div class="eo-cvr-metric"><span>'+E(label)+'</span><strong>'+E(v)+'</strong></div>').join("")+'</div>':'<div class="eo-ad-judgement">关键词诊断待更新</div>')+'<p>可分析 '+(data.eligible||0)+' / '+(data.active||0)+' 个在投活动 · '+(data.groupCount||0)+' 个已核验独占广告组</p><p>自身参考 ACOS '+E(pct(reference.acos))+' · CPA $'+E(fmt(reference.cpa))+'；并非盈利目标。</p>'+section("keyword","广告投放关键词")+section("search","买家搜索词")+'<details class="eo-sales-basis"><summary>分析规则及范围</summary><p>只读取准确店铺、所选周期、当前 ASIN 已核验独占的在投广告组，不使用父体词库或其他子体数据，搜索词中的商品 ASIN 投放位置不作为关键词。点击至少30次（按自身转化率推高门槛）、无订单且花费达到参考 CPA 两倍才进入暂停/精准否定候选。至少3单且ACOS超过参考值1.3倍进入降价候选；至少5单且低于参考值0.8倍进入提价测试候选。近期广告归因可能回补；筛选词及广告组归属不足时不作全组判断。所有操作人工确认。缺失不补零。</p></details>'+form+'</article>';
 }
