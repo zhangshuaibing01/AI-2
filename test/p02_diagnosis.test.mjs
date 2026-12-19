@@ -255,7 +255,9 @@ test("P02 business evidence overview separates parent environmental data and str
  assert.ok(summaryStart>=0);
  const summaryEnd=childPanel.indexOf('<h3>产品竞争力');
  const summaryPanel=childPanel.slice(summaryStart,summaryEnd);
- assert.equal((summaryPanel.match(/class="eo-tile"/g)||[]).length,5);
+ assert.equal((summaryPanel.match(/class="eo-tile"/g)||[]).length,4);
+ assert.doesNotMatch(summaryPanel,/<h4>市场份额<\/h4>/);
+ assert.equal((child.match(/<h4>市场份额<\/h4>/g)||[]).length,1);
  assert.equal((childPanel.slice(summaryEnd).match(/class="eo-tile"/g)||[]).length,11);
  assert.match(summaryPanel,/子ASIN经营汇总/);
  assert.match(summaryPanel,/33 件/);
@@ -270,7 +272,8 @@ test("P02 business evidence overview separates parent environmental data and str
  assert.doesNotMatch(sevenPanel,/update_parent_performance/);
  assert.ok(sevenPanel.includes(w7.start+" 至 "+w7.end));
  assert.match(sevenPanel,/aria-current="page" href="[^"]*series_days=7/);
- assert.ok(sevenPanel.includes("period_mode=custom&amp;ps="+w7.start+"&amp;pe="+w7.end));
+ assert.ok(seven.slice(seven.indexOf("<h3>产品竞争力"),seven.indexOf("<h3>产品自身经营")).includes("period_mode=custom&amp;ps="+w7.start+"&amp;pe="+w7.end));
+ assert.equal((seven.match(/<h4>市场份额<\/h4>/g)||[]).length,1);
  for(const d of [7,14,30,90,180])assert.ok(sevenPanel.includes("近"+d+"天"));
  assert.match(seven.slice(seven.indexOf('<h3>产品自身经营')),/10 件/);
  const fallback=seriesPeriod(null,7,new Date("2026-12-18T12:00:00Z"));
