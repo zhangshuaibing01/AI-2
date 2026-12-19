@@ -53,7 +53,7 @@ export async function profileConnection(db,owner,scope){
 }
 export async function loadMcpProfile(db,owner,scope){try{const c=await profileConnection(db,owner,scope);if(!c)return null;const r=await icOne(db,`SELECT * FROM w05_mcp_snapshots WHERE ${scopeWhere}`,...args(owner,c.id,scope));return r?{...r,listing:icParse(r.listing_json,{}),fees:icParse(r.fees_json,{})}:null;}catch{return null;}}
 const matchConnection=(a,b)=>a&&b&&a.id===b.id&&a.admission_id===b.admission_id&&a.admission_generation===b.admission_generation;
-export async function refreshMcpProfile({db,owner,master,scope,open=icMcpOpen,credentials=icConnectionCreds,now=new Date()}){
+export async function refreshMcpProfile({db,owner,master,scope,open=icMcpOpen,credentials=icConnectionCreds,now=new Date(),listingOnly=false}){
  const c=await profileConnection(db,owner,scope);if(!c)return {ok:false,denied:true,note:'当前 SKU 未在有效的领星 MCP 准入范围内，未调用外部接口。'};
  const started=Date.now(),old=await icOne(db,`SELECT * FROM w05_mcp_snapshots WHERE ${scopeWhere}`,...args(owner,c.id,scope));
  let listing=null,fees=null,note=[],listingStatus='error',feeStatus='error';
@@ -72,7 +72,7 @@ export async function refreshMcpProfile({db,owner,master,scope,open=icMcpOpen,cr
    }
    if(listing===null)note.push('Listing 未返回唯一匹配店铺/ASIN/SKU');
   }catch{note.push('Listing 读取失败，保留此前成功资料');}
-  if(listing!==null){try{
+  if(listing!==null&&!listingOnly){try{
    const window=feeWindow(now);const detail=await mcp.call('search',{toolId:PERFORMANCE});const params=skuFeeRequest(detail,scope,window);
    if(!params)note.push('领星费用查询的只读 SKU 参数尚未核实');
    else{fees=extractSkuFees(await mcp.call('action',{toolId:PERFORMANCE,params}),scope,window);if(fees){feeStatus=Object.keys(fees.amounts).length===Object.keys(feeLabels).length?'success':'partial';if(feeStatus==='partial')note.push('部分费用字段未返回');}else note.push('费用接口未返回唯一匹配 SKU、USD 或费用字段');}
@@ -81,13 +81,13 @@ export async function refreshMcpProfile({db,owner,master,scope,open=icMcpOpen,cr
  // A revoke/scope change during external reads must not write the snapshot.
  const current=await profileConnection(db,owner,scope);if(!matchConnection(c,current))return {ok:false,denied:true,note:'读取期间准入已变化，结果未保存。'};
  const listingComplete=listing!==null,feeComplete=fees!==null;
- const status=listingComplete&&feeStatus==='success'?'success':listingComplete||feeComplete?'partial':'failed';
- const summary=(status==='success'?'Listing 和费用已获取':status==='partial'?'部分资料已获取':'本次获取未完成')+(note.length?'；'+note.join('；'):'');
+ const status=listingOnly?(listingComplete?'success':'failed'):listingComplete&&feeStatus==='success'?'success':listingComplete||feeComplete?'partial':'failed';
+ const summary=(status==='success'?(listingOnly?'当前SKU Listing 已获取':'Listing 和费用已获取'):status==='partial'?'部分资料已获取':'本次获取未完成')+(note.length?'；'+note.join('；'):'');
  // Store only normalized whitelisted facts. Failed sections retain their last successful snapshot+date.
  // Never copy previous period fees into a new period when partial; show previous snapshot only when the new fee request failed.
  const timestamp=Math.floor(Date.now()/1000);
  await icRun(db,`INSERT INTO w05_mcp_snapshots(owner_id,connection_id,customer_id,store_id,marketplace_id,asin,sku,listing_json,listing_at,fees_json,fees_at,attempted_at,status,note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,connection_id,customer_id,store_id,marketplace_id,asin,sku) DO UPDATE SET listing_json=CASE WHEN excluded.listing_at IS NULL THEN w05_mcp_snapshots.listing_json ELSE excluded.listing_json END,listing_at=COALESCE(excluded.listing_at,w05_mcp_snapshots.listing_at),fees_json=CASE WHEN excluded.fees_at IS NULL THEN w05_mcp_snapshots.fees_json ELSE excluded.fees_json END,fees_at=COALESCE(excluded.fees_at,w05_mcp_snapshots.fees_at),attempted_at=excluded.attempted_at,status=excluded.status,note=excluded.note`,...args(owner,c.id,scope),icJson(listing??{}),listingComplete?timestamp:null,icJson(fees??{}),feeComplete?timestamp:null,timestamp,status,summary);
- try{for(const [toolId,st,section] of [[LISTING,listingStatus,listing],[PERFORMANCE,feeStatus,fees]]){if(toolId===PERFORMANCE&&!listingComplete)continue;await recordRun(db,owner,{connectionId:c.id,toolId,customerId:scope.customerId,storeId:scope.storeId,featureKey:'p02.w05_mcp_refresh',status:st,durationMs:Date.now()-started,requestSummary:{asin:scope.asin,sku:scope.sku,window:toolId===PERFORMANCE?feeWindow(now):null},responseSummary:{field_count:toolId===LISTING?Object.keys(section||{}).length:Object.keys(section?.amounts||{}).length},validObjects:section?1:0,expectedObjects:1,fieldsComplete:st==='success'?1:0,errorMessage:st==='error'?summary:''});}}catch{}
+ try{for(const [toolId,st,section] of [[LISTING,listingStatus,listing],[PERFORMANCE,feeStatus,fees]]){if(toolId===PERFORMANCE&&(!listingComplete||listingOnly))continue;await recordRun(db,owner,{connectionId:c.id,toolId,customerId:scope.customerId,storeId:scope.storeId,featureKey:'p02.w05_mcp_refresh',status:st,durationMs:Date.now()-started,requestSummary:{asin:scope.asin,sku:scope.sku,window:toolId===PERFORMANCE?feeWindow(now):null},responseSummary:{field_count:toolId===LISTING?Object.keys(section||{}).length:Object.keys(section?.amounts||{}).length},validObjects:section?1:0,expectedObjects:1,fieldsComplete:st==='success'?1:0,errorMessage:st==='error'?summary:''});}}catch{}
  const snapshot={listing:listing??icParse(old?.listing_json,{}),fees:fees??icParse(old?.fees_json,{}),status,note:summary,attempted_at:timestamp,listing_at:listingComplete?timestamp:old?.listing_at,fees_at:feeComplete?timestamp:old?.fees_at};
  return {ok:listingComplete||feeComplete,status,note:summary,snapshot};
 }

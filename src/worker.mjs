@@ -7,7 +7,7 @@ import {AI_CAPABILITY_CSS,capabilityForAction,governedPrompt,renderCapabilities,
 import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,prepareP02QuestionLogicTick,handleK00Action,K00_CSS} from "./k00.mjs";
 import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Data, handleP03Action, renderP03Page} from "./plans.mjs";
 import {handleP04Action, renderMarketPage} from "./market.mjs";
-import {parentMarketScope,renderParentCompetitorDocument,installCompetitorSelection} from "./p04_competitors.mjs";
+import {parentMarketScope,renderParentCompetitorDocument,installCompetitorSelection,refreshCompetitors} from "./p04_competitors.mjs";
 import {handleP05Action, renderKeywordsPage, KW_CSS} from "./keywords.mjs";
 import {handleParentKeywordAction,renderParentKeywordLibrary,PARENT_KEYWORD_CSS,initParentKeywordSelection} from "./p05_parent_keywords.mjs";
 import {handleP06Action, renderPricePage} from "./price.mjs";
@@ -2624,11 +2624,39 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     const params = new URLSearchParams(await request.text());
     const data = Object.fromEntries(params);
     if (view.active[0] === "overview") {
-      const kind=data.action==="annual_market_keywords"?"keywords":data.action==="annual_market_sales"?"sales":"";
-      if(!kind)return reply("请求无效",400);
-      if(!await loadP02OverviewBasis(db,owner,planScope,selected))return reply("产品尚未准入或身份待核实",403);
-      let notice;try{notice=await refreshAnnualMarket({db,owner,scope:planScope,product:selected,master,kind})}catch{notice="月度数据更新失败，请检查 SIF 接入和数据授权。"}
-      return redirect(productHref(selected,"/products/overview",{market_year:url.searchParams.get("market_year"),series_days:url.searchParams.get("series_days"),market_notice:notice})+"#eo-market");
+      const action=data.action||"";
+      const valid=["annual_market_keywords","annual_market_sales","annual_market_competition","update_parent_performance","update_child_performance","update_child_traffic","update_child_listing"];
+      if(!valid.includes(action))return reply("请求无效",400);
+      const basis=await loadP02OverviewBasis(db,owner,planScope,selected);
+      if(!basis)return reply("产品尚未准入或身份待核实",403);
+      const preserve={market_year:url.searchParams.get("market_year"),series_days:url.searchParams.get("series_days")};
+      if(action.startsWith("annual_market_")){
+        let notice;
+        try{
+          if(action==="annual_market_competition"){
+            const ps=parentMarketScope(planScope,selected);
+            const rows=(await db.prepare("SELECT c.id FROM market_competitors c LEFT JOIN market_competitor_snapshots t ON t.competitor_id=c.id AND t.owner_id=c.owner_id WHERE c.owner_id=? AND c.connection_name=? AND c.customer_id=? AND c.store_id=? AND c.marketplace_id=? AND c.self_asin=? AND c.self_sku=? AND c.monitor_status='active' ORDER BY COALESCE(t.attempted_at,0),c.id LIMIT 41").bind(owner,ps.connectionName,ps.customerId,ps.storeId,ps.marketplaceId,ps.asin,ps.sku).all()).results||[];
+            const ownAsins=products.filter(p=>p.storeId===selected.storeId).flatMap(p=>[p.asin,p.parentAsin]).filter(Boolean);
+            const result=await refreshCompetitors({db,owner,scope:ps,master,ids:rows.slice(0,40).map(r=>r.id),ownAsins});
+            const sales=await refreshAnnualMarket({db,owner,scope:planScope,product:selected,master,kind:"sales"});
+            notice="竞争资料："+result.message+" "+sales+(rows.length>40?" 竞品资料单次最多40个，可再次更新。":"");
+          }else notice=await refreshAnnualMarket({db,owner,scope:planScope,product:selected,master,kind:action==="annual_market_keywords"?"keywords":"sales"});
+        }catch{notice="市场数据更新失败，请检查 SIF 接入和数据授权。"}
+        return redirect(productHref(selected,"/products/overview",{...preserve,market_notice:notice})+"#eo-market");
+      }
+      const parent=action==="update_parent_performance";
+      if(parent?!basis.parentAsin||!basis.parent?.members?.length:basis.parentSelected||!basis.product?.members?.length)return reply("当前分析对象不匹配",403);
+      let notice;
+      try{
+        if(action==="update_child_listing"){
+          const result=await refreshMcpProfile({db,owner,master,scope:planScope,listingOnly:true});
+          notice=result.note;
+        }else{
+          const result=await queueP02Analysis(db,owner,basis.admissionId,parent?"parent":"product",action==="update_child_traffic"?"traffic":"performance");
+          notice=result.ok?(result.already?"当前范围已有更新或分析任务，未重复排队。":"已提交手动数据更新，后台读取中；不触发AI综合诊断。"):result.error;
+        }
+      }catch{notice="本次数据更新失败，已保留原有资料，请重试。"}
+      return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:notice,update_target:parent?"series":"child"})+(parent?"#eo-series":"#eo-child"));
     }
     if (view.active[0] === "keyword-library") {
       const result=await handleParentKeywordAction({db,owner,scope:planScope,product:selected,master,form:params});
@@ -2777,7 +2805,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   let p06Overlays = "";
   let p07Overlays = "";
   if (activeTab === "overview") {
-    sections=await renderP02EvidenceOverview({db,owner,scope:planScope,product:selected,productHref,basis:overviewBasis,marketYear:url.searchParams.get("market_year"),marketNotice:url.searchParams.get("market_notice")?.slice(0,240),seriesDays:url.searchParams.get("series_days")});
+    sections=await renderP02EvidenceOverview({db,owner,scope:planScope,product:selected,productHref,basis:overviewBasis,marketYear:url.searchParams.get("market_year"),marketNotice:url.searchParams.get("market_notice")?.slice(0,400),updateNotice:url.searchParams.get("update_notice")?.slice(0,240),updateTarget:url.searchParams.get("update_target"),seriesDays:url.searchParams.get("series_days"),listingSnapshot:identitySnapshot,listingCheckedAt:scope.checkedAt});
   } else if (activeTab === "diagnostic-summary") {
     sections=selected?await renderP02Summary(db,owner,{customerId:scope.customer.id,storeId:selected.storeId,asin:selected.asin,parentAsin:selected.parentAsin,connectionName:scope.connectionName,sku:selected.sku,summaryScope:url.searchParams.get("diagnosis_scope")}):'<section class="card product-placeholder"><h2>产品综合诊断</h2><p>请从产品目录选择已准入商品，查看生命周期、经营状态与下一步运营方向。</p></section>';
   } else if (activeTab === "plan") {

@@ -156,7 +156,7 @@ async function supplement(db,a,master,open,w,evidence,gaps){
  await recordRun(db,a.owner_id,{connectionId:c.id,toolId:sifTool,customerId:a.customer_id,storeId:a.store_id,featureKey:"p02.initial_diagnosis",taskId:a.diagnosis_task_id,status:result?"partial":"error",durationMs:Date.now()-start,requestSummary:{asin:a.asin,period:w},responseSummary:{days:result?.days||0},validObjects:result?1:0,expectedObjects:1});
 }
 
-async function collectEvidence(db,a,master,open,runDate=new Date()){
+async function collectEvidence(db,a,master,open,runDate=new Date(),only=""){
  const windows=diagnosisWindows(runDate),startedAt=Date.now();
  const links=await all(db,"SELECT connection_id,source_type,status,asin,external_store_id FROM ic_product_sources WHERE owner_id=? AND product_identity_id=? AND discovery_product_id=?",a.owner_id,a.product_identity_id,a.discovery_product_id);
  const conn=await one(db,"SELECT * FROM ic_connections WHERE owner_id=? AND id=? AND config_status='enabled' AND auth_status='valid' AND conn_status<>'error'",a.owner_id,a.connection_id);
@@ -168,6 +168,10 @@ async function collectEvidence(db,a,master,open,runDate=new Date()){
  if(snapshot.length)evidence.push({id:a.asin+":LISTING",source:"P12 已同步 Listing 快照",items:snapshot,note:"仅当前商品目录，首次发现不等同于首次上架"});
  else gaps.push("Listing 快照缺失");
  if(profile.some(p=>p.positioning))evidence.push({id:a.asin+":PROFILE",source:"人工档案定位",items:profile.map(p=>({sku:p.product_key.split("|").at(-1),positioning:p.positioning})),note:"人工定义，不覆盖"});
+ if(only==="traffic"){
+  try{await supplement(db,a,master,open,windows[6],evidence,gaps)}catch{gaps.push("SIF流量数据未取得")}
+  return {asin:a.asin,route,requested:1,evidence,gaps,perfs,checkedAt:Math.floor(Date.now()/1000)};
+ }
  if(route!=="lingxing_mcp")gaps.push(route==="amazon_api"?"已绑定Amazon API，SP-API和Ads取数适配未就绪，不回退领星":"主源绑定冲突、失效或不支持，停止取数");
  else{
   const adapter=await preflight(db,conn,master,open);
@@ -176,6 +180,7 @@ async function collectEvidence(db,a,master,open,runDate=new Date()){
    const cred=await icConnectionCreds(db,a.owner_id,master,conn);
    const mcp=await open(cred.address,cred.key,8500,cred.header_name,undefined,true);
    for(const [i,w] of windows.entries()){
+    if(only==="performance"&&!/^近(?:7|14|30|90|180)天$/.test(w.label)&&w.label!=="前30天")continue;
     if(Date.now()-startedAt>95000){gaps.push("本次读取超时，未取："+windows.slice(i).map(x=>x.label).join("、"));break}
     const args=buildScopedParams(parse(adapter.schema_json,{}),a.store_id,a.asin,w);if(!args){gaps.push(w.label+"参数不明确");continue}
     const started=Date.now();let perf=null,issue="scope_or_shape",detail="未取得唯一、身份匹配的经营聚合";
@@ -192,7 +197,7 @@ async function collectEvidence(db,a,master,open,runDate=new Date()){
    }
   }catch{gaps.push("经营数据接口不可用")}
  }
- if(route==="lingxing_mcp"&&perfs.length&&Date.now()-startedAt<102000){
+ if(!only&&route==="lingxing_mcp"&&perfs.length&&Date.now()-startedAt<102000){
   try{await supplement(db,a,master,open,windows[6],evidence,gaps)}catch{gaps.push("SIF补充不可用")}
  }
  const discovered=new Set();
@@ -375,14 +380,16 @@ function parentResult(raw,members,k,group){
  const evidenceIds=array(raw?.evidence_ids).filter(id=>validIds.has(id)),knowledgeRefs=array(raw?.knowledge_refs).filter(n=>refs.has(n));
  return {diagnosis:normalizeReport(raw,group.parentEvidence,k,false),structure:evidenceIds.some(id=>id.includes(":PERF")||id.startsWith("GROUP:"))?txt(raw?.structure,1200):"经营趋势或真实证据不足，父体结构暂不能判定",roles,evidenceIds,knowledgeRefs,gaps:array(raw?.gaps).map(x=>txt(x,180)).filter(Boolean).slice(0,12),aggregates:group.aggregates};
 }
-export async function queueP02Analysis(db,owner,admissionId,mode){
+export async function queueP02Analysis(db,owner,admissionId,mode,dataOnly=""){
+ if(dataOnly&&!["performance","traffic"].includes(dataOnly))return {ok:false,error:"数据更新类型无效"};
+ if(dataOnly==="traffic"&&mode!=="product")return {ok:false,error:"流量只允许更新当前子ASIN"};
  if(!["parent","product"].includes(mode))return {ok:false,error:"分析类型无效"};
  const a=await one(db,scopeCols+scopeSql+" AND a.owner_id=? AND a.id=?",owner,admissionId);
  if(!a||mode==="parent"&&(a.identity_type!=="child"||!a.parent_asin))return {ok:false,error:"商品未准入、权限已变更或没有父体"};
  const r={owner_id:owner,connection_id:a.connection_id,customer_id:a.customer_id,store_id:a.store_id,group_asin:mode==="parent"?a.parent_asin:a.asin,group_type:mode==="parent"?"parent":a.identity_type==="child"?"child":"single"};
  const rows=await getGroup(db,r);
  if(!rows.length||mode==="product"&&(rows.length!==1||rows[0].id!==a.id))return {ok:false,error:"产品身份不唯一，无法安全进行分析"};
- const sig=await signature(rows),id="manual-"+crypto.randomUUID();
+ const sig=await signature(rows),id="manual-"+(dataOnly?"data-"+dataOnly+"-":"")+crypto.randomUUID();
  const total=r.group_type==="parent"?(await one(db,"SELECT count(DISTINCT asin) n FROM ic_discovered_products WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_key=? AND parent_asin=? AND identity_type='child'",owner,r.connection_id,r.customer_id,r.store_id,r.group_asin)).n:1;
  const stmts=[db.prepare("INSERT OR IGNORE INTO p02_diagnosis_runs(id,owner_id,connection_id,customer_id,store_id,group_asin,group_type,signature,total_discovered,member_count,state,note) VALUES(?,?,?,?,?,?,?,?,?,?,'collect','人工开启，等待取数')").bind(id,owner,r.connection_id,r.customer_id,r.store_id,r.group_asin,r.group_type,sig,total,rows.length)];
  for(const member of rows)stmts.push(db.prepare("INSERT INTO p02_diagnosis_members(run_id,owner_id,admission_id,generation,asin,task_id,state) SELECT ?,?,?,?,?,?,'queued' WHERE EXISTS(SELECT 1 FROM p02_diagnosis_runs WHERE id=?)").bind(id,owner,member.id,member.generation,member.asin,"",id));
@@ -407,7 +414,7 @@ async function parentDocument(db,r,scope){
  return doc?{...parse(doc.report_json,{}),runId:doc.run_id,createdAt:doc.created_at}:null;
 }
 async function setMembersStatus(db,r,status,diag,note){
- if(r.group_type==="parent")return;
+ if(r.group_type==="parent"||r.id.startsWith("manual-data-"))return;
  await run(db,`UPDATE ic_product_admissions SET status=?,diagnosis_status=?,reason=?,updated_at=unixepoch() WHERE owner_id=? AND ops_enabled=1 AND EXISTS(SELECT 1 FROM p02_diagnosis_members m WHERE m.run_id=? AND m.owner_id=ic_product_admissions.owner_id AND m.admission_id=ic_product_admissions.id AND m.generation=ic_product_admissions.generation)`,status,diag,note,r.owner_id,r.id);
 }
 async function validScope(db,r){const rows=await getGroup(db,r);return rows.length&&await signature(rows)===r.signature?rows:null}
@@ -422,6 +429,7 @@ export async function runP02DiagnosisTick(db,caller,master,{open=icMcpOpen,colle
  let r=await one(db,"SELECT * FROM p02_diagnosis_runs WHERE substr(id,1,7)='manual-' AND state IN ('collect','parent','children','summary') AND lease_until<unixepoch() ORDER BY updated_at,id LIMIT 1");
  if(!r)return;
  if(!["collect","parent","children","summary"].includes(r.state))return;
+ const dataOnly=r.id.startsWith("manual-data-performance-")?"performance":r.id.startsWith("manual-data-traffic-")?"traffic":"";
  const token=crypto.randomUUID(),locked=await run(db,"UPDATE p02_diagnosis_runs SET lease_until=unixepoch()+180,lease_token=?,updated_at=unixepoch() WHERE id=? AND state=? AND lease_until<unixepoch() AND NOT EXISTS(SELECT 1 FROM p02_diagnosis_runs x WHERE x.owner_id=? AND x.id<>? AND x.lease_until>unixepoch())",token,r.id,r.state,r.owner_id,r.id);
  if(!locked.meta.changes)return;
  try{
@@ -431,10 +439,16 @@ export async function runP02DiagnosisTick(db,caller,master,{open=icMcpOpen,colle
    await setMembersStatus(db,r,"data_checking","data_checking","正在读取本组已准入产品经营数据");
    const m=members.find(x=>x.state==="queued");
    if(m){
-    const a=scope.find(x=>x.id===m.admission_id),data=await collect(db,a,master,open,new Date(r.created_at*1000));
+    const a=scope.find(x=>x.id===m.admission_id),data=await collect(db,a,master,open,new Date(r.created_at*1000),dataOnly);
     if(!await validScope(db,r)){await supersede(db,r,token);return}
     await run(db,"UPDATE p02_diagnosis_members SET state='read',evidence_json=?,updated_at=unixepoch() WHERE run_id=? AND admission_id=?",JSON.stringify(data),r.id,m.admission_id);
     await checkpoint(db,r,token,"collect","已读取 "+(members.filter(x=>x.state!=="queued").length+1)+"/"+members.length+" 个产品；不将缺失值填零");return;
+   }
+   if(dataOnly){
+    const collected=members.map(m=>parse(m.evidence_json,{}));
+    const usable=collected.filter(d=>dataOnly==="traffic"?array(d.evidence).some(e=>e.id===d.asin+":SIF"&&Object.keys(e.values||{}).length):array(d.perfs).some(p=>Object.values(p.values||{}).some(v=>v.verified)));
+    await checkpoint(db,r,token,usable.length===members.length?"complete":usable.length?"partial":"failed",(usable.length?"数据更新："+usable.length+"/"+members.length+" 个产品取得有效数据":"本次未取得有效数据，保留上次有效数据")+"；未运行AI综合诊断");
+    return;
    }
    const k=await loadDiagnosisKnowledge(db,r.owner_id,r.group_type!=="single");
    const nextState=r.group_type==="parent"?"parent":"children";
@@ -533,7 +547,7 @@ export async function renderP02Diagnosis(db,owner,q){
  if(!a)return '<p class="field-note">当前对象未准入或数据授权不可用。</p>';
  const parent=a.identity_type==="child"&&a.parent_asin,kind=parent?"parent":"single",group={owner_id:owner,connection_id:a.connection_id,customer_id:a.customer_id,store_id:a.store_id,group_asin:parent||a.asin,group_type:kind};
  const members=await getGroup(db,group);
- const runs=await all(db,"SELECT group_asin,group_type,state,note,lease_until FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND substr(id,1,7)='manual-' AND (group_asin=? OR group_asin IN (SELECT value FROM json_each(?))) ORDER BY created_at DESC,rowid DESC",owner,a.connection_id,a.customer_id,a.store_id,group.group_asin,JSON.stringify(members.map(x=>x.asin)));
+ const runs=await all(db,"SELECT group_asin,group_type,state,note,lease_until FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND substr(id,1,7)='manual-' AND substr(id,1,12)<>'manual-data-' AND (group_asin=? OR group_asin IN (SELECT value FROM json_each(?))) ORDER BY created_at DESC,rowid DESC",owner,a.connection_id,a.customer_id,a.store_id,group.group_asin,JSON.stringify(members.map(x=>x.asin)));
  const latest=(asin,type)=>runs.find(x=>x.group_asin===asin&&x.group_type===type);
  const pr=parent?latest(parent,"parent"):null;
  const pd=parent?await parentDocument(db,{...group,group_type:"child"},[a]):null;
@@ -584,7 +598,7 @@ export async function renderP02Summary(db,owner,q){
   const sig=await signature(members);
   // Scope signature prevents showing conclusions based on revoked members or a previous admission generation.
   const doc=await one(db,"SELECT * FROM p02_analysis_documents WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND asin=? AND kind=? AND scope_signature=? ORDER BY created_at DESC,rowid DESC LIMIT 1",...documentArgs(a,asin,kind),sig);
-  const latest=await one(db,"SELECT state,note,lease_until FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND group_asin=? AND group_type=? AND signature=? AND substr(id,1,7)='manual-' ORDER BY created_at DESC,rowid DESC LIMIT 1",...documentArgs(a,asin,kind),sig);
+  const latest=await one(db,"SELECT state,note,lease_until FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND group_asin=? AND group_type=? AND signature=? AND substr(id,1,7)='manual-' AND substr(id,1,12)<>'manual-data-' ORDER BY created_at DESC,rowid DESC LIMIT 1",...documentArgs(a,asin,kind),sig);
   const archived=parse(doc?.report_json,{}),rep=(kind==="parent"?archived.diagnosis:archived)||{};
   const current=summaryHref(q,mode),active=activeRun(latest),status=latest?runLabel(latest):doc?"历史归档":"尚未分析";
   const start=active?"分析中…":latest||doc?"重新分析":"开始分析";
@@ -621,15 +635,44 @@ export async function loadP02EvidenceBasis(db,owner,q){
   const members=await getGroup(db,g);
   if(!members.length||new Set(members.map(m=>m.asin)).size!==members.length||kind!=="parent"&&(members.length!==1||members[0].id!==a.id))return {members:[],rows:[],report:null};
   const sig=await signature(members);
-  const latest=await one(db,"SELECT id,state,note,lease_until,created_at FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND group_asin=? AND group_type=? AND signature=? AND substr(id,1,7)='manual-' ORDER BY created_at DESC,rowid DESC LIMIT 1",...documentArgs(a,asin,kind),sig);
-  const r=await one(db,"SELECT id,state,created_at FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND group_asin=? AND group_type=? AND signature=? AND state IN ('complete','partial','failed') ORDER BY created_at DESC,rowid DESC LIMIT 1",...documentArgs(a,asin,kind),sig);
+  const latest=await one(db,"SELECT id,state,note,lease_until,created_at FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND group_asin=? AND group_type=? AND signature=? AND substr(id,1,7)='manual-' AND substr(id,1,12)<>'manual-data-' ORDER BY created_at DESC,rowid DESC LIMIT 1",...documentArgs(a,asin,kind),sig);
+  const r=await one(db,"SELECT id,state,created_at FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND group_asin=? AND group_type=? AND signature=? AND substr(id,1,12)<>'manual-data-' AND state IN ('complete','partial','failed') ORDER BY created_at DESC,rowid DESC LIMIT 1",...documentArgs(a,asin,kind),sig);
   const doc=await one(db,"SELECT report_json,created_at FROM p02_analysis_documents WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND asin=? AND kind=? AND scope_signature=? ORDER BY created_at DESC,rowid DESC LIMIT 1",...documentArgs(a,asin,kind),sig);
   let rows=[];
   if(r){
    const stored=await all(db,"SELECT admission_id,generation,asin,evidence_json FROM p02_diagnosis_members WHERE owner_id=? AND run_id=? AND state IN ('read','analyzed')",owner,r.id);
    rows=members.map(m=>{const d=stored.find(x=>x.admission_id===m.id&&x.generation===m.generation&&x.asin===m.asin);const evidence=d?parse(d.evidence_json,{}):null;return evidence?.asin===m.asin?evidence:null}).filter(Boolean);
   }
-  return {members,rows,report:doc?parse(doc.report_json,{}):null,at:r?.created_at||null,run:latest?{state:latest.state,label:runLabel(latest),active:!!activeRun(latest),tone:tone(latest)}:null};
+  const refreshes={};let at=r?.created_at||null;
+  for(const kind of ["performance","traffic"]){
+   if(kind==="traffic"&&g.group_type==="parent")continue;
+   const recent=await all(db,"SELECT id,state,note,created_at,updated_at FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND group_asin=? AND group_type=? AND signature=? AND id LIKE ? ORDER BY rowid DESC LIMIT 12",...documentArgs(a,asin,g.group_type),sig,"manual-data-"+kind+"-%");
+   const last=recent[0];
+   if(last)refreshes[kind]={state:last.state,note:last.note,active:last.state==="collect",at:last.updated_at};
+   const good=await one(db,"SELECT id,created_at FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND group_asin=? AND group_type=? AND signature=? AND id LIKE ? AND state IN ('complete','partial') AND created_at>=? ORDER BY rowid DESC LIMIT 1",...documentArgs(a,asin,g.group_type),sig,"manual-data-"+kind+"-%",r?.created_at||0);
+   if(!good)continue;
+   const stored=await all(db,"SELECT admission_id,generation,asin,evidence_json FROM p02_diagnosis_members WHERE owner_id=? AND run_id=? AND state IN ('read','analyzed')",owner,good.id);
+   const merged=new Map(rows.map(d=>[d.asin,d]));
+   for(const m of members){
+    const found=stored.find(x=>x.admission_id===m.id&&x.generation===m.generation&&x.asin===m.asin);
+    const fresh=found?parse(found.evidence_json,{}):null;
+    if(fresh?.asin!==m.asin)continue;
+    const old=merged.get(m.asin)||{asin:m.asin,perfs:[],evidence:[]};
+    if(kind==="performance"){
+     const perfs=array(fresh.perfs).filter(p=>Object.values(p.values||{}).some(v=>v.verified));
+     if(!perfs.length)continue;
+     const byLabel=new Map(array(old.perfs).map(p=>[p.window?.label,p]));
+     for(const p of perfs)byLabel.set(p.window?.label,p);
+     merged.set(m.asin,{...old,perfs:[...byLabel.values()]});
+    }else{
+     const observation=array(fresh.evidence).find(e=>e.id===m.asin+":SIF");
+     if(observation)merged.set(m.asin,{...old,evidence:[...array(old.evidence).filter(e=>e.id!==observation.id),observation]});
+    }
+   }
+   rows=members.map(m=>merged.get(m.asin)).filter(Boolean);
+   at=Math.max(at||0,good.created_at);
+  }
+  return {members,rows,report:doc?parse(doc.report_json,{}):null,at,refreshes,run:latest?{state:latest.state,label:runLabel(latest),active:!!activeRun(latest),tone:tone(latest)}:null};
  };
  const parent=relatedParent?await load(relatedParent,"parent"):null;
  const product=mode==="product"?await load(a.asin,a.identity_type==="child"?"child":"single"):null;

@@ -57,3 +57,15 @@ test('Compact identity metrics display fresh exact SKU facts, preserve valid zer
  assert.match(renderIdentityListingMetrics({live:{...live,small_category:'<x>'},checkedAt:200}),/&lt;x&gt;/);
  assert.doesNotMatch(renderIdentityListingMetrics({live:{...live,small_category:'<x>'},checkedAt:200}),/<x>/);
 });
+test('Listing-only manual update does not request fees and keeps existing fee data',async()=>{
+ const {db,sql}=fixture();const calls=[];
+ const open=async()=>({call:async(name,args)=>{calls.push(args.toolId);if(args.toolId==='erp_listing')return pack(row);if(name==='search')return detail;return pack(feeRow);}});
+ let r=await refreshMcpProfile({db,owner:1,scope,master:'x',open,credentials});
+ assert.equal(r.status,'success');const before=await loadMcpProfile(db,1,scope);
+ calls.length=0;
+ r=await refreshMcpProfile({db,owner:1,scope,master:'x',open,credentials,listingOnly:true});
+ assert.deepEqual(calls,['erp_listing']);assert.equal(r.status,'success');
+ const after=await loadMcpProfile(db,1,scope);
+ assert.deepEqual(after.fees,before.fees);assert.equal(after.fees_at,before.fees_at);
+ sql.close();
+});

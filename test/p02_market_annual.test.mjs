@@ -5,7 +5,7 @@ import {readdirSync,readFileSync} from "node:fs";
 import {annualWindow,normalizeMonthlyKeywords,normalizeMonthlySales,judgeCompetition,refreshAnnualMarket,loadAnnualMarket} from "../src/p02_market_annual.mjs";
 import {encryptConfig} from "../src/integration_core.mjs";
 import {loadParentKeywords,parentKeywordScope} from "../src/p05_parent_keywords.mjs";
-import {renderP02EvidenceOverview} from "../src/p02_evidence_overview.mjs";
+import {renderP02EvidenceOverview,capacityChart} from "../src/p02_evidence_overview.mjs";
 
 const now=new Date("2026-12-19T12:00:00Z"),window=annualWindow("rolling",now);
 const scope={connectionName:"lingxing",customerId:"cust",storeId:"store",marketplaceId:"ATVPDKIKX0DER",asin:"B0CHILD001",sku:"first"};
@@ -75,6 +75,19 @@ test("manual update retrieves real monthly tools, scopes by parent, preserves ev
  const basis={parentSelected:false,parentAsin:product.parentAsin,admissionId:"a",parent:{members:[],rows:[]},product:{members:[{}],rows:[]}};
  const html=await renderP02EvidenceOverview({db,owner:1,scope,product,basis,productHref:(p,path,params={})=>path+"?"+new URLSearchParams({store:p.storeId,asin:p.asin,sku:p.sku,...params}),marketYear:"2026"});
  assert.match(html,/全年月度搜索量趋势/);assert.match(html,/逐月销量预估/);assert.match(html,/name="action" value="annual_market_sales"/);assert.match(html,/12月/);
+ assert.match(html,/annual_market_competition/);
+ assert.match(html,/逐月销量预估柱状图/);
+ assert.match(html,/class="eo-capacity-bar" style="--bar-height:100.000%"/);
+ assert.match(html,/update_child_performance/);
+ assert.match(html,/update_child_traffic/);
+ assert.match(html,/update_child_listing/);
+ assert.match(html,/Listing 专项待接入/);
+ assert.match(html,/手动录入 \/ 更新/);
+ const chart=capacityChart({totalCount:1,points:[{month:"2026-01",value:0,count:1},{month:"2026-02",value:20,count:1},{month:"2026-03",value:null,count:0},{month:"2026-04",value:null,count:0,future:true}]});
+ assert.equal((chart.match(/class="eo-capacity-bar/g)||[]).length,2);
+ assert.match(chart,/eo-capacity-bar zero/);
+ assert.match(chart,/--bar-height:100.000%/);
+ assert.match(chart,/缺少数据/);assert.match(chart,/本月未结束/);
  const before=calls.length;
  // Test clock and SQL clock need explicit matching timestamps for duplicate policy.
  sql.exec("UPDATE market_competitor_sales_history SET attempted_at="+Math.floor(now.getTime()/1000));
