@@ -810,3 +810,39 @@ test("Conversion refresh is scoped, compares adjacent periods, preserves snapsho
  assert.equal((await loadP02Conversion(db,2,scope,window)).admissionId,undefined);
  sql.exec("UPDATE ic_product_admissions SET ops_enabled=0 WHERE id='a1'");assert.equal(await refresh(),null);assert.equal((await loadP02Conversion(db,1,scope,window)).admissionId,undefined);sql.close();
 });
+
+import {computeP02MarketConversion} from "../src/p02_diagnosis.mjs";
+test("Market conversion benchmark uses only one complete week of verified click CVR and same-week click weights",()=>{
+ const window={start:"2026-11-18",end:"2026-12-17"};
+ const row=(keyword,rate,clicks,period="2026-11-29",extra={})=>({keyword,returned_keyword:keyword,fetched:1,period,clicks,dates:JSON.stringify([period]),rates:JSON.stringify([rate]),...extra});
+ const rows=[row("a",.1,100),row("b",.2,300),row("c",0,100),row("d",.9,900,"2026-11-22")];
+ const m=computeP02MarketConversion(rows,window);
+ assert.equal(m.rate,.14);assert.equal(m.clicks,500);assert.equal(m.valid,3);assert.equal(m.total,4);assert.equal(m.adequate,false);assert.deepEqual(m.window,{start:"2026-11-29",end:"2026-12-05"});
+ assert.equal(computeP02MarketConversion(rows.slice(0,3),window).adequate,true);
+ const bad=computeP02MarketConversion([row("a",null,100),row("b",.8,0),row("c",.9,100,"2026-12-13"),row("d",.2,10,"2026-11-29",{returned_keyword:"wrong"}),row("e",1.2,5),row("f",.2,10,"2026-11-29",{country:"JP"})],window);
+ assert.equal(bad.rate,null);assert.equal(bad.valid,0);
+ const past=computeP02MarketConversion(rows.slice(0,3),{start:"2026-12-11",end:"2026-12-17"});assert.equal(past.within,false);assert.equal(past.recent,true);
+});
+test("Market comparison shares only the admitted parent keyword scope and fetches same-week self metrics without SIF calls",async()=>{
+ const {db,sql}=fixture(),key=Buffer.alloc(32,4).toString("base64"),enc=await encryptConfig(key,[1,"c"],{address:"https://example.invalid",key:"test"});
+ sql.exec("UPDATE ic_discovered_products SET parent_asin='B0PARENT01'");
+ sql.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,masked_hint,status) VALUES('market-conversion-cred',1,'c',1,?,'masked','active')").run(enc);
+ sql.prepare("INSERT INTO p02_data_preflight(owner_id,connection_id,tool_id,state,note,schema_json,checked_at) VALUES(1,'c','query_product_performance_asin_lists','ready','ok',?,unixepoch())").run(JSON.stringify(dailySchema));
+ const kw=sql.prepare("INSERT INTO kw_keywords(id,owner_id,connection_name,customer_id,store_id,marketplace_id,asin,sku,keyword,normalized_key,value,archived) VALUES(?,1,'MCP','customer',?,'ATVPDKIKX0DER',?,'',?,?,?,?)");
+ const values=sql.prepare("INSERT INTO kw_tool_values(owner_id,keyword_id,tool,fields,fetched,state) VALUES(1,?,'market_assess_keyword_promotion',?,unixepoch(),'已获取')");
+ function add(id,word,rate,clicks,store="7",asin="B0PARENT01",archived=0){
+  kw.run(id,store,asin,word,word,"unverified",archived);
+  values.run(id,JSON.stringify({keyword:word,"weekly_data.dates":["2026-11-29"],"weekly_data.click_cvr":[rate],"supporting_signals.ctr_data_period":"2026-11-29","supporting_signals.clicks_week":clicks,currency:"USD"}));
+ }
+ add("mc1","one",.1,100);add("mc2","two",.2,300);add("mc3","three",0,100);add("other","foreign",.9,900,"8");add("old","archived",.9,900,"7","B0PARENT01",1);add("child","other child",.9,900,"7","B000000002");
+ const scope={connectionName:"MCP",customerId:"customer",storeId:"7",asin:"B000000001",sku:"sku1"},window={start:"2026-11-18",end:"2026-12-17"},request={admission:"a1",sku:scope.sku,...window},calls=[];let fail=false;
+ const open=async()=>({call:async(name,{toolId,params:p})=>{assert.equal(toolId,"query_product_performance_asin_lists");assert.equal(name,"action");calls.push([p.start_date,p.end_date]);if(fail)throw Error("timeout");return {data:{list:[{asin:scope.asin,sid:"7",sessions_total:100,order_items:p.start_date==="2026-11-29"?16:12,clicks:100,ad_order_quantity:10}]}}}});
+ let d=await loadP02Conversion(db,1,scope,window);assert.equal(d.market.rate,.14);assert.equal(d.market.valid,3);assert.equal(d.market.total,3);assert.equal(d.market.sameWeekAt,0);
+ const first=await refreshP02Conversion(db,1,request,key,{open,now:new Date("2026-12-19T12:00:00Z")});
+ assert.deepEqual(calls,[["2026-11-18","2026-12-17"],["2026-10-19","2026-11-17"],["2026-11-29","2026-12-05"]]);
+ assert.equal(first.data.market.sameWeek.cvr,.16);assert.equal(first.data.market.sameWeek.adCvr,.1);assert.equal(first.data.current.cvr,.12);
+ const html=conversionCard({data:first.data,sku:scope.sku});assert.match(html,/市场转化率对比/);assert.match(html,/同一统计周数值对照/);assert.match(html,/14.00%/);assert.match(html,/16.00%/);assert.match(html,/\+2.00 个百分点/);assert.match(html,/−4.00 个百分点/);assert.doesNotMatch(html,/foreign|archived|other child/);
+ fail=true;const retry=await refreshP02Conversion(db,1,request,key,{open,now:new Date("2026-12-19T12:00:00Z")});assert.equal(retry.data.market.sameWeek.cvr,.16);
+ sql.exec("UPDATE ic_product_admissions SET ops_enabled=0 WHERE id='a1'");assert.equal((await loadP02Conversion(db,1,scope,window)).market,undefined);
+ sql.close();
+});

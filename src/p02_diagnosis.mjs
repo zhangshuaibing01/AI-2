@@ -1,4 +1,5 @@
 import {icAll as all,icOne as one,icRun as run,icParse as parse,icHash,icMcpOpen,icConnectionCreds,recordRun} from "./integration_core.mjs";
+import {normalizeKeyword} from "./keywords_core.mjs";
 import {sifTransportConfig} from "./sif_mcp.mjs";
 const TOOL="query_product_performance_asin_lists";
 const E=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
@@ -788,13 +789,67 @@ export function extractP02Conversion(payload,store,asin,window){
 }
 const conversionDates=window=>[7,14,30,90,180].includes(dailyDates(window).length);
 const conversionPrior=window=>{const n=dailyDates(window).length;return {start:dateShift(window.start,-n),end:dateShift(window.start,-1)}};
+// SIF market click-conversion benchmark: a single common weekly period,
+// weighted only by that same week's reported click count for each active word.
+// This is a monitored keyword sample, not a competitor's sessions or ad CVR.
+export function computeP02MarketConversion(rows,window){
+ const unique=new Map(),ambiguous=new Set(),base={rate:null,valid:0,total:0,clicks:0,rows:[],adequate:false,window:null,within:false,recent:false};
+ for(const row of rows||[]){
+  const key=normalizeKeyword(row.keyword);
+  if(!key)continue;
+  if(unique.has(key)){ambiguous.add(key);continue}
+  unique.set(key,row);
+ }
+ const total=unique.size,groups=new Map();
+ for(const [key,row] of unique){
+  if(ambiguous.has(key)||!row.fetched||normalizeKeyword(row.returned_keyword)!==key||row.country&&row.country!=="US"||row.currency&&row.currency!=="USD")continue;
+  const period=row.period,dates=parse(row.dates,[]),rates=parse(row.rates,[]);
+  if(!dailyValidDate(period)||new Date(period+"T00:00:00Z").getUTCDay()!==0||!dailyValidDate(window?.end)||dateShift(period,6)>window.end||!Array.isArray(dates)||!Array.isArray(rates)||dates.length!==rates.length||new Set(dates).size!==dates.length)continue;
+  const i=dates.indexOf(period),raw=rates[i],clicks=row.clicks;
+  if(i<0||typeof raw!=="number"||!Number.isFinite(raw)||raw<0||raw>1||!Number.isSafeInteger(clicks)||clicks<=0)continue;
+  if(!groups.has(period))groups.set(period,[]);
+  groups.get(period).push({keyword:row.keyword,rate:raw,clicks});
+ }
+ const period=[...groups.keys()].sort().at(-1);
+ if(!period)return {...base,total};
+ const list=groups.get(period),clicks=list.reduce((n,r)=>n+r.clicks,0),end=dateShift(period,6),rate=list.reduce((n,r)=>n+r.rate*r.clicks,0)/clicks;
+ const valid=list.length,adequate=valid>=3&&valid/total>=.8;
+ return {...base,rate,valid,total,clicks,adequate,rows:list.sort((a,b)=>b.clicks-a.clicks),window:{start:period,end},within:period>=window.start&&end<=window.end,recent:(Date.parse(window.end)-Date.parse(end))/86400000<=35};
+}
+async function marketConversionScope(db,owner,a,scope,window){
+ const parent=a.identity_type==="child"&&/^[A-Z0-9]{10}$/.test(a.parent_asin||"")?a.parent_asin:"";
+ if(a.identity_type==="child"&&!parent)return {note:"父子归属待核实，无法确定市场关键词样本。"};
+ const asin=parent||a.asin,sku=parent?"":scope.sku||"";
+ const rows=await all(db,`SELECT k.keyword, v.fetched,
+ json_extract(v.fields,'$."keyword"') AS returned_keyword,
+ json_extract(v.fields,'$."country"') AS country,
+ json_extract(v.fields,'$."currency"') AS currency,
+ json_extract(v.fields,'$."supporting_signals.ctr_data_period"') AS period,
+ json_extract(v.fields,'$."supporting_signals.clicks_week"') AS clicks,
+ COALESCE(json_extract(v.fields,'$."weekly_data.dates"'),json_extract(v.fields,'$."supporting_signals.weekly_data.dates"')) AS dates,
+ COALESCE(json_extract(v.fields,'$."weekly_data.click_cvr"'),json_extract(v.fields,'$."supporting_signals.weekly_data.click_cvr"')) AS rates
+ FROM kw_keywords k LEFT JOIN kw_tool_values v ON v.owner_id=k.owner_id AND v.keyword_id=k.id AND v.tool='market_assess_keyword_promotion'
+ WHERE k.owner_id=? AND k.connection_name=? AND k.customer_id=? AND k.store_id=? AND k.marketplace_id=? AND k.asin=? AND k.sku=? AND k.archived=0`,owner,a.connection_name,a.customer_id,a.store_id,a.marketplace_id,asin,sku);
+ return {...computeP02MarketConversion(rows,window),sourceScope:parent?"父体词库":"当前ASIN词库",keywordHref:(parent?"/products/keyword-library":"/products/keywords-ads")+"?"+new URLSearchParams({store:a.store_id,asin:a.asin,sku:scope.sku||""})};
+}
+async function marketConversionWithWeek(db,owner,a,scope,window,r){
+ const m=await marketConversionScope(db,owner,a,scope,window);
+ if(!m.window||!m.adequate||!m.recent)return m;
+ const w=m.window,prior=conversionPrior(window);
+ let sameWeek={},sameWeekAt=0;
+ if(w.start===window.start&&w.end===window.end){sameWeek=parse(r?.current_json,{});sameWeekAt=r?.fetched_at||0}
+ else if(w.start===prior.start&&w.end===prior.end&&r?.prior_fetched_at){sameWeek=parse(r.prior_json,{});sameWeekAt=r.prior_fetched_at}
+ else {const v=await one(db,"SELECT current_json,fetched_at FROM p02_conversion_snapshots WHERE owner_id=? AND admission_id=? AND generation=? AND start_date=? AND end_date=?",owner,a.id,a.generation,w.start,w.end);sameWeek=parse(v?.current_json,{});sameWeekAt=v?.fetched_at||0}
+ return {...m,sameWeek,sameWeekAt};
+}
 export async function loadP02Conversion(db,owner,scope,window){
  if(!conversionDates(window))return {note:"统计周期无效。"};
  const a=await selectedAdmission(db,owner,scope);
  if(!a)return {note:"当前商品准入或权限待核实。"};
  const r=await one(db,"SELECT *,unixepoch() AS now FROM p02_conversion_snapshots WHERE owner_id=? AND admission_id=? AND generation=? AND start_date=? AND end_date=?",owner,a.id,a.generation,window.start,window.end);
  const active=!!r?.lease_token&&r.lease_until>r.now;
- return {admissionId:a.id,generation:a.generation,window,priorWindow:conversionPrior(window),current:parse(r?.current_json,{}),previous:parse(r?.prior_json,{}),currentAt:r?.fetched_at||0,priorAt:r?.prior_fetched_at||0,active,note:active?"正在读取领星转化数据…":r?.lease_token?"上次读取超时，已保留有效资料，请重试。":r?.note||""};
+ const market=await marketConversionWithWeek(db,owner,a,scope,window,r).catch(()=>({note:"市场关键词转化资料读取异常，请稍后刷新。"}));
+ return {market,admissionId:a.id,generation:a.generation,window,priorWindow:conversionPrior(window),current:parse(r?.current_json,{}),previous:parse(r?.prior_json,{}),currentAt:r?.fetched_at||0,priorAt:r?.prior_fetched_at||0,active,note:active?"正在读取领星转化数据…":r?.lease_token?"上次读取超时，已保留有效资料，请重试。":r?.note||""};
 }
 export async function refreshP02Conversion(db,owner,{admission,sku,start,end},master,{open=icMcpOpen,now=new Date()}={}){
  const window={start,end},days=dailyDates(window).length;
@@ -810,29 +865,43 @@ export async function refreshP02Conversion(db,owner,{admission,sku,start,end},ma
  const claim=await run(db,"INSERT INTO p02_conversion_snapshots(owner_id,admission_id,generation,start_date,end_date,lease_token,lease_until) VALUES(?,?,?,?,?,?,unixepoch()+90) ON CONFLICT(owner_id,admission_id,generation,start_date,end_date) DO UPDATE SET lease_token=excluded.lease_token,lease_until=excluded.lease_until WHERE p02_conversion_snapshots.lease_until<=unixepoch()",...key,token);
  if(!claim.meta?.changes)return result();
  const where=" WHERE owner_id=? AND admission_id=? AND generation=? AND start_date=? AND end_date=? AND lease_token=?";
- let saved=0,note="",started=Date.now();
+ let saved=0,marketSaved=0,marketAttempted=false,note="",started=Date.now();
  const authorized=async()=>{const cur=await selectedAdmission(db,owner,scope);return cur?.id===a.id&&cur.generation===a.generation};
  try{
   const ad=await preflight(db,conn,master,open);
   if(ad.state!=="ready")throw Error("领星只读接口预检未通过");
   const schema=parse(ad.schema_json,{}),cred=await icConnectionCreds(db,owner,master,conn),client=await open(cred.address,cred.key,10000,cred.header_name,undefined,true);
-  for(const [kind,w] of [["current",window],["prior",conversionPrior(window)]]){
+  const prior=conversionPrior(window),m=await marketConversionScope(db,owner,a,scope,window).catch(()=>null),mw=m?.window;
+  const targets=[["current",window],["prior",prior]];
+  if(m?.adequate&&m.recent&&mw&&![window,prior].some(w=>w.start===mw.start&&w.end===mw.end))targets.push(["market",mw]);
+  for(const [kind,w] of targets){
    if(!await authorized())break;
    const args=buildScopedParams(schema,a.store_id,a.asin,w);
    if(!dailyRequestScope(args,a,w)||args.date_view_order_type!==0)throw Error("统计范围无法核实");
    if(schema.properties?.query_order_profit)args.query_order_profit=false;
+   if(kind==="market")marketAttempted=true;
    try{
     const value=extractP02Conversion(await client.call("action",{toolId:TOOL,params:args}),a.store_id,a.asin,w);
     if(!value||!await authorized())continue;
+    if(kind==="market"){
+     // Same week's independently queried own ASIN counts, never competitor data.
+     // Respect both the parent request lease and any concurrent exact-week refresh.
+     const update=await run(db,`INSERT INTO p02_conversion_snapshots(owner_id,admission_id,generation,start_date,end_date,current_json,fetched_at,note)
+       SELECT ?,?,?,?,?,?,unixepoch(),'已取得市场对应周的自身转化数据。'
+       WHERE EXISTS(SELECT 1 FROM p02_conversion_snapshots x JOIN ic_product_admissions a ON a.owner_id=x.owner_id AND a.id=x.admission_id AND a.generation=x.generation WHERE x.owner_id=? AND x.admission_id=? AND x.generation=? AND x.start_date=? AND x.end_date=? AND x.lease_token=? AND x.lease_until>unixepoch() AND a.ops_enabled=1 AND a.external_accessible=1)
+       ON CONFLICT(owner_id,admission_id,generation,start_date,end_date) DO UPDATE SET current_json=excluded.current_json,fetched_at=excluded.fetched_at WHERE p02_conversion_snapshots.lease_until<=unixepoch()`,owner,a.id,a.generation,w.start,w.end,JSON.stringify(value),...key,token);
+     marketSaved=Number(update.meta?.changes||0);continue;
+    }
     const fields=kind==="current"?"current_json=?,fetched_at=unixepoch()":"prior_json=?,prior_fetched_at=unixepoch()";
     const update=await run(db,"UPDATE p02_conversion_snapshots SET "+fields+where+" AND lease_until>unixepoch() AND EXISTS(SELECT 1 FROM ic_product_admissions a WHERE a.owner_id=p02_conversion_snapshots.owner_id AND a.id=p02_conversion_snapshots.admission_id AND a.generation=p02_conversion_snapshots.generation AND a.ops_enabled=1 AND a.external_accessible=1)",JSON.stringify(value),...key,token);
     saved+=Number(update.meta?.changes||0);
    }catch{}
   }
   note=saved===2?"已更新本期与前期转化数据；缺失字段不补零。":saved?"部分周期已更新，未取得的周期保留上次有效数据，可重试。":"领星未返回可核实的转化数据，已保留上次有效资料，请重试。";
+  if(marketAttempted)note+=marketSaved?" 同步取得市场对应周的自身数据。":" 市场对应周自身数据未更新，保留上次有效结果。";
  }catch{note="领星转化数据读取失败或接口未通过预检，已保留上次有效资料。"}
  finally{
-  await recordRun(db,owner,{connectionId:a.connection_id,toolId:TOOL,customerId:a.customer_id,storeId:a.store_id,featureKey:"p02.conversion",status:saved===2?"success":saved?"partial":"error",durationMs:Date.now()-started,requestSummary:{admission:a.id,generation:a.generation,asin:a.asin,period:window},responseSummary:{validPeriods:saved,note},validObjects:saved,expectedObjects:2,errorMessage:saved?"":note}).catch(()=>{});
+  await recordRun(db,owner,{connectionId:a.connection_id,toolId:TOOL,customerId:a.customer_id,storeId:a.store_id,featureKey:"p02.conversion",status:saved===2?"success":saved?"partial":"error",durationMs:Date.now()-started,requestSummary:{admission:a.id,generation:a.generation,asin:a.asin,period:window},responseSummary:{validPeriods:saved,marketWeekSaved:marketSaved,note},validObjects:saved,expectedObjects:2,errorMessage:saved?"":note}).catch(()=>{});
   await run(db,"UPDATE p02_conversion_snapshots SET note=?,lease_token='',lease_until=0"+where,note,...key,token).catch(()=>{});
  }
  return await authorized()?result():null;
