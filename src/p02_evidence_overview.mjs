@@ -127,7 +127,7 @@ export function salesPerformance(data){
 const signed=v=>v===null||!Number.isFinite(v)?"—":(v>0?"+":"")+fmt(v)+"%";
 export function dailySalesChart({points=[],valid=0,total=points.length,days=total,window,active=false,updatedAt=0}={}){
  const rows=arr(points),values=rows.filter(x=>Number.isSafeInteger(x.units)&&x.units>=0);
- const w=440,h=156,left=37,right=13,top=15,bottom=28,iw=w-left-right,ih=h-top-bottom;
+ const w=440,h=132,left=37,right=20,top=10,bottom=24,iw=w-left-right,ih=h-top-bottom;
  const max=Math.max(1,...values.map(p=>p.units)),step=Math.max(1,Math.ceil(max/3)),axisMax=step*3;
  const px=i=>left+iw*i/Math.max(1,rows.length-1),py=v=>top+ih*(1-v/axisMax);
  const grids=Array.from({length:4},(_,i)=>'<line x1="'+left+'" y1="'+py(step*i)+'" x2="'+(w-right)+'" y2="'+py(step*i)+'" class="eo-daily-grid"/><text x="'+(left-6)+'" y="'+(py(step*i)+4)+'" text-anchor="end">'+E(fmt(step*i))+'</text>').join("");
@@ -141,14 +141,18 @@ export function dailySalesChart({points=[],valid=0,total=points.length,days=tota
  const dots=rows.map((r,i)=>Number.isSafeInteger(r.units)&&r.units>=0?'<circle class="eo-daily-dot" cx="'+px(i).toFixed(2)+'" cy="'+py(r.units).toFixed(2)+'" r="'+(days>30?1.65:3)+'"><title>'+E(r.date+" · "+fmt(r.units)+" 件")+'</title></circle>':"").join("");
  const summary="近"+days+"天逐日销量 · "+valid+"/"+total+" 天";
  const empty=values.length?"":'<div class="eo-daily-empty">'+(active?"正在读取逐日销量":"尚未取得逐日销量")+'<br><small>'+(active?"数据取得后自动显示":"选择天数或点击更新曲线读取")+'</small></div>';
- return '<div class="eo-daily-block">'+dataTime(timeRange(window)+" · 美西时间",[["逐日销量最近有效获取（北京时间）",timeStamp(updatedAt)]])+'<div class="eo-daily-head"><strong>'+E("近"+days+"天销量趋势")+'</strong><span>'+E(valid+"/"+total+" 天")+'</span></div><p>'+E((window?.start||"")+" 至 "+(window?.end||"")+" · 领星实际销量")+'</p><div class="eo-daily-plot"><svg viewBox="0 0 '+w+' '+h+'" class="eo-daily-svg" role="img" aria-label="'+E(summary+"，横轴为日期，缺失不连线")+'">'+grids+axis+lines+dots+'</svg>'+empty+'</div><p class="eo-daily-foot">'+E(valid===total&&total>0?"逐日合计 "+fmt(values.reduce((n,p)=>n+p.units,0))+" 件":"缺失日期留空，不按零销量计")+'</p>'+(values.length?'<details class="eo-sales-basis"><summary>逐日销量明细</summary><div class="eo-daily-list">'+rows.map(r=>'<span>'+E(r.date)+'</span><strong>'+E(r.units===null||r.units===undefined?"待获取":fmt(r.units)+" 件")+'</strong>').join("")+'</div></details>':"")+'</div>';
+ const dailyTime=dataTime(timeRange(window)+" · 美西时间",[["逐日销量最近有效获取（北京时间）",timeStamp(updatedAt)]]);
+ return '<div class="eo-daily-block"><div class="eo-daily-head"><strong>'+E("近"+days+"天销量趋势")+'</strong><span>已获取 '+E(valid+"/"+total+" 天")+'</span></div><div class="eo-daily-plot"><svg viewBox="0 0 '+w+' '+h+'" class="eo-daily-svg" role="img" aria-label="'+E(summary+"，横轴为日期，缺失不连线")+'">'+grids+axis+lines+dots+'</svg>'+empty+'</div><p class="eo-daily-foot">'+E(valid===total&&total>0?"逐日合计 "+fmt(values.reduce((n,p)=>n+p.units,0))+" 件":"缺失日期留空，不按零销量计")+'</p><details class="eo-sales-basis"><summary>逐日销量明细</summary>'+dailyTime+(values.length?'<div class="eo-daily-list">'+rows.map(r=>'<span>'+E(r.date)+'</span><strong>'+E(r.units===null||r.units===undefined?"待获取":fmt(r.units)+" 件")+'</strong>').join("")+'</div>':'')+'</details></div>';
 }
 function salesPerformanceCard({trend,update,dailyUpdate,daily,dailyStatusUrl,notice}){
  const {current,prior,delta,days}=trend,points=[{label:"前"+days+"天",p:prior},{label:"近"+days+"天",p:current}];
  const chart=dailySalesChart(daily);
  const verifiedSum=daily.valid===daily.total&&daily.total>0?daily.points.reduce((n,p)=>n+p.units,0):null;
  const mismatch=verifiedSum!==null&&current&&verifiedSum!==current.value;
- return '<article class="eo-tile" id="eo-sales-performance" data-daily-active="'+(daily?.active?"1":"0")+'" data-daily-status-url="'+E(dailyStatusUrl)+'"><div class="eo-tile-head"><h4>销量表现</h4></div><p class="eo-refresh-notice" role="status" data-daily-notice '+(!notice?'hidden':'')+'>'+E(notice)+'</p>'+chart+(mismatch?'<p class="eo-refresh-notice">完整逐日合计与区间汇总不一致，需重新核对；不使用曲线合计覆盖领星汇总。</p>':"")+dailyUpdate+'<div class="eo-sales-head"><strong class="eo-sales-state '+E(trend.tone)+'">'+E(trend.label)+'</strong><span class="eo-sales-change '+E(trend.tone)+'">'+E(delta!==null?signed(delta):"")+'</span></div><p>经营判断：近'+days+'天与前'+days+'天 · 领星实际销量</p>'+dataTime(timeRange(daily.window),[["本期汇总获取（北京时间）",timeStamp(current?.at)],["环比前期",daily.window?.start?timeRange(previousRange(daily.window,days)):"待获取"],["前期汇总获取（北京时间）",timeStamp(prior?.at)]])+(current?'<p>本期 '+E(fmt(current.value))+' 件'+(prior?' · 前期 '+E(fmt(prior.value))+' 件':' · 前期待获取')+'</p>':"")+'<details class="eo-sales-basis"><summary>查看趋势依据</summary>'+points.filter(x=>x.p).map(x=>'<p>'+E(x.label+'：'+x.p.window.start+' 至 '+x.p.window.end+' · '+fmt(x.p.value)+' 件 · '+stamp(x.p.at))+'</p>').join("")+'<p>相邻等长周期变化≥15%为明显增长、≤−15%为明显下滑，其余相对平稳；缺少同口径前期时不判断趋势。</p></details>'+update+'</article>';
+ const salesTime=dataTime(timeRange(daily.window)+" · 美西时间",[["本期汇总获取（北京时间）",timeStamp(current?.at)],["环比前期",daily.window?.start?timeRange(previousRange(daily.window,days)):"待获取"],["前期汇总获取（北京时间）",timeStamp(prior?.at)]]);
+ const periodUnits=(label,item)=>'<div><span>'+label+'</span><strong>'+E(item?fmt(item.value)+" 件":"待获取")+'</strong></div>';
+ const overview='<div class="eo-sales-summary"><div class="eo-sales-head"><strong class="eo-sales-state '+E(trend.tone)+'">'+E(trend.label)+'</strong><span class="eo-sales-change '+E(trend.tone)+'">'+E(delta!==null?signed(delta):"")+'</span></div><div class="eo-unit-pair">'+periodUnits("近"+days+"天",current)+periodUnits("上期"+days+"天",prior)+'</div><p>领星实际销量 · 等长周期环比</p></div>';
+ return '<article class="eo-tile" id="eo-sales-performance" data-daily-active="'+(daily?.active?"1":"0")+'" data-daily-status-url="'+E(dailyStatusUrl)+'"><div class="eo-tile-head"><h4>销量表现</h4></div>'+salesTime+'<div class="eo-sales-visual">'+overview+'<div class="eo-chart-area"><p class="eo-refresh-notice" role="status" data-daily-notice '+(!notice?'hidden':'')+'>'+E(notice)+'</p>'+chart+(mismatch?'<p class="eo-refresh-notice">完整逐日合计与区间汇总不一致，需重新核对；不使用曲线合计覆盖领星汇总。</p>':"")+'</div></div><div class="eo-mini-actions"><details class="eo-sales-basis"><summary>查看趋势依据</summary>'+points.filter(x=>x.p).map(x=>'<p>'+E(x.label+'：'+x.p.window.start+' 至 '+x.p.window.end+' · '+fmt(x.p.value)+' 件 · '+stamp(x.p.at))+'</p>').join("")+'<p>相邻等长周期变化≥15%为明显增长、≤−15%为明显下滑，其余相对平稳；缺少同口径前期时不判断趋势。</p></details>'+dailyUpdate+update+'</div></article>';
 }
 // Keep all market-share operations inside the current overview and retain
 // the selected ASIN and management period on return.
@@ -170,7 +174,7 @@ export function marketShareCard({benchmark,href,notice,window}){
  const comparison=compared?'<div class="eo-share-comparison"><h5>竞品销量对比</h5><div class="eo-share-metrics"><div><span>自身月销量预估</span><strong>'+E(fmt(b.own))+' 件</strong></div><div><span>直接竞品销量中位</span><strong>'+E(fmt(benchmark.median))+' 件</strong></div></div>'+(relative?'<p>月销量变化：自身 <strong>'+E(signed(benchmark.growth))+'</strong> · 固定竞品 '+E(signed(benchmark.peerGrowth))+'（'+E(benchmark.fixedCount)+'个）</p><p>'+E(benchmark.relative>0?"快于样本 "+fmt(benchmark.relative)+" 个百分点":benchmark.relative<0?"慢于样本 "+fmt(-benchmark.relative)+" 个百分点":"与样本增速相同")+'</p>':'<p>同月、同来源的SIF销量预估；相对增速待补齐。</p>')+'</div>':"";
  const timing=dataTime(monthRange(b.month||benchmark?.month)+" · SIF 自然月预估",[["自身有效获取（北京时间）",timeStamp(benchmark?.ownFetchedAt)],["竞品采集时间（北京时间）",fetchSpan(benchmark?.peerFetchedTimes||[])]]);
  const breakdown='<div class="eo-share-metrics"><div><span>当前样本排名</span><strong>'+E(rank)+'</strong>'+(valid&&b.ties?'<small>（并列）</small>':"")+'</div><div><span>头部产品份额</span><strong>'+E(valid?pct(b.leaderShare):"—")+'</strong></div></div>';
- return '<article class="eo-tile eo-share-card" id="eo-market-share"><div class="eo-tile-head"><h4>市场份额</h4><span class="eo-share-badge '+badgeTone+'">'+E(position)+'</span></div>'+timing+(notice?'<p class="eo-refresh-notice" role="status">'+E(notice)+'</p>':"")+(window?'<p class="eo-refresh-notice">所选 '+E(window.start+' 至 '+window.end)+' 暂无同口径竞品日销量；以下为 SIF 独立自然月参考，不冒充所选周期份额。</p>':'')+'<p class="eo-share-month">'+E((b.month||benchmark?.month||"最近完整月")+" · SIF 监控样本（预估）")+'</p><div class="eo-share-main"><strong class="eo-share-value'+(!valid?' missing':'')+'">'+E(valid?pct(b.share):"待获取")+'</strong><span class="eo-share-direction '+tone+'">'+E(change)+'</span></div>'+bar+breakdown+'<p class="eo-share-judgment">'+E(judgment)+'</p><p class="eo-share-coverage">有效直接竞品 '+E((b.valid||0)+"/"+(b.total||0))+'</p>'+(benchmark?.ownFetchedAt?'<p>自身月销量有效获取：'+E(stamp(benchmark.ownFetchedAt))+'（北京时间）</p>':'')+comparison+'<details class="eo-sales-basis"><summary>查看详情</summary>'+(valid?'<p>'+(compared?'':'自身预估 '+E(fmt(b.own))+' 件 · ')+'有效样本合计 '+E(fmt(b.sampleUnits))+' 件（含自身）</p><p>上月份额 '+E(pct(b.previous))+' · 近12个月（固定 '+b.valid+' 个直接竞品）</p>'+history:'')+'<p>月销量预估：自身 ÷（自身＋有效直接竞品），仅为监控样本份额，非 Amazon 全市场份额。至少5个竞品且覆盖80%；按（低于自身的竞品数量＋并列数量×0.5）/有效竞品数判断：前25%为头部，后25%为尾部，其余中游。使用 SIF 预估，不与领星实际销量混排。历史仅在固定样本齐全且分母大于0时计算，不补零。排除自身父子体、重复及父子重叠样本。</p></details>'+form+'</article>';
+ return '<article class="eo-tile eo-share-card" id="eo-market-share"><div class="eo-tile-head"><h4>市场份额</h4><span class="eo-share-badge '+badgeTone+'">'+E(position)+'</span></div>'+timing+(notice?'<p class="eo-refresh-notice" role="status">'+E(notice)+'</p>':"")+'<span class="eo-share-month">监控样本份额</span><div class="eo-share-main"><strong class="eo-share-value'+(!valid?' missing':'')+'">'+E(valid?pct(b.share):"待获取")+'</strong><span class="eo-share-direction '+tone+'">'+E(change)+'</span></div>'+bar+breakdown+'<div class="eo-mini-context"><span>有效直接竞品 '+E((b.valid||0)+"/"+(b.total||0))+'</span>'+(window?'<span>暂无同口径竞品日销量，仅供自然月参考</span>':'')+'</div>'+(valid?'':'<p class="eo-share-judgment">'+E(judgment)+'</p>')+'<div class="eo-mini-actions"><details class="eo-sales-basis"><summary>竞品销量对比 · 查看详情</summary>'+(window?'<p>所选 '+E(window.start+' 至 '+window.end)+' 暂无同口径竞品日销量，份额按 SIF 自然月展示。</p>':'')+comparison+'<p class="eo-share-judgment">'+E(judgment)+'</p>' +(valid?'<p>'+(compared?'':'自身预估 '+E(fmt(b.own))+' 件 · ')+'有效样本合计 '+E(fmt(b.sampleUnits))+' 件（含自身）</p><p>上月份额 '+E(pct(b.previous))+' · 近12个月（固定 '+b.valid+' 个直接竞品）</p>'+history:'')+'<p>月销量预估：自身 ÷（自身＋有效直接竞品），仅为监控样本份额，非 Amazon 全市场份额。至少5个竞品且覆盖80%；按（低于自身的竞品数量＋并列数量×0.5）/有效竞品数判断：前25%为头部，后25%为尾部，其余中游。使用 SIF 预估，不与领星实际销量混排。历史仅在固定样本齐全且分母大于0时计算，不补零。排除自身父子体、重复及父子重叠样本。</p></details>'+form+'</div></article>';
 }
 // Display each manually entered keyword, not unrelated ASIN signal rows.
 function keywordRankCard({data,href,notice}){
@@ -545,6 +549,61 @@ const overviewCSS=`<style>
 .eo-compact .eo-fold-body>.eo-tile-head:has(a){padding-top:2px}
 .eo-compact .eo-structure .eo-fold-body .eo-update{margin-top:12px}
 .eo-compact .eo-time-more[open] p{margin-top:5px}
+/* Operating snapshot: keep both report periods and data coverage visible. */
+.eo-page .eo-own>.eo-grid>:is(#eo-sales-performance,#eo-market-share){padding:14px 16px!important;gap:0;align-self:stretch;container-type:inline-size}
+.eo-page :is(#eo-sales-performance,#eo-market-share)>.eo-tile-head{border:0;margin:0;padding:0}
+.eo-page :is(#eo-sales-performance,#eo-market-share)>.eo-data-time{margin:4px 0 10px;font-size:12px;line-height:1.5}
+.eo-sales-visual{display:grid;gap:8px;align-items:center;min-width:0}
+.eo-chart-area,.eo-sales-summary{min-width:0}
+#eo-sales-performance .eo-sales-head{justify-content:flex-start;gap:6px 12px;padding:0;border:0;margin:0}
+#eo-sales-performance .eo-sales-change{font-size:20px;letter-spacing:-.02em}
+#eo-sales-performance .eo-sales-state{font-size:16px}
+.eo-unit-pair{display:flex;gap:6px 20px;flex-wrap:wrap;margin:5px 0 0}
+.eo-unit-pair>div{display:flex;gap:6px;align-items:baseline;font-size:12px;color:#536c81}
+.eo-unit-pair strong{color:#163953;font-size:15px}
+.eo-sales-summary>p{margin-top:4px!important}
+#eo-sales-performance .eo-daily-block{margin:0}
+#eo-sales-performance .eo-daily-head{margin:0;align-items:center}
+#eo-sales-performance .eo-daily-head strong,#eo-sales-performance .eo-daily-head span{font-size:12px;color:#526b7d}
+.eo-page .eo-own #eo-sales-performance .eo-daily-plot{max-width:490px;margin:2px auto!important}
+#eo-sales-performance .eo-daily-svg text{font-size:12px}
+#eo-sales-performance .eo-daily-foot{display:inline-block;margin-right:14px;color:#597084;font-size:12px!important}
+#eo-sales-performance .eo-daily-block>.eo-sales-basis:not([open]){display:inline-block}
+#eo-sales-performance .eo-sales-basis,#eo-market-share .eo-sales-basis{margin:0!important;padding:0!important}
+#eo-market-share .eo-share-month{font-size:12px;margin:0 0 3px;color:#587084}
+#eo-market-share .eo-share-main{justify-content:flex-start;gap:12px;margin:0 0 8px}
+#eo-market-share .eo-share-value{font-size:26px;letter-spacing:-.02em}
+#eo-market-share .eo-share-bar{height:7px}
+#eo-market-share .eo-share-legend{margin-top:5px}
+#eo-market-share>.eo-share-metrics{margin:10px 0 6px;border:0;border-radius:8px;background:#f4f8fb;padding:10px 12px;gap:8px}
+#eo-market-share>.eo-share-metrics strong{font-size:16px}
+.eo-mini-context{display:flex;justify-content:space-between;gap:2px 10px;flex-wrap:wrap;color:#526c80;font-size:12px;margin:3px 0 9px}
+.eo-mini-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;border-top:1px solid #e7edf2;padding-top:9px;margin-top:auto}
+.eo-mini-actions>details{margin-right:auto!important;min-width:0}
+.eo-mini-actions>details[open]{flex-basis:100%}
+.eo-page .eo-own .eo-mini-actions>.eo-update{margin:0;padding:0;border:0;gap:5px;align-items:center}
+.eo-page .eo-own .eo-mini-actions>.eo-update:first-of-type{margin-left:auto}
+.eo-page .eo-own .eo-mini-actions>.eo-update button{padding:4px 9px!important;min-height:29px}
+.eo-page .eo-own .eo-mini-actions>.eo-update small{font-size:11px}
+#eo-sales-performance .eo-mini-actions>.eo-update small{display:none}
+#eo-market-share .eo-mini-actions>.eo-update small{max-width:26em}
+#eo-market-share .eo-mini-actions>.eo-update{flex-wrap:wrap}
+@container(min-width:610px){
+ #eo-sales-performance .eo-sales-visual{grid-template-columns:minmax(158px,1fr) minmax(0,2.45fr);gap:18px;margin:2px 0 9px}
+ #eo-sales-performance .eo-sales-summary{border-right:1px solid #e6edf3;padding-right:14px}
+ #eo-sales-performance .eo-sales-head{flex-direction:column;align-items:flex-start;gap:2px}
+ #eo-sales-performance .eo-sales-change{font-size:25px}
+ #eo-sales-performance .eo-unit-pair{flex-direction:column;gap:3px;margin:9px 0 6px}
+ #eo-sales-performance .eo-unit-pair>div{justify-content:space-between;max-width:180px}
+ #eo-sales-performance .eo-mini-actions>.eo-update small{display:inline}
+}
+@container(max-width:609px){
+ #eo-sales-performance .eo-sales-summary{margin-bottom:2px}
+ #eo-sales-performance .eo-sales-visual{margin-bottom:6px}
+ #eo-market-share .eo-mini-actions>.eo-update small{max-width:100%}
+}
+.eo-page .eo-own>.eo-grid:has(>:is(#eo-sales-performance,#eo-market-share) details[open])>:is(#eo-sales-performance,#eo-market-share){align-self:start}
+.eo-page .eo-own #eo-sales-performance .eo-mini-actions .eo-update button,.eo-page .eo-own #eo-market-share .eo-mini-actions .eo-update button{min-height:30px}
 </style>`;
 export function renderP02SelectedAnalysisAction(basis,returnTo,mode="product",manualLabel=""){
  const data=mode==="parent"?basis?.parent:basis?.product;
@@ -811,7 +870,7 @@ export function initEvidenceFolds(root){
  }
  function enhance(){
   page.querySelectorAll(".eo-market-tile,.eo-structure,.eo-own>.eo-grid>.eo-tile:not(#eo-sales-performance):not(#eo-market-share)").forEach(prepare);
-  page.querySelectorAll(".eo-kpis .eo-data-time,#eo-sales-performance .eo-data-time,#eo-market-share .eo-data-time").forEach(compactTime);
+  page.querySelectorAll(".eo-kpis .eo-data-time,#eo-sales-performance > .eo-data-time,#eo-market-share > .eo-data-time").forEach(compactTime);
  }
  enhance();
  page.classList.add("eo-compact");
