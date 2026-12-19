@@ -18,6 +18,9 @@ if (process.env.AI2_EXPECT_COMPETITOR_TAB === "1") {
   assert.equal(new URL(competitors.headers.get("location"),origin).pathname,"/login");
 }
 if (process.env.AI2_EXPECT_KNOWLEDGE_CATALOG === "1") {
+  const diagnosticSummary=await get("/products/diagnostic-summary");
+  assert.equal(diagnosticSummary.status,303);
+  assert.equal(new URL(diagnosticSummary.headers.get("location"),origin).pathname,"/login");
   const keywordLibrary=await get("/products/keyword-library");
   assert.equal(keywordLibrary.status,303);
   assert.equal(new URL(keywordLibrary.headers.get("location"),origin).pathname,"/login");

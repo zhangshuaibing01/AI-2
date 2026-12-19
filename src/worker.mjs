@@ -1,6 +1,6 @@
 import {listingFacts,loadMcpProfile,refreshMcpProfile,renderMcpProfileCard} from "./profile_mcp.mjs";
 import {loadArchiveCosts,renderArchiveCostSummary,renderArchiveCostPanel,PROFILE_COST_CSS} from "./profile_costs.mjs";
-import {runP02DiagnosisTick,renderP02Diagnosis,queueP02Analysis,renderP02Documents} from "./p02_diagnosis.mjs";
+import {runP02DiagnosisTick,renderP02Diagnosis,queueP02Analysis,renderP02Documents,renderP02Summary} from "./p02_diagnosis.mjs";
 import {AI_CAPABILITY_CSS,capabilityForAction,governedPrompt,renderCapabilities,saveCapability,saveAiRequestLimits,applyAiRequestLimits} from "./ai_capabilities.mjs";
 import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,prepareP02QuestionLogicTick,handleK00Action,K00_CSS} from "./k00.mjs";
 import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Data, handleP03Action, renderP03Page} from "./plans.mjs";
@@ -78,6 +78,7 @@ const modules = [
         "overview",
         "运营总览"
       ],
+      ["diagnostic-summary", "产品综合诊断"],
       [
         "plan",
         "运营节奏与计划"
@@ -1797,7 +1798,7 @@ async function resolvePostedProduct(request, stmt, owner, master, source) {
   if (!product) return {error:"所选产品不在当前授权范围或身份待核实。", status:403};
   return {scope, product, selectedStore};
 }
-const safeProductPath = value => /^\/products\/(?:competitors|keyword-library|overview|plan|market|keywords-ads|price-profit|inventory|records|tasks)$/.test(value || "") ? value : "/products/overview";
+const safeProductPath = value => /^\/products\/(?:competitors|keyword-library|overview|diagnostic-summary|plan|market|keywords-ads|price-profit|inventory|records|tasks)$/.test(value || "") ? value : "/products/overview";
 function parseDeviation(actual, target) {
   const a = String(actual ?? "").trim(), t = String(target ?? "").trim();
   if (!a || !t) return {available:false, text:"实际值或目标值未填写，偏差待核实"};
@@ -2650,9 +2651,9 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       <p class="identity-codes"><span>类型：${escapeText(type.label)}</span><span>ASIN ${escapeText(selected.asin)}</span><span>SKU ${escapeText(selected.sku)}</span><span>FNSKU ${escapeText(selected.fnsku || "待核实")}</span><span>Parent ASIN ${escapeText(selected.parentAsin || "待识别")}</span></p>
       <div class="tag-row">${(selectedProfile?.tagsList || []).length ? selectedProfile.tagsList.map(tag => `<span class="status-tag">${escapeText(tag)}</span>`).join("") : '<span class="muted">暂无内部标签</span>'}${selectedMark ? '<span class="status-tag warn">重点关注</span>' : ""}</div>
       <div class="identity-actions"><a class="button-link" href="${escapeText(productHref(selected, url.pathname, {archive:1, tab:"basic"}) + "#w05-drawer")}">产品档案 W05</a><a class="button-link" href="${escapeText(productHref(selected, "/products/plan", {create:1}) + "#new-plan")}">新建计划 W06</a></div>
-      ${["overview","market","competitors","keyword-library"].includes(activeTab) ? `<details class="p02-mark-fold"><summary>${selectedMark ? "管理重点关注" : "设为重点运营产品"}</summary>${markBox}</details>` : markBox}
+      ${["overview","diagnostic-summary","market","competitors","keyword-library"].includes(activeTab) ? `<details class="p02-mark-fold"><summary>${selectedMark ? "管理重点关注" : "设为重点运营产品"}</summary>${markBox}</details>` : markBox}
     </div>
-  </section>` : '<section class="product-identity card"><div class="identity-body"><h2>选择产品</h2><p>请从产品目录选择客户、店铺下的商品，查看产品运营总览与八个专项页签。</p></section>';
+  </section>` : '<section class="product-identity card"><div class="identity-body"><h2>选择产品</h2><p>请从产品目录选择客户、店铺下的商品，查看产品运营总览与各专项页签。</p></section>';
 
   const directoryQuery = (url.searchParams.get("q") || "").trim().slice(0, 100);
   const directoryTag = (url.searchParams.get("tag") || "").trim().slice(0, 60);
@@ -2749,7 +2750,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       aiHtml+='<p class="overview-links"><a href="'+escapeText(productHref(selected,url.pathname,{analyze:1})+"#w09-dialog")+'">发起专项分析 W09</a></p>';
 
     }else aiHtml='<p>请选择已准入产品查看诊断进度与结果。</p>';
-    const aiSection = `<section class="product-overview card" id="product-ai"><div class="section-head"><h2>AI 运营判断</h2></div>${aiHtml}</section>`;
+    const aiSection = `<section class="product-overview card" id="product-ai"><div class="section-head"><h2>AI 运营判断</h2>${selected?'<a href="'+escapeText(productHref(selected,"/products/diagnostic-summary"))+'">查看综合诊断 →</a>':""}</div>${aiHtml}</section>`;
 
     let relatedHtml;
     if (selected) {
@@ -2786,6 +2787,8 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     } else processHtml = "<p>请选择产品查看过去、现在与未来运营进程。</p>";
     const processSection = `<section class="product-overview card" id="product-process"><div class="section-head"><h2>运营进程</h2></div>${processHtml}<p class="overview-links"><a href="${escapeText(selected ? productHref(selected, "/products/plan") : "/products/plan")}">进入运营节奏与计划（03）</a></p></section>`;
     sections = `<div class="overview-grid">${stageSection}${aiSection}${relatedSection}${processSection}</div>`;
+  } else if (activeTab === "diagnostic-summary") {
+    sections=selected?await renderP02Summary(db,owner,{customerId:scope.customer.id,storeId:selected.storeId,asin:selected.asin,parentAsin:selected.parentAsin,connectionName:scope.connectionName,sku:selected.sku,summaryScope:url.searchParams.get("diagnosis_scope")}):'<section class="card product-placeholder"><h2>产品综合诊断</h2><p>请从产品目录选择已准入商品，查看生命周期、经营状态与下一步运营方向。</p></section>';
   } else if (activeTab === "plan") {
     if (!selected) {
       const emptyP03 = renderP03Page({url, product:null, esc:escapeText, productHref, planHref:()=>"/products/plan", data:{goals:[],plans:[],items:[],reviews:[],links:[],events:[]}, activeGoal:null, activePlan:null, activeTarget:null, latestReport:null, reports, related, planDrafts:[], parseDeviation, stageProgress, formatUtcTime, taskStates, executorLabels, normalizeProductReport, parseJsonSafe, productDisplayTitle, taskProductText, modelRows:[]});
@@ -2910,7 +2913,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   overlays += p06Overlays;
   overlays += p07Overlays;
   const nonce = topbar.match(/nonce="([^"]+)"/)?.[1];
-  const panel = `<div data-product-workspace${activeTab === "overview" ? ' class="p02-overview"' : ["market","competitors"].includes(activeTab) ? ' class="p04-market"' : ""}><div class="product-layout">${directory}<div class="product-main">${identity}<nav class="tabs" aria-label="产品运营页签">${tabs}</nav>${sections}</div></div>${overlays}${nonce ? `<script nonce="${nonce}">
+  const panel = `<div data-product-workspace${["overview","diagnostic-summary"].includes(activeTab) ? ' class="p02-overview"' : ["market","competitors"].includes(activeTab) ? ' class="p04-market"' : ""}><div class="product-layout">${directory}<div class="product-main">${identity}<nav class="tabs" aria-label="产品运营页签">${tabs}</nav>${sections}</div></div>${overlays}${nonce ? `<script nonce="${nonce}">
   (function(){
     var root=document.querySelector("[data-product-workspace]");
     (${initParentKeywordSelection.toString()})(root);
@@ -3566,7 +3569,7 @@ async function handle(request, db, master, browser, searchKey="") {
       const f=new URLSearchParams(await request.text()),result=await queueP02Analysis(db,session.admin_id,f.get("admission"),f.get("mode"));
       if(!result.ok)return reply(escapeText(result.error),400);
       const next=f.get("next")||"";
-      return redirect(next.startsWith("/products/overview?")?next:"/products/overview");
+      return redirect(/^\/products\/(?:overview|diagnostic-summary)\?/.test(next)?next:"/products/overview");
     }
     if (request.method==="POST" && path==="/products/profile-refresh") return handleW05ProfileRefresh(request,stmt,session.admin_id,master,url,db);
     if (request.method==="POST" && path==="/products/profile") return saveProductProfile(request,stmt,session.admin_id,master,url);

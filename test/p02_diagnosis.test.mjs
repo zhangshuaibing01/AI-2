@@ -176,3 +176,56 @@ test("P02 verifies only documented Lingxing purchase sales mappings and keeps pr
  assert.equal(sql.prepare("SELECT status FROM ic_capabilities WHERE metric_id='profit.gross_profit'").get().status,"pending");
  sql.close();
 });
+
+import {renderP02Summary} from "../src/p02_diagnosis.mjs";
+test("P02 dedicated diagnosis presents exactly three questions with separately scoped parent and child reports",async()=>{
+ const {sql,db}=fixture();
+ const q={customerId:"customer",storeId:"7",asin:"B000000001",sku:"sku1",connectionName:"MCP"};
+ const blank=await renderP02Summary(db,1,q);
+ assert.match(blank,/产品综合诊断/);
+ assert.equal((blank.match(/class="pd-answer"/g)||[]).length,3);
+ assert.match(blank,/产品处于什么生命周期阶段？/);
+ assert.match(blank,/产品目前处于什么经营状态，为什么形成这种状态？/);
+ assert.match(blank,/产品是否值得继续投入，下一阶段应该如何运营？/);
+ assert.match(blank,/开始分析/);
+ assert.doesNotMatch(await renderP02Summary(db,2,q),/class="pd-answer"/);
+ const save=async(mode,report)=>{
+  const r=await queueP02Analysis(db,1,"a1",mode);
+  assert.ok(r.id);
+  sql.prepare("INSERT INTO p02_analysis_documents(run_id,owner_id,connection_id,customer_id,store_id,asin,kind,report_json,scope_signature) SELECT id,owner_id,connection_id,customer_id,store_id,group_asin,group_type,?,signature FROM p02_diagnosis_runs WHERE id=?").run(JSON.stringify(report),r.id);
+  sql.prepare("UPDATE p02_diagnosis_runs SET state='complete' WHERE id=?").run(r.id);
+ };
+ await save("parent",{diagnosis:{stage:"成长期",state:"健康",direction:"维持投入",stageReason:"父体阶段依据"},structure:"父体专属结构",roles:[{asin:"B000000002",role:"利润款"}],coverage:"2/3"});
+ await save("product",{stage:"待判定",stageCandidate:"成熟期",state:"待判定",stateCandidate:"近期销量增长",direction:"暂不判定",directionCandidate:"优化后投入",nextCandidate:["先核实利润"],issues:["<script>unsafe</script>"],gaps:["缺少利润数据"]});
+ const child=await renderP02Summary(db,1,q);
+ assert.match(child,/候选 · 待核验/);
+ assert.match(child,/成熟期/);
+ assert.match(child,/先核实利润/);
+ assert.match(child,/缺少利润数据/);
+ assert.match(child,/&lt;script&gt;unsafe&lt;\/script&gt;/);
+ assert.doesNotMatch(child,/父体专属结构|利润款|<script>unsafe/);
+ assert.match(child,/name="mode" value="product"/);
+ const parent=await renderP02Summary(db,1,{...q,summaryScope:"parent"});
+ assert.match(parent,/父体专属结构/);
+ assert.match(parent,/利润款/);
+ assert.match(parent,/2\/3/);
+ assert.match(parent,/name="mode" value="parent"/);
+ assert.doesNotMatch(parent,/先核实利润/);
+ const directParent=await renderP02Summary(db,1,{...q,asin:"PARENT",parentAsin:"PARENT",sku:"parent-sku"});
+ assert.match(directParent,/父体专属结构/);
+ assert.doesNotMatch(directParent,/当前子 ASIN|先核实利润/);
+ sql.prepare("UPDATE ic_product_admissions SET ops_enabled=0 WHERE id='a2'").run();
+ assert.doesNotMatch(await renderP02Summary(db,1,{...q,summaryScope:"parent"}),/父体专属结构|利润款/);
+ sql.prepare("UPDATE ic_product_admissions SET generation=generation+1 WHERE id='a1'").run();
+ assert.doesNotMatch(await renderP02Summary(db,1,q),/近期销量增长|先核实利润/);
+ sql.close();
+});
+
+import worker from "../src/worker.mjs";
+test("P02 summary route is registered and protected behind login",async()=>{
+ const {sql,db}=fixture();
+ const res=await worker.fetch(new Request("https://ai-2.sorilo-uk.com/products/diagnostic-summary"),{DB:db,CONNECTION_MASTER_KEY:""});
+ assert.equal(res.status,303);
+ assert.equal(new URL(res.headers.get("Location"),"https://ai-2.sorilo-uk.com").pathname,"/login");
+ sql.close();
+});
