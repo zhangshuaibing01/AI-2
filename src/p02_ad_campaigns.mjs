@@ -16,7 +16,7 @@ const asin=r=>nm(pick(r,["asin","ASIN","advertised_asin","advertisedAsin","ad_as
 const status=r=>nm(pick(r,["state","status","campaign_state","campaignState","ad_group_state","adGroupState","ad_group_status","campaign_status"])).toLowerCase();
 const stateEnabled=s=>["enabled","active","enable"].includes(s);
 const stateDisabled=s=>["paused","archived","disabled","pause","archive"].includes(s);
-const exactCurrency=r=>{const v=pick(r,["currency","currency_code","currencyCode"]);return !v||String(v).toUpperCase()==="USD"};
+const exactCurrency=r=>{const v=pick(r,["currency_code","currencyCode","currency"]);return !v||["USD","$","US$"].includes(String(v).toUpperCase())};
 function metrics(r) {
  const spend=number(r,["spends","spend","cost","ad_spend","adSpend"]),sales=number(r,["sales","ad_sales","adSales","attributed_sales","attributedSales","sales_amount"]),orders=number(r,["orders","ad_orders","adOrders","attributed_orders","attributedOrders","purchases"]),clicks=number(r,["clicks","ad_clicks","adClicks"]);
  return {spend,sales,orders,clicks,acos:ratio(spend,sales),cvr:ratio(orders,clicks),cpa:ratio(spend,orders),cpc:ratio(spend,clicks)};
@@ -30,7 +30,10 @@ export function adReportParams(schema,kind,{profile,campaign,productAsin,window,
   if(props.report_date){if(!set(["report_date"],window.start+" - "+window.end))return null}
   else if(!set(["start_date","startDate","date_start"],window.start)||!set(["end_date","endDate","date_end"],window.end))return null;
   if(kind==="campaign"&&(!productAsin||!set(["asin","asins","advertised_asin"],productAsin)))return null;
-  if(kind!=="campaign"&&(!campaign||!set(["campaign_ids","campaign_id","campaignIds","campaignId"],campaign)))return null;
+  if(kind==="group"&&productAsin){if(!set(["asin","asins","advertised_asin"],productAsin))return null}
+  else if(kind!=="campaign"&&(!campaign||!set(["campaign_ids","campaign_id","campaignIds","campaignId"],campaign)))return null;
+  if(kind==="product"&&props.profile_id){if(!set(["profile_id"],profile))return null}
+  if(props.with_ring&&!set(["with_ring"],props.with_ring.type==="boolean"?false:0))return null;
   if(props.sort_field&&!set(["sort_field"],props.sort_field.enum?.includes("spends")?"spends":props.sort_field.enum?.includes("clicks")?"clicks":"spends"))return null;
   if(props.sort_type&&!set(["sort_type"],"desc"))return null;
  }
@@ -46,7 +49,7 @@ function envelope(value) {
   if(Array.isArray(v))return {rows:v,total:null};
   if(!v||typeof v!=="object")break;
   for(const key of ["list","rows","records","items","data","result","shops","profiles"]){
-   if(Array.isArray(v[key]))return {rows:v[key],total:number(v,["total","total_count","totalCount","count","recordsTotal"]),hasMore:v.has_more===true||v.hasMore===true};
+   if(Array.isArray(v[key]))return {rows:v[key],total:number(v,["total","total_count","totalCount","recordsFiltered","recordsTotal","count"]),hasMore:v.has_more===true||v.hasMore===true};
   }
   v=v.data??v.result??v.payload;
  }
@@ -69,7 +72,7 @@ function record(r,kind){
  const name=nm(kind==="group"?pick(r,["ad_group_name","adGroupName","group_name","groupName","adgroup_name","name"]):pick(r,["campaign_name","campaignName","name"]));
  const budget=number(r,["budget","daily_budget","dailyBudget","campaign_budget","campaignBudget"]);
  const over=pick(r,["over_budget","is_over_budget","isOverBudget","overBudget","budget_exhausted","budgetExhausted"]);
- return {id:i,name:name||i,state:status(r),type:nm(pick(r,["ads_type","adsType","ad_type","adType","campaign_type","campaignType"])),...metrics(r),budget,budgetType:nm(pick(r,["budget_type","budgetType"])).toLowerCase(),overBudget:[true,1,"1","true"].includes(over),bid:number(r,["default_bid","defaultBid","bid","ad_group_bid"])};
+ return {id:i,name:name||i,state:status(r),type:nm(pick(r,["ads_type","adsType","ad_type","adType","campaign_type","campaignType"])),...metrics(r),budget,budgetType:nm(pick(r,["budget_type","budgetType"])).toLowerCase(),overBudget:[true,1,"1","true"].includes(over)||(number(r,["avg_over_budget_time"])??0)>0,bid:number(r,["default_bid","defaultBid","bid","ad_group_bid"])};
 }
 export function membership(groups,products,selected,complete){
  const any=products.filter(p=>asin(p)===selected),allKnown=complete&&products.length>0&&products.every(p=>!!asin(p)&&!!gid(p));
@@ -134,10 +137,28 @@ export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},mast
   const shops=await query("shops"),profile=verifiedProfile(shops.rows,store);
   if(!profile)throw Error("未能唯一匹配当前领星广告授权店铺");
   const campaignResult=await query("campaign",{profile,productAsin:a.asin});
+  const identityDiagnostics=rr=>({rows:rr.length,validId:rr.filter(x=>cid(x)).length,validCurrency:rr.filter(exactCurrency).length,distinctId:new Set(rr.map(cid)).size,explicitAsin:rr.filter(x=>asin(x)===a.asin).length,creativeMatch:rr.filter(x=>Array.isArray(x.creative_asins)&&x.creative_asins.includes(a.asin)).length,currencyKinds:[...new Set(rr.map(x=>typeof pick(x,["currency_code","currencyCode","currency"])))],idKinds:[...new Set(rr.map(x=>typeof pick(x,["campaign_id","campaignId","campaignID"])))],nameKeys:Object.keys(rr[0]||{}).filter(k=>/name|asin|currency|campaign|budget/i.test(k))});
+  diagnostics.campaign.identity=identityDiagnostics(campaignResult.rows);
+  let groupCandidates=null;
+  try{
+   const g=await query("group",{profile,productAsin:a.asin});
+   if(g.rows.every(x=>(!pid(x)||pid(x)===profile)&&(!asin(x)||asin(x)===a.asin)&&cid(x)&&gid(x))){
+    groupCandidates=g;diagnostics.group.discovery={count:g.rows.length,campaigns:new Set(g.rows.map(cid)).size,complete:g.complete};
+   }
+  }catch{}
   const rows=campaignResult.rows.filter(v=>(!pid(v)||pid(v)===profile)&&(!asin(v)||asin(v)===a.asin));
   if(rows.length!==campaignResult.rows.length)throw Error("广告活动报告返回了非当前店铺或 ASIN 数据");
-  const campaigns=rows.map(x=>record(x,"campaign")).filter(Boolean).sort((x,y)=>(y.spend??-1)-(x.spend??-1));
-  if(campaigns.length!==rows.length||new Set(campaigns.map(c=>c.id)).size!==campaigns.length)throw Error("广告活动身份或币种不能核实");
+  const candidates=groupCandidates?new Set(groupCandidates.rows.map(cid)):null;
+  const selectedRows=candidates?rows.filter(x=>candidates.has(cid(x))):rows;
+  const grouped=new Map();
+  for(const x of selectedRows){const v=record(x,"campaign");if(!v)continue;const a=grouped.get(v.id);if(!a)grouped.set(v.id,[v]);else a.push(v)}
+  // Duplicate campaign identities can occur in report segments; never aggregate or choose arbitrary metrics.
+  const campaigns=[...grouped.values()].filter(v=>v.length===1||v.every(x=>JSON.stringify(x)===JSON.stringify(v[0]))).map(v=>v[0]).sort((x,y)=>(y.spend??-1)-(x.spend??-1));
+  const skipped=selectedRows.length-campaigns.length;diagnostics.campaign.selected={reports:selectedRows.length,valid:campaigns.length,skipped,candidateCount:candidates?.size??null};
+  if(!campaigns.length&&selectedRows.length)throw Error("广告活动身份或币种不能核实");
+  // When ASIN-filtered group report is available, use it to restrict campaign list; still require product report to propose any changes.
+  if(groupCandidates){for(const c of campaigns){c.groups=groupCandidates.rows.filter(x=>cid(x)===c.id).map(x=>record(x,"group")).filter(Boolean).map(x=>({...x,belongs:true,exclusive:false}));c.detailNote="按 ASIN 筛选的广告组，待广告商品报告核验归属。"}}
+
   const prior=await one(db,"SELECT snapshot_json FROM p02_ad_campaign_diagnostics WHERE owner_id=? AND admission_id=? AND generation=? AND start_date=? AND end_date=?",...key);
   const old=parse(prior?.snapshot_json,{}),resume=old.profile===profile&&old.campaigns?.some(c=>!c.detailComplete)&&old.campaigns?.every(c=>campaigns.some(v=>v.id===c.id));
   const oldById=new Map(resume?old.campaigns.map(c=>[c.id,c]):[]);
@@ -154,11 +175,11 @@ export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},mast
     const m=membership(g,pr.rows,a.asin,pr.complete);
     c.groups=m.groups;c.exclusive=m.exclusive;c.detailComplete=gr.complete&&pr.complete&&m.verified&&m.matched;
     c.detailNote=c.detailComplete?"":"商品归属或广告组报告不完整，暂不做整组调整。";
-   }catch{c.detailNote="广告组 / 商品报告未取得或参数未通过核验。"}
+   }catch(err){c.detailNote="广告组 / 商品报告未取得或参数未通过核验。";diagnostics.group.detailFailure=String(err?.message||"").slice(0,80)}
   }
-  snapshot={profile,campaigns,complete:campaignResult.complete,window};
+  snapshot={profile,campaigns,complete:campaignResult.complete&&(!groupCandidates||groupCandidates.complete),window};
   const covered=campaigns.filter(c=>c.detailComplete).length;
-  note=campaigns.length?`已获取 ${campaigns.length} 个广告活动；${covered} 个活动的广告组及商品归属已核验。`+(covered<campaigns.length?"可再次更新补齐未验证活动。":"")+(campaignResult.complete?"":" 活动清单可能不完整。"):"领星当前筛选范围未返回广告活动；不等于无广告投放。";
+  note=campaigns.length?`已获取 ${campaigns.length} 个广告活动；${covered} 个活动的广告组及商品归属已核验。`+(covered<campaigns.length?"可再次更新补齐未验证活动。":"")+(campaignResult.complete&&(!groupCandidates||groupCandidates.complete)&&skipped===0?"":" 活动清单可能不完整。"):"领星当前筛选范围未返回广告活动；不等于无广告投放。";
  }catch(err){const known=String(err?.message||"");note=["领星广告店铺或币种未核实","未能唯一匹配当前领星广告授权店铺","广告活动报告返回了非当前店铺或 ASIN 数据","广告活动身份或币种不能核实"].includes(known)?known+"。":"领星广告活动数据未通过接口或范围核验；保留上次有效资料，请重试。";diagnostics.error=/^(shops|campaign|group|product):(scope|parameters|response)$/.test(known)?known:"read_failed"}
  if(await authorized()){
   if(snapshot)await run(db,"UPDATE p02_ad_campaign_diagnostics SET snapshot_json=?,diagnostics_json=?,fetched_at=unixepoch(),note=?,lease_token='',lease_until=0"+where,JSON.stringify(snapshot),JSON.stringify(diagnostics),note,...key,token);
@@ -178,5 +199,5 @@ export function adCampaignSection({adData={},reference={},sku="",window,marketYe
  const badge=a=>'<strong style="color:'+({pause:"#a43737",bid:"#a36518",budget:"#147355",keep:"#147355"}[a.code]||"#365568")+'">'+E(a.label)+'</strong>';
  const groupHtml=g=>{const a=advice(g,true);return '<div style="border-top:1px solid #e0e6e9;padding:10px 0"><div><b>'+E(g.name)+'</b> · '+E(label(g.state))+'</div>'+badge(a)+stats(g)+(g.bid!==null&&g.bid!==undefined?'<p>当前组默认竞价 '+E(show(g.bid))+' USD</p>':'')+'<small>'+E(a.reason)+'</small></div>'};
  const sorted=[...rows].sort((x,y)=>Math.min(rank[advice(x,false).code],...(x.groups||[]).map(g=>rank[advice(g,true).code]))-Math.min(rank[advice(y,false).code],...(y.groups||[]).map(g=>rank[advice(g,true).code])));
- return '<section class="eo-ad-diagnostics"><div class="eo-ad-judgement">'+(rows.length?'广告活动诊断 · '+rows.length+' 个活动':'广告活动诊断待更新')+'</div>'+(adData.note?'<p role="status" class="eo-refresh-notice">'+E(adData.note)+'</p>':'')+(rows.length?'<div class="eo-cvr-grid">'+[["暂停广告组候选",counts.pause],["降竞价候选",counts.bid],["加预算候选",counts.budget],["继续观察 / 维持",counts.observe+counts.keep]].map(([k,v])=>'<div class="eo-cvr-metric"><span>'+E(k)+'</span><strong>'+E(v)+'</strong></div>').join("")+'</div><p>自身参考 ACOS '+E(pct(reference.acos))+' · CPA '+E(show(reference.cpa))+' USD；相对效率参考，非盈利目标。</p>'+sorted.map(c=>{const a=advice(c,false),gs=[...(c.groups||[])].sort((x,y)=>rank[advice(x,true).code]-rank[advice(y,true).code]);return '<div style="padding:12px;margin:8px 0;border:1px solid #dde4e8;background:#fff;border-radius:8px"><div><b>'+E(c.name)+'</b> · '+E(label(c.state))+'</div>'+badge(a)+stats(c)+(c.budget!=null?'<p>当前'+(c.budgetType==="daily"?"每日":c.budgetType==="lifetime"?"总":"")+'预算 '+E(show(c.budget))+' USD'+(c.overBudget?' · 报告显示预算受限':'')+'</p>':'')+'<small>'+E(a.reason)+'</small>'+(gs.length?'<details '+(gs.some(g=>["pause","bid"].includes(advice(g,true).code))?'open':'')+'><summary>查看 '+gs.length+' 个当前 ASIN 广告组及建议</summary>'+gs.map(groupHtml).join("")+'</details>':'<p>'+E(c.detailNote||"广告组归属待核验")+'</p>')+'</div>'}).join("")+'<p>活动报告为整个活动口径；仅确认商品归属完整且单一 ASIN 才提出整组操作候选。近期广告归因可能回补，所有操作均需人工复核。</p>':'<p>更新后显示所属广告活动、广告组、具体调整建议及判断依据；不会以商品汇总数值代替活动分析。</p>')+form+'</section>';
+ return '<section class="eo-ad-diagnostics"><div class="eo-ad-judgement">'+(rows.length?'广告活动诊断 · '+rows.length+' 个活动':'广告活动诊断待更新')+'</div>'+(adData.note?'<p role="status" class="eo-refresh-notice">'+E(adData.note)+'</p>':'')+(rows.length?'<div class="eo-cvr-grid">'+[["暂停广告组候选",counts.pause],["降竞价候选",counts.bid],["加预算候选",counts.budget],["继续观察 / 维持",counts.observe+counts.keep]].map(([k,v])=>'<div class="eo-cvr-metric"><span>'+E(k)+'</span><strong>'+E(v)+'</strong></div>').join("")+'</div><p>自身参考 ACOS '+E(pct(reference.acos))+' · CPA '+E(show(reference.cpa))+' USD；相对效率参考，非盈利目标。</p>'+sorted.map(c=>{const a=advice(c,false),gs=[...(c.groups||[])].sort((x,y)=>rank[advice(x,true).code]-rank[advice(y,true).code]);return '<div style="padding:12px;margin:8px 0;border:1px solid #dde4e8;background:#fff;border-radius:8px"><div><b>'+E(c.name)+'</b> · '+E(label(c.state))+'</div>'+badge(a)+stats(c)+(c.budget!=null?'<p>当前'+(c.budgetType==="daily"?"每日":c.budgetType==="lifetime"?"总":"")+'预算 '+E(show(c.budget))+' USD'+(c.overBudget?' · 报告显示预算受限':'')+'</p>':'')+'<small>'+E(a.reason)+'</small>'+(gs.length?'<details '+(gs.some(g=>["pause","bid"].includes(advice(g,true).code))?'open':'')+'><summary>查看 '+gs.length+' 个当前 ASIN 广告组及建议</summary>'+gs.map(groupHtml).join("")+'</details>':'<p>'+E(c.detailNote||"广告组归属待核验")+'</p>')+'</div>'}).join("")+'<p>活动由 ASIN 筛选，报告为整个活动口径；仅确认商品归属完整且单一 ASIN 才提出整组操作候选。近期广告归因可能回补，所有操作均需人工复核。</p>':'<p>更新后显示所属广告活动、广告组、具体调整建议及判断依据；不会以商品汇总数值代替活动分析。</p>')+form+'</section>';
 }
