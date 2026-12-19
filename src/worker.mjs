@@ -1,5 +1,5 @@
 import {APIFY_LISTING_PATH,APIFY_ACTIVE} from "./apify_listing.mjs";
-import {saveApifyConfig,startListingBatch,loadListingWorkspace,renderListingWorkspace} from "./apify_listing_workspace.mjs";
+import {saveApifyConfig,startListingBatch,loadListingWorkspace,renderListingWorkspace,LISTING_IMAGE_HOSTS} from "./apify_listing_workspace.mjs";
 import {listingFacts,loadMcpProfile,refreshMcpProfile,renderMcpProfileCard,renderIdentityListingMetrics} from "./profile_mcp.mjs";
 import {loadArchiveCosts,renderArchiveCostSummary,renderArchiveCostPanel,PROFILE_COST_CSS} from "./profile_costs.mjs";
 import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod,dailySalesChart,conversionCard} from "./p02_evidence_overview.mjs";
@@ -3723,7 +3723,7 @@ async function handle(request, db, master, browser, searchKey="", ctx) {
       const polling=data.batch&&APIFY_ACTIVE.includes(data.batch.status);
       const script=polling?`<script nonce="${nonce}">setTimeout(()=>location.reload(),6000);</script>`:"";
       const response=reply(application(views.get(path),renderListingWorkspace({...data,formInput},error)+script,navCollapsed,path),status);
-      if(script)response.headers.set("Content-Security-Policy",response.headers.get("Content-Security-Policy")+"; script-src 'nonce-"+nonce+"'");
+      response.headers.set("Content-Security-Policy",response.headers.get("Content-Security-Policy")+"; img-src "+LISTING_IMAGE_HOSTS.map(host=>"https://"+host).join(" ")+(script?"; script-src 'nonce-"+nonce+"'":""));
       return response;
     }
     if ((get || request.method==="POST") && views.get(path)?.module==="products") return productWorkspace(request,stmt,session.admin_id,master,url,views.get(path),navCollapsed,db,ctx);
