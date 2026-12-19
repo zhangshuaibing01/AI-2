@@ -272,7 +272,11 @@ test("P02 business evidence overview separates parent environmental data and str
  assert.doesNotMatch(sevenPanel,/update_parent_performance/);
  assert.ok(sevenPanel.includes(w7.start+" 至 "+w7.end));
  assert.match(sevenPanel,/aria-current="page" href="[^"]*series_days=7/);
- assert.ok(seven.slice(seven.indexOf("<h3>产品竞争力"),seven.indexOf("<h3>产品自身经营")).includes("period_mode=custom&amp;ps="+w7.start+"&amp;pe="+w7.end));
+ const shareTile=seven.slice(seven.indexOf('id="eo-market-share"'),seven.indexOf('id="eo-market-share"')+seven.slice(seven.indexOf('id="eo-market-share"')).indexOf("</article>"));
+ assert.match(shareTile,/name="action" value="update_child_market_share"/);
+ assert.match(shareTile,/action="\/products\/overview\?[^"]*series_days=7/);
+ assert.doesNotMatch(shareTile,/href="\/products\/market|更新竞品数据依据/);
+ assert.match(shareTile,/查看详情/);
  assert.equal((seven.match(/<h4>市场份额<\/h4>/g)||[]).length,1);
  for(const d of [7,14,30,90,180])assert.ok(sevenPanel.includes("近"+d+"天"));
  assert.match(seven.slice(seven.indexOf('<h3>产品自身经营')),/10 件/);
@@ -429,7 +433,7 @@ test("Child share uses only current ASIN same-period verified sales, not parent 
 });
 
 
-import {salesBenchmark,loadSalesBenchmark,refreshSelfSalesBenchmark} from "../src/p02_market_annual.mjs";
+import {salesBenchmark,loadSalesBenchmark,refreshSelfSalesBenchmark,marketSharePerformance,refreshAnnualMarket} from "../src/p02_market_annual.mjs";
 test("Sales performance compares disjoint verified actual windows and never invents growth",()=>{
  const windows=diagnosisWindows(new Date("2026-12-19T06:30:00Z"));
  const vals={"近30天":608,"前30天":125,"近90天":872,"近7天":156,"近14天":342};
@@ -451,6 +455,17 @@ test("SIF relative sales rank uses only same month and sufficient direct sample;
  b=salesBenchmark({month:"2026-11",own:{"2026-10":800},records});assert.equal(b.rank,null);
  b=salesBenchmark({month:"2026-11",own:{"2026-11":10},records:records.map(r=>({...r,values:{"2026-11":10}}))});assert.equal(b.label,"样本中游");
 });
+test("market share: same-source direct cohort, rank, percentage points, twelve months, missing and zero handling",()=>{
+ const records=[100,200,300,400,500,600].map((v,i)=>({id:String(i),values:{"2026-11":v,"2026-10":v}}));
+ const call=(ownInput,peers=records,total=peers.length)=>marketSharePerformance({month:"2026-11",own:ownInput,records:peers,total});
+ let x=call({"2026-11":700,"2026-10":300});
+ assert.equal(x.share,25);assert.equal(x.rank,1);assert.equal(x.label,"样本头部");assert.equal(x.previous,12.5);assert.equal(x.change,12.5);assert.equal(x.sampleUnits,2800);assert.equal(x.points.length,12);assert.equal(x.points[0].month,"2025-12");assert.equal(x.points[0].share,null);
+ x=call({"2026-11":0,"2026-10":0});assert.equal(x.share,0);assert.equal(x.label,"样本尾部");assert.equal(x.change,0);
+ x=call({"2026-11":700},records,10);assert.equal(x.share,null);assert.equal(x.rank,null);
+ x=call({"2026-10":700});assert.equal(x.share,null);
+ x=call({"2026-11":700,"2026-10":300},records.map((r,i)=>i? r:{...r,values:{"2026-11":100}}));assert.equal(x.share,25);assert.equal(x.change,null);assert.equal(x.points.at(-2).share,null);
+ x=call({"2026-11":0},records.map(r=>({...r,values:{"2026-11":0}})));assert.equal(x.share,null);
+});
 test("Market benchmark fetches only the authorized selected ASIN, reuses scoped rival histories and preserves previous result",async()=>{
  const {sql,db}=fixture();
  sql.exec("UPDATE ic_discovered_products SET parent_asin='B0PARENT01'; INSERT INTO ic_apps(id,owner_id,name,software_type) VALUES('app-bench',1,'SIF','sif_mcp'); INSERT INTO ic_connections(id,owner_id,app_id,source_type,remark_name,config_status,conn_status,auth_status) VALUES('sif-bench',1,'app-bench','sif_mcp','SIF','enabled','connected','valid'); INSERT INTO ic_interface_tools(id,owner_id,connection_id,tool_id,tool_type) VALUES('tool-bench',1,'sif-bench','ops_get_asin_sales_list','read')");
@@ -469,12 +484,20 @@ test("Market benchmark fetches only the authorized selected ASIN, reuses scoped 
  const refresh=(extra={})=>refreshSelfSalesBenchmark({db,owner:1,scope,member,master,now,open,...extra});
  assert.equal((await get()).rank,null);
  assert.match(await refresh(),/已更新/);
- let b=await get();assert.equal(b.total,6);assert.equal(b.valid,6);assert.equal(b.rank,1);assert.equal(b.own,700);
+ let b=await get();assert.equal(b.total,6);assert.equal(b.valid,6);assert.equal(b.rank,1);assert.equal(b.own,700);assert.equal(b.share.share,25);assert.equal(b.share.change,0);
  assert.match(await refresh(),/今日已尝试/);assert.equal(n,1);
  sql.exec("UPDATE p02_self_sales_history SET attempted_at=0");fail=true;assert.match(await refresh(),/保留历史/);assert.equal(n,2);assert.equal((await get()).own,700);
  const basis=await loadP02OverviewBasis(db,1,scope,product);
  const html=await renderP02EvidenceOverview({db,owner:1,scope,product,basis,benchmarkNow:now,productHref:(p,path,params={})=>path+"?"+new URLSearchParams({store:"7",asin:p.asin,sku:p.sku,...params})});
  assert.match(html,/更新市场对比/);assert.match(html,/样本领先/);assert.match(html,/第1 \/ 7位/);
+ assert.match(html,/更新市场份额/);assert.match(html,/样本头部/);assert.match(html,/25%/);assert.match(html,/份额持平/);assert.match(html,/近12个月/);assert.match(html,/非 Amazon 全市场份额/);
+ // Updating share fetches only direct competitor individual ASINs in this parent's sample.
+ let peerCalls=0;
+ const peerOpen=async()=>({call:async(name,args)=>{if(name==="query_quota")return {remainingTotal:10};assert.equal(name,"ops_get_asin_sales_list");assert.deepEqual(args.asins.slice().sort(),Array.from({length:6},(_,i)=>"B00000001"+i));peerCalls++;return {country:"US",asins:args.asins.map(asin=>({asin,boughtHistoryDates:["2026-11-01"],boughtHistory:[100]}))}}});
+ assert.match(await refreshAnnualMarket({db,owner:1,scope,product,master,kind:"sales",shareMember:member,open:peerOpen,now}),/6\/6/);
+ assert.equal(peerCalls,1);
+ assert.equal((await get()).share.share,700/1300*100);
+
  sql.exec("UPDATE ic_product_admissions SET ops_enabled=0 WHERE id='a1'");
  assert.match(await refresh(),/授权已变化/);assert.equal(n,2);
  sql.close();

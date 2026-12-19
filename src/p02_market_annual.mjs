@@ -165,22 +165,51 @@ export function salesBenchmark({month,own={},records=[],total=records.length}){
  result.note="同一SIF自然月估算；仅代表直接竞品监控样本";
  return result;
 }
+// One SIF calendar-month source for self and individual direct competitors.
+// Historical comparisons use exactly the current valid cohort; no missing-as-zero.
+export function marketSharePerformance({month,own={},records=[],total=records.length}){
+ const latest=salesBenchmark({month,own,records,total});
+ const cohort=records.filter(r=>unitValue(r.values?.[month])!==null);
+ const result={month,valid:cohort.length,total,share:null,previous:null,change:null,own:latest.own,sampleUnits:null,leaderShare:null,rank:latest.rank,ties:latest.ties||0,label:latest.rank===null?"占有水平待判定":latest.label==="样本领先"?"样本头部":latest.label==="样本落后"?"样本尾部":"样本中游",note:latest.note,points:[]};
+ if(latest.rank===null)return result;
+ const months=Array.from({length:12},(_,i)=>monthAt(month,i-11));
+ result.points=months.map(m=>{
+  const value=unitValue(own[m]);
+  const values=cohort.map(r=>unitValue(r.values?.[m]));
+  if(value===null||values.some(v=>v===null))return {month:m,share:null};
+  const all=value+values.reduce((a,v)=>a+v,0);
+  return {month:m,share:all>0?value/all*100:null,total:all,own:value,leader:all>0?Math.max(value,...values)/all*100:null};
+ });
+ const current=result.points.at(-1),previous=result.points.at(-2);
+ result.share=current.share;result.sampleUnits=current.total;result.leaderShare=current.leader;
+ result.previous=previous.share;
+ if(current.share!==null&&previous.share!==null)result.change=current.share-previous.share;
+ result.note="同月同源 SIF 预估，仅代表当前有效直接竞品监控样本，非全市场";
+ return result;
+}
 function ownSalesMember(member,scope){
  return member?.id&&Number.isInteger(member.generation)&&member.asin===scope.asin&&member.store_id===scope.storeId&&member.customer_id===scope.customerId&&member.connection_name===scope.connectionName;
 }
-export async function loadSalesBenchmark({db,owner,scope,product,member,competitors,now=new Date()}){
- const month=recentMonth(now);
- if(!ownSalesMember(member,scope))return salesBenchmark({month});
+// Shared cohort definition for both the refresh and the share computation.
+async function directSalesCohort({db,owner,scope,product,member,competitors,month}){
+ if(!ownSalesMember(member,scope))return [];
  const siblings=await all(db,"SELECT asin FROM ic_discovered_products WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_key=? AND parent_asin=? AND parent_asin<>''",owner,member.connection_id,scope.customerId,scope.storeId,product.parentAsin||"");
  const ownAsins=new Set([product.asin,product.parentAsin,...siblings.map(r=>r.asin)].filter(Boolean));
  const candidates=arr(competitors).filter(c=>c.monitor_status==="active"&&c.category==="direct"&&!ownAsins.has(c.asin)&&!ownAsins.has(c.parent_asin)&&c.parent_asin!==c.asin);
  const model=computeMarketModel({competitors:candidates,observations:[],period:normalizePeriod(new URLSearchParams({month}))});
  const excluded=new Set(model.overlaps.flatMap(x=>[x.parent_id,x.child_id]));
- const records=model.active.filter(c=>!excluded.has(c.id));
+ const duplicateAsins=new Set(model.duplicates.map(x=>x.asin));
+ return model.active.filter(c=>!excluded.has(c.id)&&!duplicateAsins.has(c.asin));
+}
+export async function loadSalesBenchmark({db,owner,scope,product,member,competitors,now=new Date()}){
+ const month=recentMonth(now);
+ if(!ownSalesMember(member,scope))return {...salesBenchmark({month}),share:marketSharePerformance({month})};
+ const records=await directSalesCohort({db,owner,scope,product,member,competitors,month});
  const [history,ownRows]=await Promise.all([loadScopedHistory(db,owner,records.map(r=>r.id),"sales"),all(db,"SELECT * FROM p02_self_sales_history WHERE owner_id=? AND admission_id=? AND generation=?",owner,member.id,member.generation)]);
  const own=ownRows[0];
- const result=salesBenchmark({month,own:parse(own?.history_json),records:records.map(r=>({id:r.id,values:history.get(r.id)?.values||{}})),total:records.length});
- return {...result,ownStatus:own?.status||"pending",ownFetchedAt:own?.fetched_at||0};
+ const inputs={month,own:parse(own?.history_json),records:records.map(r=>({id:r.id,values:history.get(r.id)?.values||{}})),total:records.length};
+ const result=salesBenchmark(inputs);
+ return {...result,share:marketSharePerformance(inputs),ownStatus:own?.status||"pending",ownFetchedAt:own?.fetched_at||0};
 }
 export async function refreshSelfSalesBenchmark({db,owner,scope,member,master,open=icMcpOpen,now=new Date()}){
  if(scope.marketplaceId!==US||!ownSalesMember(member,scope)||!validSelfAsin(scope.asin))return "当前子ASIN身份或数据授权待核实。";
@@ -216,7 +245,7 @@ async function authorized(db,owner,scope,tool){
  AND NOT EXISTS(SELECT 1 FROM ic_customer_connections b WHERE b.owner_id=c.owner_id AND b.connection_id=c.id AND (b.customer_id<>? OR b.binding_status NOT IN ('verified','active')))
  AND EXISTS(SELECT 1 FROM ic_interface_tools t WHERE t.owner_id=c.owner_id AND t.connection_id=c.id AND t.tool_id=? AND t.tool_type<>'write' AND t.status IN ('discovered','verified')) LIMIT 2`,owner,scope.customerId,scope.customerId,tool);
 }
-export async function refreshAnnualMarket({db,owner,scope,product,master,kind,open=icMcpOpen,now=new Date()}){
+export async function refreshAnnualMarket({db,owner,scope,product,master,kind,shareMember,open=icMcpOpen,now=new Date()}){
  if(!["keywords","sales"].includes(kind)||scope.marketplaceId!==US)return "当前范围或更新类型无效。";
  const parent=parentMarketScope(scope,product),ks=parentKeywordScope(scope,product);
  const isWords=kind==="keywords",tool=isWords?HISTORY:SALES;
@@ -224,9 +253,12 @@ export async function refreshAnnualMarket({db,owner,scope,product,master,kind,op
  if(isWords)rows=marketWords(ks?await loadParentKeywords(db,owner,ks):[]);
  else{
   const comps=await all(db,"SELECT * FROM market_competitors WHERE "+scopeWhere+" AND monitor_status='active'",...selfArgs(owner,parent));
-  const m=computeMarketModel({competitors:comps,observations:[],period:normalizePeriod(new URLSearchParams({month:recentMonth(now)}))});
-  const excluded=new Set(m.overlaps.flatMap(x=>[x.parent_id,x.child_id]));
-  rows=m.active.filter(c=>!excluded.has(c.id));
+  if(shareMember)rows=await directSalesCohort({db,owner,scope,product,member:shareMember,competitors:comps,month:recentMonth(now)});
+  else{
+   const m=computeMarketModel({competitors:comps,observations:[],period:normalizePeriod(new URLSearchParams({month:recentMonth(now)}))});
+   const excluded=new Set(m.overlaps.flatMap(x=>[x.parent_id,x.child_id]));
+   rows=m.active.filter(c=>!excluded.has(c.id));
+  }
  }
  if(!rows.length)return isWords?"请先录入关键词。":"没有不重叠的有效竞品；请检查竞品库及父子关系。";
  const history=await loadScopedHistory(db,owner,rows.map(r=>r.id),kind);

@@ -86,6 +86,20 @@ function salesPerformanceCard({trend,benchmark,update,marketUpdate,marketHref,no
  const comparison=rank?'<div class="eo-sales-bench-title"><strong>'+E(b.label)+'</strong><span>'+E((b.ties?'并列 ':'')+'第'+b.rank+' / '+(b.valid+1)+'位')+'</span></div><p>自身预估 '+E(fmt(b.own))+' 件 · 竞品中位 '+E(fmt(b.median))+' 件</p>'+(b.relative!==null?'<p>月销量变化：自身 <strong>'+E(signed(b.growth))+'</strong> · 固定竞品 '+E(signed(b.peerGrowth))+'（'+b.fixedCount+'个）</p><p>'+E(b.relative>0?"快于样本 "+fmt(b.relative)+" 个百分点":b.relative<0?"慢于样本 "+fmt(-b.relative)+" 个百分点":"与样本增速相同")+'</p>':''):'<div class="eo-sales-bench-title"><strong>市场表现待判定</strong><span>'+E((b.valid||0)+'/'+(b.total||0)+' 个')+'</span></div><p>'+E(b.note||"同口径市场销量数据待获取")+'</p>';
  return '<article class="eo-tile" id="eo-sales-performance"><div class="eo-tile-head"><h4>销量表现</h4><a href="'+E(marketHref)+'">竞品月销量 ↗</a></div>'+(notice?'<p class="eo-refresh-notice" role="status">'+E(notice)+'</p>':"")+'<div class="eo-sales-head"><strong class="eo-sales-state '+E(trend.tone)+'">'+E(trend.label)+'</strong><span class="eo-sales-change '+E(trend.tone)+'">'+E(delta!==null?signed(delta):"")+'</span></div><p>近30天与前30天 · 领星实际销量</p>'+chart+(weekly?'<p>近7天 '+fmt(weekly.current)+' 件 · 对前7天 '+E(weekly.delta===null?(weekly.previous===0&&weekly.current>0?"从零出单":"无可计算增幅"):signed(weekly.delta))+'</p>':'')+'<details class="eo-sales-basis"><summary>查看趋势依据</summary>'+points.filter(x=>x.p).map(x=>'<p>'+E(x.label+'：'+x.p.window.start+' 至 '+x.p.window.end+' · '+fmt(x.p.value)+' 件'+(x.p.derived?'（近90天减去最近两段30天）':''))+'</p>').join("")+'<p>相邻30天变化≥15%为明显增长、≤−15%为明显下滑，其余相对平稳；仅表示销量变化，不判断生命周期或盈利。</p></details><div class="eo-sales-market"><small>'+E((b.month||"最近完整月")+' · SIF 直接竞品估算对比')+'</small>'+comparison+(rank?'<p>覆盖 '+b.valid+'/'+b.total+' 个 · 样本排名，非全市场</p><details class="eo-sales-basis"><summary>市场判断标准</summary><p>同月同来源的直接竞品至少5个、覆盖≥80%；按（低于自身的竞品数量＋并列数量×0.5）/有效竞品数，前25%领先、后25%落后，其余中游；使用 SIF 估算，不与领星实际销量混排。</p></details>':'')+'</div>'+update+marketUpdate+'</article>';
 }
+// Keep all market-share operations inside the current overview and retain
+// the selected ASIN and management period on return.
+function marketShareCard({benchmark,href,notice}){
+ const b=benchmark?.share||{},valid=Number.isFinite(b.share);
+ const pct=v=>Number.isFinite(v)?fmt(v)+"%":"—";
+ const pp=v=>Number.isFinite(v)?(v>0?"+":"")+fmt(v)+" 个百分点":"待补齐上月";
+ const direction=!Number.isFinite(b.change)?"份额趋势待判定":b.change>0?"份额提升":b.change<0?"份额下降":"份额持平";
+ const tone=b.change>0?"up":b.change<0?"down":"";
+ const rank=valid?"第"+b.rank+" / "+(b.valid+1)+"位"+(b.ties?"（并列）":""):"—";
+ const form='<div class="eo-update"><form method="post" data-market-loading action="'+E(href("/products/overview"))+'"><input type="hidden" name="action" value="update_child_market_share"><button type="submit">更新市场份额</button></form><small>SIF · 按需更新自身及直接竞品，预计最多41点/次</small></div>';
+ const history=valid?'<div class="eo-share-months">'+arr(b.points).map(p=>'<div><span>'+E(p.month)+'</span><strong>'+E(pct(p.share))+'</strong></div>').join("")+'</div>':"";
+ const breakdown=valid?'<div class="eo-share-bar" role="img" aria-label="'+E("自身 "+pct(b.share)+"，其他有效竞品 "+pct(100-b.share))+'"><span style="width:'+b.share.toFixed(5)+'%"></span></div><div class="eo-share-legend"><span>自身 '+E(pct(b.share))+'</span><span>其他 '+E(pct(100-b.share))+'</span></div><div class="eo-share-rank"><strong>'+E(b.label)+'</strong><span>'+E(rank)+'</span></div><p class="eo-share-direction '+tone+'">'+E(direction+' · '+pp(b.change))+'</p><p>头部份额 '+E(pct(b.leaderShare))+' · 有效竞品 '+E(b.valid+'/'+b.total)+'</p>':'<p>'+E(b.note||benchmark?.note||"市场份额数据待获取")+'</p><p>有效直接竞品 '+E((b.valid||0)+'/'+(b.total||0))+' · 占有水平待判定</p>';
+ return '<article class="eo-tile" id="eo-market-share"><div class="eo-tile-head"><h4>市场份额</h4></div>'+(notice?'<p class="eo-refresh-notice" role="status">'+E(notice)+'</p>':"")+'<div class="eo-value'+(!valid?' missing':'')+'">'+E(valid?pct(b.share):"待获取")+'</div><p>'+E((b.month||benchmark?.month||"最近完整月")+" · SIF预估 · 监控样本")+'</p>'+breakdown+'<details class="eo-sales-basis"><summary>查看详情</summary>'+(valid?'<p>自身预估 '+E(fmt(b.own))+' 件 · 有效样本合计 '+E(fmt(b.sampleUnits))+' 件（含自身）</p><p>上月份额 '+E(pct(b.previous))+' · 近12个月（固定 '+b.valid+' 个直接竞品）</p>'+history:'')+'<p>月销量预估：自身 ÷（自身＋有效直接竞品），仅为监控样本份额，非 Amazon 全市场份额。至少5个竞品且覆盖80%；前25%为头部，后25%为尾部，其余中游。历史仅在固定样本齐全且分母大于0时计算，不补零。排除自身父子体、重复及父子重叠样本。</p></details>'+form+'</article>';
+}
 const money=v=>v&&v.currency?fmt(v.value)+" "+v.currency:"";
 const profitLabel=v=>v?.field==="net_profit"?"净利润":v?.field==="gross_profit"?"毛利润":"已映射利润口径";
 const periodText=p=>p?.window?.start&&p?.window?.end?p.window.start+" 至 "+p.window.end:"未取得所选经营区间";
@@ -228,7 +242,6 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
  const busy=data=>!!(data?.run?.active||Object.values(data?.refreshes||{}).some(r=>r.active));
  const productUpdate=(kind="performance",anchor="eo-child")=>manualUpdate(href,"update_child_"+kind,anchor,kind==="traffic"?"SIF":"领星 · 经营数据",busy(basis.product),basis.product?.refreshes?.[kind]);
  const listingUpdate=()=>manualUpdate(href,"update_child_listing","eo-child","领星 Listing");
- const shareUpdate=(period)=>manualLink(href("/products/market",{m4_panel:"data",...(period?{period_mode:"custom",ps:period.start,pe:period.end}:{})})+"#m4-drawer"); 
  const childCard=(title,value,note,link,update,label="查看详情")=>card(title,value,note,link,label,"",update);
 
  let parentPanel="";
@@ -243,10 +256,6 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
  const data=arr(basis.product?.rows).find(d=>d.asin===product.asin),selection=seriesPeriod(basis.product,requestedSeriesDays),range=selection.window;
  const found=selectedPerf(data,selection.days),perf=selection.comparable&&found?.window?.start===range.start&&found?.window?.end===range.end?found:null;
  const units=verifiedValue(perf,"units"),revenue=verifiedValue(perf,"revenue"),spend=verifiedValue(perf,"ad_spend"),profit=verifiedValue(perf,"profit");
- const sharePeriod=normalizePeriod(new URLSearchParams({period_mode:"custom",ps:range.start,pe:range.end}));
- const share=childSampleShare({market,product,perf,period:sharePeriod,hasParent});
- const shareValue=share.status==="ok"&&Number.isFinite(share.share_pct)?fmt(share.share_pct)+"%":"";
- const shareUrl=href("/products/market",{period_mode:"custom",ps:range.start,pe:range.end});
  const note="当前 ASIN · 所选周期 · 已核实口径";
  const missing="当前 ASIN 该周期数据待获取";
  const choices='<nav class="eo-series-choices" aria-label="当前ASIN经营汇总时间范围">'+SERIES_DAYS.map(days=>'<a '+(days===selection.days?'aria-current="page" ':'')+'href="'+E(href("/products/overview",{series_days:days}))+'#eo-series">近'+days+'天</a>').join("")+'</nav>';
@@ -261,12 +270,13 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
  const ads=await childMetrics(db,owner,scope);
  const ad=ads.ad,role=basis.role?.role!=="待判定"?basis.role?.role:null;
  const adUpdate=manualLink(href("/products/keywords-ads",{m5_panel:"ad_data",dtab:"metrics"})+"#m5-drawer");
+ const benchmark=await loadSalesBenchmark({db,owner,scope,product,member:basis.product?.members?.[0],competitors:market.competitors,now:benchmarkNow}).catch(()=>({note:"市场对比数据读取异常，请重试"}));
  const comp=group("产品竞争力",
   childCard("产品差异化","","自身及竞品 Listing 专项分析待接入",null,pendingUpdate("Listing 专项待接入"))+
-  childCard("市场份额",shareValue,share.note,shareUrl,hasParent?manualLink(shareUrl,"更新竞品数据依据"):shareUpdate(range))+
+  marketShareCard({benchmark,href,notice:updateTarget==="share"?updateNotice:""})+
   childCard("价格竞争力",price,"自身 Listing 快照价格 · 竞品对比尚需同币种及同价格类型",href("/products/price-profit"),listingUpdate())+
   childCard("评论与口碑",feedback,feedback?"领星 Listing 评分与评论数；评论明细待接入":Number.isFinite(star?.mean)?"领星评论明细待获取；SIF评分参考 "+fmt(star.mean)+" / 5":"领星评论数据待获取",null,listingUpdate()));
- const benchmark=await loadSalesBenchmark({db,owner,scope,product,member:basis.product?.members?.[0],competitors:market.competitors,now:benchmarkNow}).catch(()=>({note:"市场对比数据读取异常，请重试"}));
+
  const marketUpdate='<div class="eo-update"><form method="post" data-market-loading action="'+E(href("/products/overview"))+'"><input type="hidden" name="action" value="update_child_sales_benchmark"><button type="submit">更新市场对比</button></form><small>SIF · 自身预估约1点</small></div>';
  const own=group("产品自身经营",
   salesPerformanceCard({trend:salesPerformance(data),benchmark,update:productUpdate(),marketUpdate,marketHref:href("/products/overview")+"#eo-market",notice:updateTarget==="sales"?updateNotice:""})+

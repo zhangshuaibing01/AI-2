@@ -2625,7 +2625,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     const data = Object.fromEntries(params);
     if (view.active[0] === "overview") {
       const action=data.action||"";
-      const valid=["annual_market_keywords","annual_market_sales","annual_market_competition","update_parent_performance","update_child_performance","update_child_traffic","update_child_listing","refresh_child_performance","refresh_child_traffic","update_child_sales_benchmark"];
+      const valid=["annual_market_keywords","annual_market_sales","annual_market_competition","update_parent_performance","update_child_performance","update_child_traffic","update_child_listing","refresh_child_performance","refresh_child_traffic","update_child_sales_benchmark","update_child_market_share"];
       if(!valid.includes(action))return reply("请求无效",400);
       const basis=await loadP02OverviewBasis(db,owner,planScope,selected);
       if(basis?.unavailable)return reply("经营数据读取异常，请刷新重试",503);
@@ -2650,7 +2650,15 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       if(parent?!basis.parentAsin||!basis.parent?.members?.length:basis.parentSelected||!basis.product?.members?.length)return reply("当前分析对象不匹配",403);
       let notice;
       try{
-        if(action==="update_child_sales_benchmark"){
+        if(action==="update_child_market_share"){
+          const member=basis.product.members[0];
+          const ownNotice=await refreshSelfSalesBenchmark({db,owner,scope:planScope,member,master});
+          // Reload the admission before any further paid provider reads.
+          const verified=await loadP02OverviewBasis(db,owner,planScope,selected);
+          const current=verified?.product?.members?.[0];
+          const peerNotice=current?.id===member.id&&current?.generation===member.generation?await refreshAnnualMarket({db,owner,scope:planScope,product:selected,master,kind:"sales",shareMember:current}):"授权已变化，停止竞品更新。";
+          notice="自身："+ownNotice+" 竞品："+peerNotice;
+        }else if(action==="update_child_sales_benchmark"){
           notice=await refreshSelfSalesBenchmark({db,owner,scope:planScope,member:basis.product.members[0],master});
         }else if(action==="update_child_listing"){
           const result=await refreshMcpProfile({db,owner,master,scope:planScope,listingOnly:true});
@@ -2671,7 +2679,8 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
         }
       }catch{notice="本次数据更新失败，已保留原有资料，请重试。"}
       const toSummary=action.endsWith("_performance")&&data.update_anchor==="eo-series";
-      return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:notice,update_target:toSummary?"series":action==="update_child_sales_benchmark"?"sales":"child"})+(toSummary?"#eo-series":action==="update_child_sales_benchmark"?"#eo-sales-performance":"#eo-child"));
+      const target=toSummary?"series":action==="update_child_market_share"?"share":action==="update_child_sales_benchmark"?"sales":"child";
+      return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:notice,update_target:target})+({series:"#eo-series",share:"#eo-market-share",sales:"#eo-sales-performance",child:"#eo-child"}[target]));
     }
     if (view.active[0] === "keyword-library") {
       const result=await handleParentKeywordAction({db,owner,scope:planScope,product:selected,master,form:params});
