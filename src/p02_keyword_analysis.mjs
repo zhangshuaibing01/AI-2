@@ -139,7 +139,7 @@ export async function refreshKeywordAnalysis(db,owner,{admission,sku,start,end,c
  const key=[owner,a.id,a.generation,start,end],result={scope,product:{storeId:a.store_id,asin:a.asin,sku},days,more:false,runId:""},prev=await one(db,"SELECT * FROM p02_keyword_analysis_runs WHERE "+keyFields,...key);
  if(continuation&&(!prev||prev.run_id!==continuation||prev.finished))return result;
  const newRun=!continuation,runId=newRun?crypto.randomUUID():continuation,lease=crypto.randomUUID(),attempted=new Set(newRun?[]:parse(prev.attempted_json,[]));
- let membershipAttempts=newRun?0:prev.membership_attempts,diagnostics=newRun?{}:parse(prev.diagnostics_json,{}),note="",more=false;
+ let membershipAttempts=newRun?0:prev.membership_attempts,diagnostics=newRun?{}:parse(prev.diagnostics_json,{}),note="",more=false,lightweight=false;
  const claim=await run(db,`INSERT INTO p02_keyword_analysis_runs(owner_id,admission_id,generation,start_date,end_date,run_id,lease_token,lease_until) VALUES(?,?,?,?,?,?,?,unixepoch()+120) ON CONFLICT(owner_id,admission_id,generation,start_date,end_date) DO UPDATE SET run_id=excluded.run_id,attempted_json=?,membership_attempts=?,diagnostics_json=?,finished=0,lease_token=excluded.lease_token,lease_until=excluded.lease_until WHERE p02_keyword_analysis_runs.lease_until<=unixepoch()`,...key,runId,lease,JSON.stringify([...attempted]),membershipAttempts,JSON.stringify(diagnostics));
  if(!claim.meta?.changes)return result;
  const authorized=async()=>{const c=await selectedAdmission(db,owner,scope);return c?.id===a.id&&c.generation===a.generation};
@@ -151,11 +151,11 @@ export async function refreshKeywordAnalysis(db,owner,{admission,sku,start,end,c
   // A separate request phase avoids overloading a Worker with ad ownership and keyword-report calls.
   const own=await loadP02Conversion(db,owner,scope,window).catch(()=>({})),refs=keywordReference(own);
   if(!attempted.has("__reference__")&&(!Number.isFinite(refs.acos)||!Number.isFinite(refs.cpa))&&!own.active){
-   attempted.add("__reference__");
+   lightweight=true;attempted.add("__reference__");
    await refreshP02Conversion(db,owner,{admission,sku,start,end,includeMarket:false},master,{open,now});
    more=true;note="已请求当前周期自身广告效率参考，继续核实关键词数据。";
   }else if(!queue.length&&missing&&membershipAttempts<6){
-   const before=available.length;
+   lightweight=true;const before=available.length;
    await refreshAdCampaigns(db,owner,{admission,sku,start,end},master,{open,now,detailLimit:6});
    membershipAttempts++;
    ad=await loadAdCampaigns(db,owner,scope,window);available=eligibleKeywordCampaigns(ad,at);
@@ -210,7 +210,7 @@ export async function refreshKeywordAnalysis(db,owner,{admission,sku,start,end,c
  if(await authorized()){
   await run(db,"UPDATE p02_keyword_analysis_runs SET attempted_json=?,diagnostics_json=?,membership_attempts=?,note=?,updated_at=unixepoch(),finished=?,lease_token='',lease_until=0 WHERE "+keyFields+" AND lease_token=? AND run_id=?",JSON.stringify([...attempted]),JSON.stringify(diagnostics),membershipAttempts,note,more?0:1,...key,lease,runId);
  }
- return {...result,more,runId};
+ return {...result,more,runId,lightweight,note};
 }
 export function keywordAnalysisCard({data={},reference={},sku="",asin="",window=data.window,marketYear=""}={}){
  const curr=data.entries||{},fmt=v=>Number.isFinite(v)?v.toLocaleString("zh-CN",{maximumFractionDigits:2}):"—",pct=v=>Number.isFinite(v)?(v*100).toFixed(1)+"%":"—";

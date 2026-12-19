@@ -3070,8 +3070,14 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
           if(btn){btn.disabled=true;btn.textContent="正在分析…";}if(note){note.hidden=false;note.textContent="第 "+(round+1)+" 批：核实广告归属并读取关键词与搜索词，请稍候。";}
           var res=await fetch(action,{method:"POST",body,headers:{Accept:"application/json"},credentials:"same-origin",cache:"no-store",redirect:"error"});
           if(!res.ok)throw Error("request");
-          var data=await res.json(),next=data.html&&new DOMParser().parseFromString(data.html,"text/html").getElementById("eo-keyword-analysis");
+          var data=await res.json();
           if(leaving)return;
+          if(data.lightweight){
+            var m=card.querySelector("[data-kw-note]");if(m){m.hidden=false;m.textContent=data.note||"已核验归属，正在继续读取…";}
+            if(data.more&&data.runId){body.set("continuation",data.runId);continue;}
+            location.hash="eo-keyword-analysis";location.reload();return;
+          }
+          var next=data.html&&new DOMParser().parseFromString(data.html,"text/html").getElementById("eo-keyword-analysis");
           if(next){card.replaceWith(next);card=next;}else throw Error("display");
           if(!data.more||!data.runId)break;
           body.set("continuation",data.runId);
@@ -3777,6 +3783,9 @@ async function handle(request, db, master, browser, searchKey="", ctx) {
       const r=await refreshKeywordAnalysis(db,session.admin_id,{admission:f.get("admission"),sku,start:f.get("start"),end:f.get("end"),continuation:f.get("continuation")||""},master);
       if(!r)return reply("商品授权或统计周期已变化，请重新选择。",404);
       if(request.headers.get("Accept")?.includes("application/json")){
+        // Membership and reference preflight can use most Worker subrequests.
+        // The client continues with a new request; avoid another DB/HTML read in this invocation.
+        if(r.lightweight)return new Response(JSON.stringify({lightweight:true,note:r.note,more:r.more,runId:r.runId}),{headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
         const w={start:f.get("start"),end:f.get("end")};
         const [data,conversion]=await Promise.all([loadKeywordAnalysis(db,session.admin_id,r.scope,w).catch(()=>({note:"读取结果异常，请刷新页面。"})),loadP02Conversion(db,session.admin_id,r.scope,w).catch(()=>({}))]);
         return new Response(JSON.stringify({html:keywordAnalysisCard({data,reference:keywordReference(conversion),sku,asin:r.product.asin,window:w,marketYear:year}),more:r.more,runId:r.runId}),{headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
