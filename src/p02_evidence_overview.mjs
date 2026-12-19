@@ -159,7 +159,6 @@ function keywordRankCard({data,href,notice}){
 }
 const money=v=>v&&v.currency?fmt(v.value)+" "+v.currency:"";
 const profitLabel=v=>v?.field==="net_profit"?"净利润":v?.field==="gross_profit"?"毛利润":"已映射利润口径";
-const periodText=p=>p?.window?.start&&p?.window?.end?p.window.start+" 至 "+p.window.end:"未取得所选经营区间";
 const scopeWhere="owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=?";
 function marketConversionComparison(m,c,window){
  if(!m||!Number.isFinite(m.rate))return '<section class="eo-cvr-market"><h5>市场转化率对比</h5><p>'+E(m?.note||(m?.total?"已录入 "+m.total+" 个关键词，尚无同一统计周且可核实的市场点击转化率及点击量。":"尚无可比较的市场关键词数据。"))+'</p>'+(m?.keywordHref?'<a href="'+E(m.keywordHref)+'">前往关键词库更新市场数据 ↗</a>':'')+'</section>';
@@ -460,7 +459,6 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
   keywordRankCard({data:keywordRanks,href,notice:updateTarget==="ranks"?updateNotice:""})+
   conversionCard({data:conversion,sku:scope.sku,window:range,marketYear})+
   advertisingPerformanceCard({data:conversion,sku:scope.sku,window:range,marketYear})+
-  childCard("盈利能力",money(profit),profit?periodText(perf)+" · "+profitLabel(profit):"利润口径待验证，不估算为净利润",href("/products/price-profit"),productUpdate())+
   inventoryHealthCard({health:inventoryHealth,href,notice:updateTarget==="inventory"?updateNotice:""})+
   childCard("产品差异化","","自身及竞品 Listing 专项分析待接入",null,pendingUpdate("Listing 专项待接入"))+
   childCard("价格竞争力",price,"自身 Listing 快照价格 · 竞品对比尚需同币种及同价格类型",href("/products/price-profit"),listingUpdate())+

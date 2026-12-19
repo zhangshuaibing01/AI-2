@@ -260,7 +260,7 @@ test("P02 business evidence overview separates parent environmental data and str
  assert.equal((child.match(/<h4>市场份额<\/h4>/g)||[]).length,1);
  assert.doesNotMatch(childPanel,/<h3>产品竞争力<\/h3>/);
  const ownPanel=childPanel.slice(summaryEnd);
- for(const name of ["销量表现","市场份额","关键词排名","流量结构","转化能力","广告表现","盈利能力","库存健康","产品差异化","价格竞争力","评论与口碑"]){
+ for(const name of ["销量表现","市场份额","关键词排名","流量结构","转化能力","广告表现","库存健康","产品差异化","价格竞争力","评论与口碑"]){
   assert.equal((ownPanel.match(new RegExp("<h4>"+name+"</h4>","g"))||[]).length,1,name);
  }
  assert.match(childPanel,/class="eo-group eo-own"><h3>产品自身经营<\/h3><div class="eo-grid"><article class="eo-tile" id="eo-sales-performance"/);
@@ -268,7 +268,9 @@ test("P02 business evidence overview separates parent environmental data and str
  const salesTile=ownPanel.slice(ownPanel.indexOf('id="eo-sales-performance"'),ownPanel.indexOf("</article>"));
  assert.doesNotMatch(salesTile,/竞品月销量|竞品销量对比|市场判断标准|更新市场对比|SIF|市场份额/);
  assert.match(salesTile,/更新曲线|查看趋势依据/);
- assert.equal((childPanel.slice(summaryEnd).match(/class="eo-tile(?:\s[^"]*)?"/g)||[]).length,11);
+ assert.equal((childPanel.slice(summaryEnd).match(/class="eo-tile(?:\s[^"]*)?"/g)||[]).length,10);
+ assert.doesNotMatch(ownPanel,/<h4>盈利能力<\/h4>/);
+ assert.match(summaryPanel,/<h4>利润<\/h4>/);
  assert.match(summaryPanel,/子ASIN经营汇总/);
  assert.match(summaryPanel,/33 件/);
  assert.doesNotMatch(child,/77 件|110 件|系列经营汇总/);
