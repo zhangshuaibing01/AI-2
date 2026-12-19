@@ -597,7 +597,7 @@ function analysisToggle(r,admissionId,mode,returnTo){
 function reportBlock(rep){
  return '<dl class="p02-doc-kv"><dt>生命周期</dt><dd>'+E(rep.stage||"待判定")+(rep.stageCandidate?'（候选 '+E(rep.stageCandidate)+'）':'')+'</dd><dt>经营状态</dt><dd>'+E(rep.state||"待判定")+(rep.stateCandidate?'（候选 '+E(rep.stateCandidate)+'）':'')+'</dd><dt>运营方向</dt><dd>'+E(rep.direction||"暂不判定")+(rep.directionCandidate?'（候选 '+E(rep.directionCandidate)+'）':'')+'</dd></dl><p>'+E(rep.reason||"")+'</p>'+array(rep.causes).map(x=>'<p>原因：'+E(x)+'</p>').join("")+array(rep.next).map(x=>'<p>建议：'+E(x)+'</p>').join("")+array(rep.nextCandidate).map(x=>'<p>候选建议（待验证）：'+E(x)+'</p>').join("")+(rep.trend30?'<p>三段30天销量（从远到近）：'+E(rep.trend30.units.join(' → '))+'；两次环比 '+E(rep.trend30.changesPct.map(v=>v===null?'基数为0':v+'%').join(' / '))+'。'+(rep.trend30.unitsBothUp15?'两次销量增幅均达到15%试行门槛，仍需核实排名和异常。':'尚未满足连续两次销量增幅≥15%的试行成长条件。')+'</p>':'')+(rep.assessmentStatus==='provisional'?'<p class="field-note">分析已执行完成。候选判断须结合待补证据复核，不能自动触发运营操作。</p>':'')+(rep.gaps?.length?'<details><summary>数据与知识缺口</summary>'+array(rep.gaps).map(x=>'<p>'+E(x)+'</p>').join("")+'</details>':'')+(rep.knowledgeRefs?.length?'<p>知识依据 '+array(rep.knowledgeRefs).map(x=>'<a href="/knowledge/manage?knowledge_no=K'+String(x.number??x).padStart(6,"0")+'">K'+String(x.number??x).padStart(6,"0")+(x.version?' V'+E(x.version):'')+'</a>').join(" · ")+'</p>':'');
 }
-async function selectedAdmission(db,owner,q){
+export async function selectedAdmission(db,owner,q){
  // Admission is one per verified ASIN identity, not one per SKU. profile_key points
  // to the first archive created at admission and may reference a deleted SKU.
  // A selected SKU must belong to this exact discovery (source/store/ASIN/owner).
