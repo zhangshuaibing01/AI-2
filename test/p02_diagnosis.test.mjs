@@ -825,6 +825,7 @@ test("Conversion refresh is scoped, compares adjacent periods, preserves snapsho
  const refresh=()=>refreshP02Conversion(db,1,request,key,{open,now:new Date("2026-12-19T12:00:00Z")});
  assert.equal((await loadP02Conversion(db,1,scope,window)).admissionId,"a1");
  const a=await refresh();assert.equal(a.data.current.cvr,.12);assert.equal(a.data.previous.cvr,.09);assert.equal(advertisingMetrics(a.data.current).acos,.41);assert.deepEqual(calls.map(x=>[x.start_date,x.end_date]),[["2026-12-11","2026-12-17"],["2026-12-04","2026-12-10"]]);
+ const before=calls.length,cached=await refreshP02Conversion(db,1,{...request,includeMarket:false},key,{open,now:new Date("2026-12-19T12:00:00Z"),force:false});assert.equal(cached.data.current.cvr,.12);assert.equal(calls.length,before);assert.equal(cached.data.currentAt,a.data.currentAt);
  fail=true;const b=await refresh();assert.equal(b.data.current.cvr,.12);assert.equal(advertisingMetrics(b.data.current).acos,.41);assert.match(b.data.note,/保留/);
  assert.equal((await loadP02Conversion(db,2,scope,window)).admissionId,undefined);
  sql.exec("UPDATE ic_product_admissions SET ops_enabled=0 WHERE id='a1'");assert.equal(await refresh(),null);assert.equal((await loadP02Conversion(db,1,scope,window)).admissionId,undefined);sql.close();

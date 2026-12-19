@@ -886,7 +886,7 @@ export function periodOperatingValues(payload,store,asin,window,conversion,verif
  if(usd&&profit&&["gross_profit","net_profit"].includes(profit.field)&&verified.some(x=>x.metric_id===(profit.field==="net_profit"?"profit.net_profit":"profit.gross_profit")&&x.field_path===profit.field&&/^store\/asin(?:\/|$)/.test(x.grain)&&(!x.currency||x.currency==="USD")))out.profit={...profit,verified:true,currency:"USD",unit:"币种"};
  return out;
 }
-export async function refreshP02Conversion(db,owner,{admission,sku,start,end,includeMarket=true},master,{open=icMcpOpen,now=new Date()}={}){
+export async function refreshP02Conversion(db,owner,{admission,sku,start,end,includeMarket=true},master,{open=icMcpOpen,now=new Date(),force=true}={}){
  const window={start,end},days=dailyDates(window).length;
  if(!conversionDates(window)||end>perfWindows(now)[0].end||typeof admission!=="string"||!admission||admission.length>160||typeof sku!=="string"||sku.length>300)return null;
  const row=await one(db,"SELECT * FROM ic_product_admissions WHERE owner_id=? AND id=?",owner,admission);
@@ -896,6 +896,10 @@ export async function refreshP02Conversion(db,owner,{admission,sku,start,end,inc
  const result=async()=>({scope,product:{storeId:a.store_id,asin:a.asin,sku},days,data:await loadP02Conversion(db,owner,scope,window)});
  const conn=await one(db,"SELECT * FROM ic_connections WHERE owner_id=? AND id=? AND source_type='lingxing_mcp' AND config_status='enabled' AND auth_status='valid' AND conn_status<>'error'",owner,a.connection_id);
  if(!conn){const r=await result();r.data.note="当前商品没有有效的领星 MCP 数据源。";return r}
+ if(!force&&!includeMarket){
+  const cached=await result();
+  if(cached.data.currentAt&&cached.data.priorAt&&Object.keys(cached.data.current||{}).length&&Object.keys(cached.data.previous||{}).length){cached.data.note="已读取数据库中所选周期及对照周期数据；点击更新可重新获取。";return cached}
+ }
  const token=crypto.randomUUID(),key=[owner,a.id,a.generation,start,end];
  const claim=await run(db,"INSERT INTO p02_conversion_snapshots(owner_id,admission_id,generation,start_date,end_date,lease_token,lease_until) VALUES(?,?,?,?,?,?,unixepoch()+90) ON CONFLICT(owner_id,admission_id,generation,start_date,end_date) DO UPDATE SET lease_token=excluded.lease_token,lease_until=excluded.lease_until WHERE p02_conversion_snapshots.lease_until<=unixepoch()",...key,token);
  if(!claim.meta?.changes)return result();

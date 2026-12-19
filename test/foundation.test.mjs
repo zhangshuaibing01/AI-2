@@ -42,6 +42,7 @@ db.exec(readFileSync(new URL('../migrations/0034_p05_parent_keyword_snapshot.sql
 db.exec(readFileSync(new URL('../migrations/0035_w05_profile_mcp.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0036_p05_keyword_history.sql', import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('../migrations/0041_apify_listing_batches.sql', import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('../migrations/0048_mcp_persistence.sql', import.meta.url),'utf8'));
 const DB={prepare(sql){return {bind(...args){const s=db.prepare(sql);return {all(){return {results:s.all(...args)}},run(){return {meta:s.run(...args)}},first(){return s.get(...args)}}}}},batch(stmts){return stmts.map(s=>s.run())}};
 const origin='https://ai-2.sorilo-uk.com';
 const master=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -268,6 +269,10 @@ try {
   assert.equal(saved.tool_count,1);
   assert.ok(!saved.encrypted_config.includes(fields.key));
   assert.match(await (await req('/integrations',null,cookie)).text(),/接口测试/);
+  // Test grants must belong to the actual verified source, as production grants do.
+  const verifiedFixtureConnection=db.prepare("SELECT id,remark_name FROM ic_connections WHERE owner_id=1 AND remark_name=? AND source_type='lingxing_mcp'").get(fields.name);
+  assert.ok(verifiedFixtureConnection);
+  db.prepare("UPDATE ic_product_admissions SET connection_id=?,connection_name=? WHERE owner_id=1 AND id LIKE 'workspace-fixture-%'").run(verifiedFixtureConnection.id,verifiedFixtureConnection.remark_name);
   {
     const scopeFetch=globalThis.fetch;
     let calls=0;
@@ -309,7 +314,9 @@ try {
       assert.match(cookies,/ai2_customer=10875965/);
       assert.match(cookies,/ai2_store=11846/);
       const scopedCookie=cookie+'; ai2_customer=10875965; ai2_store=11846';
+      const callsBeforePage=calls;
       const productPage=await (await req('/products/overview?store=11846&asin=B012345678&sku=sku-b',null,scopedCookie)).text();
+      assert.equal(calls,callsBeforePage,'opening product page reuses D1 catalog');
       assert.match(productPage,/店铺乙商品/);
       assert.doesNotMatch(productPage,/店铺甲商品/);
       assert.equal((await req('/products/overview?store=6366&asin=B012345678&sku=sku-a',null,scopedCookie)).status,403);

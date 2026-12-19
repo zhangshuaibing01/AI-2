@@ -22,6 +22,8 @@ AI-2 是独立的新线上软件项目，以本仓十二页设计作为开发基
 
 完整阶段表与顺序约束见 [开发方向、交付与验收第3节](00_PROJECT/03_IMPLEMENTATION_AND_ACCEPTANCE.md#3-总体建设顺序用户确认的总纲)。
 
+全局数据持久化与 MCP 额度管理（用户最新要求）：[数据存储规范及实施记录](00_PROJECT/STAGES/P00_MCP_DATA_PERSISTENCE.md)。
+
 当前 P00 阶段规划：[软件公共基础建设（七项必建及最低验收）](00_PROJECT/STAGES/P00_FOUNDATION.md)。先让独立软件真实运行，再逐步完善各页业务功能。
 
 P01 阶段入口：[运营工作台详细建设规划](00_PROJECT/STAGES/P01_WORKSPACE.md)，完整详细规范保存在 [第01页 home-spec.md](00_PROJECT/STAGES/P01_WORKSPACE/home-spec.md)。

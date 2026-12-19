@@ -1,3 +1,4 @@
+import {catalogHash,loadCatalogSnapshot} from "./mcp_catalog_store.mjs";
 import {loadKeywordAnalysis,refreshKeywordAnalysis,keywordReference,keywordAnalysisCard} from "./p02_keyword_analysis.mjs";
 import {loadPeriodTraffic,refreshPeriodTraffic} from "./p02_period_traffic.mjs";
 import {loadAdCampaigns,refreshAdCampaigns} from "./p02_ad_campaigns.mjs";
@@ -1475,7 +1476,6 @@ async function encryptConfig(master,context,value) {
   return base64(iv)+"."+base64(encrypted);
 }
 
-const scopeCache = new Map();
 const readCookie = (request, name) => {
   for (const part of (request.headers.get("Cookie") || "").split(";")) {
     const index = part.indexOf("=");
@@ -1496,7 +1496,11 @@ const scopeErrorText = code => ({
   rpc: "接口响应异常",
   tool: "数据能力调用失败",
   config: "连接配置无法读取",
-  empty: "未查询到负责人张帅兵的美国站链接"
+  empty: "未查询到负责人张帅兵的美国站链接",
+  partial: "本次目录返回不完整，保留已取得资料",
+  busy: "目录数据正在同步，未重复调用接口",
+  storage: "本地业务数据库读取或写入异常",
+  scope_changed: "产品授权已变化，请重新选择"
 }[code] || "数据能力同步失败");
 const formatUtcTime = seconds => {
   const date = new Date(Number(seconds) * 1000);
@@ -1594,51 +1598,47 @@ async function fetchLingxingScope(address, key, headerName) {
 }
 
 async function loadWorkspaceScope(stmt, owner, master, force = false) {
-  if (force) scopeCache.delete(owner);
-  // Check admission on every request, including cache hits on other Worker isolates.
-  const grants = (await stmt("SELECT store_id,asin,generation FROM ic_product_admissions WHERE owner_id=? AND customer_id=? AND ops_enabled=1 AND identity_verified=1 AND status NOT IN ('disabled','blocked','auth_invalid') ORDER BY id",owner,"10875965").all()).results;
-  const grantKey = JSON.stringify(grants);
-  const cached = scopeCache.get(owner);
-  if (!force && cached && cached.grantKey===grantKey && Date.now() - cached.at < 300000) return cached.data;
-  let mcpRows = (await stmt("SELECT name,tool_count,verified_at,encrypted_config FROM mcp_connections WHERE owner_id=? ORDER BY verified_at DESC,name", owner).all()).results;
-  try {
-    const inactive = (await stmt("SELECT remark_name FROM ic_connections WHERE owner_id=? AND source_type='lingxing_mcp' AND config_status IN ('paused','revoked','draft')", owner).all()).results;
-    if (inactive.length) { const blocked = new Set(inactive.map(row => row.remark_name)); mcpRows = mcpRows.filter(row => !blocked.has(row.name)); }
-  } catch {}
-  const modelRows = (await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC", owner).all()).results;
-  const publicMcp = mcpRows.map(({encrypted_config, ...row}) => row);
-  const checkedAt = Math.floor(Date.now() / 1000);
-  const base = {connected:false, customer:null, stores:[], totalListings:0, connectionName:"", verifiedAt:null, toolCount:0, checkedAt, mcpRows:publicMcp, modelRows, error:null};
-  if (!mcpRows.length) return base;
-  if (!master) return {...base, connected:true, error:"config"};
-  const ordered = [...mcpRows].sort((a, b) => (Number(/领星|lingxing|erp/i.test(b.name)) - Number(/领星|lingxing|erp/i.test(a.name))) || b.verified_at - a.verified_at);
-  let chosen = null;
-  let config = null;
-  for (const row of ordered) {
-    try {
-      const value = await decryptConfig(master, [owner, row.name], row.encrypted_config);
-      if (value && typeof value.address === "string" && typeof value.key === "string" && /(^|\.)lingxing\.com$/.test(new URL(value.address).hostname)) {
-        chosen = row;
-        config = value;
-        break;
+  // Always resolve the owner and live connection authorization before reading D1.
+  const activeSources=async()=> (await stmt("SELECT l.name,l.tool_count,l.verified_at,l.encrypted_config,c.id AS connection_id FROM mcp_connections l JOIN ic_connections c ON c.owner_id=l.owner_id AND c.remark_name=l.name AND c.source_type='lingxing_mcp' WHERE l.owner_id=? AND c.config_status='enabled' AND c.auth_status='valid' ORDER BY l.verified_at DESC,l.name",owner).all()).results||[];
+  const mcpRows=(await stmt("SELECT name,tool_count,verified_at FROM mcp_connections WHERE owner_id=? ORDER BY verified_at DESC,name",owner).all()).results||[];
+  const modelRows=(await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC",owner).all()).results||[];
+  const base={connected:false,customer:null,stores:[],products:[],totalListings:0,connectionName:"",verifiedAt:null,toolCount:0,checkedAt:null,mcpRows,modelRows,error:null};
+  if(!mcpRows.length)return base;
+  if(!master)return {...base,connected:true,error:"config"};
+  const ordered=(await activeSources()).sort((a,b)=>Number(/领星|lingxing|erp/i.test(b.name))-Number(/领星|lingxing|erp/i.test(a.name))||b.verified_at-a.verified_at);
+  let chosen=null,config=null;
+  for(const row of ordered){
+    try{
+      const value=await decryptConfig(master,[owner,row.name],row.encrypted_config);
+      if(value&&typeof value.address==="string"&&typeof value.key==="string"&&/(^|\.)lingxing\.com$/.test(new URL(value.address).hostname)){
+        chosen=row;config=value;break;
       }
-    } catch {}
+    }catch{}
   }
-  if (!config) return {...base, connected:true, error:"config"};
-  const info = {...base, connected:true, connectionName:chosen.name, verifiedAt:chosen.verified_at, toolCount:chosen.tool_count};
-  try {
-    const scope = await fetchLingxingScope(config.address, config.key, config.header_name);
-    const allowed = new Set(grants.map(row => `${row.store_id}|${row.asin}`));
-    scope.products = scope.products.filter(product => allowed.has(`${product.storeId}|${product.asin}`));
-    await attachProductProfiles(stmt, owner, scope.customer.id, scope.products);
-    const data = {...info, customer:scope.customer, stores:scope.stores, products:scope.products, productsIncomplete:scope.productsIncomplete, totalListings:scope.totalListings, error:scope.stores.length ? null : "empty"};
-    if (!data.error) scopeCache.set(owner, {grantKey,at:Date.now(), data});
-    return data;
-  } catch (error) {
-    scopeCache.delete(owner);
-    const code = ["auth","http","timeout","network","protocol","size","rpc","tool"].includes(error?.message) ? error.message : "tool";
-    return {...info, error:code};
-  }
+  if(!chosen)return {...base,connected:true,error:"config"};
+  const info={...base,connected:true,connectionName:chosen.name,verifiedAt:chosen.verified_at,toolCount:chosen.tool_count};
+  const readGrants=async()=> (await stmt("SELECT id,store_id,asin,generation FROM ic_product_admissions WHERE owner_id=? AND customer_id=? AND connection_id=? AND connection_name=? AND ops_enabled=1 AND identity_verified=1 AND external_accessible=1 AND status NOT IN ('disabled','blocked','auth_invalid') ORDER BY id",owner,"10875965",chosen.connection_id,chosen.name).all()).results||[];
+  const grants=await readGrants();
+  const grantHash=await catalogHash(JSON.stringify(grants));
+  const sourceHash=await catalogHash(JSON.stringify([chosen.connection_id,chosen.name,chosen.encrypted_config]));
+  const authorize=async()=>{
+    const rows=await activeSources();
+    return rows.some(r=>r.connection_id===chosen.connection_id&&r.name===chosen.name&&r.encrypted_config===chosen.encrypted_config)
+      && await catalogHash(JSON.stringify(await readGrants()))===grantHash;
+  };
+  try{
+    const stored=await loadCatalogSnapshot({stmt,owner,connectionName:chosen.name,sourceHash,grantHash,force,authorize,fetchCatalog:async()=>{
+      const scope=await fetchLingxingScope(config.address,config.key,config.header_name);
+      const allowed=new Set(grants.map(row=>row.store_id+"|"+row.asin));
+      scope.products=scope.products.filter(product=>allowed.has(product.storeId+"|"+product.asin));
+      return scope;
+    }});
+    if(!stored.data||!await authorize())return {...info,error:stored.error||"scope_changed"};
+    const data=stored.data;
+    // User-maintained profiles are read separately on each request, never cached.
+    await attachProductProfiles(stmt,owner,data.customer.id,data.products);
+    return {...info,...data,checkedAt:stored.checkedAt,error:stored.error};
+  }catch{return {...info,error:"storage"}}
 }
 
 function interfaceStatusMenu(data) {
@@ -1657,11 +1657,11 @@ function interfaceStatusMenu(data) {
     if (chosen) {
       capability = data.error ? `店铺范围同步失败：${scopeErrorText(data.error)}` : data.customer ? `美国站店铺 ${data.stores.length} 个 / 链接 ${data.totalListings} 条（负责人：张帅兵）` : "数据能力未验证";
     }
-    return `<div class="status-row"><strong>${escapeText(row.name)}</strong><span class="status-tag ${failed?"bad":"ok"}">${failed?"部分异常":"已验证"}</span><dl class="status-meta"><dt>工具数</dt><dd>${Number(row.tool_count) || 0} 个</dd><dt>最近验证</dt><dd>${formatUtcTime(row.verified_at)}</dd><dt>最近检测</dt><dd>${formatUtcTime(data.checkedAt)}</dd><dt>数据能力</dt><dd>${escapeText(capability)}</dd>${failed?`<dt>错误原因</dt><dd>${escapeText(scopeErrorText(data.error))}</dd>`:""}</dl></div>`;
+    return `<div class="status-row"><strong>${escapeText(row.name)}</strong><span class="status-tag ${failed?"bad":"ok"}">${failed?"部分异常":"已验证"}</span><dl class="status-meta"><dt>工具数</dt><dd>${Number(row.tool_count) || 0} 个</dd><dt>最近验证</dt><dd>${formatUtcTime(row.verified_at)}</dd><dt>数据获取时间</dt><dd>${formatUtcTime(data.checkedAt)}</dd><dt>数据能力</dt><dd>${escapeText(capability)}</dd>${failed?`<dt>错误原因</dt><dd>${escapeText(scopeErrorText(data.error))}</dd>`:""}</dl></div>`;
   }).join("") : `<div class="status-row"><strong>领星 ERP</strong><span class="status-tag warn">未配置</span><p>尚未连接领星 MCP。</p></div>`;
   const sifHtml = `<div class="status-row"><strong>SIF</strong><span class="status-tag warn">未接入</span><p>当前没有 SIF 数据接口配置。</p></div>`;
   const modelHtml = data.modelRows.length ? data.modelRows.map(row => `<div class="status-row"><strong>${escapeText(row.model)}</strong><span class="status-tag ok">已验证</span><dl class="status-meta"><dt>服务商</dt><dd>${escapeText(row.provider)}</dd><dt>数据能力</dt><dd>文本调用已验证</dd><dt>最近验证</dt><dd>${formatUtcTime(row.verified_at)}</dd></dl></div>`).join("") : `<div class="status-row"><strong>AI 模型服务</strong><span class="status-tag warn">未配置</span><p>尚未连接模型服务。</p></div>`;
-  return `<details class="status-menu"><summary class="status-pill status-${cls}" title="查看接口连接状态"><span class="status-dot" aria-hidden="true"></span>接口状态：${label}</summary><div class="status-popover"><h3>接口连接状态</h3>${mcpHtml}${sifHtml}${modelHtml}<p>连接成功不等于数据能力可用，以上状态依据实际验证结果。</p><div class="status-actions"><form method="post" action="/workspace/scope/sync"><input type="hidden" name="next" value="/workspace"><button type="submit">重新检测</button></form><a href="/integrations/connections">软件对接中心</a><a href="/ai/connections">AI 接入管理</a></div></div></details>`;
+  return `<details class="status-menu"><summary class="status-pill status-${cls}" title="查看接口连接状态"><span class="status-dot" aria-hidden="true"></span>接口状态：${label}</summary><div class="status-popover"><h3>接口连接状态</h3>${mcpHtml}${sifHtml}${modelHtml}<p>连接成功不等于数据能力可用，以上状态依据实际验证结果。</p><div class="status-actions"><form method="post" action="/workspace/scope/sync"><input type="hidden" name="next" value="/workspace"><button type="submit">更新领星产品目录</button></form><a href="/integrations/connections">软件对接中心</a><a href="/ai/connections">AI 接入管理</a></div></div></details>`;
 }
 
 function workspaceToolbar(data, selectedStore, currentPath, nonce) {
@@ -2208,7 +2208,7 @@ function renderProfileDrawer({scope, product, relatedProducts, profile, history,
       <dt>配送方式 / 上架日期</dt><dd>见上方领星 MCP 基础资料</dd>
       <dt>外部状态</dt><dd>${escapeText(product.statusText || "待核实")}</dd>
       <dt>来源</dt><dd>领星 MCP · ${escapeText(scope.connectionName)}（erp_listing，美国站，负责人张帅兵）</dd>
-      <dt>来源标识</dt><dd>Listing ID ${escapeText(product.listingId || "未提供")} · 最近检测 ${escapeText(formatUtcTime(scope.checkedAt))}</dd>
+      <dt>来源标识</dt><dd>Listing ID ${escapeText(product.listingId || "未提供")} · 数据获取 ${escapeText(formatUtcTime(scope.checkedAt))}</dd>
     </dl><p class="field-note">外部事实来自已验证来源；缺失字段如实标注，不补造。</p>`;
   } else if (activeTab === "costs") {
     body += renderArchiveCostPanel({bundle:costBundle,product,href:costHref,action:productHref(product,"/products/price-profit"),returnPath:basePath,priceHref:productHref(product,"/products/price-profit",{ptab:"profit",p6_panel:"cost"})+"#p6-drawer"});
@@ -2243,7 +2243,7 @@ function renderProfileDrawer({scope, product, relatedProducts, profile, history,
       <dt>外部系统商品 ID</dt><dd>领星 listing ID：${escapeText(product.listingId || "未提供")}；ASIN ${escapeText(product.asin)}；SKU ${escapeText(product.sku)}；FNSKU ${escapeText(product.fnsku || "待核实")}</dd>
       <dt>父子及 SKU 关系</dt><dd>类型：${escapeText(type.label)}；Parent ASIN：${escapeText(product.parentAsin || "待识别")}；同 ASIN 授权 SKU 数量：${(relatedProducts || []).filter(item => item.storeId === product.storeId && item.asin === product.asin).length}</dd>
       <dt>来源</dt><dd>领星 MCP · ${escapeText(scope.connectionName)} · erp_listing（负责人张帅兵，美国站）</dd>
-      <dt>最近核验</dt><dd>${escapeText(formatUtcTime(scope.checkedAt))}（本次目录读取）</dd>
+      <dt>最近核验</dt><dd>${escapeText(formatUtcTime(scope.checkedAt))}（领星数据实际获取时间）</dd>
       <dt>验证状态</dt><dd>${scope.productsIncomplete ? "本次目录读取不完整，仅显示已读取部分" : "本次目录读取完成"}</dd>
       <dt>冲突状态</dt><dd>当前仅有单一已验证外部来源（领星 Listing 快照），尚未执行跨来源身份冲突核验；不直接篡改外部身份。</dd>
     </dl><p><a href="/integrations/connections">前往 12 软件对接中心处理映射与核验</a></p>`;
@@ -2607,7 +2607,7 @@ function targetStatusText(target) {
 }
 
 async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,db,ctx) {
-  const scope = await loadWorkspaceScope(stmt, owner, master, true);
+  const scope = await loadWorkspaceScope(stmt, owner, master);
   const selectedStore = scope.customer ? (scope.stores.find(store => store.id === readCookie(request, "ai2_store")) || null) : null;
   const topbar = workspaceToolbar(scope, selectedStore, url.pathname, crypto.randomUUID());
   const products = selectedStore ? (scope.products || []).filter(product => product.storeId === selectedStore.id) : (scope.customer ? (scope.products || []) : []);
@@ -2673,13 +2673,13 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
         if(curveOnly)return out(await daily,"daily","#eo-sales-performance");
         // One exact-window Lingxing request supplies KPI, sales trend,
         // conversion and advertising totals. It never depends on AI execution.
-        const current=await refreshP02Conversion(db,owner,{...requestPeriod,includeMarket:false},master).catch(()=>null);
+        const current=await refreshP02Conversion(db,owner,{...requestPeriod,includeMarket:false},master,{force:!selecting}).catch(()=>null);
         const result=current?.data?.note||"本期经营接口尚未返回有效资料。";
         if(selecting){
           // Reuse recent exact-window campaign cache or read the selected window
           // in background. No advertising mutations are performed.
           const old=await loadAdCampaigns(db,owner,planScope,window).catch(()=>({}));
-          if(!old.fetchedAt||Date.now()/1000-old.fetchedAt>21600){
+          if(!old.fetchedAt){
             const work=refreshAdCampaigns(db,owner,requestPeriod,master,{detailLimit:2}).catch(()=>null);
             if(defer)defer(work);else await work;
           }
@@ -3211,7 +3211,7 @@ async function saveProductProfile(request, stmt, owner, master, url) {
     await stmt("INSERT INTO product_profiles(owner_id,customer_id,product_key,manual_name,tags,owner_name,positioning,updated_at) VALUES(?,?,?,?,?,?,?,unixepoch()) ON CONFLICT(owner_id,customer_id,product_key) DO UPDATE SET manual_name=excluded.manual_name,tags=excluded.tags,owner_name=excluded.owner_name,positioning=excluded.positioning,updated_at=unixepoch()",
       owner, customerId, ref, manualName, JSON.stringify(tagList), ownerName, positioning).run();
     for (const field of changed) await recordProductHistory(stmt, owner, customerId, ref, field, old[field], next[field], reason || "W05 产品档案人工维护", "W05 产品档案");
-    scopeCache.delete(owner);
+
   }
   return redirect(back({saved:"1"}));
 }
@@ -3470,7 +3470,7 @@ async function connectModel(request,stmt,owner,master) {
   const encrypted=await encryptConfig(master,[owner,"model",model],{key});
   const saved=await stmt("INSERT INTO model_connections(owner_id,model,provider,encrypted_config) VALUES(?,?,?,?) ON CONFLICT(owner_id,model) DO UPDATE SET encrypted_config=excluded.encrypted_config,verified_at=unixepoch() WHERE model_connections.provider=excluded.provider",owner,model,provider,encrypted).run();
   if (!saved.meta.changes) return fail("此模型 ID 已用于其他平台，请使用独立的方舟推理接入点 ID。");
-  scopeCache.delete(owner);
+
   return redirect("/ai/connections");
 }
 
@@ -3524,14 +3524,14 @@ async function handleIntegrationPost(request, stmt, owner, master, url, db) {
     if (!legacy.ok) {
       return renderIntegrationRoute(request, url, stmt, owner, master, db, legacy.error,"","",legacy.status||400);
     }
-    scopeCache.delete(owner);
+
     return redirect(legacy.redirect || "/integrations/connections");
   }
   if (!action) return reply("请求无效", 400);
   const modelRows = (await stmt("SELECT model,provider,verified_at FROM model_connections WHERE owner_id=? ORDER BY verified_at DESC", owner).all()).results;
   const scope = {modelRows};
   const result = await handleP12Action(db, owner, form, {master, modelRows, callModel:makeP03ModelCaller(stmt, owner, master, scope,"AI-P12-01")});
-  scopeCache.delete(owner);
+
   if (action === "admission_scope_batch") return jsonReply(result.bulk || {ok:false,success:0,failed:0,error:result.error||"批量操作失败"},result.ok?200:400);
   if (result.oneTimeToken) {
     return renderIntegrationRoute(request, url, stmt, owner, master, db, "", result.oneTimeToken, result.oneTimeMessage || "");
@@ -3556,7 +3556,7 @@ async function connectSource(request,stmt,owner,master) {
   catch(error) { return fail(error.message==="auth"?"认证失败，请检查密钥及账号权限。":"未能完成 MCP 握手或工具发现，请核对服务器地址和协议。"); }
   const sealed=await encryptConfig(master,[owner,name],{address:address.href,key});
   await stmt("INSERT INTO mcp_connections(owner_id,name,encrypted_config,tool_count) VALUES(?,?,?,?) ON CONFLICT(owner_id,name) DO UPDATE SET encrypted_config=excluded.encrypted_config,tool_count=excluded.tool_count,verified_at=unixepoch()",owner,name,sealed,count).run();
-  scopeCache.delete(owner);
+
   return redirect("/integrations/connections");
 }
 

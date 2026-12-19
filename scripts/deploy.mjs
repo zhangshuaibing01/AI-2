@@ -12,6 +12,7 @@ const metadata = {
 };
 const modules = [
   "worker.mjs",
+  "mcp_catalog_store.mjs",
   "profile_costs.mjs",
   "profile_mcp.mjs",
   "p02_diagnosis.mjs",
@@ -188,6 +189,10 @@ if(!periodTrafficMigration.ok||!(await periodTrafficMigration.json()).success)th
 const keywordAnalysisSql=await readFile("migrations/0047_p02_keyword_analysis.sql","utf8");
 const keywordAnalysisMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:keywordAnalysisSql})});
 if(!keywordAnalysisMigration.ok||!(await keywordAnalysisMigration.json()).success)throw Error("P02 keyword analysis migration failed");
+const persistenceSql=await readFile("migrations/0048_mcp_persistence.sql","utf8");
+const persistenceMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:persistenceSql})});
+if(!persistenceMigration.ok||!(await persistenceMigration.json()).success)throw Error("MCP persistence migration failed");
+console.log("MCP catalog persistence schema verified");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {
