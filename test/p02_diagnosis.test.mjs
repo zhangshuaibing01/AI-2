@@ -231,7 +231,7 @@ test("P02 summary route is registered and protected behind login",async()=>{
  sql.close();
 });
 
-import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod,childSampleShare,salesPerformance} from "../src/p02_evidence_overview.mjs";
+import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod,childSampleShare,salesPerformance,marketShareCard} from "../src/p02_evidence_overview.mjs";
 test("P02 business evidence overview separates parent environmental data and structure from the 11 child dimensions",async()=>{
  const {sql,db}=fixture();
  sql.exec("UPDATE ic_discovered_products SET parent_asin='B0PARENT01'");
@@ -258,7 +258,7 @@ test("P02 business evidence overview separates parent environmental data and str
  assert.equal((summaryPanel.match(/class="eo-tile"/g)||[]).length,4);
  assert.doesNotMatch(summaryPanel,/<h4>市场份额<\/h4>/);
  assert.equal((child.match(/<h4>市场份额<\/h4>/g)||[]).length,1);
- assert.equal((childPanel.slice(summaryEnd).match(/class="eo-tile"/g)||[]).length,11);
+ assert.equal((childPanel.slice(summaryEnd).match(/class="eo-tile(?:\s[^"]*)?"/g)||[]).length,11);
  assert.match(summaryPanel,/子ASIN经营汇总/);
  assert.match(summaryPanel,/33 件/);
  assert.doesNotMatch(child,/77 件|110 件|系列经营汇总/);
@@ -663,4 +663,31 @@ test("Lingxing MCP concurrent calls keep their own JSON-RPC response IDs",async(
   const p2=await client.call("action",{params:{start_date:"2026-12-12"}});
   releaseFirst();assert.deepEqual(await p1,{date:"2026-12-11"});assert.deepEqual(p2,{date:"2026-12-12"});
  }finally{releaseFirst();globalThis.fetch=original}
+});
+
+test("Market share card follows the requested visual hierarchy and preserves true sample values",()=>{
+ const href=path=>path+"?series_days=7",share={month:"2026-11",share:18.6,previous:15.4,change:3.2,valid:20,total:21,rank:3,ties:0,label:"样本头部",leaderShare:26.8,own:186,sampleUnits:1000,points:[{month:"2026-10",share:15.4},{month:"2026-11",share:18.6}]};
+ const card=(overrides={})=>marketShareCard({benchmark:{share:{...share,...overrides}},href});
+ const html=card();
+ assert.match(html,/eo-share-card[^>]*id="eo-market-share"/);
+ assert.match(html,/eo-share-badge head">样本头部/);
+ assert.match(html,/eo-share-value">18.6%/);
+ assert.match(html,/eo-share-direction up">↑ 3.2 个百分点/);
+ assert.match(html,/eo-share-bar" role="img" aria-label="自身 18.6%，其他有效竞品 81.4%"><span style="width:18.60000%"><\/span>/);
+ assert.match(html,/eo-share-legend"><span>自身 18.6%<\/span><span>其他竞品 81.4%/);
+ assert.match(html,/当前样本排名<\/span><strong>第 3 \/ 21 位/);
+ assert.match(html,/头部产品份额<\/span><strong>26.8%/);
+ assert.match(html,/市场占有率较上月提升/);
+ assert.match(html,/有效直接竞品 20\/21/);
+ assert.ok(html.indexOf("eo-share-month")<html.indexOf("eo-share-main"));
+ assert.ok(html.indexOf("eo-share-main")<html.indexOf("eo-share-bar"));
+ assert.ok(html.indexOf("eo-share-bar")<html.indexOf("eo-share-metrics"));
+ assert.match(html,/update_child_market_share/);
+ assert.match(card({share:2.45,change:null,rank:12,valid:36,total:43,ties:1,label:"样本中游",leaderShare:11.04}),/eo-share-badge middle">样本中游/);
+ assert.match(card({change:-3.2}),/eo-share-direction down">↓ 3.2 个百分点/);
+ assert.match(card({change:0}),/eo-share-direction steady">份额持平/);
+ assert.match(card({share:0}),/width:0.00000%/);
+ const missing=card({share:null,change:null,rank:null,leaderShare:null,label:"占有水平待判定"});
+ assert.match(missing,/eo-share-value missing">待获取/);
+ assert.doesNotMatch(missing,/eo-share-bar|18.6%|26.8%/);
 });
