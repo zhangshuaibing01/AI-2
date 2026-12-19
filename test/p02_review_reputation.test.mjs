@@ -42,3 +42,12 @@ test("Review summaries use verified product reviews and concrete low-star text, 
  const zero=extractReviewPage({list:[],total:0},scope,window);assert.equal(summarizeReviews({...zero,window,complete:true}).complete,true);
  const html=reviewReputationCard({data:{review:{fetchedAt:at,summary:s}},href:p=>p});assert.match(html,/主要差评点/);assert.match(html,/部分样本/);assert.match(html,/计数、显示或功能异常/);
 });
+
+test("Lingxing live review detail aliases last_star, last_title and last_content",()=>{
+ const page=extractReviewPage({data:{total:2,list:[
+  {asin:scope.asin,mid:1,review_date:window.end,review_id:"x",last_star:"2",last_title:"Counter stopped working",last_content:"Missing parts"},
+  {asin:scope.asin,mid:"1",review_date:window.end,review_id:"y",last_star:5,last_title:"Great",last_content:"No problems"}
+ ]}},scope,window);
+ const summary=summarizeReviews({...page,window,complete:true});
+ assert.equal(summary.low,1);assert.equal(summary.withText,1);assert.equal(summary.complete,true);assert.equal(summary.themes.length,2);
+});

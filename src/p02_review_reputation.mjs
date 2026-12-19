@@ -110,9 +110,9 @@ export function extractReviewPage(payload,scope,window){
   const mids=[r.mid,r.mids,r.country_id].filter(v=>v!=null&&v!=="");
   if(ids.some(v=>String(v)!==scope.storeId)||mids.some(v=>String(v)!=="1")||r.marketplace_id&&String(r.marketplace_id)!==US||!ids.length&&!mids.length&&!r.marketplace_id){unmatched++;continue}
   const date=rowDate(r);if(date&&(date<window.start||date>window.end)){unmatched++;continue}
-  const raw=r.star??r.stars??r.rating??r.star_rating??r.review_rating??r.rating_star??r.review_star??r.score;
+  const raw=r.last_star??r.star??r.stars??r.rating??r.star_rating??r.review_rating??r.rating_star??r.review_star??r.score;
   const rating=asNum(raw);if(!Number.isInteger(rating)||rating<1||rating>5){unrated++;continue}
-  const title=textOf(r,["review_title","title","subject","review_subject"]),content=textOf(r,["review_content","review_text","content","text","review_body","body","comment","comments"]);
+  const title=textOf(r,["last_title","review_title","title","subject","review_subject"]),content=textOf(r,["last_content","review_content","review_text","content","text","review_body","body","comment","comments"]);
   const id=String(r.review_id??r.id??"").trim().slice(0,200);
   rows.push({rating,date,text:[title,content].filter(Boolean).join("\n").slice(0,4000),id});
  }
@@ -149,7 +149,7 @@ export async function refreshReviewReputation({db,owner,scope,master,open=icMcpO
  const claim=await icRun(db,"INSERT INTO p02_review_reputation(owner_id,admission_id,generation,lease_token,lease_until,attempted_at) VALUES(?,?,?,?,unixepoch()+90,unixepoch()) ON CONFLICT(owner_id,admission_id,generation) DO UPDATE SET lease_token=excluded.lease_token,lease_until=excluded.lease_until,attempted_at=excluded.attempted_at WHERE p02_review_reputation.lease_until<=unixepoch()",...key,token);
  if(!claim.meta?.changes)return {ok:false,note:"已有评论更新正在进行，请稍后刷新。"};
  const still=async()=>{const current=await profileConnection(db,owner,scope);return current?.id===c.id&&current.admission_id===c.admission_id&&current.admission_generation===c.admission_generation};
- const started=Date.now();let note="",summary=null,fields=[],schemaKeys=[];
+ const started=Date.now();let note="",summary=null,fields=[],schemaKeys=[],pageStats=[];
  try{
   const cred=await credentials(db,owner,master,c);const u=new URL(cred.address);
   if(u.protocol!=="https:"||!/(^|\.)lingxing\.com$/.test(u.hostname))throw Error("source");
@@ -163,7 +163,7 @@ export async function refreshReviewReputation({db,owner,scope,master,open=icMcpO
    const req=reviewRequest(detail,scope,window,offset);
    const result=extractReviewPage(await client.call("action",{toolId:TOOL,params:req.args}),scope,window);
    if(!result||total!==null&&result.total!==total){note="领星评论分页结果异常，保留上次有效总结。";break;}
-   fields=result.fields.length?result.fields:fields;total=result.total;rows.push(...result.rows);rawCount+=result.rawCount;unmatched+=result.unmatched;unrated+=result.unrated;offset+=result.rawCount;
+   pageStats.push({total:result.total,raw:result.rawCount,unmatched:result.unmatched,unrated:result.unrated});fields=result.fields.length?result.fields:fields;total=result.total;rows.push(...result.rows);rawCount+=result.rawCount;unmatched+=result.unmatched;unrated+=result.unrated;offset+=result.rawCount;
    if(offset>=total){complete=true;break}
    if(!result.rawCount||result.rawCount<req.length){note="领星未返回全部评论分页；仅按有效样本总结。";break}
   }
@@ -176,7 +176,7 @@ export async function refreshReviewReputation({db,owner,scope,master,open=icMcpO
   return {ok:!!summary,note};
  }catch{note="领星评论接口读取失败，保留上次有效总结，请重试。";return {ok:false,note}}
  finally{
-  await recordRun(db,owner,{connectionId:c.id,toolId:TOOL,customerId:scope.customerId,storeId:scope.storeId,featureKey:"p02.review_reputation",status:summary?(summary.complete?"success":"partial"):"error",durationMs:Date.now()-started,requestSummary:{asin:scope.asin,window},responseSummary:{schemaKeys,fields,total:summary?.total,sampled:summary?.sampled,note},validObjects:summary?.sampled||0,expectedObjects:summary?.total||0,errorMessage:summary?"":note}).catch(()=>{});
+  await recordRun(db,owner,{connectionId:c.id,toolId:TOOL,customerId:scope.customerId,storeId:scope.storeId,featureKey:"p02.review_reputation",status:summary?(summary.complete?"success":"partial"):"error",durationMs:Date.now()-started,requestSummary:{asin:scope.asin,window},responseSummary:{schemaKeys,fields,pageStats,total:summary?.total,sampled:summary?.sampled,note},validObjects:summary?.sampled||0,expectedObjects:summary?.total||0,errorMessage:summary?"":note}).catch(()=>{});
   await icRun(db,"UPDATE p02_review_reputation SET note=?,lease_token='',lease_until=0"+where,note,...key,token).catch(()=>{});
  }
 }
