@@ -16,6 +16,7 @@ function fixture(){
   const asin="B00000000"+i;
   sql.prepare("INSERT INTO ic_discovered_products(id,owner_id,connection_id,product_identity_id,customer_id,store_key,marketplace_id,asin,parent_asin,identity_type,identity_verified) VALUES(?,1,'c',?,'customer','7','ATVPDKIKX0DER',?,'PARENT','child',1)").run("d"+i,"i"+i,asin);
   sql.prepare("INSERT INTO ic_product_admissions(id,owner_id,product_identity_id,discovery_product_id,connection_id,connection_name,customer_id,store_id,asin,status,ops_enabled,identity_verified,diagnosis_status,diagnosis_task_id,profile_key,updated_at) VALUES(?,1,?,?,'c','MCP','customer','7',?,'initializing',?,1,?,?,?,unixepoch()-30)").run("a"+i,"i"+i,"d"+i,asin,on,on?"queued":"not_started","t"+i,"7|"+asin+"|sku"+i);
+  sql.prepare("INSERT INTO ic_product_skus(id,owner_id,discovery_product_id,asin,sku,status_text) VALUES(?,1,?,?,?,'在售')").run("sku"+i,"d"+i,asin,"sku"+i);
   sql.prepare("INSERT INTO tasks(id,owner_id,title,instructions,priority,planned_day,status,executor) VALUES(?,1,'diagnosis','read only',2,'2026-12-18','pending','ai')").run("t"+i);
  }
  return {sql,db};
@@ -230,7 +231,7 @@ test("P02 summary route is registered and protected behind login",async()=>{
  sql.close();
 });
 
-import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod} from "../src/p02_evidence_overview.mjs";
+import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod,childSampleShare} from "../src/p02_evidence_overview.mjs";
 test("P02 business evidence overview separates parent environmental data and structure from the 11 child dimensions",async()=>{
  const {sql,db}=fixture();
  sql.exec("UPDATE ic_discovered_products SET parent_asin='B0PARENT01'");
@@ -250,19 +251,28 @@ test("P02 business evidence overview separates parent environmental data and str
  assert.match(child,/<h2>当前子ASIN分析<\/h2>/);
  assert.ok(child.indexOf("<h2>父级分析")<child.indexOf("<h2>当前子ASIN分析"));
  const childPanel=child.slice(child.indexOf('<section class="eo-panel eo-child-panel" id="eo-child">'));
- assert.equal((childPanel.match(/class="eo-tile"/g)||[]).length,11);
- assert.match(childPanel,/33 件/);
- assert.doesNotMatch(childPanel,/77 件|110 件|<h3>父子体结构|<h3>市场环境/);
- assert.match(child,/110 件/);
+ const summaryStart=childPanel.indexOf('id="eo-series"');
+ assert.ok(summaryStart>=0);
+ const summaryEnd=childPanel.indexOf('<h3>产品竞争力');
+ const summaryPanel=childPanel.slice(summaryStart,summaryEnd);
+ assert.equal((summaryPanel.match(/class="eo-tile"/g)||[]).length,5);
+ assert.equal((childPanel.slice(summaryEnd).match(/class="eo-tile"/g)||[]).length,11);
+ assert.match(summaryPanel,/子ASIN经营汇总/);
+ assert.match(summaryPanel,/33 件/);
+ assert.doesNotMatch(child,/77 件|110 件|系列经营汇总/);
+ assert.doesNotMatch(childPanel,/<h3>父子体结构|<h3>市场环境/);
+ assert.doesNotMatch(child.slice(child.indexOf('<section class="eo-panel eo-parent-panel">'),child.indexOf('<section class="eo-panel eo-child-panel"')),/eo-series"|33 件/);
  const seven=await renderP02EvidenceOverview({...args,seriesDays:"7"});
- const sevenPanel=seven.slice(seven.indexOf('id="eo-series"'),seven.indexOf('<section class="eo-panel eo-child-panel" id="eo-child">'));
+ const sevenPanel=seven.slice(seven.indexOf('id="eo-series"'),seven.indexOf('<h3>产品竞争力'));
  const w7=windows.find(w=>w.label==="近7天");
- assert.match(sevenPanel,/30 件/);assert.doesNotMatch(sevenPanel,/110 件/);
+ assert.match(sevenPanel,/10 件/);assert.doesNotMatch(sevenPanel,/30 件|110 件|33 件/);
+ assert.match(sevenPanel,/update_child_performance/);
+ assert.doesNotMatch(sevenPanel,/update_parent_performance/);
  assert.ok(sevenPanel.includes(w7.start+" 至 "+w7.end));
  assert.match(sevenPanel,/aria-current="page" href="[^"]*series_days=7/);
  assert.ok(sevenPanel.includes("period_mode=custom&amp;ps="+w7.start+"&amp;pe="+w7.end));
  for(const d of [7,14,30,90,180])assert.ok(sevenPanel.includes("近"+d+"天"));
- assert.match(seven.slice(seven.indexOf('<section class="eo-panel eo-child-panel" id="eo-child">')),/33 件/);
+ assert.match(seven.slice(seven.indexOf('<h3>产品自身经营')),/10 件/);
  const fallback=seriesPeriod(null,7,new Date("2026-12-18T12:00:00Z"));
  assert.deepEqual(fallback.window,w7);
  const badWindow={...w7,start:"2026-12-01",end:"2026-12-07"};
@@ -282,7 +292,7 @@ test("P02 business evidence overview separates parent environmental data and str
  let parent=await renderP02EvidenceOverview(parentArgs);
  assert.match(parent,/<h3>市场环境/);
  assert.match(parent,/<h3>父子体结构/);
- assert.match(parent,/110 件/);
+ assert.doesNotMatch(parent,/110 件|id="eo-series"|子ASIN经营汇总/);
  assert.doesNotMatch(parent,/<h2>当前子ASIN分析|<h3>产品自身经营/);
  await queueP02Analysis(db,1,"a1","product");
  const running=renderP02SelectedAnalysisAction(await loadP02OverviewBasis(db,1,q,product),productHref(product,"/products/overview"));
@@ -335,4 +345,40 @@ test("Manual data-only updates run independently from AI diagnostics and preserv
  assert.equal(modelCalls,0);
  assert.equal(await loadP02OverviewBasis(db,2,scope,{parentAsin:scope.parentAsin}),null);
  sql.close();
+});
+
+test("P02 ASIN admission accepts any exact registered SKU rather than only the archived profile pointer",async()=>{
+ const {sql,db}=fixture();
+ sql.exec("UPDATE ic_discovered_products SET parent_asin='B0PARENT01'; UPDATE ic_product_admissions SET profile_key='7|B000000001|amzn.deleted',status='completed' WHERE id='a1'; INSERT INTO ic_product_skus(id,owner_id,discovery_product_id,asin,sku,status_text) VALUES('deleted',1,'d1','B000000001','amzn.deleted','已删除'),('second-live',1,'d1','B000000001','new-live','在售')");
+ const scope={connectionName:"MCP",customerId:"customer",storeId:"7",marketplaceId:"ATVPDKIKX0DER",asin:"B000000001",sku:"sku1",parentAsin:"B0PARENT01"};
+ const product={asin:scope.asin,sku:scope.sku,parentAsin:scope.parentAsin};
+ for(const sku of ["sku1","new-live","amzn.deleted"]){
+  const basis=await loadP02OverviewBasis(db,1,{...scope,sku},{...product,sku});
+  assert.equal(basis.admissionId,"a1");assert.equal(basis.product.members.length,1);
+  assert.match(renderP02SelectedAnalysisAction(basis,"/products/overview"),/分析此子ASIN/);
+  const html=await renderP02EvidenceOverview({db,owner:1,scope:{...scope,sku},product:{...product,sku,storeId:scope.storeId},basis,productHref:(p,path,params={})=>path+"?"+new URLSearchParams({store:scope.storeId,asin:p.asin,sku:p.sku,...params})});
+  assert.match(html,/<h3>子ASIN经营汇总<\/h3>/);
+  assert.doesNotMatch(html,/当前商品的准入、店铺授权或 SKU 归属尚未匹配|经营分析数据读取异常/);
+  assert.match(await renderP02Summary(db,1,{...scope,sku}),/产品综合诊断/);
+  assert.doesNotMatch(await renderP02Summary(db,1,{...scope,sku}),/未准入或数据授权不可用/);
+ }
+ for(const sku of ["sku2","nonexistent"])assert.equal(await loadP02OverviewBasis(db,1,{...scope,sku},{...product,sku}),null);
+ assert.equal(await loadP02OverviewBasis(db,2,scope,product),null);
+ assert.equal(await loadP02OverviewBasis(db,1,{...scope,storeId:"8"},product),null);
+ sql.exec("UPDATE ic_product_admissions SET ops_enabled=0 WHERE id='a1'");
+ assert.equal(await loadP02OverviewBasis(db,1,scope,product),null);
+ sql.close();
+});
+test("Child share uses only current ASIN same-period verified sales, not parent self observations",()=>{
+ const period={start:"2026-11-01",end:"2026-11-30",previousStart:"2026-10-02",previousEnd:"2026-10-31",yoyStart:"2025-11-01",yoyEnd:"2025-11-30"};
+ const product={asin:"B000000001",parentAsin:"B0PARENT01"};
+ const own={subject_type:"self",subject_asin:product.parentAsin,metric:"sales",nature:"actual",unit:"件",source:"manual",value:900,period_start:period.start,period_end:period.end};
+ const rival={subject_type:"competitor",competitor_id:"comp1",subject_asin:"B000000009",metric:"sales",nature:"actual",unit:"件",source:"manual",value:100,period_start:period.start,period_end:period.end};
+ const market={competitors:[{id:"comp1",asin:rival.subject_asin,monitor_status:"active"}],observations:[own,rival]};
+ const perf={window:{start:period.start,end:period.end},values:{units:{verified:true,value:20,unit:"件"}}};
+ let share=childSampleShare({market,product,perf,period,hasParent:true});assert.equal(share.status,"ok");assert.equal(share.share_pct,20/120*100);
+ share=childSampleShare({market,product,perf:null,period,hasParent:true});assert.equal(share.share_pct,null);
+ share=childSampleShare({market:{...market,observations:[own,{...rival,nature:"estimated"}]},product,perf,period,hasParent:true});assert.equal(share.share_pct,null);
+ share=childSampleShare({market,product,perf:{...perf,window:{...perf.window,start:"2026-11-02"}},period,hasParent:true});assert.equal(share.share_pct,null);
+ share=childSampleShare({market:{...market,competitors:[...market.competitors,{id:"c2",asin:"B000000008",monitor_status:"active"}]},product,perf,period,hasParent:true});assert.equal(share.share_pct,null);
 });

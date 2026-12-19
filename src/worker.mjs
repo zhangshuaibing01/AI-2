@@ -2628,7 +2628,8 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       const valid=["annual_market_keywords","annual_market_sales","annual_market_competition","update_parent_performance","update_child_performance","update_child_traffic","update_child_listing"];
       if(!valid.includes(action))return reply("请求无效",400);
       const basis=await loadP02OverviewBasis(db,owner,planScope,selected);
-      if(!basis)return reply("产品尚未准入或身份待核实",403);
+      if(basis?.unavailable)return reply("经营数据读取异常，请刷新重试",503);
+      if(!basis)return reply("准入、授权或SKU归属待核实",403);
       const preserve={market_year:url.searchParams.get("market_year"),series_days:url.searchParams.get("series_days")};
       if(action.startsWith("annual_market_")){
         let notice;
@@ -2645,6 +2646,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
         return redirect(productHref(selected,"/products/overview",{...preserve,market_notice:notice})+"#eo-market");
       }
       const parent=action==="update_parent_performance";
+      if(parent)return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:"经营汇总已迁移至子ASIN，请选择要更新的子ASIN。"}));
       if(parent?!basis.parentAsin||!basis.parent?.members?.length:basis.parentSelected||!basis.product?.members?.length)return reply("当前分析对象不匹配",403);
       let notice;
       try{
@@ -2656,7 +2658,8 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
           notice=result.ok?(result.already?"当前范围已有更新或分析任务，未重复排队。":"已提交手动数据更新，后台读取中；不触发AI综合诊断。"):result.error;
         }
       }catch{notice="本次数据更新失败，已保留原有资料，请重试。"}
-      return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:notice,update_target:parent?"series":"child"})+(parent?"#eo-series":"#eo-child"));
+      const toSummary=action==="update_child_performance"&&data.update_anchor==="eo-series";
+      return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:notice,update_target:toSummary?"series":"child"})+(toSummary?"#eo-series":"#eo-child"));
     }
     if (view.active[0] === "keyword-library") {
       const result=await handleParentKeywordAction({db,owner,scope:planScope,product:selected,master,form:params});
@@ -2717,7 +2720,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     : `<div class="mark-box"><form method="post" action="/workspace/products/mark"><input type="hidden" name="action" value="mark"><input type="hidden" name="product_ref" value="${escapeText(selectedRef)}"><input type="hidden" name="next" value="${escapeText(selfUrl)}"><label>关注原因（可选，最多 300 字）<textarea name="reason" rows="2" maxlength="300" placeholder="例如：重点跟进链接、待制定运营计划"></textarea></label><button type="submit">设为重点运营产品</button></form></div>`) : "";
   const type = selected ? productTypeInfo(selected) : null;
   const overviewBasis=selected&&activeTab==="overview"?await loadP02OverviewBasis(db,owner,planScope,selected):null;
-  const selectedAnalysis=selected&&activeTab==="overview"&&(!overviewBasis?.parentSelected&&(type.key!=="parent"||overviewBasis?.product))?(renderP02SelectedAnalysisAction(overviewBasis,productHref(selected,"/products/overview",{series_days:url.searchParams.get("series_days"),market_year:url.searchParams.get("market_year")}))||'<div class="eo-analysis-action"><button type="button" disabled title="产品未准入或身份待核实，暂不能安全分析">分析'+(type.key==="child"?"此子ASIN":"此ASIN")+'</button></div>'):"";
+  const selectedAnalysis=selected&&activeTab==="overview"&&(!overviewBasis?.parentSelected&&(type.key!=="parent"||overviewBasis?.product))?(renderP02SelectedAnalysisAction(overviewBasis,productHref(selected,"/products/overview",{series_days:url.searchParams.get("series_days"),market_year:url.searchParams.get("market_year")}))||'<div class="eo-analysis-action"><button type="button" disabled title="经营分析暂不可用，请检查准入、店铺授权与 SKU 同步">分析'+(type.key==="child"?"此子ASIN":"此ASIN")+'</button></div>'):"";
   const identitySnapshot=selected?await loadMcpProfile(db,owner,planScope):null;
   const identityMetrics=selected?renderIdentityListingMetrics({live:selected.listingFacts,checkedAt:scope.checkedAt,snapshot:identitySnapshot}):"";
   const identityTags=selected?((selectedProfile?.tagsList||[]).map(tag=>`<span class="status-tag">${escapeText(tag)}</span>`).join("")+(selectedMark?'<span class="status-tag warn">重点关注</span>':"")):"";

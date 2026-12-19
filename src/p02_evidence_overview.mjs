@@ -18,7 +18,6 @@ const lastCompletedMonth=()=>{
  return new Date(Date.UTC(year,month-2,1)).toISOString().slice(0,7);
 };
 const verifiedValue=(p,key)=>p?.values?.[key]?.verified&&Number.isFinite(p.values[key].value)?p.values[key]:null;
-const thirty=d=>arr(d?.perfs).find(p=>p.window?.label==="近30天");
 const SERIES_DAYS=[7,14,30,90,180];
 const seriesDays=value=>SERIES_DAYS.includes(Number(value))?Number(value):30;
 const selectedPerf=(d,days)=>arr(d?.perfs).find(p=>p.window?.label==="近"+days+"天");
@@ -33,16 +32,21 @@ export function seriesPeriod(parent,requested,now=new Date()){
  const status=!comparable?"归档区间不一致，待重新分析":unique.size===1?"归档统计区间":parent?.at?"归档目标区间 · 数据待获取":"目标统计区间 · 数据待获取";
  return {days,window,comparable,status};
 }
-const comparableAggregate=(rows,members,key,selection)=>{
- if(rows.length!==members.length||!rows.length||!selection.comparable)return null;
- const ps=rows.map(d=>selectedPerf(d,selection.days)),vs=ps.map(p=>verifiedValue(p,key)),f=vs[0];
- if(!f||vs.some(v=>!v||v.field!==f.field||v.unit!==f.unit||v.currency!==f.currency)||ps.some(p=>p?.window?.start!==selection.window.start||p?.window?.end!==selection.window.end))return null;
- if(["profit","ad_spend","revenue"].includes(key)&&!f.currency)return null;
- return {...f,value:vs.reduce((s,v)=>s+v.value,0),period:ps[0].window};
-};
+// No parent totals are substituted for a selected child. The share denominator
+// can use the shared monitored competitor cohort, not the parent ASIN's own sales.
+export function childSampleShare({market,product,perf,period,hasParent}){
+ const units=verifiedValue(perf,"units");
+ const verified=units&&units.unit==="件"&&Number.isInteger(units.value)&&units.value>=0&&perf.window?.start===period.start&&perf.window?.end===period.end;
+ const observations=arr(market.observations).filter(o=>o.subject_type==="competitor"||!hasParent&&!verified&&o.subject_type==="self");
+ const competitors=arr(market.competitors).filter(c=>c.asin!==product.asin&&(!hasParent||c.asin!==product.parentAsin));
+ if(verified)observations.push({subject_type:"self",subject_asin:product.asin,metric:"sales",value:units.value,nature:"actual",source:"领星已核实 ASIN 销量",unit:"件",period_start:period.start,period_end:period.end});
+ const model=computeMarketModel({competitors,observations,period});
+ if(model.ownShare.status==="ok"&&(model.demand.missing_count||model.demand.duplicates.length||model.demand.overlaps.length))return {status:"missing",share_pct:null,note:"竞品当期可比销量覆盖不足（"+model.demand.valid_count+"/"+model.demand.active_count+"），暂不计算份额"};
+ return {...model.ownShare,note:model.ownShare.status==="ok"?(hasParent?"当前子ASIN · 共享竞品监控样本份额，非全市场":"当前ASIN · 监控竞品样本份额，非全市场"):model.ownShare.note};
+}
 const money=v=>v&&v.currency?fmt(v.value)+" "+v.currency:"";
 const profitLabel=v=>v?.field==="net_profit"?"净利润":v?.field==="gross_profit"?"毛利润":"已映射利润口径";
-const periodText=p=>p?.window?.start&&p?.window?.end?p.window.start+" 至 "+p.window.end:"未取得近30天经营区间";
+const periodText=p=>p?.window?.start&&p?.window?.end?p.window.start+" 至 "+p.window.end:"未取得所选经营区间";
 const scopeWhere="owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=?";
 const overviewCSS=`<style>
 .eo-page{display:grid;gap:18px;color:#22364b;min-width:0;container-type:inline-size}
@@ -57,7 +61,7 @@ const overviewCSS=`<style>
 .eo-market-head{display:flex;justify-content:space-between;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:10px}.eo-market-head h3{margin:0}.eo-year-nav{display:flex;gap:5px;flex-wrap:wrap;font-size:12px}.eo-year-nav a{color:#526d88;text-decoration:none;border:1px solid #dae4ef;background:#fff;padding:4px 9px;border-radius:5px}.eo-year-nav a[aria-current]{background:#e7f0fa;border-color:#abc4df;color:#235783;font-weight:650}.eo-market-tile{background:#fff;min-height:270px}.eo-market-tile .eo-tile-head{align-items:center}.eo-market-tile .eo-value{margin:10px 0 4px}.eo-market-tile .eo-tile-head h4{font-size:14px;color:#233e59}.eo-market-sub{color:#63788d;font-size:12px;line-height:1.45;margin:2px 0 9px}.eo-market-chart{width:100%;height:auto;display:block;margin:6px auto 10px}.eo-market-chart text{font-size:10px;font-family:system-ui,sans-serif;fill:#6b7e91}.eo-market-chart .gridline{stroke:#e2e9f0;stroke-dasharray:3 3;stroke-width:1}.eo-market-chart .trend-line{stroke:#2b659b;stroke-width:2.4;fill:none;stroke-linejoin:round;stroke-linecap:round}.eo-market-chart .trend-dot{fill:#2b659b;stroke:#fff;stroke-width:1.5}.eo-months{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;margin:9px 0 10px}.eo-month{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;min-height:43px;border-radius:5px;border:1px solid #e4eaf1;background:#f7faff;padding:5px 2px;gap:3px}.eo-month span{font-size:11px;color:#60758b}.eo-month strong{font-size:12px;font-variant-numeric:tabular-nums;color:#294e73;overflow-wrap:anywhere;max-width:100%;text-align:center}.eo-month.none strong{color:#94a2b1;font-weight:500}.eo-market-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:auto;padding-top:9px}.eo-market-actions form{margin:0!important;display:inline-flex}.eo-market-actions button{background:#fff!important;border:1px solid #bbcfdf!important;color:#285d93!important;padding:6px 9px!important;border-radius:6px!important;font-size:12px!important;font-weight:600;white-space:nowrap}.eo-market-actions button:disabled{opacity:.6}.eo-market-actions small{font-size:11px;color:#718398}.eo-market-result{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}.eo-market-result>div{background:#f5f8fc;padding:8px 10px;border-radius:6px;min-width:0}.eo-market-result span{font-size:11px;color:#63788d;display:block}.eo-market-result strong{display:block;font-size:17px;color:#315674;margin-top:4px;overflow-wrap:anywhere}.eo-market-label.high{color:#a14435}.eo-market-label.medium{color:#997121}.eo-market-label.low{color:#23724e}.eo-market-notice{background:#eff6fc;color:#345b7c;font-size:12px;padding:9px 12px;border-radius:7px;margin-bottom:10px}.eo-card-empty{margin:4px 0 8px;font-size:12px;color:#75879a}.eo-market-foot{font-size:11px!important;line-height:1.45!important;margin-top:5px!important}.eo-market-rule{margin:8px 0 0!important;border:0!important;padding:0!important;background:transparent!important;color:#526d88;font-size:11px!important}.eo-market-rule summary{cursor:pointer;color:#2d659e;font-size:12px}.eo-market-rule p{margin-top:5px!important}.eo-market .eo-tile{min-width:0}
 @container(max-width:1000px){.eo-market .eo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.eo-market .eo-market-tile:last-child{grid-column:1/-1}.eo-market .eo-market-result{grid-template-columns:repeat(4,minmax(0,1fr))}}@container(max-width:540px){.eo-market .eo-grid{grid-template-columns:1fr}.eo-market .eo-market-tile:last-child{grid-column:auto}.eo-market .eo-market-result{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .eo-capacity-scroll{overflow-x:auto;margin:12px 0 6px;padding-top:14px}.eo-capacity-chart{display:grid;grid-template-columns:35px minmax(0,1fr);gap:3px;min-width:360px;align-items:start}.eo-capacity-axis{height:112px;display:flex;flex-direction:column;justify-content:space-between;text-align:right;color:#778a9a;font-size:10px;line-height:1;font-variant-numeric:tabular-nums}.eo-capacity-body{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;position:relative;background:repeating-linear-gradient(to top,#e0e8ef 0px,#e0e8ef 1px,transparent 1px,transparent 55.5px);background-size:100% 112px;background-repeat:no-repeat}.eo-capacity-month{display:flex;flex-direction:column;align-items:center;min-width:0;gap:5px}.eo-capacity-track{height:112px;width:100%;position:relative;display:flex;align-items:end;justify-content:center}.eo-capacity-bar{height:var(--bar-height);width:65%;min-width:7px;max-width:23px;background:#2986a9;border-radius:2px 2px 0 0;position:relative}.eo-capacity-bar:hover{background:#1f688a}.eo-capacity-bar.zero{height:2px;background:#2986a9}.eo-capacity-bar span{position:absolute;bottom:calc(100% + 3px);left:50%;transform:translateX(-50%);font-size:9px;white-space:nowrap;color:#345a72;font-weight:600;font-variant-numeric:tabular-nums}.eo-capacity-missing{font-size:11px;color:#94a2b1;position:absolute;bottom:3px}.eo-capacity-month-label{font-size:10px;color:#667b90;white-space:nowrap}.eo-update{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:10px}.eo-update form{margin:0!important;display:inline-flex}.eo-update button,.eo-update a{border:1px solid #cad9e7!important;background:#fff!important;color:#2c628f!important;border-radius:6px!important;padding:4px 9px!important;font:600 11px/1.5 system-ui,sans-serif!important;text-decoration:none;white-space:nowrap}.eo-update button:disabled{color:#8a98a6!important;border-color:#e1e7ed!important;background:#f5f7f9!important;cursor:not-allowed}.eo-update small{color:#74879a;font-size:11px;line-height:1.4}.eo-refresh-notice{font-size:12px;background:#eff6fc;color:#345b7c;padding:9px 12px;border-radius:7px;margin:0!important}.eo-structure{margin-top:16px;background:#f1f6fc;border:1px solid #dce7f3;border-radius:9px;padding:14px 16px}.eo-structure-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}.eo-structure h3{font-size:14px;color:#244a70;margin:0}.eo-structure p{margin:7px 0 0;color:#526b82;font-size:13px;line-height:1.65;overflow-wrap:anywhere}.eo-structure details{border:0!important;background:transparent!important;padding:0!important;margin:7px 0 0!important}.eo-structure summary{font-size:12px;color:#2d659e;cursor:pointer}.eo-roles{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.eo-roles span{background:#fff;border:1px solid #dce7f3;border-radius:5px;padding:4px 8px;font-size:12px;color:#405b76}
-.eo-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px}.eo-series{margin-top:18px}.eo-series-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}.eo-series-head h3{margin:0!important}.eo-series-period{display:flex;flex-direction:column;gap:3px}.eo-series-range{font-size:12px;color:#60758b;line-height:1.5;font-variant-numeric:tabular-nums}.eo-series-range strong{font-weight:600;color:#375876}.eo-series-choices{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.eo-series-choices a{font-size:12px;color:#4d6b87;text-decoration:none;border:1px solid #dce6f0;background:#fff;border-radius:5px;padding:5px 9px;white-space:nowrap}.eo-series-choices a[aria-current]{background:#e7f0fa;border-color:#a8c0da;color:#245783;font-weight:650}.eo-series .eo-tile{min-height:85px;background:#fff;padding:11px 12px}.eo-series .eo-value{font-size:19px;margin:8px 0 4px}.eo-series .eo-value.missing{font-size:15px}
+.eo-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px}.eo-series{margin-top:18px}.eo-series-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}.eo-series-head h3{margin:0!important}.eo-series-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.eo-series-tools .eo-update{padding:0;margin:0}.eo-series-scope{color:#62778b;font-size:11px}.eo-series-period{display:flex;flex-direction:column;gap:3px}.eo-series-range{font-size:12px;color:#60758b;line-height:1.5;font-variant-numeric:tabular-nums}.eo-series-range strong{font-weight:600;color:#375876}.eo-series-choices{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.eo-series-choices a{font-size:12px;color:#4d6b87;text-decoration:none;border:1px solid #dce6f0;background:#fff;border-radius:5px;padding:5px 9px;white-space:nowrap}.eo-series-choices a[aria-current]{background:#e7f0fa;border-color:#a8c0da;color:#245783;font-weight:650}.eo-series .eo-tile{min-height:85px;background:#fff;padding:11px 12px}.eo-series .eo-value{font-size:19px;margin:8px 0 4px}.eo-series .eo-value.missing{font-size:15px}
 .eo-analysis-action{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0!important}.eo-analysis-action button{background:#285d93!important;color:white!important;border:1px solid #285d93!important;border-radius:7px!important;padding:9px 13px!important;font-size:13px!important;font-weight:650;white-space:nowrap}.eo-analysis-action.parent-action button{background:#fff!important;color:#285d93!important;border-color:#bdd1e4!important}.eo-analysis-action button:disabled{opacity:.68;cursor:not-allowed}.eo-analysis-status{font-size:12px;color:#62788c;white-space:nowrap}.eo-analysis-status.success{color:#16724a}.eo-analysis-status.partial{color:#926213}.eo-analysis-status.error{color:#a63744}.eo-analysis-status.running{color:#285d93}.eo-refresh{color:#2b6399;font-size:12px;white-space:nowrap}.eo-page a:focus-visible,.eo-analysis-action button:focus-visible{outline:2px solid #447db7;outline-offset:2px}.eo-empty{color:#62788c;font-size:13px;line-height:1.6;padding:20px}
 @container(max-width:1100px){.eo-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.eo-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}@container(max-width:780px){.eo-grid,.eo-market .eo-grid,.eo-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.eo-panel{padding:15px}.eo-tile{min-height:100px;padding:12px}}@container(max-width:420px){.eo-grid,.eo-market .eo-grid,.eo-kpis{grid-template-columns:1fr}.eo-panel-head h2{font-size:17px}}
 </style>`;
@@ -70,7 +74,7 @@ export function renderP02SelectedAnalysisAction(basis,returnTo,mode="product",ma
 }
 export async function loadP02OverviewBasis(db,owner,scope,product){
  if(!product||!scope)return null;
- try{return await loadP02EvidenceBasis(db,owner,{...scope,parentAsin:product.parentAsin})}catch{return null}
+ try{return await loadP02EvidenceBasis(db,owner,{...scope,parentAsin:product.parentAsin})}catch{return {unavailable:true}}
 }
 const dateNote=data=>data?.at?'经营证据更新于 '+new Date(data.at*1000).toLocaleDateString("zh-CN",{timeZone:"Asia/Shanghai"}):"经营证据待获取";
 const panelHead=(title,detail,action="")=>'<header class="eo-panel-head"><div><h2>'+E(title)+'</h2><p>'+E(detail)+'</p></div>'+action+'</header>';
@@ -157,7 +161,7 @@ async function childMetrics(db,owner,scope){
 const manualLink=(url,title="手动录入 / 更新")=>'<div class="eo-update"><a href="'+E(url)+'">'+E(title)+'</a></div>';
 const pendingUpdate=reason=>'<div class="eo-update"><button type="button" disabled title="'+E(reason)+'">手动更新</button><small>'+E(reason)+'</small></div>';
 function manualUpdate(href,action,anchor,caption="",busy=false){
- return '<div class="eo-update"><form method="post" action="'+E(href("/products/overview"))+'"><input type="hidden" name="action" value="'+E(action)+'"><button type="submit"'+(busy?' disabled':'')+'>'+E(busy?"更新中":"手动更新")+'</button></form>'+(busy?'<a href="'+E(href("/products/overview")+"#"+anchor)+'">刷新进度</a>':caption?'<small>'+E(caption)+'</small>':"")+'</div>';
+ return '<div class="eo-update"><form method="post" action="'+E(href("/products/overview"))+'"><input type="hidden" name="action" value="'+E(action)+'"><input type="hidden" name="update_anchor" value="'+E(anchor)+'"><button type="submit"'+(busy?' disabled':'')+'>'+E(busy?"更新中":"手动更新")+'</button></form>'+(busy?'<a href="'+E(href("/products/overview")+"#"+anchor)+'">刷新进度</a>':caption?'<small>'+E(caption)+'</small>':"")+'</div>';
 }
 const refreshStatus=(data)=>{
  const list=Object.entries(data?.refreshes||{});
@@ -167,37 +171,40 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
  if(!product)return overviewCSS+'<div class="eo-panel eo-empty">请从产品目录选择产品，查看经营分析。</div>';
  const href=(path,extra={})=>productHref(product,path,path==="/products/overview"?{...(marketYear?{market_year:marketYear}:{}),...(requestedSeriesDays?{series_days:seriesDays(requestedSeriesDays)}:{}),...extra}:extra);
  const basis=providedBasis===undefined?await loadP02OverviewBasis(db,owner,scope,product):providedBasis;
- if(!basis)return overviewCSS+'<div class="eo-panel eo-empty">当前对象未准入，或产品身份待核实。暂无可安全展示的经营数据。</div>';
+ if(basis?.unavailable)return overviewCSS+'<div class="eo-panel eo-empty">经营分析数据读取异常，请刷新重试。此状态不代表产品未准入。</div>';
+ if(!basis)return overviewCSS+'<div class="eo-panel eo-empty">当前商品的准入、店铺授权或 SKU 归属尚未匹配。请检查软件对接中心的接入状态及商品同步。</div>';
  const hasParent=!!basis.parentAsin,parentSelected=basis.parentSelected,parent=basis.parentAsin;
  const returnTo=href("/products/overview");
  const market=await marketEvidence(db,owner,scope,product,marketYear);
  const marketCards=marketAnnualCards(market,href,marketNotice);
  const notice=updateNotice?'<p class="eo-refresh-notice" role="status">'+E(updateNotice)+'</p>':"";
  const busy=data=>!!(data?.run?.active||Object.values(data?.refreshes||{}).some(r=>r.active));
- const parentUpdate=()=>manualUpdate(href,"update_parent_performance","eo-series","领星 · 系列经营数据",busy(basis.parent));
- const productUpdate=(kind="performance")=>manualUpdate(href,"update_child_"+kind,"eo-child",kind==="traffic"?"SIF":"领星 · 经营数据",busy(basis.product));
+ const productUpdate=(kind="performance",anchor="eo-child")=>manualUpdate(href,"update_child_"+kind,anchor,kind==="traffic"?"SIF":"领星 · 经营数据",busy(basis.product));
  const listingUpdate=()=>manualUpdate(href,"update_child_listing","eo-child","领星 Listing");
  const shareUpdate=(period)=>manualLink(href("/products/market",{m4_panel:"data",...(period?{period_mode:"custom",ps:period.start,pe:period.end}:{})})+"#m4-drawer"); 
  const childCard=(title,value,note,link,update,label="查看详情")=>card(title,value,note,link,label,"",update);
- const seriesCard=(title,value,note,link,update=parentUpdate())=>card(title,value,note,link,"查看详情","",update);
+
  let parentPanel="";
  if(hasParent){
-  const members=arr(basis.parent?.members),rows=arr(basis.parent?.rows),report=basis.parent?.report,roles=arr(report?.roles);
-  const selection=seriesPeriod(basis.parent,requestedSeriesDays),range=selection.window;
-  const agSales=comparableAggregate(rows,members,"units",selection),agRevenue=comparableAggregate(rows,members,"revenue",selection),agProfit=comparableAggregate(rows,members,"profit",selection),agSpend=comparableAggregate(rows,members,"ad_spend",selection);
-  const model=selection.comparable?computeMarketModel({competitors:market.competitors,observations:market.observations,period:normalizePeriod(new URLSearchParams({period_mode:"custom",ps:range.start,pe:range.end}))}):null;
-  const share=model?.ownShare,shareUrl=href("/products/market",{period_mode:"custom",ps:range.start,pe:range.end});
-  const note=selection.comparable?"缺少全部已准入子体的同区间数据":"归档区间不一致，待重新分析";
-  const choices='<nav class="eo-series-choices" aria-label="系列经营汇总时间范围">'+SERIES_DAYS.map(days=>'<a '+(days===selection.days?'aria-current="page" ':'')+'href="'+E(href("/products/overview",{series_days:days}))+'#eo-series">近'+days+'天</a>').join("")+'</nav>';
-  const rangeLine=range.start+" 至 "+range.end;
-  const summary='<section class="eo-series eo-group" id="eo-series">'+(updateTarget==="series"?notice:"")+'<div class="eo-series-head"><div class="eo-series-period"><h3>系列经营汇总</h3><div class="eo-series-range"><strong>'+E(rangeLine)+'</strong> · '+selection.days+' 天 · 美西时间 · '+E(selection.status)+'</div></div>'+choices+'</div><div class="eo-kpis">'+seriesCard("销量",agSales?fmt(agSales.value)+" 件":"",agSales?"已准入子体同区间汇总":note)+seriesCard("销售额",money(agRevenue),agRevenue?"已准入子体同区间汇总":note)+seriesCard("广告花费",money(agSpend),agSpend?"已准入子体同区间汇总":note)+seriesCard("利润",money(agProfit),agProfit?"已准入子体同区间 · "+profitLabel(agProfit):"利润口径或子体数据待核实")+seriesCard("市场份额",share?.status==="ok"&&Number.isFinite(share.share_pct)?fmt(share.share_pct)+"%":"",share?.note||note,shareUrl,shareUpdate(range))+'</div></section>';
+  const members=arr(basis.parent?.members),report=basis.parent?.report,roles=arr(report?.roles);
   const roleCounts=new Map();
   for(const m of members){const r=roles.find(x=>x.asin===m.asin),role=r?.role&&r.role!=="待判定"?r.role:r?.candidate?"候选 · "+r.candidate:"待判定";roleCounts.set(role,(roleCounts.get(role)||0)+1)}
   const structure='<section class="eo-structure"><div class="eo-structure-head"><h3>父子体结构</h3><a href="'+E(href("/products/diagnostic-summary",{diagnosis_scope:"parent"}))+'">结构详情</a></div><p>'+members.length+' 个已准入子体'+(report?.structure?' · '+(roleCounts.get("待判定")||0)+' 个定位待判定':' · 结构分析待完成')+'</p>'+(roleCounts.size?'<div class="eo-roles">'+[...roleCounts].map(([key,count])=>'<span>'+E(key)+' · '+count+' 个</span>').join("")+'</div>':'')+(report?.structure?'<details><summary>查看结构结论</summary><p>'+E(report.structure)+'</p></details>':'')+'<div class="eo-update">'+renderP02SelectedAnalysisAction(basis,returnTo,"parent","手动更新结构")+'</div></section>';
-  parentPanel='<section class="eo-panel eo-parent-panel">'+panelHead("父级分析","父 ASIN "+parent+" · "+dateNote(basis.parent))+marketCards+structure+refreshStatus(basis.parent)+summary+'</section>';
+  parentPanel='<section class="eo-panel eo-parent-panel">'+panelHead("父级分析","父 ASIN "+parent+" · "+dateNote(basis.parent))+marketCards+structure+refreshStatus(basis.parent)+'</section>';
  }
  if(parentSelected)return overviewCSS+'<div class="eo-page">'+(!updateTarget?notice:"")+parentPanel+'</div>';
- const data=basis.product?.rows?.[0],perf=thirty(data),units=verifiedValue(perf,"units"),profit=verifiedValue(perf,"profit");
+ const data=arr(basis.product?.rows).find(d=>d.asin===product.asin),selection=seriesPeriod(basis.product,requestedSeriesDays),range=selection.window;
+ const found=selectedPerf(data,selection.days),perf=selection.comparable&&found?.window?.start===range.start&&found?.window?.end===range.end?found:null;
+ const units=verifiedValue(perf,"units"),revenue=verifiedValue(perf,"revenue"),spend=verifiedValue(perf,"ad_spend"),profit=verifiedValue(perf,"profit");
+ const sharePeriod=normalizePeriod(new URLSearchParams({period_mode:"custom",ps:range.start,pe:range.end}));
+ const share=childSampleShare({market,product,perf,period:sharePeriod,hasParent});
+ const shareValue=share.status==="ok"&&Number.isFinite(share.share_pct)?fmt(share.share_pct)+"%":"";
+ const shareUrl=href("/products/market",{period_mode:"custom",ps:range.start,pe:range.end});
+ const note="当前 ASIN · 所选周期 · 已核实口径";
+ const missing="当前 ASIN 该周期数据待获取";
+ const choices='<nav class="eo-series-choices" aria-label="当前ASIN经营汇总时间范围">'+SERIES_DAYS.map(days=>'<a '+(days===selection.days?'aria-current="page" ':'')+'href="'+E(href("/products/overview",{series_days:days}))+'#eo-series">近'+days+'天</a>').join("")+'</nav>';
+ const rangeLine=range.start+" 至 "+range.end;
+ const summary='<section class="eo-series eo-group" id="eo-series">'+(updateTarget==="series"?notice:"")+'<div class="eo-series-head"><div class="eo-series-period"><h3>'+(hasParent?"子ASIN经营汇总":"ASIN经营汇总")+'</h3><div class="eo-series-range"><strong>'+E(rangeLine)+'</strong> · '+selection.days+' 天 · 美西时间 · '+E(selection.status)+'</div><small class="eo-series-scope">当前 ASIN '+E(product.asin)+' · 该店铺 ASIN 口径，不含其他子体</small></div><div class="eo-series-tools">'+choices+productUpdate("performance","eo-series")+'</div></div><div class="eo-kpis">'+card("销量",units?fmt(units.value)+" 件":"",units?note:missing)+card("销售额",money(revenue),revenue&&revenue.currency?note:missing)+card("广告花费",money(spend),spend&&spend.currency?note:missing)+card("利润",money(profit),profit&&profit.currency?note+" · "+profitLabel(profit):"当前 ASIN 利润口径待核实")+card("市场份额",shareValue,share.note,shareUrl)+'</div></section>';
  const sii=arr(data?.evidence).find(e=>e.id===product.asin+":SIF"),sif=sii?.values||{},score=sif.nfScore?.["近30天"],adScore=sif.adScore?.["近30天"],star=sif.star?.["近30天"];
  const stock=arr(arr(data?.evidence).find(e=>e.id===product.asin+":LISTING")?.items).find(x=>x.sku===product.sku);
  const listing=Object.fromEntries(identityListingMetrics({live:product.listingFacts,checkedAt:listingCheckedAt,snapshot:listingSnapshot}).map(m=>[m.key,m]));
@@ -209,16 +216,16 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
  const adUpdate=manualLink(href("/products/keywords-ads",{m5_panel:"ad_data",dtab:"metrics"})+"#m5-drawer");
  const comp=group("产品竞争力",
   childCard("产品差异化","","自身及竞品 Listing 专项分析待接入",null,pendingUpdate("Listing 专项待接入"))+
-  childCard("市场份额",!hasParent&&market.model.ownShare.status==="ok"&&Number.isFinite(market.model.ownShare.share_pct)?fmt(market.model.ownShare.share_pct)+"%":"",hasParent?"需该子体与对应竞品的同口径销量，不直接继承父体份额":market.model.ownShare.note,href("/products/market"),hasParent?pendingUpdate("子体份额口径待接入"):shareUpdate())+
+  childCard("市场份额",shareValue,share.note,shareUrl,hasParent?manualLink(shareUrl,"更新竞品数据依据"):shareUpdate(range))+
   childCard("价格竞争力",price,"自身 Listing 快照价格 · 竞品对比尚需同币种及同价格类型",href("/products/price-profit"),listingUpdate())+
   childCard("评论与口碑",feedback,feedback?"领星 Listing 评分与评论数；评论明细待接入":Number.isFinite(star?.mean)?"领星评论明细待获取；SIF评分参考 "+fmt(star.mean)+" / 5":"领星评论数据待获取",null,listingUpdate()));
  const own=group("产品自身经营",
-  childCard("销量表现",units?fmt(units.value)+" 件":"",units?periodText(perf)+" · 领星已验证口径":"尚无已验证的近30天销量",href("/products/diagnostic-summary"),productUpdate(),"分析依据")+
+  childCard("销量表现",units?fmt(units.value)+" 件":"",units?periodText(perf)+" · 领星已验证口径":"尚无已验证的所选周期销量",href("/products/diagnostic-summary"),productUpdate(),"分析依据")+
   childCard("关键词排名",ads.ranked?ads.ranked+" 个词有排名":"",ads.rankDate?"当前子ASIN已记录排名 · 最近 "+ads.rankDate:"等待该子ASIN排名数据，不使用父体关键词排名代替",href("/products/keywords-ads"),manualLink(href("/products/keywords-ads",{m5_panel:"library"})+"#m5-drawer"))+
   childCard("流量结构",Number.isFinite(score?.mean)?fmt(score.mean):"",Number.isFinite(score?.mean)?"SIF近30天自然流量分数"+(Number.isFinite(adScore?.mean)?" · 广告分数 "+fmt(adScore.mean):"")+"（非会话数）":"SIF 该ASIN流量观察待取得",href("/products/keywords-ads"),productUpdate("traffic"))+
   childCard("转化能力",ad?.cvr!=null?fmtPct(ad.cvr):"",ads.month+" · 广告转化率，非全站转化率"+(ad?.ctr!=null?" · CTR "+fmtPct(ad.ctr):""),href("/products/keywords-ads"),adUpdate)+
   childCard("广告表现",ad?.acos!=null?fmtPct(ad.acos):"",ad?ads.month+" · ACOS"+(ad?.cost!=null?" · 花费 "+fmt(ad.cost)+" "+ad.currency:"")+(ad?.cpc!=null?" · CPC "+fmt(ad.cpc):"")+(ad?.cpa!=null?" · CPA "+fmt(ad.cpa):"")+" · 同口径成熟实际广告数据":ads.month+" · 该子体广告数据待获取",href("/products/keywords-ads"),adUpdate)+
   childCard("盈利能力",money(profit),profit?periodText(perf)+" · "+profitLabel(profit):"利润口径待验证，不估算为净利润",href("/products/price-profit"),productUpdate())+
   childCard("库存健康",Number.isFinite(available)?fmt(available)+" 件":"","领星 Listing 可售库存快照，库龄与周转另行分析",href("/products/inventory"),listingUpdate()));
- return overviewCSS+'<div class="eo-page">'+(!updateTarget?notice:"")+parentPanel+'<section class="eo-panel eo-child-panel" id="eo-child">'+panelHead(hasParent?"当前子ASIN分析":"当前ASIN分析","ASIN "+product.asin+" · "+dateNote(basis.product)+(role?" · 定位："+role:""))+(updateTarget==="child"?notice:"")+refreshStatus(basis.product)+(!hasParent?marketCards:"")+comp+own+'</section></div>';
+ return overviewCSS+'<div class="eo-page">'+(!updateTarget?notice:"")+parentPanel+'<section class="eo-panel eo-child-panel" id="eo-child">'+panelHead(hasParent?"当前子ASIN分析":"当前ASIN分析","ASIN "+product.asin+" · "+dateNote(basis.product)+(role?" · 定位："+role:""))+(updateTarget==="child"?notice:"")+refreshStatus(basis.product)+(!hasParent?marketCards:"")+summary+comp+own+'</section></div>';
 }

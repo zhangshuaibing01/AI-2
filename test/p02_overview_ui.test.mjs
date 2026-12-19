@@ -4,7 +4,7 @@ import {renderP02Diagnosis} from '../src/p02_diagnosis.mjs';
 const members=Array.from({length:7},(_,i)=>({id:'a'+i, owner_id:1, connection_id:'c', customer_id:'customer', store_id:'7', asin:'B00000000'+i, parent_asin:'PARENT', identity_type:'child', product_name:'18头钩针套装 '+i, profile_key:'7|B00000000'+i+'|sku'+i}));
 const runs=[{group_asin:members[0].asin,group_type:'child',state:'complete',note:'已完成分析 · 经营区间 12/12 · 候选结论待补证'},{group_asin:members[1].asin,group_type:'child',state:'partial',note:'部分完成'},{group_asin:members[2].asin,group_type:'child',state:'collect',note:'正在取数'}];
 const doc={report_json:JSON.stringify({roleCandidate:'增长潜力款',stageCandidate:'老品近期起量',stateCandidate:'近期销量快速提升，但长期经营数据尚待补齐。'.repeat(6),directionCandidate:'优化后投入'})};
-const db={prepare(q){return {bind(...a){return{all(){return{results:q.includes('p02_diagnosis_runs')?runs:members}},first(){return q.includes("kind='parent'")?{report_json:JSON.stringify({structure:'父体以单个高销量主力款为核心，其他子体承担差异化经营定位。'.repeat(5)})}:q.includes('p02_analysis_documents')?(a[4]===members[0].asin?doc:null):members[0]}}}}}};
+const db={prepare(q){return {bind(...a){return{all(){return{results:q.includes('p02_diagnosis_runs')?runs:q.includes('LIMIT 2')?[members[0]]:members}},first(){return q.includes("kind='parent'")?{report_json:JSON.stringify({structure:'父体以单个高销量主力款为核心，其他子体承担差异化经营定位。'.repeat(5)})}:q.includes('p02_analysis_documents')?(a[4]===members[0].asin?doc:null):members[0]}}}}}};
 test('overview renders independent parent and seven child actions; statuses and archived candidate results are visible',async()=>{
 const html=await renderP02Diagnosis(db,1,{customerId:'customer',storeId:'7',asin:members[0].asin,sku:'sku0',connectionName:'MCP'});
 assert.match(html,/p02-variants-grid/);

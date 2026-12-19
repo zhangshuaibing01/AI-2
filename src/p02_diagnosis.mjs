@@ -9,7 +9,7 @@ const stageSet=new Set(["新品期","成长期","成熟期","衰退期","退出�
 const roleSet=new Set(["主推款","引流款","利润款","增长潜力款","补充款","测试款","防御款","清仓款","待判定"]);
 const actionSet=new Set(["扩大投入","维持投入","优化后投入","限额测试","减少投入","清仓退出","暂不判定"]);
 const questions=[["structure","父体的经营结构及各子 ASIN 的运营定位是什么？",["P02","P04","P05","P06","P07"]],["stage","当前产品处在什么阶段",["P02","P03","P04","P05","P06","P07"]],["state","产品目前是什么经营状态，为什么形成这种状态？",["P02","P04","P05","P06","P07","P08"]],["direction","产品是否值得继续投入，下一阶段应该如何运营？",["P02","P03","P04","P05","P06","P07","P08"]]];
-const scopeSql=` FROM ic_product_admissions a JOIN ic_discovered_products d ON d.id=a.discovery_product_id AND d.owner_id=a.owner_id AND d.connection_id=a.connection_id AND d.customer_id=a.customer_id AND d.store_key=a.store_id AND d.asin=a.asin JOIN ic_connections c ON c.id=a.connection_id AND c.owner_id=a.owner_id JOIN ic_stores s ON s.owner_id=a.owner_id AND s.connection_id=a.connection_id AND s.store_key=a.store_id AND s.customer_id=a.customer_id WHERE a.ops_enabled=1 AND a.identity_verified=1 AND d.identity_verified=1 AND d.identity_type IN ('child','standalone') AND c.config_status='enabled' AND c.auth_status='valid' AND c.conn_status<>'error' AND s.auth_status='valid' AND s.mapping_status<>'conflict' AND d.marketplace_id='ATVPDKIKX0DER'`;
+const scopeSql=` FROM ic_product_admissions a JOIN ic_discovered_products d ON d.id=a.discovery_product_id AND d.owner_id=a.owner_id AND d.connection_id=a.connection_id AND d.customer_id=a.customer_id AND d.store_key=a.store_id AND d.asin=a.asin JOIN ic_connections c ON c.id=a.connection_id AND c.owner_id=a.owner_id JOIN ic_stores s ON s.owner_id=a.owner_id AND s.connection_id=a.connection_id AND s.store_key=a.store_id AND s.customer_id=a.customer_id WHERE a.ops_enabled=1 AND a.external_accessible=1 AND a.status NOT IN ('disabled','blocked','auth_invalid') AND a.identity_verified=1 AND d.identity_verified=1 AND d.mapping_status<>'conflict' AND d.identity_type IN ('child','standalone') AND c.config_status='enabled' AND c.auth_status='valid' AND c.conn_status<>'error' AND s.auth_status='valid' AND s.mapping_status<>'conflict' AND d.marketplace_id='ATVPDKIKX0DER'`;
 const groupExpr="CASE WHEN d.identity_type='child' THEN d.parent_asin ELSE d.asin END";
 const scopeCols="SELECT a.*,d.parent_asin,d.identity_type,d.product_name,d.marketplace_id";
 const getGroup=async(db,r)=>all(db,scopeCols+scopeSql+" AND a.owner_id=? AND a.connection_id=? AND a.customer_id=? AND a.store_id=? AND "+(r.group_type==="parent"?"d.parent_asin":"d.asin")+"=? AND d.identity_type=? ORDER BY a.asin,a.id",r.owner_id,r.connection_id,r.customer_id,r.store_id,r.group_asin,r.group_type==="parent"?"child":r.group_type==="child"?"child":"standalone");
@@ -528,7 +528,16 @@ function reportBlock(rep){
  return '<dl class="p02-doc-kv"><dt>生命周期</dt><dd>'+E(rep.stage||"待判定")+(rep.stageCandidate?'（候选 '+E(rep.stageCandidate)+'）':'')+'</dd><dt>经营状态</dt><dd>'+E(rep.state||"待判定")+(rep.stateCandidate?'（候选 '+E(rep.stateCandidate)+'）':'')+'</dd><dt>运营方向</dt><dd>'+E(rep.direction||"暂不判定")+(rep.directionCandidate?'（候选 '+E(rep.directionCandidate)+'）':'')+'</dd></dl><p>'+E(rep.reason||"")+'</p>'+array(rep.causes).map(x=>'<p>原因：'+E(x)+'</p>').join("")+array(rep.next).map(x=>'<p>建议：'+E(x)+'</p>').join("")+array(rep.nextCandidate).map(x=>'<p>候选建议（待验证）：'+E(x)+'</p>').join("")+(rep.trend30?'<p>三段30天销量（从远到近）：'+E(rep.trend30.units.join(' → '))+'；两次环比 '+E(rep.trend30.changesPct.map(v=>v===null?'基数为0':v+'%').join(' / '))+'。'+(rep.trend30.unitsBothUp15?'两次销量增幅均达到15%试行门槛，仍需核实排名和异常。':'尚未满足连续两次销量增幅≥15%的试行成长条件。')+'</p>':'')+(rep.assessmentStatus==='provisional'?'<p class="field-note">分析已执行完成。候选判断须结合待补证据复核，不能自动触发运营操作。</p>':'')+(rep.gaps?.length?'<details><summary>数据与知识缺口</summary>'+array(rep.gaps).map(x=>'<p>'+E(x)+'</p>').join("")+'</details>':'')+(rep.knowledgeRefs?.length?'<p>知识依据 '+array(rep.knowledgeRefs).map(x=>'<a href="/knowledge/manage?knowledge_no=K'+String(x.number??x).padStart(6,"0")+'">K'+String(x.number??x).padStart(6,"0")+(x.version?' V'+E(x.version):'')+'</a>').join(" · ")+'</p>':'');
 }
 async function selectedAdmission(db,owner,q){
- return one(db,scopeCols+scopeSql+" AND a.owner_id=? AND a.customer_id=? AND a.store_id=? AND a.asin=? AND a.connection_name=?",owner,q.customerId,q.storeId,q.asin,q.connectionName);
+ // Admission is one per verified ASIN identity, not one per SKU. profile_key points
+ // to the first archive created at admission and may reference a deleted SKU.
+ // A selected SKU must belong to this exact discovery (source/store/ASIN/owner).
+ const sku=typeof q.sku==="string"&&q.sku?q.sku:null;
+ const rows=await all(db,scopeCols+scopeSql+" AND a.owner_id=? AND a.customer_id=? AND a.store_id=? AND a.asin=? AND a.connection_name=?"+(sku?" AND EXISTS(SELECT 1 FROM ic_product_skus k WHERE k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND k.asin=d.asin AND k.sku=?)":"")+" LIMIT 2",owner,q.customerId,q.storeId,q.asin,q.connectionName,...(sku?[sku]:[]));
+ return rows.length===1?rows[0]:null;
+}
+async function preferredAdmissionSku(db,a){
+ const row=await one(db,"SELECT sku FROM ic_product_skus WHERE owner_id=? AND discovery_product_id=? AND asin=? ORDER BY CASE WHEN status_text IN ('在售','active','Active') THEN 0 WHEN status_text LIKE '%删除%' OR lower(status_text) IN ('deleted','removed') THEN 2 ELSE 1 END,sku LIMIT 1",a.owner_id,a.discovery_product_id,a.asin);
+ return row?.sku||"";
 }
 const docQuery="SELECT * FROM p02_analysis_documents WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND asin=? AND kind=? ORDER BY created_at DESC,rowid DESC";
 const documentArgs=(a,asin,kind)=>[a.owner_id,a.connection_id,a.customer_id,a.store_id,asin,kind];
@@ -560,7 +569,7 @@ export async function renderP02Diagnosis(db,owner,q){
  const rows=[];
  for(const m of members){
  const type=m.identity_type==="child"?"child":"single",r=latest(m.asin,type),doc=await one(db,docQuery+" LIMIT 1",...documentArgs(a,m.asin,type)),v=parse(doc?.report_json,{}),role=array(pd?.roles).find(x=>x.asin===m.asin);
- const link=docLink(m.asin,{...q,sku:m.asin===q.asin?q.sku:m.profile_key?.split("|").slice(2).join("|")||""},"product");
+ const link=docLink(m.asin,{...q,sku:m.asin===q.asin&&q.sku?q.sku:await preferredAdmissionSku(db,m)},"product");
  counts[tone(r)]++;
  rows.push('<article class="p02-variant'+(m.asin===q.asin?' current':'')+'"><div class="p02-variant-head"><div class="p02-variant-name"><strong>'+E(m.product_name||m.asin)+'</strong><small class="p02-asin">'+E(m.asin)+(m.asin===q.asin?' · 当前产品':'')+'</small></div>'+analysisToggle(r,m.id,"product",next)+'</div><div class="p02-metrics">'+metric("运营定位",describe(role?.role||v.role,role?.candidate||v.roleCandidate),m.asin+":role")+metric("生命周期",describe(v.stage,v.stageCandidate),m.asin+":stage")+metric("运营方向",describe(v.direction,v.directionCandidate),m.asin+":direction")+'</div><div class="p02-state"><span class="p02-metric-label">经营状态</span><div class="p02-value '+describe(v.state,v.stateCandidate).tone+'">'+longText(describe(v.state,v.stateCandidate).text,m.asin+":state")+'</div></div><div class="p02-variant-foot"><span class="p02-asin">'+E(r?.note||(doc?"历史归档 · 本次分析未开启":"尚未开启分析"))+'</span>'+(doc?'<a href="'+E(link)+'">分析文档 ↗</a>':'')+'</div></article>');
  }
@@ -608,7 +617,7 @@ export async function renderP02Summary(db,owner,q){
   const stateDetail=summaryList("竞争优势（AI判断）",rep.advantages)+summaryList("核心经营问题",rep.issues)+summaryList("可能形成原因",rep.causes)+parentContext;
   const nextDetail=summaryList("增长机会（AI判断）",rep.growthOpportunities)+summaryList("下一阶段候选目标",rep.goals)+summaryList("运营建议",rep.next,true)+summaryList("候选策略 · 待复核",rep.nextCandidate,true);
   const answer=(heading,value,candidate,body)=>'<article class="pd-answer"><div><h3>'+E(heading)+'</h3>'+conclusionValue(value,candidate)+'</div><div class="pd-detail">'+(body||'<p class="pd-note">'+(doc?"本次档案未提供可展示的明确结论。":"完成分析后展示结论；暂无可用结果。")+'</p>')+'</div></article>';
-  const anchorQ=parentSelected?{...q,asin:a.asin,sku:a.profile_key?.split("|").slice(2).join("|")||""}:q;
+  const anchorQ=parentSelected?{...q,asin:a.asin,sku:await preferredAdmissionSku(db,a)}:q;
   const docHref=docLink(anchorQ.asin,anchorQ,mode==="parent"?"parent":"product");
   const stamp=doc?.created_at?new Date(doc.created_at*1000).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"}):"";
   const coverage=kind==="parent"?archived.coverage:rep.dataCoverage?.requested!=null?rep.dataCoverage.received+"/"+rep.dataCoverage.requested+" 经营区间":"";
@@ -629,7 +638,7 @@ export async function loadP02EvidenceBasis(db,owner,q){
  if(!a)return null;
  const relatedParent=a.identity_type==="child"?a.parent_asin:"";
  const mode=relatedParent&&parentSelected?"parent":"product";
- if(!parentSelected&&q.sku&&a.profile_key!==q.storeId+"|"+q.asin+"|"+q.sku)return null;
+ // selectedAdmission already verifies SKU membership without treating the archive pointer as a grant.
  const load=async(asin,kind)=>{
   const g={owner_id:owner,connection_id:a.connection_id,customer_id:a.customer_id,store_id:a.store_id,group_asin:asin,group_type:kind};
   const members=await getGroup(db,g);
