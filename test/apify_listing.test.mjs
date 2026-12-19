@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {parseApifyAsins,verifyApifyToken,startApifyRun,normalizeApifyListing,renderApifyConfigCard} from "../src/apify_listing.mjs";
-import {saveApifyConfig,getApifyConfig,getApifyConnectionSummary,startListingBatch,loadListingWorkspace,renderListingWorkspace,refreshListingBatch} from "../src/apify_listing_workspace.mjs";
+import {saveApifyConfig,getApifyConfig,getApifyConnectionSummary,deleteApifyConfig,startListingBatch,loadListingWorkspace,renderListingWorkspace,refreshListingBatch} from "../src/apify_listing_workspace.mjs";
 const TOKEN="apify_api_fake_token_12345";
 const product={status:"ok",asin:"B012345678",marketplace:"amazon.co.jp",title:"<script>example</script>",bullets:["first"],description:"Long description",specs:{size:"L"},parent_asin:"B012345679",variants:[{asin:"B012345678"}],category_path:["A","B"],category_nodes:["1","2"],aplus_text:"A+ original",aplus_images:["https://example.test/image.jpg"],top_reviews:[{title:"Review",text:"Body",author:"not needed"}]};
 const fixture=()=>{
@@ -70,6 +70,7 @@ test("encrypted config, no ASIN on connection card, asynchronous batch partial r
  assert.equal(sqlite.prepare("SELECT count(*) n FROM apify_listing_items WHERE status='pending'").get().n,2);
  await assert.rejects(startListingBatch(db,1,master,new URLSearchParams({market:"JP",asins:"B012345670"}),req),/已有批次/);
  await assert.rejects(saveApifyConfig(db,1,master,TOKEN,req),/尚未结束/);
+ await assert.rejects(deleteApifyConfig(db,1),/尚未结束/);
  let data=await loadListingWorkspace(db,1,master,new URL("https://ai-2.test/products/listing?batch="+id),req);
  assert.equal(data.batch.status,"partial");
  const summary=await getApifyConnectionSummary(db,1);
@@ -85,6 +86,13 @@ test("encrypted config, no ASIN on connection card, asynchronous batch partial r
  assert.equal(other.batch,null);assert.deepEqual(other.items,[]);
  assert.equal(calls.length,4);
  assert.equal(await refreshListingBatch(db,2,master,id,req),null);
+ await assert.rejects(deleteApifyConfig(db,2),/不存在/);
+ assert.equal(await deleteApifyConfig(db,1),true);
+ assert.equal(await getApifyConfig(db,1),null);
+ const history=await loadListingWorkspace(db,1,master,new URL("https://ai-2.test/products/listing?batch="+id),req);
+ assert.equal(history.batch.id,id);
+ assert.equal(history.items.length,2);
+ assert.equal(calls.length,4);
 });
 test("failed verify never sends actor run and preserves existing credential; unknown start is not retried",async()=>{
  const {db,sqlite,master}=fixture();

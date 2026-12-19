@@ -86,8 +86,13 @@ assert.equal((await req('/workspace',null,cookie)).status,200);
   assert.match(software,/data-software-source="apify"/);
   assert.match(software,/凭证已验证/);
   assert.match(software,/尚未采集，数据能力待实测/);
-  assert.match(software,/\/integrations\/connections#apify-connection/);
-  assert.match(software,/\/products\/listing/);
+  assert.match(software,/p12_panel=apify_manage/);
+  assert.match(software,/p12_panel=apify_detail/);
+  assert.match(software,/p12_panel=apify_delete/);
+  const detail=await (await req("/integrations/connections?p12_panel=apify_detail",null,cookie)).text();
+  assert.match(detail,/打开 Listing 优化/);assert.ok(!detail.includes(token));
+  const confirmation=await (await req("/integrations/connections?p12_panel=apify_delete",null,cookie)).text();
+  assert.match(confirmation,/name="confirm_delete" value="1" required/);
   const started=await req("/products/listing",{action:"start",market:"JP",asins:"B0FIXTURE1,B0FIXTURE2"},cookie);
   assert.equal(started.status,303);assert.equal(actorCalls,1);
   const loaded=await req(started.headers.get("location"),null,cookie);
@@ -98,6 +103,14 @@ assert.equal((await req('/workspace',null,cookie)).status,200);
   const updatedInventory=updated.slice(updated.indexOf('data-window="W01"'));
   assert.match(updatedInventory,/最近批次：部分成功 · 1\/2 已返回/);
   assert.ok(!updated.includes(token));assert.equal(actorCalls,1);
+  const unconfirmed=await req("/integrations/connections",{action:"apify_delete"},cookie);
+  assert.equal(unconfirmed.status,303);assert.equal(db.prepare("SELECT count(*) n FROM apify_listing_config").get().n,1);
+  const deleted=await req("/integrations/connections",{action:"apify_delete",confirm_delete:"1"},cookie);
+  assert.equal(deleted.status,303);assert.equal(db.prepare("SELECT count(*) n FROM apify_listing_config").get().n,0);
+  assert.equal(db.prepare("SELECT count(*) n FROM apify_listing_items").get().n,2);
+  const after=await (await req("/integrations/connections",null,cookie)).text();
+  assert.doesNotMatch(after,/data-software-source="apify"/);assert.equal(actorCalls,1);
+
 
  }finally{globalThis.fetch=original;}
 }

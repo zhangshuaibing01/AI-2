@@ -6,6 +6,7 @@ import {
   diagnosisProgress, recordRun, openError, computeQualityMetrics, computeResourceScenario, computeCostSummary,
   IC_SOURCE_LABELS, IC_SUBTYPE_LABELS
 } from "./integration_core.mjs";
+import {deleteApifyConfig} from "./apify_listing_workspace.mjs";
 import {analyzeToolWithModel} from "./integration_ai.mjs";
 import {normalizeSifConfig, sifTransportConfig, openSifCatalog, sifError} from "./sif_mcp.mjs";
 
@@ -68,7 +69,7 @@ async function createLingxingConnectionInternal(db, owner, master, {remarkName, 
     return {ok:false, error:`连接验证失败：${msg}；原配置未被修改。`};
   }
   const existing = await icOne(db, "SELECT * FROM ic_connections WHERE owner_id=? AND remark_name=? AND source_type='lingxing_mcp'", owner, remarkName);
-  if (existing) return {ok:false, error:"同备注连接已存在，请编辑或更换备注。"};
+  if (existing) return {ok:false, error:existing.config_status==="archived"?"该备注用于已删除的历史领星连接，请使用新的备注重新接入。":"同备注连接已存在，请编辑或更换备注。"};
   let app = appId ? await icOne(db, "SELECT * FROM ic_apps WHERE id=? AND owner_id=?", appId, owner) : await icOne(db, "SELECT * FROM ic_apps WHERE owner_id=? AND software_type='lingxing_mcp' ORDER BY created_at,id LIMIT 1", owner);
   if (!app) {
     appId = icUid("app");
@@ -96,7 +97,7 @@ async function createSifConnection(db, owner, master, remark, form) {
   let config;
   try { config = normalizeSifConfig(fv(form,"address"), fv(form,"key")); }
   catch (error) { return errRedirect(form, error.message); }
-  if (await icOne(db, "SELECT id FROM ic_connections WHERE owner_id=? AND source_type='sif_mcp' AND remark_name=?", owner, remark)) return errRedirect(form,"同备注 SIF 连接已存在，请更换备注或替换凭证。");
+  if (await icOne(db, "SELECT id FROM ic_connections WHERE owner_id=? AND source_type='sif_mcp' AND remark_name=? AND config_status<>'archived'", owner, remark)) return errRedirect(form,"同备注 SIF 连接已存在，请更换备注或替换凭证。");
   let catalog;
   try { catalog = await openSifCatalog(config); }
   catch (error) { return errRedirect(form, "SIF 连接验证失败：" + sifError(error) + "；未保存凭证。"); }
@@ -191,7 +192,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
         ].filter(([,c])=>c.client_id||c.client_secret) : [[subtype,{client_id:icText(fv(form,"client_id"),200),client_secret:icText(fv(form,"client_secret"),500),refresh_token:icText(fv(form,"refresh_token"),1000),access_key:icText(fv(form,"access_key"),300),secret_key:icText(fv(form,"secret_key"),500),role_arn:icText(fv(form,"role_arn"),500),profile_id:icText(fv(form,"profile_id"),120)}]];
         if (!entries.length||entries.some(([,c])=>!c.client_id||!c.client_secret)) return errRedirect(form,"请至少完整填写一组 API 的 Client ID 和 Client Secret。");
         for(const [type] of entries) {
-          if(await icOne(db,"SELECT id FROM ic_connections WHERE owner_id=? AND remark_name=? AND source_type='amazon_api' AND subtype=?",owner,remark,type)) return errRedirect(form,"该店铺备注的 API 子连接已存在，请勿重复登记。");
+          if(await icOne(db,"SELECT id FROM ic_connections WHERE owner_id=? AND remark_name=? AND source_type='amazon_api' AND subtype=? AND config_status<>'archived'",owner,remark,type)) return errRedirect(form,"该店铺备注的 API 子连接已存在，请勿重复登记。");
         }
         const app=await icOne(db,"SELECT * FROM ic_apps WHERE owner_id=? AND software_type='amazon_api' ORDER BY created_at,id LIMIT 1",owner);
         const appId=app?.id||icUid("app"), ops=[];
@@ -216,13 +217,44 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       ]);
       return okRedirect(form,"已登记其他来源连接；不假定开放能力和字段可用，需单独验证。");
     });
+    case "apify_delete": return guard(async () => {
+      if(fv(form,"confirm_delete")!=="1")return errRedirect(null,"请确认删除软件连接。","/integrations/connections#w01");
+      await deleteApifyConfig(db,owner);
+      await audit(db,owner,{action:"connection_delete",object:"apify",result:"success",detail:"本地加密凭证已删除；Listing 历史保留"});
+      return okRedirect(null,"Apify 连接及本地凭证已删除，历史采集记录保留。","/integrations/connections#w01");
+    });
+    case "connection_delete": return guard(async () => {
+      const back="/integrations/connections#w01";
+      if(fv(form,"confirm_delete")!=="1")return errRedirect(null,"请确认删除软件连接。",back);
+      const conn=await icOne(db,"SELECT * FROM ic_connections WHERE id=? AND owner_id=? AND config_status<>'archived'",fv(form,"connection_id"),owner);
+      if(!conn)return errRedirect(null,"连接不存在或已删除。",back);
+      // Preserve archive IDs, identities, and history. Active products/stores and syncs must be closed first.
+      const activeAdmission=await icOne(db,"SELECT id FROM ic_product_admissions WHERE owner_id=? AND connection_id=? AND (ops_enabled=1 OR automation_enabled=1) LIMIT 1",owner,conn.id);
+      const activeStore=await icOne(db,"SELECT id FROM ic_stores WHERE owner_id=? AND connection_id=? AND (ops_enabled=1 OR automation_enabled=1) LIMIT 1",owner,conn.id);
+      if(activeAdmission||activeStore)return errRedirect(null,"此连接仍有启用的产品或店铺，请先在客户与店铺页关闭运营及自动化准入。",back);
+      const running=await icOne(db,"SELECT id FROM ic_sync_runs WHERE owner_id=? AND connection_id=? AND status='running' LIMIT 1",owner,conn.id);
+      if(running)return errRedirect(null,"此连接仍有同步任务运行，请完成后再删除。",back);
+      // D1 batch is atomic. Recheck dependencies in the archive write itself.
+      const archived="EXISTS(SELECT 1 FROM ic_connections WHERE owner_id=? AND id=? AND config_status='archived')";
+      const ops=[
+        db.prepare("UPDATE ic_connections SET remark_name=CASE WHEN source_type='sif_mcp' THEN remark_name||' [已删除 '||id||']' ELSE remark_name END,config_status='archived',conn_status='unconfigured',auth_status='invalid',tools_status='unavailable',capability_status='unavailable',last_error='',updated_at=unixepoch() WHERE owner_id=? AND id=? AND config_status<>'archived' AND NOT EXISTS(SELECT 1 FROM ic_product_admissions WHERE owner_id=? AND connection_id=? AND (ops_enabled=1 OR automation_enabled=1)) AND NOT EXISTS(SELECT 1 FROM ic_stores WHERE owner_id=? AND connection_id=? AND (ops_enabled=1 OR automation_enabled=1)) AND NOT EXISTS(SELECT 1 FROM ic_sync_runs WHERE owner_id=? AND connection_id=? AND status='running')").bind(owner,conn.id,owner,conn.id,owner,conn.id,owner,conn.id),
+        db.prepare("DELETE FROM ic_credential_versions WHERE owner_id=? AND connection_id=? AND "+archived).bind(owner,conn.id,owner,conn.id),
+        db.prepare("UPDATE ic_customer_connections SET binding_status='paused' WHERE owner_id=? AND connection_id=? AND "+archived).bind(owner,conn.id,owner,conn.id),
+        db.prepare("UPDATE ic_stores SET auth_status='invalid',ops_enabled=0,automation_enabled=0,updated_at=unixepoch() WHERE owner_id=? AND connection_id=? AND "+archived).bind(owner,conn.id,owner,conn.id),
+        db.prepare("INSERT INTO ic_permission_audits(id,owner_id,subject,action,object,result,detail) SELECT ?,?,'管理员','connection_delete',?,'success','已删除本地凭证；档案及历史保留' WHERE "+archived).bind(icUid("aud"),owner,conn.id,owner,conn.id)
+      ];
+      if(conn.source_type==="lingxing_mcp")ops.push(db.prepare("DELETE FROM mcp_connections WHERE owner_id=? AND name=? AND "+archived).bind(owner,conn.remark_name,owner,conn.id));
+      await db.batch(ops);
+      if(!await icOne(db,"SELECT id FROM ic_connections WHERE owner_id=? AND id=? AND config_status='archived'",owner,conn.id))return errRedirect(null,"连接状态已变化，请先关闭相关任务或准入再删除。",back);
+      return okRedirect(null,"软件连接及本地凭证已删除，档案和历史记录保留。",back);
+    });
     case "connection_rename": return guard(async () => {
-      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=?", fv(form,"connection_id"), owner);
+      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=? AND config_status<>'archived'", fv(form,"connection_id"), owner);
       if (!conn) return errRedirect(form, "连接不存在。");
       const remark = icText(fv(form,"remark_name"),80);
       if (!remark) return errRedirect(form, "备注名称不能为空。");
       if (remark === conn.remark_name) return okRedirect(form, "备注名称未变化。");
-      if (conn.source_type === "sif_mcp" && await icOne(db,"SELECT id FROM ic_connections WHERE owner_id=? AND source_type=\'sif_mcp\' AND remark_name=? AND id<>?",owner,remark,conn.id)) return errRedirect(form,"新备注与已有 SIF 连接重复。");
+      if (conn.source_type === "sif_mcp" && await icOne(db,"SELECT id FROM ic_connections WHERE owner_id=? AND source_type=\'sif_mcp\' AND remark_name=? AND config_status<>'archived' AND id<>?",owner,remark,conn.id)) return errRedirect(form,"新备注与已有 SIF 连接重复。");
       if (conn.source_type === "lingxing_mcp") {
         const conflict = await icOne(db, "SELECT id FROM ic_connections WHERE owner_id=? AND source_type='lingxing_mcp' AND remark_name=? AND id<>?", owner, remark, conn.id);
         const legacyConflict = await icOne(db, "SELECT name FROM mcp_connections WHERE owner_id=? AND name=?", owner, remark);
@@ -238,7 +270,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       return okRedirect(form, "备注名称已更新；连接ID、授权关系、历史数据与模型保持不变。");
     });
     case "credential_replace": return guard(async () => {
-      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=?", fv(form,"connection_id"), owner);
+      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=? AND config_status<>'archived'", fv(form,"connection_id"), owner);
       if (!conn) return errRedirect(form, "连接不存在。");
       if (conn.source_type === "sif_mcp") return replaceSifCredential(db,owner,master,conn,form);
       const address = icText(fv(form,"address"),500) || conn.address;
@@ -266,7 +298,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       return okRedirect(form, `凭证已替换为 v${version}，原配置已标记被替代。`);
     });
     case "connection_set_status": return guard(async () => {
-      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=?", fv(form,"connection_id"), owner);
+      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=? AND config_status<>'archived'", fv(form,"connection_id"), owner);
       if (!conn) return errRedirect(form, "连接不存在。");
       const target = fv(form,"status");
       if (!["enabled","paused","revoked"].includes(target)) return errRedirect(form, "状态值无效。");
@@ -288,7 +320,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       return okRedirect(form, target === "enabled" ? "连接已恢复启用，授权范围沿用复核结果。" : target === "paused" ? "连接已暂停，暂停期间不发起新调用，历史保留。" : "连接授权已撤销，历史保留；恢复需重新验证。");
     });
     case "connection_verify": return guard(async () => {
-      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=?", fv(form,"connection_id"), owner);
+      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=? AND config_status<>'archived'", fv(form,"connection_id"), owner);
       if (!conn) return errRedirect(form, "连接不存在。");
       if (conn.source_type === "sif_mcp") return verifySifConnection(db,owner,master,conn,form);
       if (conn.source_type !== "lingxing_mcp") return errRedirect(form, "当前适配器仅支持领星 MCP 在线验证；Amazon SP-API/Ads API 待真实授权适配。");
@@ -306,7 +338,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       }
     });
     case "tools_refresh": return guard(async () => {
-      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=?", fv(form,"connection_id"), owner);
+      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=? AND config_status<>'archived'", fv(form,"connection_id"), owner);
       if (!conn) return errRedirect(form, "连接不存在。");
       if (conn.config_status !== "enabled") return errRedirect(form, "连接未启用，不能刷新工具目录。");
       if (conn.source_type === "sif_mcp") return verifySifConnection(db,owner,master,conn,form);
@@ -338,7 +370,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       return okRedirect(form, decision === "confirmed" ? "已确认工具变更；受影响映射仍建议复核后再启用。" : "已暂停受影响工具映射并标记待复核。");
     });
     case "sync_products": return guard(async () => {
-      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=?", fv(form,"connection_id"), owner);
+      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=? AND config_status<>'archived'", fv(form,"connection_id"), owner);
       if (!conn) return errRedirect(form, "连接不存在。");
       const creds = await icCredentialPlain(db, owner, master, conn);
       const result = await syncLingxingProducts(db, owner, conn, creds);
@@ -356,7 +388,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
     });
     case "customer_bind": return guard(async () => {
       const customer = await icOne(db, "SELECT * FROM ic_customers WHERE owner_id=? AND id=?", owner, fv(form,"customer_id"));
-      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE owner_id=? AND id=?", owner, fv(form,"connection_id"));
+      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE owner_id=? AND id=? AND config_status<>'archived'", owner, fv(form,"connection_id"));
       if (!customer || !conn) return errRedirect(form, "客户或连接不存在。");
       await icRun(db, "INSERT INTO ic_customer_connections(owner_id,customer_id,connection_id,binding_status,verified_at) VALUES(?,?,?,?,unixepoch()) ON CONFLICT(owner_id,customer_id,connection_id) DO UPDATE SET binding_status='verified',verified_at=unixepoch()", owner, customer.id, conn.id, "verified");
       return okRedirect(form, "客户与连接已建立授权绑定。");
@@ -366,7 +398,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       if (!store) return errRedirect(form, "店铺不存在。");
       const field = fv(form,"field") === "automation_enabled" ? "automation_enabled" : "ops_enabled";
       const value = icBool(fv(form,"value")) ? 1 : 0;
-      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=?", store.connection_id, owner);
+      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE id=? AND owner_id=? AND config_status<>'archived'", store.connection_id, owner);
       if (value && (!conn || conn.config_status !== "enabled" || conn.auth_status !== "valid")) return errRedirect(form, "连接未启用或授权失效，不能启用店铺范围。");
       await icRun(db, `UPDATE ic_stores SET ${field}=?, updated_at=unixepoch() WHERE id=? AND owner_id=?`, value, store.id, owner);
       if (field === "ops_enabled" && !value) await icRun(db, "UPDATE ic_stores SET automation_enabled=0 WHERE id=? AND owner_id=?", store.id, owner);
@@ -376,7 +408,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       let result;
       if (action === "admission_scope_batch") {
         const connId=fv(form,"connection_id"),storeKey=fv(form,"store_key"),parentAsin=fv(form,"parent_asin"),enable=fv(form,"enable","1")!=="0";
-        const conn=await icOne(db,"SELECT * FROM ic_connections WHERE owner_id=? AND id=? AND source_type='lingxing_mcp'",owner,connId);
+        const conn=await icOne(db,"SELECT * FROM ic_connections WHERE owner_id=? AND id=? AND config_status<>'archived' AND source_type='lingxing_mcp'",owner,connId);
         if(!conn||conn.config_status!=="enabled"||conn.auth_status!=="valid") return {...errRedirect(form,"连接未启用或授权失效。"),bulk:{ok:false,success:0,failed:0,error:"连接未启用或授权失效。"}};
         const ids=[...new Set(fv(form,"ids").split(",").filter(Boolean))];
         const scope=await icAll(db,`SELECT DISTINCT a.id FROM ic_product_admissions a JOIN ic_discovered_products d ON d.owner_id=a.owner_id AND d.id=a.discovery_product_id JOIN ic_stores s ON s.owner_id=d.owner_id AND s.connection_id=d.connection_id AND s.store_key=d.store_key WHERE a.owner_id=? AND a.connection_id=? AND d.connection_id=? AND (?='' OR d.store_key=?) AND (?='' OR d.parent_asin=?) AND s.auth_status='valid' AND s.mapping_status<>'conflict' AND (a.ops_enabled=1 OR (d.identity_verified=1 AND d.identity_type IN ('child','standalone') AND a.status NOT IN ('blocked','auth_invalid')))`,owner,connId,connId,storeKey,storeKey,parentAsin,parentAsin);
@@ -440,7 +472,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
     });
     case "capability_create": return guard(async () => {
       const metric = await icOne(db, "SELECT * FROM ic_metrics WHERE owner_id=? AND id=?", owner, fv(form,"metric_id"));
-      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE owner_id=? AND id=?", owner, fv(form,"connection_id"));
+      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE owner_id=? AND id=? AND config_status<>'archived'", owner, fv(form,"connection_id"));
       if (!metric || !conn) return errRedirect(form, "指标或连接不存在。");
       const id = icUid("cap");
       await icRun(db, "INSERT INTO ic_capabilities(id,owner_id,connection_id,tool_id,metric_id,name,request_params_json,field_path,data_type,identity_scope,grain,time_window,timezone,update_latency,unit,currency,tax_basis,aggregation,conversion_func,missing_semantics,data_nature,scope_json,status,role,version,evidence_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending',?,1,?)",
@@ -606,7 +638,7 @@ export async function handleP12Action(db, owner, form, ctx = {}) {
       return okRedirect(form, "外部 AI 令牌已撤销并立即失效。");
     });
     case "write_cap_save": return guard(async () => {
-      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE owner_id=? AND id=?", owner, fv(form,"connection_id"));
+      const conn = await icOne(db, "SELECT * FROM ic_connections WHERE owner_id=? AND id=? AND config_status<>'archived'", owner, fv(form,"connection_id"));
       if (!conn) return errRedirect(form, "连接不存在。");
       const id = icUid("wcap");
       await icRun(db, "INSERT INTO ic_write_capabilities(id,owner_id,connection_id,tool_id,name,params_json,objects,limits,tech_auth_status,readback_capability,verification_status,linked_p09_authorization) VALUES(?,?,?,?,?,?,?,?,?,?, 'blocked',?)",
@@ -709,7 +741,7 @@ async function executeTest(db, owner, master, test, form, ctx) {
   const testId = test.id;
   let status = "blocked", result = {}, errorNote = "", evidence = {}, independentSource = "", metrics = {};
   const testType = test.test_type;
-  const conn = test.connection_id ? await icOne(db, "SELECT * FROM ic_connections WHERE owner_id=? AND id=?", owner, test.connection_id) : null;
+  const conn = test.connection_id ? await icOne(db, "SELECT * FROM ic_connections WHERE owner_id=? AND id=? AND config_status<>'archived'", owner, test.connection_id) : null;
   if (testType === "write") {
     status = "blocked"; errorNote = "外部写操作未执行：必须取得对应账号/店铺/对象/时段/上限的独立 P09 授权与审批，并在受控范围验证；P12 不自动写外部业务。";
     result = {blocked:true, reason:errorNote};

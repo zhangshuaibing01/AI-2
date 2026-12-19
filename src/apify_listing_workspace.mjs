@@ -21,6 +21,13 @@ export async function getApifyConnectionSummary(db,owner) {
     WHERE c.owner_id=?`,owner);
   return row||null;
 }
+// Disconnect only the local credential; historical Listing rows are retained.
+export async function deleteApifyConfig(db,owner) {
+  const removed=await icOne(db,"DELETE FROM apify_listing_config WHERE owner_id=? AND NOT EXISTS(SELECT 1 FROM apify_listing_runs WHERE owner_id=? AND status IN ('starting','running')) RETURNING owner_id",owner,owner);
+  if(removed)return true;
+  if(await icOne(db,"SELECT id FROM apify_listing_runs WHERE owner_id=? AND status IN ('starting','running')",owner))throw Error("有采集批次尚未结束，请完成后再删除 Apify。");
+  throw Error("Apify 连接不存在或已删除。");
+}
 async function configSecret(db,owner,master) {
   if(!master)throw Error("凭证加密服务暂不可用。");
   const row=await icOne(db,"SELECT encrypted_config,account_id FROM apify_listing_config WHERE owner_id=?",owner);

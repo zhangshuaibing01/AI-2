@@ -95,4 +95,49 @@ test("P12 SIF creation, isolated tools, encrypted credential, rotation failure a
   assert.ok(req.length>before);
   assert.ok(req.every(r=>r.method!=="tools/call"));
   assert.ok(!JSON.stringify(db.sqlite.prepare("SELECT * FROM ic_runs").all()).includes(key));
+  const actions=page.sections.match(/<tr data-software-source="sif_mcp">[\s\S]*?<\/tr>/)?.[0]||"";
+  assert.match(actions,/>详情<.*>管理<.*>删除</);
+  const deletePage=await renderIntegrationPage({url:new URL("https://example.test/integrations/connections?p12_panel=software_delete&conn_id="+c.id),db,owner:1,master,modelRows:[]});
+  assert.match(deletePage.overlays,/name="confirm_delete" value="1" required/);
+  assert.equal((await handleP12Action(db,1,form("connection_delete",{connection_id:c.id}),{master})).ok,false);
+  db.sqlite.prepare("INSERT INTO ic_stores(id,owner_id,connection_id,store_key,name,ops_enabled) VALUES('blocking',1,?,'store','store',1)").run(c.id);
+  assert.equal((await handleP12Action(db,1,form("connection_delete",{connection_id:c.id,confirm_delete:"1"}),{master})).ok,false);
+  db.sqlite.exec("UPDATE ic_stores SET ops_enabled=0 WHERE id='blocking'");
+  const beforeDelete=req.length;
+  const removed=await handleP12Action(db,1,form("connection_delete",{connection_id:c.id,confirm_delete:"1"}),{master});
+  assert.equal(removed.ok,true,removed.error);
+  assert.equal(read(db,"SELECT config_status FROM ic_connections WHERE id=?",c.id).config_status,"archived");
+  assert.equal(read(db,"SELECT count(*) n FROM ic_credential_versions WHERE connection_id=?",c.id).n,0);
+  assert.equal(read(db,"SELECT count(*) n FROM ic_interface_tools WHERE connection_id=?",c.id).n,3);
+  assert.equal(read(db,"SELECT count(*) n FROM ic_stores WHERE id='blocking'").n,1);
+  assert.equal(req.length,beforeDelete);
+  assert.equal((await handleP12Action(db,1,form("connection_set_status",{connection_id:c.id,status:"enabled"}),{master})).ok,false);
+  const afterDelete=await renderIntegrationPage({url:new URL("https://example.test/integrations/connections"),db,owner:1,master,modelRows:[]});
+  assert.doesNotMatch(afterDelete.sections,/data-software-source="sif_mcp"/);
+  // A fresh SIF connection may reuse the user-facing remark; old IDs and tool history remain archived.
+  const reconnect=await handleP12Action(db,1,form("connection_create",{source_type:"sif_mcp",remark_name:"SIF test",address:SIF_ENDPOINT,key}),{master});
+  assert.equal(reconnect.ok,true,reconnect.error);
+  assert.equal(read(db,"SELECT count(*) n FROM ic_connections WHERE source_type='sif_mcp' AND config_status='enabled'").n,1);
+
+});
+
+test("deleted legacy Lingxing connection cannot be remigrated or used; other connection history is untouched",async t=>{
+  const db=makeDb();t.after(()=>db.sqlite.close());
+  db.sqlite.exec("UPDATE ic_connections SET config_status='revoked' WHERE id='conn_old'");
+  db.sqlite.prepare("INSERT INTO mcp_connections(owner_id,name,encrypted_config,tool_count) VALUES(1,'old','fixture-encrypted',0)").run();
+  db.sqlite.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,masked_hint,status) VALUES('oldcred',1,'conn_old',1,'fixture-encrypted','xxxx','active')").run();
+  db.sqlite.prepare("INSERT INTO ic_sync_runs(id,owner_id,connection_id,status) VALUES('syncold',1,'conn_old','running')").run();
+  const request=form("connection_delete",{connection_id:"conn_old",confirm_delete:"1"});
+  assert.equal((await handleP12Action(db,1,request,{master})).ok,false);
+  assert.equal(read(db,"SELECT count(*) n FROM mcp_connections WHERE name='old'").n,1);
+  db.sqlite.exec("UPDATE ic_sync_runs SET status='success' WHERE id='syncold'");
+  const result=await handleP12Action(db,1,request,{master});
+  assert.equal(result.ok,true,result.error);
+  assert.equal(read(db,"SELECT count(*) n FROM mcp_connections WHERE name='old'").n,0);
+  assert.equal(read(db,"SELECT count(*) n FROM ic_credential_versions WHERE connection_id='conn_old'").n,0);
+  assert.equal(read(db,"SELECT count(*) n FROM ic_sync_runs WHERE id='syncold'").n,1);
+  assert.equal((await handleP12Action(db,1,form("connection_verify",{connection_id:"conn_old"}),{master})).ok,false);
+  assert.equal((await handleP12Action(db,1,request,{master})).ok,false);
+  assert.equal(read(db,"SELECT count(*) n FROM ic_connections WHERE remark_name='old' AND config_status='archived'").n,1);
+  assert.equal(read(db,"SELECT count(*) n FROM ic_connections WHERE remark_name='old' AND config_status<>'archived'").n,0);
 });
