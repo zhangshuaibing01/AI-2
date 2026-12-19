@@ -21,14 +21,55 @@ async function wordsFor(db,owner,ks){
  if(!ks)return [];
  return all(db,"SELECT id,keyword FROM kw_keywords WHERE "+SCOPE_SQL+" AND archived=0 ORDER BY CASE value WHEN 'core' THEN 0 WHEN 'key' THEN 1 ELSE 2 END, created_at DESC,id",...selfArgs(owner,ks));
 }
+// Rank fields are source observations, not ABA search-frequency ranks.
+// Only explicit positive positions are counted; preserve bounded unrecognized
+// rank-only values so a schema change is diagnosable rather than silently lost.
+function positive(v){
+ if(typeof v!=="number"&&!(typeof v==="string"&&/^\d+$/.test(v.trim())))return null;
+ const n=Number(v);return Number.isSafeInteger(n)&&n>0?n:null;
+}
+function pagePosition(p,i){return p&&i&&p<=999&&i<=9999?"第"+p+"页第"+i+"位":null}
 function rank(v){
- // Do not convert ABA ranks, ad score, null, tiers, averages, or zero.
- if(typeof v==="number"||typeof v==="string"&&/^\d+$/.test(v.trim())){
-  const n=Number(v);return Number.isSafeInteger(n)&&n>0?n:null;
+ const n=positive(v);if(n!==null)return n;
+ if(typeof v==="string"){
+  const s=v.normalize("NFKC").trim();
+  const absolute=s.match(/^(?:#|第\s*)(\d+)\s*(?:名|位)?$/);if(absolute)return positive(absolute[1]);
+  const page=s.match(/^(?:P(?:age)?\s*)?(\d+)\s*[-–—/:.,，、]\s*(?:P(?:osition)?\s*|(?:rank|pos)\s*[:=]?\s*|#\s*)?(\d+)$/i);
+  const cn=s.match(/^第?\s*(\d+)\s*页\s*[,，、:：;；/\- ]*\s*(?:第|#)?\s*(\d+)\s*(?:位|名|个|条|排名)?$/);
+  const en=s.match(/^page\s*(\d+)\s*[,;:\- ]+\s*(?:position|pos|rank|item)\s*[:=]?\s*(\d+)$/i);
+  // Only an explicit page marker establishes page/position semantics.
+  const m=cn||en||(page&&/^p/i.test(s)?page:null);
+  if(m)return pagePosition(positive(m[1]),positive(m[2]));
+  // Do not turn a range, threshold, or average into an exact rank.
+  return null;
  }
- // Preserve explicit page/position if SIF expresses its source rank this way.
- if(typeof v==="string"){const m=v.trim().match(/^P([1-9]\d*)-([1-9]\d*)$/i);if(m&&m[1].length<=3&&m[2].length<=4)return "第"+m[1]+"页第"+m[2]+"位"}
+ if(v&&typeof v==="object"&&!Array.isArray(v)){
+  const entries=Object.fromEntries(Object.entries(v).map(([k,x])=>[k.replace(/[_-]/g,"").toLowerCase(),x]));
+  const unique=keys=>{const values=keys.filter(k=>Object.hasOwn(entries,k)).map(k=>positive(entries[k]));return values.length&&values.every(x=>x!==null&&x===values[0])?values[0]:null};
+  const pages=["page","pagenum","pageno","pagenumber","pageindex"],positions=["position","pos","pageposition","positioninpage","rankinpage","index","rank"];
+  const p=unique(pages),i=unique(positions);
+  if(p)return pagePosition(p,i);
+  if(pages.some(k=>Object.hasOwn(entries,k)))return null;
+  return unique(["rank","absoluterank","overallrank","position","pos"]);
+ }
  return null;
+}
+function sourceRank(v){
+ if(v==null)return "";
+ if(typeof v==="string"){
+  const s=v.normalize("NFKC").trim().slice(0,100);
+  // Keep only rank-like scalar values, not arbitrary text, URL or credentials.
+  return /^[-+<>#\d\s.,:;()/=_%a-zA-Z\u3400-\u9fff–—]+$/.test(s)&&/\d/.test(s)&&!/[a-z]{12,}/i.test(s)?s:"";
+ }
+ if(typeof v==="number"&&Number.isFinite(v))return String(v);
+ if(typeof v==="object"){
+  const fields={};
+  if(!Array.isArray(v))for(const [k,x] of Object.entries(v)){
+   if(/^(?:page(?:_?(?:num|no|number|index|position))?|rank(?:_?in_?page)?|position(?:_?in_?page)?|pos|index|absolute_?rank|overall_?rank|value)$/i.test(k)&&(typeof x==="number"||typeof x==="string"&&/^\d{1,10}$/.test(x.trim())))fields[k]=x;
+  }
+  return Object.keys(fields).length?JSON.stringify(fields).slice(0,100):Array.isArray(v)?"数组（"+v.length+"项）":"结构化值";
+ }
+ return "";
 }
 function captureDate(row,prefix){
  const dates=new Set();
@@ -55,6 +96,8 @@ export function normalizeSifKeywordRanks(payload,asin){
   if(!Object.hasOwn(r,"organic_rank")&&!Object.hasOwn(r,"sp_rank"))continue;
   const natural=rank(r.organic_rank),sp=rank(r.sp_rank);
   const row={natural,sp,naturalObserved:natural!==null||r.organic_rank===null,spObserved:sp!==null||r.sp_rank===null,naturalDate:captureDate(r,"organic_rank_time"),spDate:captureDate(r,"sp_rank_time")};
+  if(natural===null&&r.organic_rank!=null)row.naturalRaw=sourceRank(r.organic_rank)||"未识别格式";
+  if(sp===null&&r.sp_rank!=null)row.spRaw=sourceRank(r.sp_rank)||"未识别格式";
   if(rows.has(key)&&JSON.stringify(rows.get(key))!==JSON.stringify(row)){ambiguous.add(key);rows.delete(key)}
   else if(!ambiguous.has(key))rows.set(key,row);
  }
@@ -76,9 +119,9 @@ export async function loadKeywordRanks({db,owner,scope,product,member}){
  const rows=words.map(w=>{
   const x=Object.hasOwn(records,w.id)?records[w.id]:null;
   const same=x?.key===phraseKey(w.keyword);
-  return {id:w.id,keyword:w.keyword,natural:same?x.natural:null,sp:same?x.sp:null,naturalDate:same?x.naturalDate:"",spDate:same?x.spDate:"",naturalObserved:same&&x.naturalObserved,spObserved:same&&x.spObserved,matched:same,stale:same&&x.at<Number(old?.attempted_at||0)};
+  return {id:w.id,keyword:w.keyword,natural:same?x.natural:null,sp:same?x.sp:null,naturalDate:same?x.naturalDate:"",spDate:same?x.spDate:"",naturalObserved:same&&x.naturalObserved,spObserved:same&&x.spObserved,naturalRaw:same?x.naturalRaw||"": "",spRaw:same?x.spRaw||"": "",naturalOld:same&&!!x.naturalOld,spOld:same&&!!x.spOld,matched:same,stale:same&&x.at<Number(old?.attempted_at||0)};
  });
- return {rows,sourceScope:ks?.sku?"当前ASIN词库":ks?"父ASIN词库":"词库归属待核实",attemptedAt:old?.attempted_at||0,fetchedAt:old?.fetched_at||0,status:old?.status||"unobserved",matched:rows.filter(r=>r.matched&&!r.stale).length,natural:rows.filter(r=>r.natural!=null&&!r.stale).length,sp:rows.filter(r=>r.sp!=null&&!r.stale).length};
+ return {rows,sourceScope:ks?.sku?"当前ASIN词库":ks?"父ASIN词库":"词库归属待核实",attemptedAt:old?.attempted_at||0,fetchedAt:old?.fetched_at||0,status:old?.status||"unobserved",matched:rows.filter(r=>r.matched&&!r.stale).length,natural:rows.filter(r=>r.natural!=null&&!r.stale&&!r.naturalOld).length,sp:rows.filter(r=>r.sp!=null&&!r.stale&&!r.spOld).length};
 }
 export async function refreshKeywordRanks({db,owner,scope,product,member,master,open=icMcpOpen,now=new Date()}){
  if(scope.marketplaceId!==US||!validAsin(scope.asin)||!memberMatches(member,scope))return "当前ASIN或授权待核实。";
@@ -130,14 +173,27 @@ export async function refreshKeywordRanks({db,owner,scope,product,member,master,
  // Only current entered word IDs may be written. Old valid rows survive a
  // failed/partial response and are labeled as previous observations.
  const live=await wordsFor(db,owner,ks),requested=new Map(words.map(w=>[w.id,phraseKey(w.keyword)])),previous=parse(old?.ranks_json),stored=new Map();
- let updated=0;
+ let updated=0,naturalRanks=0,spRanks=0,unknown=0,recognized=0;
  for(const w of live){
   const k=phraseKey(w.keyword),p=Object.hasOwn(previous,w.id)?previous[w.id]:null;
-  if(requested.get(w.id)===k&&received.has(k)){stored.set(w.id,{...received.get(k),key:k,at:stamp});updated++}
+  if(requested.get(w.id)===k&&received.has(k)){
+   const row={...received.get(k),key:k,at:stamp};updated++;
+   for(const channel of ["natural","sp"]){
+    const observed=row[channel+"Observed"];
+    if(observed){recognized++;if(row[channel]!=null){if(channel==="natural")naturalRanks++;else spRanks++}}
+    else{
+     unknown++;
+     if(p?.key===k&&p[channel]!=null&&p[channel+"Observed"]){
+      row[channel]=p[channel];row[channel+"Date"]=p[channel+"Date"];row[channel+"Observed"]=true;row[channel+"Old"]=true;
+     }
+    }
+   }
+   stored.set(w.id,row);
+  }
   else if(p?.key===k)stored.set(w.id,p);
  }
- const state=failed&&!updated?"error":updated===live.length&&live.length?"success":"partial";
- await db.prepare("UPDATE p02_keyword_rank_snapshot SET ranks_json=?,fetched_at=?,status=? WHERE owner_id=? AND admission_id=? AND generation=? AND keyword_scope=? AND attempted_at=?").bind(JSON.stringify(Object.fromEntries(stored)),updated?stamp:old?.fetched_at||0,state,owner,member.id,member.generation,key,stamp).run();
- await recordRun(db,owner,{connectionId:conn.id,toolId:TOOL,customerId:scope.customerId,storeId:scope.storeId,featureKey:"p02.keyword_rank",status:state,durationMs:Date.now()-started,requestSummary:{asin:scope.asin,entered:words.length,pages},responseSummary:{matched:updated},validObjects:updated,expectedObjects:words.length,fieldsComplete:state==="success"?1:0}).catch(()=>{});
- return "SIF 关键词排名：本次匹配 "+updated+"/"+live.length+" 个录入词。"+(failed?"部分查询失败，已保留有效历史。":cap?"已达到本次分页/额度上限。":"")+(updated<live.length?"未匹配不代表无排名。":"");
+ const state=failed&&!updated?"error":updated===live.length&&live.length&&unknown===0&&(naturalRanks+spRanks>0)?"success":"partial";
+ await db.prepare("UPDATE p02_keyword_rank_snapshot SET ranks_json=?,fetched_at=?,status=? WHERE owner_id=? AND admission_id=? AND generation=? AND keyword_scope=? AND attempted_at=?").bind(JSON.stringify(Object.fromEntries(stored)),recognized?stamp:old?.fetched_at||0,state,owner,member.id,member.generation,key,stamp).run();
+ await recordRun(db,owner,{connectionId:conn.id,toolId:TOOL,customerId:scope.customerId,storeId:scope.storeId,featureKey:"p02.keyword_rank",status:state,durationMs:Date.now()-started,requestSummary:{asin:scope.asin,entered:words.length,pages},responseSummary:{matched:updated,naturalRanks,spRanks,unknown,recognized},validObjects:updated,expectedObjects:words.length,fieldsComplete:state==="success"?1:0}).catch(()=>{});
+ return "SIF 关键词排名：本次匹配 "+updated+"/"+live.length+" 个录入词；自然排名 "+naturalRanks+"/"+live.length+"，SP广告排名 "+spRanks+"/"+live.length+"。"+(unknown?"存在 "+unknown+" 个排名字段未取得或格式待核对。":"")+(updated&&naturalRanks+spRanks===0?"本次未观测到有效排名。":"")+(failed?"部分查询失败，已保留有效历史。":cap?"已达到本次分页/额度上限。":"")+(updated<live.length?"未匹配不代表无排名。":"");
 }

@@ -530,13 +530,21 @@ test("SIF keyword ranks parse exact natural/SP fields, distinct dates, null and 
   {keyword:" Steel  Cup ",organic_rank:5,organic_rank_time_date:"2026-12-17",sp_rank:12,sp_rank_time_date:"2026-12-18",rank:999},
   {keyword:"zero",organic_rank:null,sp_rank:0},
   {keyword:"page",organic_rank:"P2-14",sp_rank:"500+"},
+  {keyword:"cn",organic_rank:"第１页，第１２位",sp_rank:"Page 2, Position 15"},
+  {keyword:"object",organic_rank:{page:2,position:3},sp_rank:{rank:34}},
+  {keyword:"slash",organic_rank:"P1/19",sp_rank:"P3:4"},
+  {keyword:"ambiguous pair",organic_rank:"1-12",sp_rank:"500+"},
   {keyword:"conflict",organic_rank:1},{keyword:"conflict",organic_rank:2},
   {keyword:"bad identity",asin:"B000000002",organic_rank:1}
  ]};
  const result=normalizeSifKeywordRanks(testData,asin);
  assert.deepEqual(result.rows.get("steel cup"),{natural:5,sp:12,naturalObserved:true,spObserved:true,naturalDate:"2026-12-17",spDate:"2026-12-18"});
  assert.equal(result.rows.get("zero").naturalObserved,true);assert.equal(result.rows.get("zero").spObserved,false);
- assert.equal(result.rows.get("page").natural,"第2页第14位");assert.equal(result.rows.get("page").sp,null);
+ assert.equal(result.rows.get("page").natural,"第2页第14位");assert.equal(result.rows.get("page").sp,null);assert.equal(result.rows.get("page").spRaw,"500+");
+ assert.equal(result.rows.get("cn").natural,"第1页第12位");assert.equal(result.rows.get("cn").sp,"第2页第15位");
+ assert.equal(result.rows.get("object").natural,"第2页第3位");assert.equal(result.rows.get("object").sp,34);
+ assert.equal(result.rows.get("slash").natural,"第1页第19位");assert.equal(result.rows.get("slash").sp,"第3页第4位");
+ assert.equal(result.rows.get("ambiguous pair").natural,null);assert.equal(result.rows.get("ambiguous pair").naturalRaw,"1-12");
  assert.ok(result.ambiguous.has("conflict"));assert.ok(!result.rows.has("bad identity"));
  assert.equal(normalizeSifKeywordRanks({...testData,summary:{asin:"B000000002"}},asin),null);
 });
@@ -551,11 +559,12 @@ test("P02 keyword ranking refresh matches entered parent words to selected child
  const product={asin:scope.asin,sku:scope.sku,parentAsin:scope.parentAsin,storeId:"7"};
  const basis=await loadP02OverviewBasis(db,1,scope,product),member=basis.product.members[0];
  const args={db,owner:1,scope,product,member};
- let pages=[],fail=false;
+ let pages=[],fail=false,unsupported=false;
  const open=async()=>({call:async(name,input)=>{
   if(name==="query_quota")return {remainingTotal:6};
   assert.equal(name,"market_get_asin_keyword_signals");assert.equal(input.asin,scope.asin);assert.equal(input.listingSearch,false);assert.equal(input.time_value,"7");pages.push(input.pageNum);
   if(fail)throw Error("timeout");
+  if(unsupported)return {top_keywords:[{keyword:"steel cup",organic_rank:"500+",sp_rank:null},{keyword:"coffee cup",organic_rank:"unknown",sp_rank:0},{keyword:"rare term",organic_rank:null,sp_rank:null}]};
   if(input.pageNum===1)return {summary:{asin:scope.asin,country:"US"},top_keywords:[{keyword:"steel cup",organic_rank:3,organic_rank_time_date:"2026-12-18",sp_rank:null},...Array.from({length:99},(_,i)=>({keyword:"extra "+i,organic_rank:1,sp_rank:1}))]};
   return {top_keywords:[{keyword:"coffee cup",organic_rank:15,sp_rank:4,sp_rank_time_date:"2026-12-19"},{keyword:"other store",organic_rank:1}]};
  }});
@@ -573,7 +582,9 @@ test("P02 keyword ranking refresh matches entered parent words to selected child
  const start=html.indexOf('id="eo-keyword-ranks"'),tile=html.slice(start,html.indexOf("</article>",start));
  assert.match(tile,/自然排名/);assert.match(tile,/广告排名/);assert.match(tile,/steel cup/);assert.match(tile,/#3/);assert.match(tile,/#4/);assert.match(tile,/rare term/);assert.match(tile,/未观测/);assert.doesNotMatch(tile,/extra 0|other store|archived term/);assert.match(tile,/update_child_keyword_ranks/);
  assert.match(await refresh(),/近10分钟/);assert.deepEqual(pages,[1,2]);
- fail=true;assert.match(await refresh(new Date(now.getTime()+601000)),/失败/);
+ unsupported=true;assert.match(await refresh(new Date(now.getTime()+601000)),/自然排名 0\/3/);
+ result=await loadKeywordRanks(args);assert.equal(result.status,"partial");assert.equal(result.rows.find(r=>r.id==="k1").natural,3);assert.equal(result.rows.find(r=>r.id==="k1").naturalOld,true);assert.equal(result.rows.find(r=>r.id==="k1").naturalRaw,"500+");assert.equal(result.natural,0);
+ fail=true;assert.match(await refresh(new Date(now.getTime()+1202000)),/失败/);
  result=await loadKeywordRanks(args);assert.equal(result.rows.find(r=>r.id==="k1").natural,3);assert.equal(result.rows.find(r=>r.id==="k1").stale,true);assert.equal(result.natural,0);
  sql.exec("UPDATE kw_keywords SET archived=1 WHERE id='k1'");
  assert.equal((await loadKeywordRanks(args)).rows.some(r=>r.id==="k1"),false);
