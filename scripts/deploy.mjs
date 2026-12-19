@@ -164,6 +164,9 @@ if(!keywordRankMigration.ok||!(await keywordRankMigration.json()).success)throw 
 const listingSql=await readFile("migrations/0041_apify_listing_batches.sql","utf8");
 const listingMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:listingSql})});
 if(!listingMigration.ok||!(await listingMigration.json()).success)throw Error("Apify Listing migration failed");
+const conversionSql=await readFile("migrations/0042_p02_conversion_snapshot.sql","utf8");
+const conversionMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:conversionSql})});
+if(!conversionMigration.ok||!(await conversionMigration.json()).success)throw Error("P02 conversion migration failed");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

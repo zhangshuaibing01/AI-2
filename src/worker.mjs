@@ -2,10 +2,10 @@ import {APIFY_LISTING_PATH,APIFY_ACTIVE} from "./apify_listing.mjs";
 import {saveApifyConfig,startListingBatch,loadListingWorkspace,renderListingWorkspace} from "./apify_listing_workspace.mjs";
 import {listingFacts,loadMcpProfile,refreshMcpProfile,renderMcpProfileCard,renderIdentityListingMetrics} from "./profile_mcp.mjs";
 import {loadArchiveCosts,renderArchiveCostSummary,renderArchiveCostPanel,PROFILE_COST_CSS} from "./profile_costs.mjs";
-import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod,dailySalesChart} from "./p02_evidence_overview.mjs";
+import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod,dailySalesChart,conversionCard} from "./p02_evidence_overview.mjs";
 import {refreshAnnualMarket,refreshSelfSalesBenchmark} from "./p02_market_annual.mjs";
 import {refreshKeywordRanks} from "./p02_keyword_ranks.mjs";
-import {runP02DiagnosisTick,readP02DataRefreshStatus,readP02DailySalesStatus,refreshP02DailySales,renderP02Diagnosis,queueP02Analysis,renderP02Documents,renderP02Summary} from "./p02_diagnosis.mjs";
+import {runP02DiagnosisTick,readP02DataRefreshStatus,readP02DailySalesStatus,refreshP02DailySales,refreshP02Conversion,renderP02Diagnosis,queueP02Analysis,renderP02Documents,renderP02Summary} from "./p02_diagnosis.mjs";
 import {AI_CAPABILITY_CSS,capabilityForAction,governedPrompt,renderCapabilities,saveCapability,saveAiRequestLimits,applyAiRequestLimits} from "./ai_capabilities.mjs";
 import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,prepareP02QuestionLogicTick,handleK00Action,K00_CSS} from "./k00.mjs";
 import {listPlanDrafts, savePlanDraft, calendarPanel, planDimensions, loadP03Data, handleP03Action, renderP03Page} from "./plans.mjs";
@@ -3014,6 +3014,13 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       try{var res=await fetch(f.action,{method:"POST",body:new URLSearchParams(new FormData(f)),headers:{Accept:"application/json"},credentials:"same-origin",cache:"no-store",redirect:"error"});var data=await res.json();if(data.html){var next=new DOMParser().parseFromString(data.html,"text/html").getElementById("w05-mcp-card");if(next)card.replaceWith(next);else msg.textContent=data.note||"获取未完成，请重试。";}else msg.textContent=data.note||"获取未完成，请重试。";}
       catch{msg.textContent="获取连接失败；当前已显示资料未清除，请稍后重试。";}finally{b.disabled=false;b.textContent="从领星 MCP 获取 / 更新";}
     });
+    root.addEventListener("submit",async function(event){
+      var f=event.target;if(!f.matches("form[data-conversion-loading]"))return;
+      event.preventDefault();var b=f.querySelector("button[type=submit]"),card=f.closest("#eo-conversion"),msg=card.querySelector("[data-conversion-note]");if(b.disabled)return;
+      b.disabled=true;b.textContent="读取中…";msg.hidden=false;msg.textContent="正在从领星读取本期与前期转化数据，请稍候。";
+      try{var res=await fetch(f.action,{method:"POST",body:new URLSearchParams(new FormData(f)),headers:{Accept:"application/json"},credentials:"same-origin",cache:"no-store",redirect:"error"});var data=await res.json();if(data.html){var next=new DOMParser().parseFromString(data.html,"text/html").getElementById("eo-conversion");if(next)card.replaceWith(next);else msg.textContent="数据展示失败，请刷新页面。";}else msg.textContent=data.note||"读取未完成，请重试。";}
+      catch{msg.textContent="读取连接失败，已显示资料未清除，请稍后重试。";}finally{b.disabled=false;b.textContent="更新转化能力";}
+    });
     (${installCompetitorSelection.toString()})(root);
     root.addEventListener("submit",function(event){var f=event.target;if(!f.matches("form[data-daily-loading]"))return;leaving=true;var b=f.querySelector("button");if(b&&!b.disabled){b.disabled=true;b.textContent="读取中…";}});
     var pollingDaily=false;
@@ -3595,7 +3602,7 @@ async function handle(request, db, master, browser, searchKey="", ctx) {
   if(path==="/knowledge/rules"&&get)return redirect("/knowledge/manage"+url.search);
   const navCollapsed = isNavCollapsed(request);
   if (get && path==="/") return reply(home);
-  if (path!=="/workspace/tasks" && path!=="/workspace/tasks/analyze" && path!=="/workspace/products/mark" && !["/products/profile","/products/profile-refresh","/products/diagnosis","/products/diagnosis-status","/products/data-refresh-status","/products/daily-sales-status","/products/stage-target","/products/analyze","/products/report-task"].includes(path) && !views.has(path) && !["/login","/activate","/workspace","/api/session","/logout","/settings","/nav/toggle","/workspace/scope","/workspace/scope/sync"].includes(path)) return reply("页面不存在",404);
+  if (path!=="/workspace/tasks" && path!=="/workspace/tasks/analyze" && path!=="/workspace/products/mark" && !["/products/profile","/products/profile-refresh","/products/diagnosis","/products/diagnosis-status","/products/data-refresh-status","/products/daily-sales-status","/products/conversion-refresh","/products/stage-target","/products/analyze","/products/report-task"].includes(path) && !views.has(path) && !["/login","/activate","/workspace","/api/session","/logout","/settings","/nav/toggle","/workspace/scope","/workspace/scope/sync"].includes(path)) return reply("页面不存在",404);
   const stmt = (sql,...args) => db.prepare(sql).bind(...args);
   if (get && ["/login","/activate"].includes(path)) {
     const activate = path==="/activate";
@@ -3606,7 +3613,7 @@ async function handle(request, db, master, browser, searchKey="", ctx) {
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
   const integrationPaths = ["/integrations","/integrations/connections","/integrations/stores","/integrations/mapping","/integrations/permissions","/integrations/history"];
-  if ((request.method==="POST" && ["/products/overview","/products/plan","/products/market","/products/competitors","/products/keyword-library","/products/listing","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/profile-refresh","/products/diagnosis","/products/diagnosis-status","/products/data-refresh-status","/products/daily-sales-status","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/ai/capabilities","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/questions","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings" || path==="/products/daily-sales-status"))) {
+  if ((request.method==="POST" && ["/products/overview","/products/plan","/products/market","/products/competitors","/products/keyword-library","/products/listing","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/profile-refresh","/products/diagnosis","/products/diagnosis-status","/products/data-refresh-status","/products/daily-sales-status","/products/conversion-refresh","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/ai/capabilities","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/questions","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings" || path==="/products/daily-sales-status"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));
@@ -3683,6 +3690,14 @@ async function handle(request, db, master, browser, searchKey="", ctx) {
     if (request.method==="POST" && path==="/products/stage-target") return saveStageTarget(request,stmt,session.admin_id,master,url);
     if (request.method==="POST" && path==="/products/analyze") return analyzeProduct(request,stmt,session.admin_id,master,url,db);
     if (request.method==="POST" && path==="/products/report-task") return convertReportSuggestion(request,stmt,session.admin_id,master,url);
+    if(request.method==="POST" && path==="/products/conversion-refresh"){
+      if(request.headers.get("Origin")!==url.origin)return reply("请求来源无效",403);
+      if(!request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded"))return reply("表单格式无效",415);
+      const f=new URLSearchParams(await request.text()),sku=f.get("sku")||"",year=/^20\d{2}$/.test(f.get("market_year")||"")?f.get("market_year"):"";
+      const r=await refreshP02Conversion(db,session.admin_id,{admission:f.get("admission"),sku,start:f.get("start"),end:f.get("end")},master);
+      if(request.headers.get("Accept")?.includes("application/json"))return new Response(JSON.stringify(r?{html:conversionCard({data:r.data,sku,marketYear:year})}:{note:"商品授权或统计周期已变化，请重新选择。"}),{status:r?200:404,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
+      return r?redirect(productHref(r.product,"/products/overview",{series_days:r.days,market_year:year})+"#eo-conversion"):reply("商品授权或统计周期已变化，请重新选择。",404);
+    }
     if (get && path==="/products/daily-sales-status") {
       const q=url.searchParams;
       const d=await readP02DailySalesStatus(db,session.admin_id,{admission:q.get("admission"),sku:q.get("sku")||"",start:q.get("start"),end:q.get("end")});

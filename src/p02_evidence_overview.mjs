@@ -1,4 +1,4 @@
-import {loadP02EvidenceBasis,diagnosisWindows,dailyDates,loadP02DailySales} from "./p02_diagnosis.mjs";
+import {loadP02EvidenceBasis,diagnosisWindows,dailyDates,loadP02DailySales,loadP02Conversion} from "./p02_diagnosis.mjs";
 import {parentMarketScope} from "./p04_competitors.mjs";
 import {parentKeywordScope,loadParentKeywords} from "./p05_parent_keywords.mjs";
 import {computeMarketModel,normalizePeriod} from "./market.mjs";
@@ -155,7 +155,16 @@ const money=v=>v&&v.currency?fmt(v.value)+" "+v.currency:"";
 const profitLabel=v=>v?.field==="net_profit"?"净利润":v?.field==="gross_profit"?"毛利润":"已映射利润口径";
 const periodText=p=>p?.window?.start&&p?.window?.end?p.window.start+" 至 "+p.window.end:"未取得所选经营区间";
 const scopeWhere="owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=?";
+export function conversionCard({data={},sku="",window=data.window,marketYear}={}){
+ const c=data.current||{},p=data.previous||{},pct=v=>Number.isFinite(v)?fmtPct(v):"待获取",n=v=>Number.isFinite(v)?fmt(v):"—";
+ const pp=(v,old)=>{if(!Number.isFinite(v)||!Number.isFinite(old))return '<small>环比待获取</small>';const d=(v-old)*100;return '<small class="'+(d>0?"eo-cvr-up":d<0?"eo-cvr-down":"")+'">'+E((d>0?"+":"")+d.toFixed(2)+" 个百分点 · 对前期")+'</small>'};
+ const metric=(name,v,old,desc)=>'<div class="eo-cvr-metric"><span>'+E(name)+'</span><strong class="'+(!Number.isFinite(v)?"missing":"")+'">'+E(pct(v))+'</strong>'+pp(v,old)+'<small>'+E(desc)+'</small></div>';
+ const form=data.admissionId&&window?'<div class="eo-update"><form method="post" action="/products/conversion-refresh" data-conversion-loading>'+Object.entries({admission:data.admissionId,sku,start:window.start,end:window.end,market_year:marketYear||""}).map(([k,v])=>'<input type="hidden" name="'+E(k)+'" value="'+E(v)+'">').join("")+'<button type="submit">更新转化能力</button></form><small>领星 · 当前 ASIN</small></div>':"";
+ return '<article class="eo-tile" id="eo-conversion"><div class="eo-tile-head"><h4>转化能力</h4></div><p>'+E(window?window.start+" 至 "+window.end+" · 领星实际经营数据":"领星实际经营数据")+'</p><p data-conversion-note role="status" class="eo-refresh-notice" '+(!data.note?'hidden':'')+'>'+E(data.note||"")+'</p><div class="eo-cvr-grid">'+metric("商品整体转化率",c.cvr,p.cvr,"订单量 / 全端会话数")+metric("广告转化率",c.adCvr,p.adCvr,"广告订单量 / 广告点击量")+'</div><div class="eo-cvr-counts">'+[["全端会话数",c.sessions],["商品订单量",c.orders],["广告点击量",c.clicks],["广告订单量",c.adOrders]].map(([label,v])=>'<div><span>'+E(label)+'</span><strong>'+E(n(v))+'</strong></div>').join("")+'</div><p>销量转化率 '+E(pct(c.unitCvr))+' · 广告 CTR '+E(pct(c.ctr))+'</p><details class="eo-sales-basis"><summary>查看转化依据</summary><p>商品整体转化率 = 商品订单量 ÷ 全端会话数；销量转化率 = 销量件数 ÷ 全端会话数；广告转化率 = 广告订单量 ÷ 广告点击量。缺失或分母为0时不计算。广告归因与整体订单口径不同，不反推自然转化率。</p>'+(data.priorWindow?'<p>前期 '+E(data.priorWindow.start+" 至 "+data.priorWindow.end)+'：商品 '+E(pct(p.cvr))+' · 广告 '+E(pct(p.adCvr))+'</p>':"")+(data.currentAt?'<p>本期有效获取：'+E(new Date(data.currentAt*1000).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}))+'</p>':"")+'</details>'+form+'</article>';
+}
 const overviewCSS=`<style>
+.eo-cvr-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}.eo-cvr-metric{display:flex;flex-direction:column;gap:5px;padding:10px;background:white;border:1px solid #e1e8f0;border-radius:7px;min-width:0}.eo-cvr-metric span,.eo-cvr-metric small,.eo-cvr-counts span{font-size:11px;color:#63778a}.eo-cvr-metric strong{font-size:22px;color:#254f7b;overflow-wrap:anywhere}.eo-cvr-metric strong.missing{font-size:15px;color:#8899aa}.eo-cvr-metric .eo-cvr-up{color:#16744d}.eo-cvr-metric .eo-cvr-down{color:#a14435}.eo-cvr-counts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}.eo-cvr-counts>div{display:flex;flex-direction:column;gap:3px;border-top:1px solid #e1e8f0;padding-top:7px}.eo-cvr-counts strong{font-size:15px;color:#304e68}.eo-refresh-notice[hidden]{display:none}
+
 .eo-page{display:grid;gap:18px;color:#22364b;min-width:0;container-type:inline-size}
 .eo-panel{background:#fff;border:1px solid #dfe6ee;border-radius:13px;padding:20px;min-width:0;box-shadow:0 2px 8px #1f365107}
 .eo-panel-head{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:17px;padding-bottom:14px;border-bottom:1px solid #e8edf3}
@@ -365,6 +374,7 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
  const adUpdate=manualLink(href("/products/keywords-ads",{m5_panel:"ad_data",dtab:"metrics"})+"#m5-drawer");
  const benchmark=await loadSalesBenchmark({db,owner,scope,product,member:basis.product?.members?.[0],competitors:market.competitors,now:benchmarkNow}).catch(()=>({note:"市场对比数据读取异常，请重试"}));
  const daily=await loadP02DailySales(db,owner,scope,range).catch(()=>({points:dailyDates(range).map(date=>({date,units:null})),valid:0,total:selection.days}));
+ const conversion=await loadP02Conversion(db,owner,scope,range).catch(()=>({window:range,note:"转化数据读取异常，请刷新页面重试。"}));
  const dailyStatusUrl=daily.admissionId?"/products/daily-sales-status?"+new URLSearchParams({admission:daily.admissionId,sku:scope.sku||"",start:range.start,end:range.end}):"";
  const dailyUpdate='<div class="eo-update"><form method="post" data-daily-loading action="'+E(href("/products/overview",{series_days:selection.days}))+'"><input type="hidden" name="action" value="update_child_daily_sales"><button type="submit" '+(daily.active?'disabled aria-disabled="true"':'')+'>'+(daily.active?"读取中…":"更新曲线")+'</button></form><small>领星 · 逐日销量</small></div>';
  const own=group("产品自身经营",
@@ -372,7 +382,7 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
   marketShareCard({benchmark,href,notice:updateTarget==="share"||updateTarget==="sales"?updateNotice:""})+
   keywordRankCard({data:keywordRanks,href,notice:updateTarget==="ranks"?updateNotice:""})+
   trafficStructureCard({observation:sii,update:productUpdate("traffic","eo-traffic"),notice:updateTarget==="traffic"?updateNotice:"",refresh:basis.product?.refreshes?.traffic})+
-  childCard("转化能力",ad?.cvr!=null?fmtPct(ad.cvr):"",ads.month+" · 广告转化率，非全站转化率"+(ad?.ctr!=null?" · CTR "+fmtPct(ad.ctr):""),href("/products/keywords-ads"),adUpdate)+
+  conversionCard({data:conversion,sku:scope.sku,window:range,marketYear})+
   childCard("广告表现",ad?.acos!=null?fmtPct(ad.acos):"",ad?ads.month+" · ACOS"+(ad?.cost!=null?" · 花费 "+fmt(ad.cost)+" "+ad.currency:"")+(ad?.cpc!=null?" · CPC "+fmt(ad.cpc):"")+(ad?.cpa!=null?" · CPA "+fmt(ad.cpa):"")+" · 同口径成熟实际广告数据":ads.month+" · 该子体广告数据待获取",href("/products/keywords-ads"),adUpdate)+
   childCard("盈利能力",money(profit),profit?periodText(perf)+" · "+profitLabel(profit):"利润口径待验证，不估算为净利润",href("/products/price-profit"),productUpdate())+
   childCard("库存健康",Number.isFinite(available)?fmt(available)+" 件":"","领星 Listing 可售库存快照，库龄与周转另行分析",href("/products/inventory"),listingUpdate())+

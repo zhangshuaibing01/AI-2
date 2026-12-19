@@ -725,6 +725,73 @@ export async function refreshP02DailySales(db,owner,scope,window,master,{open=ic
  if(defer){defer(work());return "正在从领星读取逐日销量，曲线将自动更新。"}
  return work();
 }
+// Conversion uses only total sessions, not the browser-only sessions field.
+// Explicit same-store ASIN aggregate counts; no parent or estimated SIF ratios.
+export function extractP02Conversion(payload,store,asin,window){
+ const d=payload?.data?.data??payload?.data??payload;
+ const rows=Array.isArray(d)?d:d?.list??d?.records??d?.rows??(d?.asin?[d]:[]);
+ if(!Array.isArray(rows)||rows.length!==1||Number(d?.total??payload?.data?.total??1)>1)return null;
+ const r=rows[0];if(!r||String(r.asin??r.ASIN??"").toUpperCase()!==String(asin).toUpperCase())return null;
+ const ids=[r.sid,r.store_id,r.storeId,r.shop_id,r.sids].filter(v=>v!=null&&v!=="");
+ if(!ids.length||ids.some(v=>String(v)!==String(store)))return null;
+ if(["date","day","stat_date","date_view","report_date"].some(k=>r[k]!=null&&r[k]!=="")||["start_date","startDate","date_start"].some(k=>r[k]&&String(r[k]).slice(0,10)!==window.start)||["end_date","endDate","date_end"].some(k=>r[k]&&String(r[k]).slice(0,10)!==window.end))return null;
+ const count=k=>{const raw=r[k];if(typeof raw!=="number"&&(typeof raw!=="string"||!/^\d+(?:\.0+)?$/.test(raw.trim())))return null;const v=num(raw);return Number.isSafeInteger(v)&&v>=0?v:null};
+ const out={sessions:count("sessions_total"),orders:count("order_items"),units:count("volume"),clicks:count("clicks"),adOrders:count("ad_order_quantity"),impressions:count("impressions")};
+ if(Object.values(out).every(v=>v===null))return null;
+ const ratio=(n,d)=>n!==null&&d>0?n/d:null;
+ return {...out,cvr:ratio(out.orders,out.sessions),unitCvr:ratio(out.units,out.sessions),adCvr:ratio(out.adOrders,out.clicks),ctr:ratio(out.clicks,out.impressions)};
+}
+const conversionDates=window=>[7,14,30,90,180].includes(dailyDates(window).length);
+const conversionPrior=window=>{const n=dailyDates(window).length;return {start:dateShift(window.start,-n),end:dateShift(window.start,-1)}};
+export async function loadP02Conversion(db,owner,scope,window){
+ if(!conversionDates(window))return {note:"统计周期无效。"};
+ const a=await selectedAdmission(db,owner,scope);
+ if(!a)return {note:"当前商品准入或权限待核实。"};
+ const r=await one(db,"SELECT *,unixepoch() AS now FROM p02_conversion_snapshots WHERE owner_id=? AND admission_id=? AND generation=? AND start_date=? AND end_date=?",owner,a.id,a.generation,window.start,window.end);
+ const active=!!r?.lease_token&&r.lease_until>r.now;
+ return {admissionId:a.id,generation:a.generation,window,priorWindow:conversionPrior(window),current:parse(r?.current_json,{}),previous:parse(r?.prior_json,{}),currentAt:r?.fetched_at||0,priorAt:r?.prior_fetched_at||0,active,note:active?"正在读取领星转化数据…":r?.lease_token?"上次读取超时，已保留有效资料，请重试。":r?.note||""};
+}
+export async function refreshP02Conversion(db,owner,{admission,sku,start,end},master,{open=icMcpOpen,now=new Date()}={}){
+ const window={start,end},days=dailyDates(window).length;
+ if(!conversionDates(window)||end>perfWindows(now)[0].end||typeof admission!=="string"||!admission||admission.length>160||typeof sku!=="string"||sku.length>300)return null;
+ const row=await one(db,"SELECT * FROM ic_product_admissions WHERE owner_id=? AND id=?",owner,admission);
+ if(!row)return null;
+ const scope={customerId:row.customer_id,connectionName:row.connection_name,storeId:row.store_id,asin:row.asin,sku};
+ const a=await selectedAdmission(db,owner,scope);if(a?.id!==row.id||a.generation!==row.generation)return null;
+ const result=async()=>({scope,product:{storeId:a.store_id,asin:a.asin,sku},days,data:await loadP02Conversion(db,owner,scope,window)});
+ const conn=await one(db,"SELECT * FROM ic_connections WHERE owner_id=? AND id=? AND source_type='lingxing_mcp' AND config_status='enabled' AND auth_status='valid' AND conn_status<>'error'",owner,a.connection_id);
+ if(!conn){const r=await result();r.data.note="当前商品没有有效的领星 MCP 数据源。";return r}
+ const token=crypto.randomUUID(),key=[owner,a.id,a.generation,start,end];
+ const claim=await run(db,"INSERT INTO p02_conversion_snapshots(owner_id,admission_id,generation,start_date,end_date,lease_token,lease_until) VALUES(?,?,?,?,?,?,unixepoch()+90) ON CONFLICT(owner_id,admission_id,generation,start_date,end_date) DO UPDATE SET lease_token=excluded.lease_token,lease_until=excluded.lease_until WHERE p02_conversion_snapshots.lease_until<=unixepoch()",...key,token);
+ if(!claim.meta?.changes)return result();
+ const where=" WHERE owner_id=? AND admission_id=? AND generation=? AND start_date=? AND end_date=? AND lease_token=?";
+ let saved=0,note="",started=Date.now();
+ const authorized=async()=>{const cur=await selectedAdmission(db,owner,scope);return cur?.id===a.id&&cur.generation===a.generation};
+ try{
+  const ad=await preflight(db,conn,master,open);
+  if(ad.state!=="ready")throw Error("领星只读接口预检未通过");
+  const schema=parse(ad.schema_json,{}),cred=await icConnectionCreds(db,owner,master,conn),client=await open(cred.address,cred.key,10000,cred.header_name,undefined,true);
+  for(const [kind,w] of [["current",window],["prior",conversionPrior(window)]]){
+   if(!await authorized())break;
+   const args=buildScopedParams(schema,a.store_id,a.asin,w);
+   if(!dailyRequestScope(args,a,w)||args.date_view_order_type!==0)throw Error("统计范围无法核实");
+   if(schema.properties?.query_order_profit)args.query_order_profit=false;
+   try{
+    const value=extractP02Conversion(await client.call("action",{toolId:TOOL,params:args}),a.store_id,a.asin,w);
+    if(!value||!await authorized())continue;
+    const fields=kind==="current"?"current_json=?,fetched_at=unixepoch()":"prior_json=?,prior_fetched_at=unixepoch()";
+    const update=await run(db,"UPDATE p02_conversion_snapshots SET "+fields+where+" AND lease_until>unixepoch() AND EXISTS(SELECT 1 FROM ic_product_admissions a WHERE a.owner_id=p02_conversion_snapshots.owner_id AND a.id=p02_conversion_snapshots.admission_id AND a.generation=p02_conversion_snapshots.generation AND a.ops_enabled=1 AND a.external_accessible=1)",JSON.stringify(value),...key,token);
+    saved+=Number(update.meta?.changes||0);
+   }catch{}
+  }
+  note=saved===2?"已更新本期与前期转化数据；缺失字段不补零。":saved?"部分周期已更新，未取得的周期保留上次有效数据，可重试。":"领星未返回可核实的转化数据，已保留上次有效资料，请重试。";
+ }catch{note="领星转化数据读取失败或接口未通过预检，已保留上次有效资料。"}
+ finally{
+  await recordRun(db,owner,{connectionId:a.connection_id,toolId:TOOL,customerId:a.customer_id,storeId:a.store_id,featureKey:"p02.conversion",status:saved===2?"success":saved?"partial":"error",durationMs:Date.now()-started,requestSummary:{admission:a.id,generation:a.generation,asin:a.asin,period:window},responseSummary:{validPeriods:saved,note},validObjects:saved,expectedObjects:2,errorMessage:saved?"":note}).catch(()=>{});
+  await run(db,"UPDATE p02_conversion_snapshots SET note=?,lease_token='',lease_until=0"+where,note,...key,token).catch(()=>{});
+ }
+ return await authorized()?result():null;
+}
 async function preferredAdmissionSku(db,a){
  const row=await one(db,"SELECT sku FROM ic_product_skus WHERE owner_id=? AND discovery_product_id=? AND asin=? ORDER BY CASE WHEN status_text IN ('在售','active','Active') THEN 0 WHEN status_text LIKE '%删除%' OR lower(status_text) IN ('deleted','removed') THEN 2 ELSE 1 END,sku LIMIT 1",a.owner_id,a.discovery_product_id,a.asin);
  return row?.sku||"";
