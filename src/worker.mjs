@@ -1,6 +1,6 @@
 import {listingFacts,loadMcpProfile,refreshMcpProfile,renderMcpProfileCard} from "./profile_mcp.mjs";
 import {loadArchiveCosts,renderArchiveCostSummary,renderArchiveCostPanel,PROFILE_COST_CSS} from "./profile_costs.mjs";
-import {renderP02EvidenceOverview} from "./p02_evidence_overview.mjs";
+import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction} from "./p02_evidence_overview.mjs";
 import {runP02DiagnosisTick,renderP02Diagnosis,queueP02Analysis,renderP02Documents,renderP02Summary} from "./p02_diagnosis.mjs";
 import {AI_CAPABILITY_CSS,capabilityForAction,governedPrompt,renderCapabilities,saveCapability,saveAiRequestLimits,applyAiRequestLimits} from "./ai_capabilities.mjs";
 import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,prepareP02QuestionLogicTick,handleK00Action,K00_CSS} from "./k00.mjs";
@@ -262,7 +262,7 @@ const shellStyle = `
 .p02-overview .identity-body>p:not(.eyebrow){margin:0;color:var(--ov-muted);font-size:13px;grid-column:1/-1}
 .p02-overview .identity-actions{grid-row:2;grid-column:2;display:flex;gap:8px;margin:0;flex-wrap:wrap;justify-content:flex-end}
 .p02-overview .identity-actions a{border:1px solid #bfd0e4;border-radius:7px;padding:8px 11px;background:white;color:var(--ov-blue);font-size:12px;text-decoration:none}
-.p02-overview .identity-actions a:last-child{background:var(--ov-blue);border-color:var(--ov-blue);color:#fff}
+.p02-overview .identity-actions a:last-child{background:var(--ov-blue);border-color:var(--ov-blue);color:#fff}.p02-overview .identity-actions:has(.eo-analysis-action) a{background:white;color:var(--ov-blue)}.p02-overview .identity-actions{align-items:center}.p02-overview .identity-actions .eo-refresh{padding:0;border:0;background:transparent}
 .p02-overview .identity-codes{display:flex;gap:5px 14px;flex-wrap:wrap;overflow-wrap:anywhere}
 .p02-overview .tag-row{grid-column:1;display:flex;flex-wrap:wrap;gap:5px;font-size:12px}
 .p02-overview .p02-mark-fold{grid-column:1/-1;border-top:1px solid #e7edf5;padding-top:9px;margin-top:4px;font-size:12px;color:var(--ov-blue)}
@@ -2643,6 +2643,8 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     ? `<div class="mark-box"><p><span class="status-tag ok">重点运营产品</span> 人工标记于 ${escapeText(formatUtcTime(selectedMark.marked_at))}</p><p>关注原因：${escapeText(selectedMark.reason || "未填写具体原因")}</p><form method="post" action="/workspace/products/mark"><input type="hidden" name="action" value="unmark"><input type="hidden" name="product_ref" value="${escapeText(selectedRef)}"><input type="hidden" name="next" value="${escapeText(selfUrl)}"><button type="submit">取消重点标记</button></form></div>`
     : `<div class="mark-box"><form method="post" action="/workspace/products/mark"><input type="hidden" name="action" value="mark"><input type="hidden" name="product_ref" value="${escapeText(selectedRef)}"><input type="hidden" name="next" value="${escapeText(selfUrl)}"><label>关注原因（可选，最多 300 字）<textarea name="reason" rows="2" maxlength="300" placeholder="例如：重点跟进链接、待制定运营计划"></textarea></label><button type="submit">设为重点运营产品</button></form></div>`) : "";
   const type = selected ? productTypeInfo(selected) : null;
+  const overviewBasis=selected&&activeTab==="overview"?await loadP02OverviewBasis(db,owner,planScope,selected):null;
+  const selectedAnalysis=selected&&activeTab==="overview"&&(!overviewBasis?.parentSelected&&(type.key!=="parent"||overviewBasis?.product))?(renderP02SelectedAnalysisAction(overviewBasis,productHref(selected,"/products/overview"))||'<div class="eo-analysis-action"><button type="button" disabled title="产品未准入或身份待核实，暂不能安全分析">分析'+(type.key==="child"?"此子ASIN":"此ASIN")+'</button></div>'):"";
   const identity = selected ? `<section class="product-identity card">
     <div class="identity-image">${selected.imageUrl ? `<img class="product-thumb" src="${escapeText(selected.imageUrl)}" alt="商品图片" referrerpolicy="no-referrer">` : `<span class="muted">暂无图片</span>`}</div>
     <div class="identity-body">
@@ -2651,7 +2653,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       <p>客户 ${escapeText(scope.customer.name)} · 店铺 ${escapeText(selected.storeName)} · 美国站（ATVPDKIKX0DER）${selected.statusText ? " · " + escapeText(selected.statusText) : ""}</p>
       <p class="identity-codes"><span>类型：${escapeText(type.label)}</span><span>ASIN ${escapeText(selected.asin)}</span><span>SKU ${escapeText(selected.sku)}</span><span>FNSKU ${escapeText(selected.fnsku || "待核实")}</span><span>Parent ASIN ${escapeText(selected.parentAsin || "待识别")}</span></p>
       <div class="tag-row">${(selectedProfile?.tagsList || []).length ? selectedProfile.tagsList.map(tag => `<span class="status-tag">${escapeText(tag)}</span>`).join("") : '<span class="muted">暂无内部标签</span>'}${selectedMark ? '<span class="status-tag warn">重点关注</span>' : ""}</div>
-      <div class="identity-actions"><a class="button-link" href="${escapeText(productHref(selected, url.pathname, {archive:1, tab:"basic"}) + "#w05-drawer")}">产品档案 W05</a><a class="button-link" href="${escapeText(productHref(selected, "/products/plan", {create:1}) + "#new-plan")}">新建计划 W06</a></div>
+      <div class="identity-actions"><a class="button-link" href="${escapeText(productHref(selected, url.pathname, {archive:1, tab:"basic"}) + "#w05-drawer")}">产品档案 W05</a><a class="button-link" href="${escapeText(productHref(selected, "/products/plan", {create:1}) + "#new-plan")}">新建计划 W06</a>${selectedAnalysis}</div>
       ${["overview","diagnostic-summary","market","competitors","keyword-library"].includes(activeTab) ? `<details class="p02-mark-fold"><summary>${selectedMark ? "管理重点关注" : "设为重点运营产品"}</summary>${markBox}</details>` : markBox}
     </div>
   </section>` : '<section class="product-identity card"><div class="identity-body"><h2>选择产品</h2><p>请从产品目录选择客户、店铺下的商品，查看产品经营分析与各专项页签。</p></section>';
@@ -2725,70 +2727,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   let p06Overlays = "";
   let p07Overlays = "";
   if (activeTab === "overview") {
-    let stageHtml;
-    if (selected) {
-      if (activeTarget) {
-        stageHtml = `<p><span class="status-tag ok">已生效</span> <strong>${escapeText(activeTarget.stage)}</strong> · 目标版本 v${activeTarget.version} · ${escapeText(activeTarget.period_start)} 至 ${escapeText(activeTarget.period_end)}</p>
-        <p>主要目标：${escapeText(activeTarget.primary_goal)}${activeTarget.primary_target ? `（目标 ${escapeText(activeTarget.primary_target)} ${escapeText(activeTarget.primary_unit || "")}，实际 ${escapeText(activeTarget.primary_actual || "未记录")}）` : ""}</p>
-        <p class="field-note">${escapeText(stageProgress(activeTarget, today))}；偏差由程序按已填写数值计算：${escapeText(parseDeviation(activeTarget.primary_actual, activeTarget.primary_target).text)}</p>
-        <p class="field-note">进入与退出依据：${escapeText(activeTarget.entry_conditions || "未填写进入条件")} / ${escapeText(activeTarget.exit_conditions || "未填写退出条件")}</p>`;
-      } else {
-        stageHtml = `<p><span class="status-tag warn">待制定</span> 当前没有已生效的运营阶段与目标，不根据示例强制设定。</p>${candidates.length ? `<p class="field-note">有 ${candidates.length} 个候选版本待确认，<strong>候选未覆盖当前生效目标</strong>。</p>` : ""}`;
-      }
-      stageHtml += `<p class="overview-links"><a href="${escapeText(productHref(selected, url.pathname, {stage_panel:1, tab:"target"}) + "#w07-drawer")}">查看阶段目标与依据 W07</a> · <a href="${escapeText(productHref(selected, "/products/plan") + "#new-plan")}">进入 03 目标及计划管理</a></p>`;
-    } else stageHtml = "<p>请选择产品查看当前运营阶段与目标。</p>";
-    const stageSection = `<section class="product-overview card" id="product-stage"><div class="section-head"><h2>当前运营阶段与目标</h2></div>${stageHtml}</section>`;
-
-    let aiHtml;
-    if(selected){
-      const diagnosis=await renderP02Diagnosis(db,owner,{customerId:scope.customer.id,storeId:selected.storeId,asin:selected.asin,parentAsin:selected.parentAsin,connectionName:scope.connectionName,sku:selected.sku});
-      aiHtml=diagnosis||'<p>尚未生成 AI 综合判断。商品准入后在本页人工开启分析。</p>';
-      if(latestReport){
-        const parsedReport=normalizeProductReport(parseJsonSafe(latestReport.report_json,null));
-        const basis=Array.isArray(parseJsonSafe(latestReport.data_basis_json,[]))?parseJsonSafe(latestReport.data_basis_json,[]):[];
-        aiHtml+='<details'+(diagnosis?'':' open')+'><summary>历史手动专项报告</summary><p>报告 v'+latestReport.version+' · '+escapeText(latestReport.provider)+' · '+escapeText(latestReport.model)+'</p><p><strong>简明结论：</strong>'+escapeText(parsedReport?.conclusion||"报告内容无法解析")+'</p><p><strong>主要问题与风险：</strong>'+escapeText(parsedReport?.risks?.[0]?.issue||"未识别")+'</p><p><strong>下一步建议：</strong>'+escapeText(parsedReport?.suggestions?.[0]?.strategy||"未提出")+'</p><p class="field-note">数据覆盖：'+escapeText(basis.filter(x=>!x.missing).map(x=>x.source).join("；"))+'。缺口：'+escapeText(basis.filter(x=>x.missing).map(x=>x.source).join("；"))+'。知识版本：未接入 10 知识库（旧版手动报告）。</p><p><a href="'+escapeText(productHref(selected,url.pathname,{report:latestReport.id,rtab:"summary"})+"#w08-report")+'">完整报告 W08</a></p></details>';
-      }
-      aiHtml+='<p class="overview-links"><a href="'+escapeText(productHref(selected,url.pathname,{analyze:1})+"#w09-dialog")+'">发起专项分析 W09</a></p>';
-
-    }else aiHtml='<p>请选择已准入产品查看诊断进度与结果。</p>';
-    const aiSection = `<section class="product-overview card" id="product-ai"><div class="section-head"><h2>AI 运营判断</h2>${selected?'<a href="'+escapeText(productHref(selected,"/products/diagnostic-summary"))+'">查看综合诊断 →</a>':""}</div>${aiHtml}</section>`;
-
-    let relatedHtml;
-    if (selected) {
-      const openTasks = related.tasks.filter(task => task.status !== "done");
-      const taskRows = related.tasks.slice(0, 12).map(task => {
-        const href = task.executor === "human" && task.status !== "done" ? `/workspace?todo=${encodeURIComponent(task.id)}#w08-drawer` : task.executor === "ai" ? `/workspace?ai_task=${encodeURIComponent(task.id)}#w10-drawer` : `/workspace?task=${encodeURIComponent(task.id)}#w09-drawer`;
-        return `<li class="related-task"><a href="${escapeText(href)}"><strong>${escapeText(task.title || "未命名任务")}</strong></a><small>实际对象：${escapeText(taskProductText(scope, task.product_ref))} · 执行主体：${escapeText(executorLabels[task.executor] || "人工")} · 状态：${escapeText(taskStates[task.status] || task.status)} · 计划：${escapeText(task.planned_day || "未排期")}（UTC）</small></li>`;
-      }).join("");
-      relatedHtml = `<p>${seriesParent ? `父体系列（含授权子体，${relatedRefs.length} 个产品）` : "当前产品"}关联未完成任务 <strong>${openTasks.length}</strong> 项，任务记录 <strong>${related.tasks.length}</strong> 项。</p>
-        ${related.tasks.length ? `<ul class="related-list">${taskRows}</ul>` : "<p>当前产品暂无关联待办。</p>"}
-        <p class="overview-links"><a href="${escapeText(productHref(selected, "/products/tasks"))}">查看关联待办</a> · <a href="/workspace#need-attention">返回运营工作台待办</a></p>
-        <p class="field-note">自动巡检、经营异常、计划审批与 AI 自动执行来源尚未接入；当前复用 09 统一任务记录与 P01 详情抽屉。</p>`;
-    } else relatedHtml = "<p>请选择商品查看关联待办。</p>";
-    const relatedSection = `<section class="product-overview card" id="product-related"><div class="section-head"><h2>关联待办</h2></div>${relatedHtml}</section>`;
-
-    let processHtml;
-    if (selected) {
-      const process = buildProductProcess({histories, stageTargets, tasks:related.tasks, events:related.events, reports, drafts:planDrafts, today});
-      const renderNodes = (nodes, kind, emptyText) => {
-        if (!nodes.length) return `<p class="muted">${escapeText(emptyText)}</p>`;
-        return `<ul class="process-list">${nodes.slice(0, 8).map(node => {
-          const index = node.key.indexOf("=");
-          const paramName = node.key.slice(0, index), paramValue = node.key.slice(index + 1);
-          const hash = kind === "past" ? "w12-drawer" : kind === "now" ? "w13-drawer" : "w14-drawer";
-          const href = productHref(selected, url.pathname, {[paramName]:paramValue}) + "#" + hash;
-          return `<li><a href="${escapeText(href)}"><span class="status-tag small">${escapeText(node.badge || node.status)}</span><strong>${escapeText(node.title)}</strong></a><small>${escapeText(node.dateText)} · ${escapeText(node.detail)}</small></li>`;
-        }).join("")}</ul>`;
-      };
-      processHtml = `<div class="process-columns">
-        <div><h3>过去 · 实际运营</h3>${renderNodes(process.past, "past", "暂无已记录的实际操作与阶段变更")}</div>
-        <div><h3>现在 · 生效与正在执行</h3>${renderNodes(process.now, "now", "暂无生效阶段目标或正在执行事项")}</div>
-        <div><h3>未来 · 计划与候选</h3>${renderNodes(process.future, "future", "暂无未来计划、复核节点或候选方案")}</div>
-      </div><p class="field-note">严格区分实际完成、正在执行、计划（待执行）、候选与复核节点；候选草稿不混入正式执行队列，预测影响未评估处如实标注。</p>`;
-    } else processHtml = "<p>请选择产品查看过去、现在与未来运营进程。</p>";
-    const processSection = `<section class="product-overview card" id="product-process"><div class="section-head"><h2>运营进程</h2></div>${processHtml}<p class="overview-links"><a href="${escapeText(selected ? productHref(selected, "/products/plan") : "/products/plan")}">进入运营节奏与计划（03）</a></p></section>`;
-    const evidencePage=await renderP02EvidenceOverview({db,owner,scope:planScope,product:selected,products,productHref,analysisScope:url.searchParams.get("analysis_scope")});
-    sections = evidencePage+`<details class="eo-maintenance" ${url.searchParams.get("legacy")==="1"?'open':''}><summary>运营管理与历史分析</summary><div><div class="overview-grid">${stageSection}${aiSection}${relatedSection}${processSection}</div></div></details>`;
+    sections=await renderP02EvidenceOverview({db,owner,scope:planScope,product:selected,productHref,basis:overviewBasis});
   } else if (activeTab === "diagnostic-summary") {
     sections=selected?await renderP02Summary(db,owner,{customerId:scope.customer.id,storeId:selected.storeId,asin:selected.asin,parentAsin:selected.parentAsin,connectionName:scope.connectionName,sku:selected.sku,summaryScope:url.searchParams.get("diagnosis_scope")}):'<section class="card product-placeholder"><h2>产品综合诊断</h2><p>请从产品目录选择已准入商品，查看生命周期、经营状态与下一步运营方向。</p></section>';
   } else if (activeTab === "plan") {

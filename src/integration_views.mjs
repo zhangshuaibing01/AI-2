@@ -135,7 +135,7 @@ function productBoard(ctx, q, products = ctx.products) {
     const skus=ctx.skus.filter(s=>s.discovery_product_id===p.id);
     const diag=on?badge(label(IC_STATUS_LABELS,a.diagnosis_status),statusTone(a.diagnosis_status)):"";
     const retry="";
-    const report=on&&skus.length?'<a href="/products/overview?store='+encodeURIComponent(p.store_key)+'&amp;asin='+encodeURIComponent(p.asin)+'&amp;sku='+encodeURIComponent(skus[0].sku)+'#product-ai">诊断详情</a>':"";
+    const report=on&&skus.length?'<a href="/products/diagnostic-summary?store='+encodeURIComponent(p.store_key)+'&amp;asin='+encodeURIComponent(p.asin)+'&amp;sku='+encodeURIComponent(skus[0].sku)+'">诊断详情</a>':"";
     return `<div class="tree-leaf" id="item-${e(p.id)}"><div class="tree-name"><strong>${e(p.asin)}</strong><small>${e(p.product_name||"")}</small>${on?`<small>${skus.map(s=>e(listingAssessment(s))).join("；")}</small><small>${diag} ${e(a.reason||"")}</small>`:""}</div><div class="tree-actions">${status}${retry}${report}${no(archiveAsinKey(p.id))}</div></div>`;
   }
   const rootRows=accounts.map(conn=>{
