@@ -57,7 +57,8 @@ const modules = [
   "integration_actions.mjs",
   "integration_views.mjs",
   "integration_gateway.mjs",
-  "sif_mcp.mjs"
+  "sif_mcp.mjs",
+  "apify_listing.mjs"
 ];
 // Idempotent additive migration, before publishing the Worker that reads the table.
 const archiveMigration = await readFile("migrations/0018_p12_archive_numbers.sql","utf8");

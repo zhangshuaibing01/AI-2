@@ -1,3 +1,4 @@
+import {renderApifyTestCard, validateApifyListing} from "./apify_listing.mjs";
 import {listingFacts,loadMcpProfile,refreshMcpProfile,renderMcpProfileCard,renderIdentityListingMetrics} from "./profile_mcp.mjs";
 import {loadArchiveCosts,renderArchiveCostSummary,renderArchiveCostPanel,PROFILE_COST_CSS} from "./profile_costs.mjs";
 import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod,dailySalesChart} from "./p02_evidence_overview.mjs";
@@ -3418,6 +3419,12 @@ async function handleIntegrationPost(request, stmt, owner, master, url, db) {
   if (!(request.headers.get("content-type") || "").startsWith("application/x-www-form-urlencoded")) return reply("表单格式无效", 415);
   const form = new URLSearchParams(await request.text());
   const action = String(form.get("action") || "").trim();
+  if (url.pathname === "/integrations/connections" && action === "apify_listing_test") {
+    let result=null,error="";
+    try {result=await validateApifyListing({token:form.get("apify_token"),asin:form.get("asin"),market:form.get("market")});}
+    catch(e){error=e?.message||"Apify 详情验证失败。";}
+    return reply(application(views.get("/integrations/connections"),'<section class="p12-window"><h2>Apify 数据源验证</h2><p><a href="/integrations/connections">返回软件接入</a></p>'+renderApifyTestCard(result,error)+'</section>',isNavCollapsed(request),url.pathname),error?400:200,{"Cache-Control":"no-store"});
+  }
   if (url.pathname === "/integrations/connections" && !action) {
     const legacy = await handleLegacyConnection(db, owner, master, form);
     if (!legacy.ok) {

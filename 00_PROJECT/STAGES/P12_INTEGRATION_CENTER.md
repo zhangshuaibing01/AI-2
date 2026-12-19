@@ -23,3 +23,7 @@
 ## SIF MCP 专项接入（2026-12-18）
 
 见 [P12_SIF_MCP_INTEGRATION.md](P12_INTEGRATION_CENTER/P12_SIF_MCP_INTEGRATION.md)：W02 新增 SIF MCP 独立卡片，支持快速集成 URL 与密钥（Bearer），真实协议握手与工具目录、凭证轮换及隔离。保留 V1.2 原正文；OAuth 与业务能力真实映射待后续验证；不触发领星商品准入，也不主动发布生产。
+
+## Apify 竞品商品详情验证（2026-12-19）
+
+详见 [P12_APIFY_LISTING_VALIDATION.md](P12_INTEGRATION_CENTER/P12_APIFY_LISTING_VALIDATION.md)。用户确认优先试用 Apify 免费方案；先以单 ASIN 真实只读验证确认字段和实际成本，正式持久化接入与 Listing 优化页待真实样本验收。保持现有领星/SIF 接入不变，不自动采集、不购买套餐。
