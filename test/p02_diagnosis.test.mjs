@@ -258,6 +258,8 @@ test("P02 business evidence overview separates parent environmental data and str
  assert.equal((summaryPanel.match(/class="eo-tile"/g)||[]).length,4);
  assert.doesNotMatch(summaryPanel,/<h4>市场份额<\/h4>/);
  assert.equal((child.match(/<h4>市场份额<\/h4>/g)||[]).length,1);
+ assert.match(childPanel,/class="eo-group eo-competition"><h3>产品竞争力<\/h3><div class="eo-grid"><article class="eo-tile eo-share-card" id="eo-market-share"/);
+ assert.match(child,/\.eo-competition \.eo-share-card\{grid-column:1\/-1\}/);
  assert.equal((childPanel.slice(summaryEnd).match(/class="eo-tile(?:\s[^"]*)?"/g)||[]).length,11);
  assert.match(summaryPanel,/子ASIN经营汇总/);
  assert.match(summaryPanel,/33 件/);
