@@ -191,7 +191,7 @@ function ownSalesMember(member,scope){
  return member?.id&&Number.isInteger(member.generation)&&member.asin===scope.asin&&member.store_id===scope.storeId&&member.customer_id===scope.customerId&&member.connection_name===scope.connectionName;
 }
 // Shared cohort definition for both the refresh and the share computation.
-async function directSalesCohort({db,owner,scope,product,member,competitors,month}){
+export async function directSalesCohort({db,owner,scope,product,member,competitors,month}){
  if(!ownSalesMember(member,scope))return [];
  const siblings=await all(db,"SELECT asin FROM ic_discovered_products WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_key=? AND parent_asin=? AND parent_asin<>''",owner,member.connection_id,scope.customerId,scope.storeId,product.parentAsin||"");
  const ownAsins=new Set([product.asin,product.parentAsin,...siblings.map(r=>r.asin)].filter(Boolean));

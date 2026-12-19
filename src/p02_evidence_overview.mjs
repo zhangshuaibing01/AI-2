@@ -5,6 +5,7 @@ import {computeMarketModel,normalizePeriod} from "./market.mjs";
 import {annualWindow,loadAnnualMarket,loadSalesBenchmark} from "./p02_market_annual.mjs";
 import {loadKeywordRanks} from "./p02_keyword_ranks.mjs";
 import {fmtPct,selfArgs} from "./keywords_core.mjs";
+import {loadPriceCompetitiveness} from "./p02_price_competitiveness.mjs";
 import {loadInventoryHealth} from "./p02_inventory_health.mjs";
 import {identityListingMetrics} from "./profile_mcp.mjs";
 
@@ -304,6 +305,11 @@ const overviewCSS=`<style>
 .eo-inventory-card .eo-inventory-action{color:#374f62;line-height:1.55;font-size:13px}
 .eo-inventory-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;margin:12px 0 6px}
 .eo-inventory-metrics>div{display:flex;flex-direction:column;gap:5px;border-top:1px solid #e1e7eb;padding:9px 0;min-width:0}.eo-inventory-metrics span{font-size:11px;color:#64788a}.eo-inventory-metrics strong{font-size:15px;color:#244663;font-weight:650;overflow-wrap:anywhere}
+ .eo-price-card .eo-price-callout{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin:10px 0 8px;flex-wrap:wrap}
+.eo-price-state{font-size:22px;line-height:1.35;font-weight:720;color:#344e66}.eo-price-state.good,.eo-price-main .good{color:#16734a}.eo-price-state.warning,.eo-price-main .warning{color:#9a5e13}.eo-price-state.missing{color:#81939f}.eo-price-badge{display:inline-block;background:#e7eff4;color:#456175;padding:4px 8px;border-radius:12px;font-size:11px;white-space:nowrap}.eo-price-badge.good{background:#e7f4ea;color:#21754e}.eo-price-badge.warning{background:#fff2df;color:#976019}.eo-price-callout p{margin:4px 0!important}
+.eo-price-main{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:4px 0 12px;flex-wrap:wrap}.eo-price-main>div{display:flex;flex-direction:column;gap:5px}.eo-price-main>div:last-child{text-align:right}.eo-price-main span,.eo-price-metrics span{font-size:11px;color:#64788a}.eo-price-main strong{font-size:23px;color:#244663;font-weight:700;font-variant-numeric:tabular-nums}
+.eo-price-track{margin:15px 7px 10px}.eo-price-line{position:relative;height:10px;border-radius:9px;background:#dbe4e9;overflow:visible}.eo-price-middle{position:absolute;top:0;height:100%;background:#87b7c9;border-radius:4px;min-width:2px}.eo-price-median{position:absolute;width:2px;height:16px;background:#547485;top:-3px;transform:translateX(-50%)}.eo-price-own-dot{position:absolute;width:15px;height:15px;background:#14769a;border:2px solid white;border-radius:50%;top:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 1px #14769a}.eo-price-range,.eo-price-legend{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:11px;color:#657b8a;margin-top:7px;font-variant-numeric:tabular-nums}.eo-price-legend{justify-content:flex-start;gap:10px}.eo-price-legend i{display:inline-block;width:9px;height:9px;background:#14769a;border-radius:50%;vertical-align:middle}.eo-price-legend .eo-price-legend-middle{width:13px;background:#87b7c9;border-radius:2px}.eo-price-legend .eo-price-legend-median{width:2px;height:10px;background:#547485;border-radius:0}
+.eo-price-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;margin:8px 0}.eo-price-metrics>div{display:flex;flex-direction:column;gap:4px;border-top:1px solid #e1e7eb;padding:10px 0;min-width:0}.eo-price-metrics strong{font-size:15px;color:#244663;font-weight:650;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.eo-price-metrics small{font-size:11px;color:#738695}.eo-price-card .eo-price-judgment{color:#374f62;font-size:13px;line-height:1.55}.eo-price-card .eo-price-listing{font-size:11px;color:#748391}.eo-price-details{margin-top:7px;color:#55728b;font-size:12px}.eo-price-details summary{cursor:pointer;font-weight:600}.eo-price-table{overflow:auto;max-height:265px;margin:8px 0}.eo-price-table table{width:100%;border-collapse:collapse;font-size:11px;white-space:nowrap}.eo-price-table th,.eo-price-table td{padding:6px;border-bottom:1px solid #e1e7eb;text-align:left}.eo-price-table th{background:#f1f5f7;position:sticky;top:0}
 </style>`;
 export function renderP02SelectedAnalysisAction(basis,returnTo,mode="product",manualLabel=""){
  const data=mode==="parent"?basis?.parent:basis?.product;
@@ -385,6 +391,27 @@ function marketAnnualCards(market,href,notice){
  return '<section class="eo-group eo-market" id="eo-market"><div class="eo-market-head"><h3>市场环境</h3>'+nav+'</div>'+(notice?'<p class="eo-market-notice" role="status">'+E(notice)+'</p>':'')+'<div class="eo-grid">'+trendCard+capacityCard+competitionCard+'</div></section>';
 }
 const pendingUpdate=reason=>'<div class="eo-update"><button type="button" disabled title="'+E(reason)+'">手动更新</button><small>'+E(reason)+'</small></div>';
+export function priceCompetitionCard({data:d,listingPrice,href,notice=""}){
+ const amount=v=>Number.isFinite(v)?"$"+v.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}):"—";
+ const gap=Number.isFinite(d.gap)?(d.gap>0?"+":"")+d.gap.toFixed(1)+"%":"—";
+ const hasRange=d.valid>0&&Number.isFinite(d.min)&&Number.isFinite(d.max);
+ const range=hasRange?(d.min===d.max?amount(d.min):amount(d.min)+" – "+amount(d.max)):"—";
+ const metric=(label,value,sub="")=>'<div><span>'+E(label)+'</span><strong>'+E(value)+'</strong>'+(sub?'<small>'+E(sub)+'</small>':'')+'</div>';
+ const known=Number.isFinite(d.own);
+ let visual="";
+ if(hasRange){
+  const low=Math.min(d.min,known?d.own:d.min),high=Math.max(d.max,known?d.own:d.max),pos=n=>high===low?50:Math.max(0,Math.min(100,(n-low)/(high-low)*100));
+  const left=pos(d.p25),width=Math.max(0,pos(d.p75)-left);
+  visual='<div class="eo-price-track" role="img" aria-label="'+E("竞品价格分布：最低"+amount(d.min)+"，中位"+amount(d.median)+"，最高"+amount(d.max)+(known?"，自身"+amount(d.own):""))+'"><div class="eo-price-line"><span class="eo-price-middle" style="left:'+left.toFixed(2)+'%;width:'+width.toFixed(2)+'%"></span><span class="eo-price-median" style="left:'+pos(d.median).toFixed(2)+'%" title="竞品中位价"></span>'+(known?'<span class="eo-price-own-dot" style="left:'+pos(d.own).toFixed(2)+'%" title="'+E("自身 "+amount(d.own))+'"></span>':'')+'</div><div class="eo-price-range"><span>'+E(amount(low))+'</span><span>'+E(amount(high))+'</span></div><div class="eo-price-legend"><span><i class="eo-price-legend-own"></i> 自身报价</span><span><i class="eo-price-legend-middle"></i> 竞品中间50%</span><span><i class="eo-price-legend-median"></i> 中位价</span></div></div>';
+ }
+ const stamp=at=>at?new Date(at*1000).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}):"—";
+ const rows=(d.rows||[]).map(r=>'<tr><td>'+E(r.asin)+'</td><td>'+E(amount(r.price))+'</td><td>'+E(stamp(r.at))+'</td></tr>').join("");
+ const details='<details class="eo-price-details"><summary>查看价格对比依据'+(d.valid?"及竞品明细":"")+'</summary><p>按有效直接竞品逐ASIN价格从低到高排名，并列同价。使用 SIF 美国站同一 price 字段（USD），不混用划线价、优惠券或不同类型的设置价；48小时内有效快照，覆盖不足不作竞争力判断。中位价差 ±10% 为试行判断线，价格优势不等同整体竞争力或利润。</p>'+(rows?'<div class="eo-price-table"><table><thead><tr><th>竞品 ASIN</th><th>报价 USD</th><th>获取时间（北京时间）</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'')+'</details>';
+ const listing=listingPrice?.value!=null?'<p class="eo-price-listing">领星店铺设置价：'+E(listingPrice.value+" "+listingPrice.unit)+'（单独展示，不混入排名）</p>':"";
+ const pending=Number(d.pending)||0;
+ const update='<div class="eo-update"><form method="post" data-eo-refresh-form action="'+E(href("/products/overview"))+'"><input type="hidden" name="action" value="update_child_price_competitiveness"><input type="hidden" name="update_anchor" value="eo-price-competitiveness"><button type="submit">更新价格对比</button></form><small>SIF · 自身及待更新竞品，预计 '+(2*(1+Math.min(19,pending)))+' 点/次；48小时内竞品报价复用</small></div>';
+ return '<article class="eo-tile eo-price-card" id="eo-price-competitiveness"><div class="eo-tile-head"><h4>价格竞争力</h4><a href="'+E(href("/products/competitors"))+'">竞品库 ↗</a></div>'+(notice?'<p class="eo-refresh-notice" role="status">'+E(notice)+'</p>':'')+'<div class="eo-price-callout"><div><div class="eo-price-state '+E(d.tone)+'">'+E(d.label)+'</div><p>'+E(d.source||"SIF 美国站 · 单ASIN价格快照")+'</p></div><span class="eo-price-badge '+E(d.tone)+'">'+E(d.position)+'</span></div><div class="eo-price-main"><div><span>自身 SIF 站点报价</span><strong>'+E(amount(d.own))+'</strong></div><div><span>相对竞品中位价</span><strong class="'+(d.gap<0?"good":d.gap>0?"warning":"")+'">'+E(gap)+'</strong></div></div>'+visual+'<div class="eo-price-metrics">'+metric("竞品中位价",amount(d.median))+metric("自身价格排名",d.rank===null?"—":"第 "+d.rank+" / "+(d.valid+1)+" 位",d.rank===null?"":d.ties?"低价起排 · 并列":"由低到高")+metric("竞品报价区间",range)+metric("有效竞品",d.valid+" / "+d.total,"48小时内报价")+'</div><p class="eo-price-judgment">'+E(d.note)+'</p>'+listing+(known?'<p class="eo-price-listing">自身报价更新于 '+E(stamp(d.ownAt))+'（北京时间） · 站点报价可能与店铺设置价不同</p>':'')+details+update+'</article>';
+}
 export function inventoryHealthCard({health:h,href,notice=""}){
  const n=(v,u)=>Number.isFinite(v)?fmt(v)+" "+u:"待获取";
  const metric=(label,value)=>'<div><span>'+E(label)+'</span><strong>'+E(value)+'</strong></div>';
@@ -442,7 +469,7 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
  const sii=arr(data?.evidence).find(e=>e.id===product.asin+":SIF"),sif=sii?.values||{},star=sif.star?.["近30天"];
  const stock=arr(arr(data?.evidence).find(e=>e.id===product.asin+":LISTING")?.items).find(x=>x.sku===product.sku);
  const listing=Object.fromEntries(identityListingMetrics({live:product.listingFacts,checkedAt:listingCheckedAt,snapshot:listingSnapshot}).map(m=>[m.key,m]));
- const price=listing.price?.value!==null?listing.price.value+" "+listing.price.unit:Number.isFinite(stock?.price)?fmt(stock.price):"";
+ const priceCompetition=await loadPriceCompetitiveness({db,owner,scope,product,member:basis.product?.members?.[0],competitors:market.competitors,now:benchmarkNow});
  const feedback=[listing.rating?.value!==null?listing.rating.value+" / 5":"",listing.reviews?.value!==null?listing.reviews.value+" 条评论":""].filter(Boolean).join(" · ");
  const inventoryHealth=await loadInventoryHealth({db,owner,scope,live:product.listingFacts,checkedAt:listingCheckedAt,snapshot:listingSnapshot,now:benchmarkNow});
  const keywordRanks=await loadKeywordRanks({db,owner,scope,product,member:basis.product?.members?.[0]}).catch(()=>({note:"关键词排名资料读取异常，请重试"}));
@@ -461,7 +488,7 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
   advertisingPerformanceCard({data:conversion,sku:scope.sku,window:range,marketYear})+
   inventoryHealthCard({health:inventoryHealth,href,notice:updateTarget==="inventory"?updateNotice:""})+
   childCard("产品差异化","","自身及竞品 Listing 专项分析待接入",null,pendingUpdate("Listing 专项待接入"))+
-  childCard("价格竞争力",price,"自身 Listing 快照价格 · 竞品对比尚需同币种及同价格类型",href("/products/price-profit"),listingUpdate())+
+  priceCompetitionCard({data:priceCompetition,listingPrice:listing.price,href,notice:updateTarget==="price"?updateNotice:""})+
   childCard("评论与口碑",feedback,feedback?"领星 Listing 评分与评论数；评论明细待接入":Number.isFinite(star?.mean)?"领星评论明细待获取；SIF评分参考 "+fmt(star.mean)+" / 5":"领星评论数据待获取",null,listingUpdate()), "eo-own");
  return overviewCSS+'<div class="eo-page">'+(!updateTarget?notice:"")+parentPanel+'<section class="eo-panel eo-child-panel" id="eo-child">'+panelHead(hasParent?"当前子ASIN分析":"当前ASIN分析","ASIN "+product.asin+" · "+dateNote(basis.product)+(role?" · 定位："+role:""))+(updateTarget==="child"?notice:"")+refreshStatus(basis.product)+(!hasParent?marketCards:"")+summary+own+'</section></div>';
 }

@@ -19,6 +19,7 @@ const modules = [
   "p02_market_annual.mjs",
   "p02_keyword_ranks.mjs",
   "p02_inventory_health.mjs",
+  "p02_price_competitiveness.mjs",
   "ai_capabilities.mjs",
   "k00.mjs",
   "plans.mjs",
@@ -168,6 +169,9 @@ if(!listingMigration.ok||!(await listingMigration.json()).success)throw Error("A
 const conversionSql=await readFile("migrations/0042_p02_conversion_snapshot.sql","utf8");
 const conversionMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:conversionSql})});
 if(!conversionMigration.ok||!(await conversionMigration.json()).success)throw Error("P02 conversion migration failed");
+const priceQuoteSql=await readFile("migrations/0043_p02_price_quotes.sql","utf8");
+const priceQuoteMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:priceQuoteSql})});
+if(!priceQuoteMigration.ok||!(await priceQuoteMigration.json()).success)throw Error("P02 price quote migration failed");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

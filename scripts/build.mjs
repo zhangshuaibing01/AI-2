@@ -9,6 +9,7 @@ const modules = [
   "p02_market_annual.mjs",
   "p02_keyword_ranks.mjs",
   "p02_inventory_health.mjs",
+  "p02_price_competitiveness.mjs",
   "ai_capabilities.mjs",
   "k00.mjs",
   "plans.mjs",
