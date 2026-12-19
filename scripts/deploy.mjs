@@ -20,6 +20,7 @@ const modules = [
   "p02_keyword_ranks.mjs",
   "p02_inventory_health.mjs",
   "p02_price_competitiveness.mjs",
+  "p02_review_reputation.mjs",
   "ai_capabilities.mjs",
   "k00.mjs",
   "plans.mjs",
@@ -172,6 +173,9 @@ if(!conversionMigration.ok||!(await conversionMigration.json()).success)throw Er
 const priceQuoteSql=await readFile("migrations/0043_p02_price_quotes.sql","utf8");
 const priceQuoteMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:priceQuoteSql})});
 if(!priceQuoteMigration.ok||!(await priceQuoteMigration.json()).success)throw Error("P02 price quote migration failed");
+const reviewSql=await readFile("migrations/0044_p02_review_reputation.sql","utf8");
+const reviewMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:reviewSql})});
+if(!reviewMigration.ok||!(await reviewMigration.json()).success)throw Error("P02 review reputation migration failed");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {

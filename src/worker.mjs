@@ -1,3 +1,4 @@
+import {refreshReviewReputation} from "./p02_review_reputation.mjs";
 import {APIFY_LISTING_PATH,APIFY_ACTIVE} from "./apify_listing.mjs";
 import {saveApifyConfig,startListingBatch,loadListingWorkspace,renderListingWorkspace,LISTING_IMAGE_HOSTS} from "./apify_listing_workspace.mjs";
 import {listingFacts,loadMcpProfile,refreshMcpProfile,renderMcpProfileCard,renderIdentityListingMetrics} from "./profile_mcp.mjs";
@@ -2630,7 +2631,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
     const data = Object.fromEntries(params);
     if (view.active[0] === "overview") {
       const action=data.action||"";
-      const valid=["annual_market_keywords","annual_market_sales","annual_market_competition","update_parent_performance","update_child_performance","update_child_traffic","update_child_listing","update_child_inventory","update_child_price_competitiveness","refresh_child_performance","refresh_child_traffic","update_child_sales_benchmark","update_child_market_share","select_child_daily_period","update_child_daily_sales","update_child_keyword_ranks"];
+      const valid=["annual_market_keywords","annual_market_sales","annual_market_competition","update_parent_performance","update_child_performance","update_child_traffic","update_child_listing","update_child_inventory","update_child_price_competitiveness","update_child_reviews","refresh_child_performance","refresh_child_traffic","update_child_sales_benchmark","update_child_market_share","select_child_daily_period","update_child_daily_sales","update_child_keyword_ranks"];
       if(!valid.includes(action))return reply("请求无效",400);
       const basis=await loadP02OverviewBasis(db,owner,planScope,selected);
       if(basis?.unavailable)return reply("经营数据读取异常，请刷新重试",503);
@@ -2675,6 +2676,9 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
           notice="自身："+ownNotice+" 竞品："+peerNotice;
         }else if(action==="update_child_sales_benchmark"){
           notice=await refreshSelfSalesBenchmark({db,owner,scope:planScope,member:basis.product.members[0],master});
+        }else if(action==="update_child_reviews"){
+          const results=await Promise.allSettled([refreshMcpProfile({db,owner,master,scope:planScope,listingOnly:true}),refreshReviewReputation({db,owner,scope:planScope,master})]);
+          notice="自身评分："+(results[0].status==="fulfilled"?results[0].value.note:"读取失败，保留历史资料。")+" 差评总结："+(results[1].status==="fulfilled"?results[1].value.note:"读取失败，保留历史总结。")+" 竞品评分引用竞品库最近有效快照。";
         }else if(action==="update_child_price_competitiveness"){
           notice=await refreshPriceCompetitiveness({db,owner,scope:planScope,product:selected,member:basis.product.members[0],master});
         }else if(action==="update_child_listing"||action==="update_child_inventory"){
@@ -2698,8 +2702,8 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
         }
       }catch{notice="本次数据更新失败，已保留原有资料，请重试。"}
       const toSummary=action.endsWith("_performance")&&data.update_anchor==="eo-series";
-      const target=toSummary?"series":action.endsWith("_traffic")?"traffic":action==="update_child_keyword_ranks"?"ranks":(action==="update_child_market_share"||action==="update_child_sales_benchmark")?"share":action==="update_child_inventory"?"inventory":action==="update_child_price_competitiveness"?"price":"child";
-      return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:notice,update_target:target})+({series:"#eo-series",share:"#eo-market-share",ranks:"#eo-keyword-ranks",sales:"#eo-sales-performance",traffic:"#eo-traffic",inventory:"#eo-inventory",price:"#eo-price-competitiveness",child:"#eo-child"}[target]));
+      const target=toSummary?"series":action.endsWith("_traffic")?"traffic":action==="update_child_keyword_ranks"?"ranks":(action==="update_child_market_share"||action==="update_child_sales_benchmark")?"share":action==="update_child_inventory"?"inventory":action==="update_child_price_competitiveness"?"price":action==="update_child_reviews"?"reviews":"child";
+      return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:notice,update_target:target})+({series:"#eo-series",share:"#eo-market-share",ranks:"#eo-keyword-ranks",sales:"#eo-sales-performance",traffic:"#eo-traffic",inventory:"#eo-inventory",price:"#eo-price-competitiveness",reviews:"#eo-review",child:"#eo-child"}[target]));
     }
     if (view.active[0] === "keyword-library") {
       const result=await handleParentKeywordAction({db,owner,scope:planScope,product:selected,master,form:params});
