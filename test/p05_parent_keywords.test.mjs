@@ -105,20 +105,20 @@ test("P05 shared parent records, exact scoped refresh, failure retains data, arc
   const seen=[];
   const demo=async()=>({call:async(name,args)=>{
     seen.push(name);
-    if(name==="market_assess_keyword_promotion")return {assessments:[{keyword:args.keywords[0],supporting_signals:{cpa_fixed_exact:3.25,actual_acos_fixed_exact:"18%",unlisted_metric:12345}}]};
+    if(name==="market_assess_keyword_promotion")return {assessments:[{keyword:args.keywords[0],supporting_signals:{ctr_data_period:"2026-11-29",search_volume_t7:370,clicks_week:193,search_ctr_week:.5216,cpc_fixed_exact:.46,cpa_fixed_exact:4.44,market_price_avg:28.26,actual_acos_fixed_exact:"18%",unlisted_metric:12345},weekly_data:{dates:["2026-11-22","2026-11-29"],click_cvr:[.09,.1036],search_cvr:[.05,.054]},recommendation:"先测试精准词"}]};
     if(name==="market_get_keyword_history")return historyPayload(args);
-    if(name==="market_get_keyword_demand")return {profiles:[{keyword:args.keywords[0],diagnosis:"健康增长",action_phase:"hiddenTest",seasonality:{peak_months:[11,12]}}]};
-    if(name==="market_get_keyword_root_trend")return {keyword_root:args.keyword_root,latest:{ext_search_volume:9832}};
-    if(name==="market_get_keyword_competition")return {keyword:args.keyword,top_competitors:[{asin:"B0TEST1234",title:"<script>test</script>"}]};
+    if(name==="market_get_keyword_demand")return {profiles:[{keyword:args.keywords[0],diagnosis:"健康增长",action_phase:"hiddenTest",trend:{yoy_change:.1635},seasonality:{strength:"高",peak_months:["11","12"]}}]};
+    if(name==="market_get_keyword_root_trend")return {keyword_root:args.keyword_root,latest:{date:"2026-11-29",ext_search_volume:9832,exact_keyword_demand_pct:"19%"}};
+    if(name==="market_get_keyword_competition"){assert.equal(args.time_type,undefined);assert.equal(args.time_value,undefined);assert.equal(args.pageSize,20);return {query_context:{keyword:args.keyword},top_competitors:[{asin:"B0TEST1234",title:"<script>test</script>"}]};}
   }});
   await run({action:"parent_keyword_refresh",ids:chosen[0].id},{open:demo});
   assert.equal(new Set(seen).size,5);
-  for(const [i,pattern] of [/unlisted_metric/,/周搜索量/,/健康增长/,/9832/,/B0TEST1234/].entries()){
-    const screen=await render("pkgroup="+(i+1));
-    assert.match(screen,pattern);assert.doesNotMatch(screen,/hiddenTest|<script>test/);
-    assert.match(screen,/全年 · 52 周/);
-  }
-  assert.match(await render(""),/5 \/ 5 已获取/);
+  const unified=await render("");
+  for(const pattern of [/周搜索量/,/370/,/193/,/52.2%/,/10.4%/,/\$0.46/,/CPA \$4.44/,/\$28.26/,/估算 ACOS 15.7%/,/SIF ACOS 18%/,/健康增长/,/\+16.4%/,/11月、12月/,/9,832/,/精确词占比 19%/,/B0TEST1234/,/先测试精准词/,/全年 · 52 周/,/5 \/ 5 已获取/])assert.match(unified,pattern);
+  assert.doesNotMatch(unified,/unlisted_metric|12345|hiddenTest|<script>test|class="kw-tabs"|name="pkgroup"/);
+  assert.equal(await render("pkgroup=5"),unified);
+  // All five raw results are still retained, including fields intentionally hidden in the UI.
+  assert.match(sqlite.prepare("SELECT fields FROM kw_tool_values WHERE keyword_id=? AND tool='market_assess_keyword_promotion'").get(chosen[0].id).fields,/unlisted_metric/);
   // Deletion never affects a sibling store, a different parent, or child-SKU records.
   sqlite.exec("INSERT INTO kw_keywords(id,owner_id,connection_name,customer_id,store_id,marketplace_id,asin,sku,keyword,normalized_key) VALUES('other-store',1,'lingxing','cust','other','ATVPDKIKX0DER','B0PARENT01','','other','other'),('other-parent',1,'lingxing','cust','store','ATVPDKIKX0DER','B0PARENT02','','other','other'),('child-sku',1,'lingxing','cust','store','ATVPDKIKX0DER','B0PARENT01','first','other','other')");
   const matched=new URLSearchParams({action:"parent_keyword_delete_selected",confirmed:"1",pksize:"100",pkpage:"1"});
@@ -203,6 +203,9 @@ test("P05 history aligns exact dates; comparison uses a fixed complete cohort",(
   assert.equal(normalizeKeywordHistory({keywords:[{keyword:"a",dates:[dates[0]],volumes:[0],ranks:[0]}]},["a"]).size,0);
   const p=normalizeKeywordMarket({currency:"USD",assessments:[{keyword:"a",supporting_signals:{ctr_data_period:dates[2],search_volume_t7:100,clicks_week:20,search_ctr_week:.2,actual_acos_fixed_exact:"20%",break_even_cvr:.5},weekly_data:{dates,cvr:[.1,null,"12%"]}}]},["a"]).get("a");
   assert.equal(p.searchCtr,.2);assert.deepEqual(p.acos,{value:20,unit:"percent"});assert.deepEqual(p.cvr,{value:12,unit:"percent"});
+  const actual=normalizeKeywordMarket({assessments:[{keyword:"a",supporting_signals:{ctr_data_period:dates[2]},weekly_data:{dates,click_cvr:[.1,.2,.1036],search_cvr:[.3,.4,.5]}}]},["a"]).get("a");
+  assert.ok(Math.abs(actual.cvr.value-10.36)<1e-9);assert.equal(actual.cvr.unit,"percent");
+  assert.equal(normalizeKeywordMarket({assessments:[{keyword:"a",supporting_signals:{ctr_data_period:dates[2]},weekly_data:{dates,click_cvr:[.1],search_cvr:[.3,.4,.5]}}]},["a"]).size,0);
   const raw=normalizeKeywordMarket({assessments:[{keyword:"a",supporting_signals:{ctr_data_period:dates[2],actual_acos_fixed_exact:.4}}]},["a"]).get("a");
   assert.deepEqual(raw.acos,{value:.4,unit:"raw"});
 });
