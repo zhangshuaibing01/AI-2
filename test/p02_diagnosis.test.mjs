@@ -253,13 +253,21 @@ test("P02 business evidence overview separates parent environmental data and str
  const childPanel=child.slice(child.indexOf('<section class="eo-panel eo-child-panel" id="eo-child">'));
  const summaryStart=childPanel.indexOf('id="eo-series"');
  assert.ok(summaryStart>=0);
- const summaryEnd=childPanel.indexOf('<h3>产品竞争力');
+ const summaryEnd=childPanel.indexOf('<h3>产品自身经营');
  const summaryPanel=childPanel.slice(summaryStart,summaryEnd);
  assert.equal((summaryPanel.match(/class="eo-tile"/g)||[]).length,4);
  assert.doesNotMatch(summaryPanel,/<h4>市场份额<\/h4>/);
  assert.equal((child.match(/<h4>市场份额<\/h4>/g)||[]).length,1);
- assert.match(childPanel,/class="eo-group eo-competition"><h3>产品竞争力<\/h3><div class="eo-grid"><article class="eo-tile eo-share-card" id="eo-market-share"/);
- assert.match(child,/\.eo-competition \.eo-share-card\{grid-column:1\/-1\}/);
+ assert.doesNotMatch(childPanel,/<h3>产品竞争力<\/h3>/);
+ const ownPanel=childPanel.slice(summaryEnd);
+ for(const name of ["销量表现","市场份额","关键词排名","流量结构","转化能力","广告表现","盈利能力","库存健康","产品差异化","价格竞争力","评论与口碑"]){
+  assert.equal((ownPanel.match(new RegExp("<h4>"+name+"</h4>","g"))||[]).length,1,name);
+ }
+ assert.match(childPanel,/class="eo-group eo-own"><h3>产品自身经营<\/h3><div class="eo-grid"><article class="eo-tile" id="eo-sales-performance"/);
+ assert.ok(ownPanel.indexOf('id="eo-sales-performance"')<ownPanel.indexOf('id="eo-market-share"'));
+ const salesTile=ownPanel.slice(ownPanel.indexOf('id="eo-sales-performance"'),ownPanel.indexOf("</article>"));
+ assert.doesNotMatch(salesTile,/竞品月销量|竞品销量对比|市场判断标准|更新市场对比|SIF|市场份额/);
+ assert.match(salesTile,/更新曲线|查看趋势依据/);
  assert.equal((childPanel.slice(summaryEnd).match(/class="eo-tile(?:\s[^"]*)?"/g)||[]).length,11);
  assert.match(summaryPanel,/子ASIN经营汇总/);
  assert.match(summaryPanel,/33 件/);
@@ -267,7 +275,7 @@ test("P02 business evidence overview separates parent environmental data and str
  assert.doesNotMatch(childPanel,/<h3>父子体结构|<h3>市场环境/);
  assert.doesNotMatch(child.slice(child.indexOf('<section class="eo-panel eo-parent-panel">'),child.indexOf('<section class="eo-panel eo-child-panel"')),/eo-series"|33 件/);
  const seven=await renderP02EvidenceOverview({...args,seriesDays:"7"});
- const sevenPanel=seven.slice(seven.indexOf('id="eo-series"'),seven.indexOf('<h3>产品竞争力'));
+ const sevenPanel=seven.slice(seven.indexOf('id="eo-series"'),seven.indexOf('<h3>产品自身经营'));
  const w7=windows.find(w=>w.label==="近7天");
  assert.match(sevenPanel,/10 件/);assert.doesNotMatch(sevenPanel,/30 件|110 件|33 件/);
  assert.match(sevenPanel,/update_child_performance/);
@@ -492,7 +500,16 @@ test("Market benchmark fetches only the authorized selected ASIN, reuses scoped 
  sql.exec("UPDATE p02_self_sales_history SET attempted_at=0");fail=true;assert.match(await refresh(),/保留历史/);assert.equal(n,2);assert.equal((await get()).own,700);
  const basis=await loadP02OverviewBasis(db,1,scope,product);
  const html=await renderP02EvidenceOverview({db,owner:1,scope,product,basis,benchmarkNow:now,productHref:(p,path,params={})=>path+"?"+new URLSearchParams({store:"7",asin:p.asin,sku:p.sku,...params})});
- assert.match(html,/更新市场对比/);assert.match(html,/样本领先/);assert.match(html,/第1 \/ 7位/);
+ const salesTile=html.slice(html.indexOf('id="eo-sales-performance"'),html.indexOf("</article>",html.indexOf('id="eo-sales-performance"')));
+ const shareTile=html.slice(html.indexOf('id="eo-market-share"'),html.indexOf("</article>",html.indexOf('id="eo-market-share"')));
+ assert.doesNotMatch(salesTile,/竞品|市场份额|更新市场对比|SIF/);
+ assert.doesNotMatch(html,/更新市场对比|<h3>产品竞争力<\/h3>/);
+ assert.match(shareTile,/第 1 \/ 7 位/);
+ assert.match(shareTile,/竞品销量对比/);assert.match(shareTile,/自身月销量预估<\/span><strong>700 件/);
+ assert.match(shareTile,/直接竞品销量中位<\/span><strong>350 件/);
+ assert.match(shareTile,/与样本增速相同/);
+ assert.equal((shareTile.match(/name="action" value="update_child_market_share"/g)||[]).length,1);
+ assert.doesNotMatch(shareTile,/update_child_sales_benchmark/);
  assert.match(html,/更新市场份额/);assert.match(html,/样本头部/);assert.match(html,/25%/);assert.match(html,/份额持平/);assert.match(html,/近12个月/);assert.match(html,/非 Amazon 全市场份额/);
  // Updating share fetches only direct competitor individual ASINs in this parent's sample.
  let peerCalls=0;

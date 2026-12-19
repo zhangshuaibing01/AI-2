@@ -2693,7 +2693,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
         }
       }catch{notice="本次数据更新失败，已保留原有资料，请重试。"}
       const toSummary=action.endsWith("_performance")&&data.update_anchor==="eo-series";
-      const target=toSummary?"series":action.endsWith("_traffic")?"traffic":action==="update_child_keyword_ranks"?"ranks":action==="update_child_market_share"?"share":action==="update_child_sales_benchmark"?"sales":"child";
+      const target=toSummary?"series":action.endsWith("_traffic")?"traffic":action==="update_child_keyword_ranks"?"ranks":(action==="update_child_market_share"||action==="update_child_sales_benchmark")?"share":"child";
       return redirect(productHref(selected,"/products/overview",{...preserve,update_notice:notice,update_target:target})+({series:"#eo-series",share:"#eo-market-share",ranks:"#eo-keyword-ranks",sales:"#eo-sales-performance",traffic:"#eo-traffic",child:"#eo-child"}[target]));
     }
     if (view.active[0] === "keyword-library") {
