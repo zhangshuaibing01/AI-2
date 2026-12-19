@@ -601,3 +601,60 @@ test("Period switching reads and caches real daily sales, uses single-day fallba
  sql.exec("UPDATE ic_product_admissions SET ops_enabled=0 WHERE id='a1'");assert.equal((await read()).valid,0);
  assert.match(await refresh(),/授权待核实/);sql.close();
 });
+
+test("Daily refresh survives navigation, commits days incrementally, reports real status and reclaims expired leases",async()=>{
+ const {sql,db}=fixture();
+ const key=Buffer.alloc(32,5).toString("base64"),enc=await encryptConfig(key,[1,"c"],{address:"https://example.invalid",key:"test"});
+ sql.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,masked_hint,status) VALUES('daily-cred',1,'c',1,?,'masked','active')").run(enc);
+ sql.prepare("INSERT INTO p02_data_preflight(owner_id,connection_id,tool_id,state,note,schema_json,checked_at) VALUES(1,'c','query_product_performance_asin_lists','ready','ok',?,unixepoch())").run(JSON.stringify(dailySchema));
+ sql.prepare("INSERT INTO ic_capabilities(id,owner_id,connection_id,tool_id,metric_id,field_path,grain,unit,currency,status) VALUES('daily-units',1,'c','query_product_performance_asin_lists','sales.units','volume','store/asin/period','件','USD','verified')").run();
+ const scope={connectionName:"MCP",customerId:"customer",storeId:"7",asin:"B000000001",sku:"sku1"},window={start:"2026-12-11",end:"2026-12-17"};
+ sql.exec("INSERT INTO p02_daily_sales_refresh(owner_id,admission_id,generation,lease_until,lease_token,updated_at) SELECT owner_id,id,generation,unixepoch()-5,'expired',unixepoch()-105 FROM ic_product_admissions WHERE id='a1'");
+ const read=()=>loadP02DailySales(db,1,scope,window);
+ assert.match((await read()).note,/已超时/);
+ let finishFallback,firstFallback;
+ const waiting=new Promise(resolve=>{finishFallback=resolve}),entered=new Promise(resolve=>{firstFallback=resolve});
+ let job,calls=0;
+ const open=async()=>({call:async(_name,{params:p})=>{
+  calls++;assert.equal(p.query_order_profit,false);
+  const row={asin:scope.asin,sid:"7",currency_code:"USD",volume:12};
+  if(p.date_view_type==="day")return {data:{list:[{...row,date:window.start}]}};
+  firstFallback();await waiting;
+  if(p.start_date==="2026-12-17")return {data:{list:[{...row,stat_date:"2026-12-10"}]}};
+  if(p.start_date==="2026-12-16")throw Error("timeout");
+  return {data:{list:[row]}};
+ }});
+ assert.match(await refreshP02DailySales(db,1,scope,window,key,{open,defer:p=>{job=p}}),/自动更新/);
+ await entered;
+ const mid=await read();assert.equal(mid.active,true);assert.equal(mid.valid,1);assert.equal(mid.points[0].units,12);
+ assert.match(await refreshP02DailySales(db,1,scope,window,key,{open}),/正在读取/);
+ finishFallback();assert.match(await job,/5\/7 天/);
+ const end=await read();assert.equal(end.active,false);assert.equal(end.valid,5);assert.match(end.note,/5\/7 天/);assert.equal(calls,7);
+ assert.equal(end.points[5].units,null);assert.equal(end.points[6].units,null);
+ assert.equal(sql.prepare("SELECT valid_objects FROM ic_runs WHERE feature_key='p02.daily_sales'").get().valid_objects,5);
+ assert.match(dailySalesChart({...mid,days:7,window}),/1\/7 天/);
+ sql.close();
+});
+
+test("Lingxing MCP concurrent calls keep their own JSON-RPC response IDs",async()=>{
+ const {icMcpOpen}=await import("../src/integration_core.mjs");
+ const original=globalThis.fetch;
+ const json=(id,result)=>new Response(JSON.stringify({jsonrpc:"2.0",id,result}),{headers:{"content-type":"application/json"}});
+ let releaseFirst,firstEntered;
+ const gate=new Promise(resolve=>{releaseFirst=resolve}),entered=new Promise(resolve=>{firstEntered=resolve});
+ try{
+  globalThis.fetch=async(_url,options)=>{
+   const msg=JSON.parse(options.body);
+   if(msg.method==="initialize")return json(msg.id,{protocolVersion:"2025-03-26",capabilities:{tools:{}}});
+   if(msg.method==="notifications/initialized")return new Response(null,{status:202});
+   const date=msg.params.arguments.params.start_date;
+   if(date==="2026-12-11"){firstEntered();await gate}
+   return json(msg.id,{content:[{type:"text",text:JSON.stringify({date})}]});
+  };
+  const client=await icMcpOpen("https://example.invalid","key");
+  const p1=client.call("action",{params:{start_date:"2026-12-11"}});
+  await entered;
+  const p2=await client.call("action",{params:{start_date:"2026-12-12"}});
+  releaseFirst();assert.deepEqual(await p1,{date:"2026-12-11"});assert.deepEqual(p2,{date:"2026-12-12"});
+ }finally{releaseFirst();globalThis.fetch=original}
+});

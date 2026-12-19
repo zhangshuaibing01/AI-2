@@ -141,7 +141,8 @@ export async function icMcpOpen(address, key, timeoutMs = 18000, headerName = "X
   await notified.body?.cancel();
   let id = 2;
   async function call(name, args) {
-    const result = await icReadRpc(await send({id:id++, method:"tools/call", params:{name, arguments:args}}), id - 1);
+    const callId=id++;
+    const result = await icReadRpc(await send({id:callId, method:"tools/call", params:{name, arguments:args}}), callId);
     if (result.isError) throw Error("tool");
     const text = (Array.isArray(result.content) ? result.content : []).filter(part => part?.type === "text" && typeof part.text === "string").map(part => part.text).join("");
     if (!text) throw Error("tool");

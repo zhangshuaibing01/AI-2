@@ -2598,7 +2598,7 @@ function targetStatusText(target) {
   return `状态：已生效；${progress || "周期进度未知"}`;
 }
 
-async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,db) {
+async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,db,ctx) {
   const scope = await loadWorkspaceScope(stmt, owner, master, true);
   const selectedStore = scope.customer ? (scope.stores.find(store => store.id === readCookie(request, "ai2_store")) || null) : null;
   const topbar = workspaceToolbar(scope, selectedStore, url.pathname, crypto.randomUUID());
@@ -2654,7 +2654,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
         if(![7,14,30,90,180].includes(raw))return reply("时间范围无效",400);
         const selection=seriesPeriod(basis.product,raw);
         let result;
-        try{result=await refreshP02DailySales(db,owner,planScope,selection.window,master,{force:action==="update_child_daily_sales"})}catch{result="逐日销量更新失败，已保留历史数据。"}
+        try{result=await refreshP02DailySales(db,owner,planScope,selection.window,master,{force:action==="update_child_daily_sales",defer:ctx?.waitUntil?promise=>ctx.waitUntil(promise):null})}catch{result="逐日销量更新失败，已保留历史数据。"}
         return redirect(productHref(selected,"/products/overview",{...preserve,series_days:raw,update_notice:result,update_target:"daily"})+(action==="select_child_daily_period"?"#eo-series":"#eo-sales-performance"));
       }
       let notice;
@@ -3010,7 +3010,24 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       catch{msg.textContent="获取连接失败；当前已显示资料未清除，请稍后重试。";}finally{b.disabled=false;b.textContent="从领星 MCP 获取 / 更新";}
     });
     (${installCompetitorSelection.toString()})(root);
-    root.querySelectorAll("form[data-daily-loading]").forEach(function(f){f.addEventListener("submit",function(){leaving=true;var b=f.querySelector("button");if(b&&!b.disabled){b.disabled=true;b.textContent="读取中…";}});});
+    root.addEventListener("submit",function(event){var f=event.target;if(!f.matches("form[data-daily-loading]"))return;leaving=true;var b=f.querySelector("button");if(b&&!b.disabled){b.disabled=true;b.textContent="读取中…";}});
+    var pollingDaily=false;
+    setInterval(async function(){
+      var card=root.querySelector("#eo-sales-performance[data-daily-active='1']");
+      if(!card||pollingDaily||leaving||document.hidden)return;
+      pollingDaily=true;
+      try{
+        var u=new URL(location.href);u.searchParams.delete("update_notice");u.searchParams.delete("update_target");
+        var res=await fetch(u.href,{credentials:"same-origin",cache:"no-store",redirect:"error"});
+        if(!res.ok||leaving)return;
+        var next=new DOMParser().parseFromString(await res.text(),"text/html").getElementById("eo-sales-performance");
+        if(next&&card.isConnected){
+          var oldDetails=Array.from(card.querySelectorAll("details")),newDetails=next.querySelectorAll("details");
+          oldDetails.forEach(function(d){if(d.open){var summary=d.querySelector("summary")?.textContent;Array.from(newDetails).find(function(n){return n.querySelector("summary")?.textContent===summary;})?.setAttribute("open","");}});
+          card.replaceWith(next);
+        }
+      }catch{}finally{pollingDaily=false;}
+    },5000);
     root.querySelectorAll("form[data-market-loading]").forEach(function(f){f.addEventListener("submit",function(){var btn=f.querySelector("button[type=submit]");if(btn&&!btn.disabled){btn.disabled=true;btn.textContent="正在处理，请稍候…";}});});
     var form=document.getElementById("product-analysis-form");
     if(form){form.addEventListener("submit",function(){var btn=form.querySelector("button[type=submit]");if(btn&&!btn.disabled){btn.disabled=true;btn.textContent="正在调用模型分析，请稍候（最长约 45 秒）…";}});}
@@ -3556,7 +3573,7 @@ function knowledgeCollectorReply(view,panel,navCollapsed,path,status=200){
  response.headers.set("Content-Security-Policy",response.headers.get("Content-Security-Policy")+"; script-src 'nonce-"+nonce+"'; connect-src 'self'");
  return response;
 }
-async function handle(request, db, master, browser, searchKey="") {
+async function handle(request, db, master, browser, searchKey="", ctx) {
   const url = new URL(request.url);
   const path = url.pathname;
   if (path==="/api/p12/gateway") return handleExternalGateway(request, db);
@@ -3657,7 +3674,7 @@ async function handle(request, db, master, browser, searchKey="") {
       const status=await readP02DataRefreshStatus(db,session.admin_id,id);
       return new Response(JSON.stringify(status||{active:false,state:"unavailable",note:"任务状态或授权已变化"}),{status:status?200:404,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
     }
-    if ((get || request.method==="POST") && views.get(path)?.module==="products") return productWorkspace(request,stmt,session.admin_id,master,url,views.get(path),navCollapsed,db);
+    if ((get || request.method==="POST") && views.get(path)?.module==="products") return productWorkspace(request,stmt,session.admin_id,master,url,views.get(path),navCollapsed,db,ctx);
     if (get && path==="/workspace") return renderWorkspace(request, stmt, session.admin_id, master, url);
     if (request.method==="POST" && path==="/workspace/tasks/analyze") return analyzeTask(request, stmt, session.admin_id, master, url);
     if (path==="/workspace/tasks") return saveTask(request, stmt, session.admin_id, master, url);
@@ -3708,9 +3725,9 @@ export default {
     ctx.waitUntil(runK00ResearchTick(env.DB,caller,env.BROWSER,env.BRAVE_SEARCH_API_KEY).catch(()=>{}));
     ctx.waitUntil(runP02DiagnosisTick(env.DB,caller,env.CONNECTION_MASTER_KEY).then(()=>prepareP02QuestionLogicTick(env.DB,caller)).catch(()=>{}));
   },
-  async fetch(request,env) {
+  async fetch(request,env,ctx) {
     try {
-      const response=await handle(request,env.DB,env.CONNECTION_MASTER_KEY,env.BROWSER,env.BRAVE_SEARCH_API_KEY);
+      const response=await handle(request,env.DB,env.CONNECTION_MASTER_KEY,env.BROWSER,env.BRAVE_SEARCH_API_KEY,ctx);
       return request.method==="HEAD" ? new Response(null,response) : response;
     } catch {
       return reply("服务暂时不可用，请稍后重试。",503);
