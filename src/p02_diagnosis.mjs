@@ -783,9 +783,17 @@ export function extractP02Conversion(payload,store,asin,window){
  if(["date","day","stat_date","date_view","report_date"].some(k=>r[k]!=null&&r[k]!=="")||["start_date","startDate","date_start"].some(k=>r[k]&&String(r[k]).slice(0,10)!==window.start)||["end_date","endDate","date_end"].some(k=>r[k]&&String(r[k]).slice(0,10)!==window.end))return null;
  const count=k=>{const raw=r[k];if(typeof raw!=="number"&&(typeof raw!=="string"||!/^\d+(?:\.0+)?$/.test(raw.trim())))return null;const v=num(raw);return Number.isSafeInteger(v)&&v>=0?v:null};
  const out={sessions:count("sessions_total"),orders:count("order_items"),units:count("volume"),clicks:count("clicks"),adOrders:count("ad_order_quantity"),impressions:count("impressions")};
- if(Object.values(out).every(v=>v===null))return null;
+ // Exact product-performance response fields: spend (all advertising costs,
+ // including shared allocations), ad_sales_amount (advertising sales), amount
+ // (total sales). This is the Lingxing ASIN performance scope, not P05 campaign
+ // data or SIF traffic score. Never substitute a different cost/sales field.
+ const decimal=k=>{const raw=r[k];if(typeof raw!=="number"&&(typeof raw!=="string"||!/^\d+(?:\.\d+)?$/.test(raw.trim())))return null;const v=num(raw);return Number.isFinite(v)&&v>=0?v:null};
+ const currencies=[r.currency,r.currency_code].filter(v=>v!=null&&v!=="").map(v=>String(v).trim().toUpperCase());
+ const currency=currencies.length&&currencies.every(v=>v==="USD")?"USD":null;
+ const advertising={currency,spend:decimal("spend"),sales:decimal("ad_sales_amount"),totalSales:decimal("amount")};
+ if(Object.values(out).every(v=>v===null)&&[advertising.spend,advertising.sales,advertising.totalSales].every(v=>v===null))return null;
  const ratio=(n,d)=>n!==null&&d>0?n/d:null;
- return {...out,cvr:ratio(out.orders,out.sessions),unitCvr:ratio(out.units,out.sessions),adCvr:ratio(out.adOrders,out.clicks),ctr:ratio(out.clicks,out.impressions)};
+ return {...out,cvr:ratio(out.orders,out.sessions),unitCvr:ratio(out.units,out.sessions),adCvr:ratio(out.adOrders,out.clicks),ctr:ratio(out.clicks,out.impressions),advertising};
 }
 const conversionDates=window=>[7,14,30,90,180].includes(dailyDates(window).length);
 const conversionPrior=window=>{const n=dailyDates(window).length;return {start:dateShift(window.start,-n),end:dateShift(window.start,-1)}};
@@ -849,9 +857,9 @@ export async function loadP02Conversion(db,owner,scope,window){
  const r=await one(db,"SELECT *,unixepoch() AS now FROM p02_conversion_snapshots WHERE owner_id=? AND admission_id=? AND generation=? AND start_date=? AND end_date=?",owner,a.id,a.generation,window.start,window.end);
  const active=!!r?.lease_token&&r.lease_until>r.now;
  const market=await marketConversionWithWeek(db,owner,a,scope,window,r).catch(()=>({note:"市场关键词转化资料读取异常，请稍后刷新。"}));
- return {market,admissionId:a.id,generation:a.generation,window,priorWindow:conversionPrior(window),current:parse(r?.current_json,{}),previous:parse(r?.prior_json,{}),currentAt:r?.fetched_at||0,priorAt:r?.prior_fetched_at||0,active,note:active?"正在读取领星转化数据…":r?.lease_token?"上次读取超时，已保留有效资料，请重试。":r?.note||""};
+ return {market,admissionId:a.id,generation:a.generation,window,priorWindow:conversionPrior(window),current:parse(r?.current_json,{}),previous:parse(r?.prior_json,{}),currentAt:r?.fetched_at||0,priorAt:r?.prior_fetched_at||0,active,note:active?"正在读取领星经营与广告数据…":r?.lease_token?"上次读取超时，已保留有效资料，请重试。":r?.note||""};
 }
-export async function refreshP02Conversion(db,owner,{admission,sku,start,end},master,{open=icMcpOpen,now=new Date()}={}){
+export async function refreshP02Conversion(db,owner,{admission,sku,start,end,includeMarket=true},master,{open=icMcpOpen,now=new Date()}={}){
  const window={start,end},days=dailyDates(window).length;
  if(!conversionDates(window)||end>perfWindows(now)[0].end||typeof admission!=="string"||!admission||admission.length>160||typeof sku!=="string"||sku.length>300)return null;
  const row=await one(db,"SELECT * FROM ic_product_admissions WHERE owner_id=? AND id=?",owner,admission);
@@ -871,7 +879,7 @@ export async function refreshP02Conversion(db,owner,{admission,sku,start,end},ma
   const ad=await preflight(db,conn,master,open);
   if(ad.state!=="ready")throw Error("领星只读接口预检未通过");
   const schema=parse(ad.schema_json,{}),cred=await icConnectionCreds(db,owner,master,conn),client=await open(cred.address,cred.key,10000,cred.header_name,undefined,true);
-  const prior=conversionPrior(window),m=await marketConversionScope(db,owner,a,scope,window).catch(()=>null),mw=m?.window;
+  const prior=conversionPrior(window),m=includeMarket?await marketConversionScope(db,owner,a,scope,window).catch(()=>null):null,mw=m?.window;
   const targets=[["current",window],["prior",prior]];
   if(m?.adequate&&m.recent&&mw&&![window,prior].some(w=>w.start===mw.start&&w.end===mw.end))targets.push(["market",mw]);
   for(const [kind,w] of targets){
@@ -897,11 +905,11 @@ export async function refreshP02Conversion(db,owner,{admission,sku,start,end},ma
     saved+=Number(update.meta?.changes||0);
    }catch{}
   }
-  note=saved===2?"已更新本期与前期转化数据；缺失字段不补零。":saved?"部分周期已更新，未取得的周期保留上次有效数据，可重试。":"领星未返回可核实的转化数据，已保留上次有效资料，请重试。";
+  note=saved===2?"已更新本期与前期经营及广告数据；缺失字段不补零。":saved?"部分周期已更新，未取得的周期保留上次有效数据，可重试。":"领星未返回可核实的经营及广告数据，已保留上次有效资料，请重试。";
   if(marketAttempted)note+=marketSaved?" 同步取得市场对应周的自身数据。":" 市场对应周自身数据未更新，保留上次有效结果。";
- }catch{note="领星转化数据读取失败或接口未通过预检，已保留上次有效资料。"}
+ }catch{note="领星经营及广告数据读取失败或接口未通过预检，已保留上次有效资料。"}
  finally{
-  await recordRun(db,owner,{connectionId:a.connection_id,toolId:TOOL,customerId:a.customer_id,storeId:a.store_id,featureKey:"p02.conversion",status:saved===2?"success":saved?"partial":"error",durationMs:Date.now()-started,requestSummary:{admission:a.id,generation:a.generation,asin:a.asin,period:window},responseSummary:{validPeriods:saved,marketWeekSaved:marketSaved,note},validObjects:saved,expectedObjects:2,errorMessage:saved?"":note}).catch(()=>{});
+  await recordRun(db,owner,{connectionId:a.connection_id,toolId:TOOL,customerId:a.customer_id,storeId:a.store_id,featureKey:includeMarket?"p02.conversion":"p02.ad_performance",status:saved===2?"success":saved?"partial":"error",durationMs:Date.now()-started,requestSummary:{admission:a.id,generation:a.generation,asin:a.asin,period:window},responseSummary:{validPeriods:saved,marketWeekSaved:marketSaved,note},validObjects:saved,expectedObjects:2,errorMessage:saved?"":note}).catch(()=>{});
   await run(db,"UPDATE p02_conversion_snapshots SET note=?,lease_token='',lease_until=0"+where,note,...key,token).catch(()=>{});
  }
  return await authorized()?result():null;

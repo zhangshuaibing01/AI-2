@@ -82,7 +82,7 @@ test("manual update retrieves real monthly tools, scopes by parent, preserves ev
  assert.match(html,/update_child_traffic/);
  assert.match(html,/update_child_listing/);
  assert.match(html,/Listing 专项待接入/);
- assert.match(html,/手动录入 \/ 更新/);
+ assert.match(html,/id="eo-ad-performance"/);assert.doesNotMatch(html,/手动录入 \/ 更新/);
  const chart=capacityChart({totalCount:1,points:[{month:"2026-01",value:0,count:1},{month:"2026-02",value:20,count:1},{month:"2026-03",value:null,count:0},{month:"2026-04",value:null,count:0,future:true}]});
  assert.equal((chart.match(/class="eo-capacity-bar/g)||[]).length,2);
  assert.match(chart,/eo-capacity-bar zero/);

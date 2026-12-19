@@ -788,26 +788,42 @@ test("Market share card follows the requested visual hierarchy and preserves tru
 });
 
 import {extractP02Conversion,loadP02Conversion,refreshP02Conversion} from "../src/p02_diagnosis.mjs";
-import {conversionCard} from "../src/p02_evidence_overview.mjs";
+import {conversionCard,advertisingPerformanceCard,advertisingMetrics} from "../src/p02_evidence_overview.mjs";
 test("Conversion derives separate overall and advertising rates from exact aggregate counts, never browser sessions or missing values",()=>{
  const w={start:"2026-12-11",end:"2026-12-17"},r={asin:"B000000001",sid:"7",sessions:100,sessions_total:200,order_items:20,volume:30,clicks:50,ad_order_quantity:5,impressions:1000};
  const read=row=>extractP02Conversion({data:{list:[row]}},7,r.asin,w);
- assert.deepEqual(read(r),{sessions:200,orders:20,units:30,clicks:50,adOrders:5,impressions:1000,cvr:.1,unitCvr:.15,adCvr:.1,ctr:.05});
+ assert.deepEqual(read(r),{sessions:200,orders:20,units:30,clicks:50,adOrders:5,impressions:1000,cvr:.1,unitCvr:.15,adCvr:.1,ctr:.05,advertising:{currency:null,spend:null,sales:null,totalSales:null}});
  assert.equal(read({...r,sessions_total:null}).cvr,null);assert.equal(read({...r,sessions_total:0}).cvr,null);assert.equal(read({...r,order_items:0}).cvr,0);assert.equal(read({...r,clicks:0}).adCvr,null);
  assert.equal(read({...r,sid:"8"}),null);assert.equal(read({...r,sids:["7","8"]}),null);assert.equal(read({...r,asin:"B000000002"}),null);assert.equal(read({...r,date:w.start}),null);assert.equal(read({...r,startDate:"2026-12-10"}),null);
  const html=conversionCard({data:{admissionId:"a1",current:read(r),previous:{cvr:.08,adCvr:.12},window:w},sku:"sku1"});
  assert.match(html,/商品整体转化率/);assert.match(html,/广告转化率/);assert.match(html,/10.00%/);assert.match(html,/\+2.00 个百分点/);assert.match(html,/-2.00 个百分点/);assert.match(html,/\/products\/conversion-refresh/);
+});
+test("Advertising performance uses exact scoped Lingxing spend, ad sales and total sales; no false zeros or currency assumptions",()=>{
+ const w={start:"2026-12-11",end:"2026-12-17"},r={asin:"B000000001",sid:"7",currency:"USD",amount:"1000",spend:"200",ad_sales_amount:"500",clicks:100,ad_order_quantity:20,impressions:5000};
+ const read=row=>extractP02Conversion({data:{list:[row]}},7,r.asin,w);
+ const current=read(r),previous=read({...r,spend:250,ad_sales_amount:500}),m=advertisingMetrics(current);
+ assert.deepEqual(m,{currency:"USD",spend:200,sales:500,totalSales:1000,clicks:100,orders:20,impressions:5000,acos:.4,roas:2.5,tacos:.2,cpc:2,cpa:10,ctr:.02,cvr:.2});
+ assert.equal(advertisingMetrics(read({...r,ad_sales_amount:0})).acos,null);
+ assert.equal(advertisingMetrics(read({...r,spend:null,ad_spend:100})).acos,null);
+ assert.equal(advertisingMetrics(read({...r,currency:"EUR"})).cpc,null);
+ assert.equal(advertisingMetrics(read({...r,currency_code:"EUR"})).roas,null);
+ assert.equal(advertisingMetrics(read({...r,amount:""})).tacos,null);
+ assert.equal(advertisingMetrics(read({...r,spend:"-1"})).cpa,null);
+ const html=advertisingPerformanceCard({data:{admissionId:"a1",current,previous,window:w},sku:"sku1"});
+ assert.match(html,/广告投入产出效率提升/);assert.match(html,/40.00%/);assert.match(html,/2.5×/);assert.match(html,/-10.00 个百分点/);assert.match(html,/更新广告表现/);assert.match(html,/name="panel" value="advertising"/);assert.match(html,/eo-ad-performance/);
+ const partial=advertisingPerformanceCard({data:{current:{clicks:10,adOrders:1,impressions:200},window:w}});
+ assert.match(partial,/广告金额未返回/);assert.doesNotMatch(partial,/广告花费，广告销售额为 0/);
 });
 test("Conversion refresh is scoped, compares adjacent periods, preserves snapshots on failure and refuses revoked permissions",async()=>{
  const {db,sql}=fixture(),key=Buffer.alloc(32,4).toString("base64"),enc=await encryptConfig(key,[1,"c"],{address:"https://example.invalid",key:"test"});
  sql.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,masked_hint,status) VALUES('conversion-cred',1,'c',1,?,'masked','active')").run(enc);
  sql.prepare("INSERT INTO p02_data_preflight(owner_id,connection_id,tool_id,state,note,schema_json,checked_at) VALUES(1,'c','query_product_performance_asin_lists','ready','ok',?,unixepoch())").run(JSON.stringify(dailySchema));
  const scope={connectionName:"MCP",customerId:"customer",storeId:"7",asin:"B000000001",sku:"sku1"},window={start:"2026-12-11",end:"2026-12-17"},request={admission:"a1",sku:scope.sku,...window},calls=[];let fail=false;
- const open=async()=>({call:async(name,{params:p})=>{calls.push(p);assert.equal(name,"action");assert.equal(p.query_order_profit,false);assert.equal(p.date_view_order_type,0);assert.deepEqual(p.search_value,[scope.asin]);if(fail)throw Error("timeout");return {data:{list:[{asin:scope.asin,sid:"7",sessions_total:100,order_items:p.start_date===window.start?12:9,clicks:10,ad_order_quantity:1}]}}}});
+ const open=async()=>({call:async(name,{params:p})=>{calls.push(p);assert.equal(name,"action");assert.equal(p.query_order_profit,false);assert.equal(p.date_view_order_type,0);assert.deepEqual(p.search_value,[scope.asin]);if(fail)throw Error("timeout");return {data:{list:[{asin:scope.asin,sid:"7",sessions_total:100,order_items:p.start_date===window.start?12:9,clicks:10,ad_order_quantity:1,currency:"USD",spend:"20.50",ad_sales_amount:"50.00",amount:"90.00",impressions:200}]}}}});
  const refresh=()=>refreshP02Conversion(db,1,request,key,{open,now:new Date("2026-12-19T12:00:00Z")});
  assert.equal((await loadP02Conversion(db,1,scope,window)).admissionId,"a1");
- const a=await refresh();assert.equal(a.data.current.cvr,.12);assert.equal(a.data.previous.cvr,.09);assert.deepEqual(calls.map(x=>[x.start_date,x.end_date]),[["2026-12-11","2026-12-17"],["2026-12-04","2026-12-10"]]);
- fail=true;const b=await refresh();assert.equal(b.data.current.cvr,.12);assert.match(b.data.note,/保留/);
+ const a=await refresh();assert.equal(a.data.current.cvr,.12);assert.equal(a.data.previous.cvr,.09);assert.equal(advertisingMetrics(a.data.current).acos,.41);assert.deepEqual(calls.map(x=>[x.start_date,x.end_date]),[["2026-12-11","2026-12-17"],["2026-12-04","2026-12-10"]]);
+ fail=true;const b=await refresh();assert.equal(b.data.current.cvr,.12);assert.equal(advertisingMetrics(b.data.current).acos,.41);assert.match(b.data.note,/保留/);
  assert.equal((await loadP02Conversion(db,2,scope,window)).admissionId,undefined);
  sql.exec("UPDATE ic_product_admissions SET ops_enabled=0 WHERE id='a1'");assert.equal(await refresh(),null);assert.equal((await loadP02Conversion(db,1,scope,window)).admissionId,undefined);sql.close();
 });

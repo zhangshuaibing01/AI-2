@@ -2,7 +2,7 @@ import {APIFY_LISTING_PATH,APIFY_ACTIVE} from "./apify_listing.mjs";
 import {saveApifyConfig,startListingBatch,loadListingWorkspace,renderListingWorkspace,LISTING_IMAGE_HOSTS} from "./apify_listing_workspace.mjs";
 import {listingFacts,loadMcpProfile,refreshMcpProfile,renderMcpProfileCard,renderIdentityListingMetrics} from "./profile_mcp.mjs";
 import {loadArchiveCosts,renderArchiveCostSummary,renderArchiveCostPanel,PROFILE_COST_CSS} from "./profile_costs.mjs";
-import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod,dailySalesChart,conversionCard} from "./p02_evidence_overview.mjs";
+import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod,dailySalesChart,conversionCard,advertisingPerformanceCard} from "./p02_evidence_overview.mjs";
 import {refreshAnnualMarket,refreshSelfSalesBenchmark} from "./p02_market_annual.mjs";
 import {refreshKeywordRanks} from "./p02_keyword_ranks.mjs";
 import {runP02DiagnosisTick,readP02DataRefreshStatus,readP02DailySalesStatus,refreshP02DailySales,refreshP02Conversion,renderP02Diagnosis,queueP02Analysis,renderP02Documents,renderP02Summary} from "./p02_diagnosis.mjs";
@@ -3014,12 +3014,23 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
       try{var res=await fetch(f.action,{method:"POST",body:new URLSearchParams(new FormData(f)),headers:{Accept:"application/json"},credentials:"same-origin",cache:"no-store",redirect:"error"});var data=await res.json();if(data.html){var next=new DOMParser().parseFromString(data.html,"text/html").getElementById("w05-mcp-card");if(next)card.replaceWith(next);else msg.textContent=data.note||"获取未完成，请重试。";}else msg.textContent=data.note||"获取未完成，请重试。";}
       catch{msg.textContent="获取连接失败；当前已显示资料未清除，请稍后重试。";}finally{b.disabled=false;b.textContent="从领星 MCP 获取 / 更新";}
     });
+    var conversionLoading=false;
     root.addEventListener("submit",async function(event){
       var f=event.target;if(!f.matches("form[data-conversion-loading]"))return;
-      event.preventDefault();var b=f.querySelector("button[type=submit]"),card=f.closest("#eo-conversion"),msg=card.querySelector("[data-conversion-note]");if(b.disabled)return;
-      b.disabled=true;b.textContent="读取中…";msg.hidden=false;msg.textContent="正在从领星读取本期与前期转化数据，请稍候。";
-      try{var res=await fetch(f.action,{method:"POST",body:new URLSearchParams(new FormData(f)),headers:{Accept:"application/json"},credentials:"same-origin",cache:"no-store",redirect:"error"});var data=await res.json();if(data.html){var next=new DOMParser().parseFromString(data.html,"text/html").getElementById("eo-conversion");if(next)card.replaceWith(next);else msg.textContent="数据展示失败，请刷新页面。";}else msg.textContent=data.note||"读取未完成，请重试。";}
-      catch{msg.textContent="读取连接失败，已显示资料未清除，请稍后重试。";}finally{b.disabled=false;b.textContent="更新转化能力";}
+      event.preventDefault();if(conversionLoading)return;
+      var card=f.closest(".eo-tile"),msg=card.querySelector("[data-conversion-note]");if(!msg)return;
+      var buttons=Array.from(root.querySelectorAll("form[data-conversion-loading] button[type=submit]")).map(b=>({b,label:b.textContent}));
+      conversionLoading=true;buttons.forEach(({b})=>{b.disabled=true;b.textContent="读取中…"});
+      msg.hidden=false;msg.textContent="正在从领星读取本期与前期经营及广告数据，请稍候。";
+      try{
+        var res=await fetch(f.action,{method:"POST",body:new URLSearchParams(new FormData(f)),headers:{Accept:"application/json"},credentials:"same-origin",cache:"no-store",redirect:"error"}),data=await res.json();
+        if(data.html){
+          var doc=new DOMParser().parseFromString(data.html,"text/html"),updated=0;
+          for(var id of ["eo-conversion","eo-ad-performance"]){var next=doc.getElementById(id),current=root.querySelector("#"+id);if(next&&current){current.replaceWith(next);updated++}}
+          if(!updated)msg.textContent="数据展示失败，请刷新页面。";
+        }else msg.textContent=data.note||"读取未完成，请重试。";
+      }catch{msg.textContent="读取连接失败，已显示资料未清除，请稍后重试。";}
+      finally{conversionLoading=false;buttons.forEach(({b,label})=>{if(b.isConnected){b.disabled=false;b.textContent=label}})}
     });
     (${installCompetitorSelection.toString()})(root);
     root.addEventListener("submit",function(event){var f=event.target;if(!f.matches("form[data-daily-loading]"))return;leaving=true;var b=f.querySelector("button");if(b&&!b.disabled){b.disabled=true;b.textContent="读取中…";}});
@@ -3694,9 +3705,10 @@ async function handle(request, db, master, browser, searchKey="", ctx) {
       if(request.headers.get("Origin")!==url.origin)return reply("请求来源无效",403);
       if(!request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded"))return reply("表单格式无效",415);
       const f=new URLSearchParams(await request.text()),sku=f.get("sku")||"",year=/^20\d{2}$/.test(f.get("market_year")||"")?f.get("market_year"):"";
-      const r=await refreshP02Conversion(db,session.admin_id,{admission:f.get("admission"),sku,start:f.get("start"),end:f.get("end")},master);
-      if(request.headers.get("Accept")?.includes("application/json"))return new Response(JSON.stringify(r?{html:conversionCard({data:r.data,sku,marketYear:year})}:{note:"商品授权或统计周期已变化，请重新选择。"}),{status:r?200:404,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
-      return r?redirect(productHref(r.product,"/products/overview",{series_days:r.days,market_year:year})+"#eo-conversion"):reply("商品授权或统计周期已变化，请重新选择。",404);
+      const advertising=f.get("panel")==="advertising";
+      const r=await refreshP02Conversion(db,session.admin_id,{admission:f.get("admission"),sku,start:f.get("start"),end:f.get("end"),includeMarket:!advertising},master);
+      if(request.headers.get("Accept")?.includes("application/json"))return new Response(JSON.stringify(r?{html:conversionCard({data:r.data,sku,marketYear:year})+advertisingPerformanceCard({data:r.data,sku,marketYear:year})}:{note:"商品授权或统计周期已变化，请重新选择。"}),{status:r?200:404,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
+      return r?redirect(productHref(r.product,"/products/overview",{series_days:r.days,market_year:year})+(advertising?"#eo-ad-performance":"#eo-conversion")):reply("商品授权或统计周期已变化，请重新选择。",404);
     }
     if (get && path==="/products/daily-sales-status") {
       const q=url.searchParams;
