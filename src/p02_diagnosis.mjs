@@ -125,6 +125,52 @@ export function sifSummary(payload,asin,w){
  }
  return Object.keys(values).length?{id:asin+":SIF",source:sifTool,window:w,first:dates[0],last:dates.at(-1),days:dates.length,categoryId:txt(d.catId,60),values,note:"单ASIN市场观察；totalScore总流量、nfScore自然、adScore广告，均为分数而非会话。BSR仅同类目节点比较。空值不计入均值或中位数"}:null;
 }
+const trafficOverviewTool="ops_get_listing_traffic_overview";
+// The four documented sections use period exposure scores and parent-relative
+// ratios. Do not substitute daily averages or rescale an incomplete group.
+export function sifTrafficOverviewSummary(payload,asin,checkedAt=Math.floor(Date.now()/1000)){
+ const d=payload?.data?.data??payload?.data??payload;
+ if(!d||typeof d!=="object"||Array.isArray(d)||d.error||d.success===false)return null;
+ for(const c of [d,d.query,d.query_context,d.params,d.summary]){
+  if(!c||typeof c!=="object")continue;
+  if(c.asin!=null&&String(c.asin).toUpperCase()!==asin||c.country!=null&&String(c.country).toUpperCase()!=="US"||c.isListingSearch===true||c.listingSearch===true||c.is_listing_search===true)return null;
+  if(c.timePieceType!=null&&c.timePieceType!=="latelyDay"||c.timePieceValue!=null&&String(c.timePieceValue)!=="30")return null;
+ }
+ const number=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0?v:typeof v==="string"&&/^\d+(?:\.\d+)?$/.test(v.trim())&&Number.isFinite(Number(v))?Number(v):null;
+ const row=(x,key)=>{
+  if(!x||typeof x!=="object"||Array.isArray(x))return null;
+  const score=number(x.score),r=number(x.ratio),ratio=r!==null&&r<=1?r:null;
+  if(score===null&&ratio===null)return null;
+  // Source's display name is authoritative; key is just an internal identifier.
+  const name=txt(x.name,100)||txt(x.wholeName,100);
+  if(!name||name==="-")return null;
+  return {key:txt(key,150),name,wholeName:txt(x.wholeName,150),score,ratio};
+ };
+ const group=x=>{
+  if(!x||typeof x!=="object")return [];
+  return Object.entries(x).slice(0,100).map(([k,v])=>row(v,k)).filter(Boolean);
+ };
+ const total=number(d.total?.score??d.total),overview=group(d.overview),ad=group(d.ad),recommend=group(d.recommend);
+ if(total===null&&!overview.length&&!ad.length&&!recommend.length)return null;
+ return {id:asin+":SIF_TRAFFIC_OVERVIEW",source:trafficOverviewTool,asin,country:"US",period:"近30天",checkedAt,total,overview,ad,recommend,note:"SIF 周期流量得分；各渠道 ratio 为所属上层的比例，不是实际访客或广告点击。缺失不计为零。"};
+}
+async function collectTrafficOverview(db,a,master,open,evidence,gaps){
+ const candidates=await all(db,`SELECT c.* FROM ic_connections c WHERE c.owner_id=? AND c.source_type='sif_mcp' AND c.config_status='enabled' AND c.auth_status='valid' AND c.conn_status='connected'
+ AND (COALESCE(c.customer_bind,'')='' OR c.customer_bind=?)
+ AND NOT EXISTS(SELECT 1 FROM ic_customer_connections b WHERE b.owner_id=c.owner_id AND b.connection_id=c.id AND (b.customer_id<>? OR b.binding_status NOT IN ('verified','active')))
+ AND EXISTS(SELECT 1 FROM ic_interface_tools t WHERE t.owner_id=c.owner_id AND t.connection_id=c.id AND t.tool_id=? AND t.tool_type<>'write' AND t.status IN ('discovered','verified','active')) LIMIT 2`,a.owner_id,a.customer_id,a.customer_id,trafficOverviewTool);
+ if(candidates.length!==1){gaps.push("SIF 流量概览接口未唯一授权或尚未发现");return}
+ const c=candidates[0],start=Date.now();let result=null,issue="scope_or_shape";
+ try{
+  const cred=sifTransportConfig(await icConnectionCreds(db,a.owner_id,master,c));
+  const client=await open(cred.address,cred.key,16000,cred.header_name,"2025-06-18",true);
+  const payload=await client.call(trafficOverviewTool,{asin:a.asin,country:"US",isListingSearch:false,timePieceType:"latelyDay",timePieceValue:"30",returnFields:["total","overview","ad","recommend"]});
+  result=sifTrafficOverviewSummary(payload,a.asin);
+ }catch(e){issue=["timeout","network","auth","http","tool","protocol"].includes(e?.message)?e.message:"rpc_error";}
+ if(result){evidence.push(result);if(result.total===null)gaps.push("SIF 未返回总流量分");if(!result.overview.length)gaps.push("SIF 未返回自然/广告构成");if(!result.ad.length)gaps.push("SIF 未返回广告渠道拆分");if(!result.recommend.length)gaps.push("SIF 未返回推荐来源分布")}
+ else gaps.push(issue==="scope_or_shape"?"SIF 概览未返回匹配当前子ASIN的有效流量得分":({timeout:"SIF请求超时",network:"SIF网络异常",auth:"SIF授权失败",http:"SIF服务异常",tool:"SIF工具未返回有效结果",protocol:"SIF协议异常"}[issue]||"SIF接口调用失败"));
+ await recordRun(db,a.owner_id,{connectionId:c.id,toolId:trafficOverviewTool,customerId:a.customer_id,storeId:a.store_id,featureKey:"p02.traffic_overview",taskId:a.diagnosis_task_id,status:result?"partial":"error",durationMs:Date.now()-start,requestSummary:{asin:a.asin,isListingSearch:false,period:"30天"},responseSummary:{totalAvailable:result?.total!=null,overview:result?.overview?.length||0,ad:result?.ad?.length||0,recommend:result?.recommend?.length||0},errorType:result?"":issue,errorMessage:result?"":gaps.at(-1),validObjects:result?1:0,expectedObjects:1}).catch(()=>{});
+}
 async function supplement(db,a,master,open,w,evidence,gaps,{includeProfile=true}={}){
  const candidates=await all(db,`SELECT c.* FROM ic_connections c WHERE c.owner_id=? AND c.source_type='sif_mcp' AND c.config_status='enabled' AND c.auth_status='valid' AND c.conn_status='connected'
  AND (COALESCE(c.customer_bind,'')='' OR c.customer_bind=?)
@@ -169,7 +215,7 @@ async function collectEvidence(db,a,master,open,runDate=new Date(),only=""){
  else gaps.push("Listing 快照缺失");
  if(profile.some(p=>p.positioning))evidence.push({id:a.asin+":PROFILE",source:"人工档案定位",items:profile.map(p=>({sku:p.product_key.split("|").at(-1),positioning:p.positioning})),note:"人工定义，不覆盖"});
  if(only==="traffic"){
-  try{await supplement(db,a,master,open,windows[6],evidence,gaps,{includeProfile:false})}catch{gaps.push("SIF流量数据未取得")}
+  try{await collectTrafficOverview(db,a,master,open,evidence,gaps)}catch{gaps.push("SIF流量概览未取得")}
   return {asin:a.asin,route,requested:1,evidence,gaps,perfs,checkedAt:Math.floor(Date.now()/1000)};
  }
  if(route!=="lingxing_mcp")gaps.push(route==="amazon_api"?"已绑定Amazon API，SP-API和Ads取数适配未就绪，不回退领星":"主源绑定冲突、失效或不支持，停止取数");
@@ -428,12 +474,11 @@ async function checkpoint(db,r,token,state,note,extra="",args=[]){
 async function finishDataRefresh(db,r,token,members,dataOnly){
  const collected=members.map(m=>parse(m.evidence_json,{}));
  if(dataOnly==="traffic"){
-  const score=(d,key)=>array(d.evidence).find(e=>e.id===d.asin+":SIF")?.values?.[key]?.["近30天"];
-  const valid=v=>Number.isFinite(v?.mean)&&v.mean>=0;
-  const useful=collected.filter(d=>["nfScore","adScore","totalScore"].some(key=>valid(score(d,key))));
-  const complete=useful.length===members.length&&useful.every(d=>["nfScore","adScore"].every(key=>valid(score(d,key))&&score(d,key).days===30));
+  const observation=d=>array(d.evidence).find(e=>e.id===d.asin+":SIF_TRAFFIC_OVERVIEW");
+  const useful=collected.map(observation).filter(o=>o&&(o.total!=null||array(o.overview).length||array(o.ad).length||array(o.recommend).length));
+  const complete=useful.length===members.length&&useful.every(o=>o.total!=null&&array(o.overview).length>=2&&array(o.overview).every(n=>n.score!=null&&n.ratio!=null)&&array(o.ad).length&&array(o.recommend).length);
   const gaps=collected.flatMap(d=>array(d.gaps)).filter(x=>typeof x==="string").slice(0,3);
-  await checkpoint(db,r,token,complete?"complete":useful.length?"partial":"failed",complete?"SIF流量更新成功 · 自然与广告流量各覆盖30天":useful.length?"SIF流量已部分更新 · 流量组成数据不完整":("SIF流量更新失败 · 保留上次有效数据"+(gaps.length?" · "+gaps.join("；"):" · 未返回有效流量分数")));
+  await checkpoint(db,r,token,complete?"complete":useful.length?"partial":"failed",complete?"SIF 流量结构更新成功 · 总分、自然/广告、广告渠道、推荐来源":useful.length?"SIF 流量结构已部分更新 · 未返回的渠道不作零值":("SIF流量更新失败 · 保留上次有效数据"+(gaps.length?" · "+gaps.join("；"):" · 未返回有效流量分数")));
   return;
  }
  const usable=collected.filter(d=>array(d.perfs).some(p=>Object.values(p.values||{}).some(v=>v.verified)));
@@ -915,7 +960,7 @@ export async function loadP02EvidenceBasis(db,owner,q){
    const recent=await all(db,"SELECT id,state,note,created_at,updated_at,lease_until FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND group_asin=? AND group_type=? AND signature=? AND id LIKE ? ORDER BY rowid DESC LIMIT 12",...documentArgs(a,asin,g.group_type),sig,"manual-data-"+kind+"-%");
    const last=recent[0];
    if(last)refreshes[kind]={id:last.id,state:last.state,note:last.note,active:last.state==="collect",at:last.updated_at,running:last.lease_until>Date.now()/1000};
-   const good=await one(db,"SELECT id,created_at FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND group_asin=? AND group_type=? AND signature=? AND id LIKE ? AND state IN ('complete','partial') AND created_at>=? ORDER BY rowid DESC LIMIT 1",...documentArgs(a,asin,g.group_type),sig,"manual-data-"+kind+"-%",r?.created_at||0);
+   const good=await one(db,"SELECT id,created_at FROM p02_diagnosis_runs WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND group_asin=? AND group_type=? AND signature=? AND id LIKE ? AND state IN ('complete','partial') AND created_at>=? ORDER BY rowid DESC LIMIT 1",...documentArgs(a,asin,g.group_type),sig,"manual-data-"+kind+"-%",kind==="traffic"?0:r?.created_at||0);
    if(!good)continue;
    const stored=await all(db,"SELECT admission_id,generation,asin,evidence_json FROM p02_diagnosis_members WHERE owner_id=? AND run_id=? AND state IN ('read','analyzed')",owner,good.id);
    const merged=new Map(rows.map(d=>[d.asin,d]));
@@ -931,8 +976,8 @@ export async function loadP02EvidenceBasis(db,owner,q){
      for(const p of perfs)byLabel.set(p.window?.label,p);
      merged.set(m.asin,{...old,perfs:[...byLabel.values()]});
     }else{
-     const observation=array(fresh.evidence).find(e=>e.id===m.asin+":SIF");
-     if(observation)merged.set(m.asin,{...old,evidence:[...array(old.evidence).filter(e=>e.id!==observation.id),observation]});
+     const observations=array(fresh.evidence).filter(e=>e.id===m.asin+":SIF_TRAFFIC_OVERVIEW"||e.id===m.asin+":SIF"&&good.created_at>=(r?.created_at||0));
+     if(observations.length)merged.set(m.asin,{...old,evidence:[...array(old.evidence).filter(e=>!observations.some(o=>o.id===e.id)),...observations]});
     }
    }
    rows=members.map(m=>merged.get(m.asin)).filter(Boolean);

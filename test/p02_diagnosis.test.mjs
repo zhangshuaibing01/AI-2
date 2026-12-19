@@ -334,7 +334,7 @@ test("Manual data-only updates run independently from AI diagnostics and preserv
  let fail=false;
  const collect=async(_db,a,_master,_open,date,kind)=>{
   assert.equal(a.asin,scope.asin);
-  if(kind==="traffic")return {asin:a.asin,perfs:[],evidence:[{id:a.asin+":SIF",values:{nfScore:{"近30天":{mean:88}}}}]};
+  if(kind==="traffic")return {asin:a.asin,perfs:[],evidence:[{id:a.asin+":SIF_TRAFFIC_OVERVIEW",total:88,overview:[{name:"自然流量",score:88,ratio:1}],ad:[],recommend:[]} ]};
   assert.equal(kind,"performance");
   return {asin:a.asin,perfs:fail?[]:[{id:a.asin+":PERF1",window:diagnosisWindows(date)[0],values:{units:{field:"volume",value:51,verified:true,unit:"件",currency:"USD"}}}],evidence:[]};
  };
@@ -358,7 +358,7 @@ test("Manual data-only updates run independently from AI diagnostics and preserv
  await queueP02Analysis(db,1,"a1","product","traffic");
  for(let i=0;i<2;i++)await runP02DiagnosisTick(db,model,null,{collect,preflightIdle:false});
  basis=await loadP02OverviewBasis(db,1,scope,{parentAsin:scope.parentAsin});
- assert.equal(basis.product.rows[0].evidence[0].values.nfScore["近30天"].mean,88);
+ assert.equal(basis.product.rows[0].evidence[0].total,88);
  assert.equal(basis.product.rows[0].perfs[0].values.units.value,51);
  assert.equal(modelCalls,0);
  assert.equal(await loadP02OverviewBasis(db,2,scope,{parentAsin:scope.parentAsin}),null);
@@ -708,49 +708,55 @@ test("Lingxing MCP concurrent calls keep their own JSON-RPC response IDs",async(
 });
 
 import {trafficStructureCard} from "../src/p02_evidence_overview.mjs";
-test("Manual SIF traffic reads and publishes on targeted tick, skips unrelated profile tool, keeps previous scores on failure",async()=>{
+import {sifTrafficOverviewSummary} from "../src/p02_diagnosis.mjs";
+const trafficApiFixture=asin=>({data:{asin,country:"US",isListingSearch:false,timePieceType:"latelyDay",timePieceValue:"30",total:{score:10000,name:"总流量",ratio:1},overview:{nf:{name:"自然流量",wholeName:"自然",score:4000,ratio:0.4},ad:{name:"广告流量",wholeName:"广告",score:6000,ratio:0.6}},ad:{sp:{name:"SP(常规)流量",score:3000,ratio:0.5},recSp:{name:"SP(推荐)流量",score:1800,ratio:0.3},sb:{name:"SB(常规)流量",score:1200,ratio:0.2}},recommend:{"Customers frequently viewed":{name:"Customers frequently viewed",score:1400,ratio:0.77777778},"Picks from Amazon Influencers":{name:"Picks from Amazon Influencers",score:400,ratio:0.22222222}}}});
+test("Manual SIF traffic overview uses explicit child identity, period scores and channel composition, retains valid snapshot on failure",async()=>{
  const {db,sql}=fixture(),key=btoa("x".repeat(32)),calls=[];
  sql.exec("INSERT INTO ic_connections(id,owner_id,source_type,remark_name,config_status,conn_status,auth_status) VALUES('s',1,'sif_mcp','SIF','enabled','connected','valid')");
- sql.exec("INSERT INTO ic_interface_tools(id,owner_id,connection_id,tool_id) VALUES('st',1,'s','ops_get_asin_traffic_trend'),('sp',1,'s','market_get_asin_profile')");
+ sql.exec("INSERT INTO ic_interface_tools(id,owner_id,connection_id,tool_id) VALUES('st',1,'s','ops_get_listing_traffic_overview'),('old',1,'s','ops_get_asin_traffic_trend'),('sp',1,'s','market_get_asin_profile')");
  const sif=await encryptConfig(key,[1,"s"],{address:"https://mcp.sif.com/mcp",key:"sifmcp-test-only"});
  sql.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,status) VALUES('sv',1,'s',1,?,'active')").run(sif);
  let failure=false;
  const open=async()=>({call:async(name,args)=>{
-  calls.push(name);assert.equal(name,"ops_get_asin_traffic_trend");assert.equal(args.asin,"B000000001");assert.equal(args.country,"US");assert.equal(args.listingSearch,false);
+  calls.push(name);assert.equal(name,"ops_get_listing_traffic_overview");assert.equal(args.asin,"B000000001");assert.equal(args.country,"US");assert.equal(args.isListingSearch,false);assert.equal(args.timePieceType,"latelyDay");assert.equal(args.timePieceValue,"30");
   if(failure)throw Error("timeout");
-  const dates=Array.from({length:90},(_,i)=>new Date(Date.parse(args.beginDate)+i*86400000).toISOString().slice(0,10));
-  assert.equal(dates.at(-1),args.endDate);
-  return {data:{asin:args.asin,country:"US",dates,nfScore:dates.map(()=>({score:322.672})),adScore:dates.map(()=>({score:891.526})),totalScore:dates.map(()=>({score:1214.198}))}};
+  return trafficApiFixture(args.asin);
  }});
  const start=await queueP02Analysis(db,1,"a1","product","traffic");
  await runP02DiagnosisTick(db,null,key,{open,dataRunId:start.id,owner:2,readyOnly:false});
  assert.equal(calls.length,0);
  await runP02DiagnosisTick(db,null,key,{open,dataRunId:start.id,owner:1,readyOnly:false});
- assert.deepEqual(calls,["ops_get_asin_traffic_trend"]);
+ assert.deepEqual(calls,["ops_get_listing_traffic_overview"]);
  assert.equal((await readP02DataRefreshStatus(db,1,start.id)).state,"complete");
  const scope={connectionName:"MCP",customerId:"customer",storeId:"7",asin:"B000000001",sku:"sku1",parentAsin:"B0PARENT01",marketplaceId:"ATVPDKIKX0DER"};
  const basis=await loadP02OverviewBasis(db,1,scope,{parentAsin:scope.parentAsin});
- const got=basis.product.rows[0].evidence.find(e=>e.id.endsWith(":SIF"));
+ const got=basis.product.rows[0].evidence.find(e=>e.id.endsWith(":SIF_TRAFFIC_OVERVIEW"));
  const html=trafficStructureCard({observation:got});
- assert.match(html,/广告流量主导/);assert.match(html,/26\.6%/);assert.match(html,/73\.4%/);assert.match(html,/非实际访客占比/);
- assert.match(html,/322\.67/);assert.match(html,/891\.53/);
+ assert.match(html,/总流量得分/);assert.match(html,/10,000/);assert.match(html,/广告流量主导/);assert.match(html,/40\.0%/);assert.match(html,/60\.0%/);
+ assert.match(html,/SP\(常规\)流量/);assert.match(html,/SP\(推荐\)流量/);assert.match(html,/SB\(常规\)流量/);assert.match(html,/Picks from Amazon Influencers/);assert.match(html,/不是实际访问人数或点击数/);
+ assert.match(html,/3,000/);assert.match(html,/77\.8%/);
  failure=true;
  const retry=await queueP02Analysis(db,1,"a1","product","traffic");
  await runP02DiagnosisTick(db,null,key,{open,dataRunId:retry.id,owner:1,readyOnly:false});
  const status=await readP02DataRefreshStatus(db,1,retry.id);
  assert.equal(status.state,"failed");assert.match(status.note,/超时/);
  const retained=await loadP02OverviewBasis(db,1,scope,{parentAsin:scope.parentAsin});
- assert.deepEqual(retained.product.rows[0].evidence.find(e=>e.id.endsWith(":SIF")),got);
+ assert.deepEqual(retained.product.rows[0].evidence.find(e=>e.id.endsWith(":SIF_TRAFFIC_OVERVIEW")),got);
  assert.equal(sql.prepare("SELECT count(*) n FROM p02_analysis_documents").get().n,0);
  sql.close();
 });
-test("Traffic composition distinguishes complete zero and incomplete series",()=>{
- const o=(a,b,days=30)=>({values:{nfScore:{"近30天":{mean:a,days}},adScore:{"近30天":{mean:b,days:30}}},window:{end:"2026-12-17"}});
- assert.match(trafficStructureCard({observation:o(0,90)}),/100\.0%/);
- const missing=trafficStructureCard({observation:o(10,90,29)});
- assert.match(missing,/构成待核实/);assert.doesNotMatch(missing,/eo-traffic-bar/);
- assert.doesNotMatch(trafficStructureCard({observation:o(0,0)}),/eo-traffic-bar/);
+test("Traffic overview respects provider ratios, dynamic channels, zeros, missing data and exact ASIN scope",()=>{
+ const asin="B000000001",d=trafficApiFixture(asin).data;
+ assert.equal(sifTrafficOverviewSummary({data:{...d,asin:"B000000002"}},asin),null);
+ assert.equal(sifTrafficOverviewSummary({data:{...d,isListingSearch:true}},asin),null);
+ assert.equal(sifTrafficOverviewSummary({data:{...d,timePieceValue:"7"}},asin),null);
+ const partial=sifTrafficOverviewSummary({data:{asin,total:0,overview:{nf:{name:"自然流量",score:0,ratio:0}},ad:{sp:{name:"SP(常规)流量",score:50,ratio:0.4},bad:{name:"未知",score:null,ratio:120}},recommend:{"custom":{name:"动态推荐来源",score:5,ratio:null}}}},asin);
+ assert.equal(partial.total,0);assert.equal(partial.ad.length,1);assert.equal(partial.recommend[0].ratio,null);
+ const html=trafficStructureCard({observation:partial});
+ assert.match(html,/0\.0%/);assert.match(html,/40\.0%/);assert.match(html,/灰色：未覆盖比例/);assert.match(html,/动态推荐来源/);assert.doesNotMatch(html,/100\.0%/);
+ assert.match(trafficStructureCard({observation:{total:20,overview:[],ad:[],recommend:[]}}),/SIF 未返回此组渠道数据/);
  assert.match(trafficStructureCard({refresh:{state:"failed",note:"SIF请求超时"}}),/SIF请求超时/);
+ assert.match(trafficStructureCard({legacyObservation:{values:{totalScore:{"近30天":{mean:1214.2}}}}}),/历史趋势参考.*非本卡片期间总分/);
 });
 
 test("Market share card follows the requested visual hierarchy and preserves true sample values",()=>{
