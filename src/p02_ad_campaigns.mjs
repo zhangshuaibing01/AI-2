@@ -16,6 +16,18 @@ const asin=r=>nm(pick(r,["asin","ASIN","advertised_asin","advertisedAsin","ad_as
 const status=r=>nm(pick(r,["state","status","campaign_state","campaignState","ad_group_state","adGroupState","ad_group_status","campaign_status"])).toLowerCase();
 const stateEnabled=s=>["enabled","active","enable"].includes(s);
 const stateDisabled=s=>["paused","archived","disabled","pause","archive"].includes(s);
+// Historical reports can include stopped campaigns/groups. Never erase them;
+// only project the currently analyzable records for the diagnostic view.
+export function currentAdDiagnosticRows(campaigns=[]){
+ return campaigns.filter(c=>!stateDisabled(c.state)).map(c=>{
+  const groups=c.groups||[],included=groups.filter(g=>!stateDisabled(g.state));
+  return {...c,groups:included,allGroupsStopped:groups.length>0&&included.length===0};
+ });
+}
+function currentAdCoverageNote(rows){
+ const covered=rows.filter(c=>c.detailComplete).length;
+ return rows.length?`纳入广告分析 ${rows.length} 个未暂停、未归档活动；${covered} 个活动的广告组及商品归属已核验。`+(covered<rows.length?"可再次更新补齐未验证活动。":""):"当前所获广告活动均已暂停或归档，无需进行投放诊断。";
+}
 const exactCurrency=r=>{const v=pick(r,["currency_code","currencyCode","currency"]);return !v||["USD","$","US$"].includes(String(v).toUpperCase())};
 function metrics(r) {
  const spend=number(r,["spends","spend","cost","ad_spend","adSpend"]),sales=number(r,["sales","ad_sales","adSales","attributed_sales","attributedSales","sales_amount"]),orders=number(r,["orders","ad_orders","adOrders","attributed_orders","attributedOrders","purchases"]),clicks=number(r,["clicks","ad_clicks","adClicks"]);
@@ -185,8 +197,15 @@ export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},mast
   const queue=campaigns.map((_,i)=>i).sort((i,j)=>Number(!!oldById.get(campaigns[i].id)?.detailAttempted)-Number(!!oldById.get(campaigns[j].id)?.detailAttempted));
   for(const i of queue){
    const c=campaigns[i],prev=oldById.get(c.id);
-   if(prev?.detailComplete){campaigns[i]={...c,groups:prev.groups,exclusive:prev.exclusive,detailComplete:true,detailAttempted:true,detailAt:prev.detailAt||0};continue}
    if(stateDisabled(c.state))continue;
+   if(prev?.detailComplete){
+    const discovered=new Map((c.groups||[]).map(g=>[g.id,g])),previous=new Map((prev.groups||[]).map(g=>[g.id,g]));
+    const sameGroups=!groupCandidates||([...discovered.keys()].every(id=>previous.has(id))&&(!groupCandidates.complete||[...previous.keys()].every(id=>discovered.has(id))));
+    if(sameGroups){
+     const groups=(prev.groups||[]).map(g=>{const fresh=discovered.get(g.id);return fresh?.state?{...g,state:fresh.state}:g});
+     campaigns[i]={...c,groups,exclusive:prev.exclusive,detailComplete:true,detailAttempted:true,detailAt:prev.detailAt||0};continue;
+    }
+   }
    if(count++>=Math.max(0,Math.min(6,detailLimit))){if(prev?.detailAttempted)c.detailAttempted=true;continue}
    c.detailAttempted=true;
    c.detailAt=Math.floor(now.getTime()/1000);
@@ -203,8 +222,8 @@ export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},mast
    }catch(err){c.detailNote="广告组 / 商品报告未取得或参数未通过核验。";diagnostics.group.detailFailure=String(err?.message||"").slice(0,80)}
   }
   snapshot={profile,campaigns,complete:campaignResult.complete&&(!groupCandidates||groupCandidates.complete),window};
-  const activeCampaigns=campaigns.filter(c=>!stateDisabled(c.state)),covered=activeCampaigns.filter(c=>c.detailComplete).length;
-  note=campaigns.length?`已获取 ${campaigns.length} 个广告活动；${activeCampaigns.length} 个未暂停活动中，${covered} 个广告组及商品归属已核验。`+(covered<activeCampaigns.length?"可再次更新补齐未验证活动。":"")+(campaignResult.complete&&(!groupCandidates||groupCandidates.complete)&&skipped===0?"":" 活动清单可能不完整。"):"领星当前筛选范围未返回广告活动；不等于无广告投放。";
+  const activeCampaigns=currentAdDiagnosticRows(campaigns);
+  note=campaigns.length?currentAdCoverageNote(activeCampaigns)+(campaignResult.complete&&(!groupCandidates||groupCandidates.complete)&&skipped===0?"":" 活动清单可能不完整。"):"领星当前筛选范围未返回广告活动；不等于无广告投放。";
  }catch(err){const known=String(err?.message||"");note=["领星广告店铺或币种未核实","未能唯一匹配当前领星广告授权店铺","广告活动报告返回了非当前店铺或 ASIN 数据","广告活动身份或币种不能核实"].includes(known)?known+"。":"领星广告活动数据未通过接口或范围核验；保留上次有效资料，请重试。";diagnostics.error=/^(shops|campaign|group|product):(scope|parameters|response)$/.test(known)?known:"read_failed"}
  if(await authorized()){
   if(snapshot)await run(db,"UPDATE p02_ad_campaign_diagnostics SET snapshot_json=?,diagnostics_json=?,fetched_at=unixepoch(),note=?,lease_token='',lease_until=0"+where,JSON.stringify(snapshot),JSON.stringify(diagnostics),note,...key,token);
@@ -213,9 +232,9 @@ export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},mast
  return result;
 }
 export function adCampaignSection({adData={},reference={},sku="",window,marketYear}){
- const rows=adData.campaigns||[],form=adData.admissionId&&window?'<div class="eo-update"><form method="post" action="/products/ad-campaign-refresh" data-eo-refresh-form>'+Object.entries({admission:adData.admissionId,sku,start:window.start,end:window.end,market_year:marketYear||""}).map(([k,v])=>'<input type="hidden" name="'+E(k)+'" value="'+E(v)+'">').join("")+'<button type="submit">更新广告表现</button></form><small>领星 · 仅查询，不执行广告修改</small></div>':"";
+ const historical=adData.campaigns||[],rows=currentAdDiagnosticRows(historical),form=adData.admissionId&&window?'<div class="eo-update"><form method="post" action="/products/ad-campaign-refresh" data-eo-refresh-form>'+Object.entries({admission:adData.admissionId,sku,start:window.start,end:window.end,market_year:marketYear||""}).map(([k,v])=>'<input type="hidden" name="'+E(k)+'" value="'+E(v)+'">').join("")+'<button type="submit">更新广告表现</button></form><small>领星 · 仅查询，不执行广告修改</small></div>':"";
  const show=v=>Number.isFinite(v)?v.toLocaleString("zh-CN",{maximumFractionDigits:2}):"—",pct=v=>Number.isFinite(v)?(v*100).toFixed(1)+"%":"—";
- const advice=(r,g)=>recommendAd(r,reference,{group:g});
+ const advice=(r,g)=>!g&&r.allGroupsStopped?{code:"unknown",label:"无可分析广告组",reason:"该活动已取得的广告组均已暂停或归档，暂不提出竞价、预算或暂停建议。"}:recommendAd(r,reference,{group:g});
  const label=s=>stateEnabled(s)?"投放中":stateDisabled(s)?"已暂停 / 归档":"状态待核实";
  const stats=r=>'<p>花费 '+E(show(r.spend))+' USD · '+E(show(r.clicks))+' 点击 · '+E(show(r.orders))+' 单 · ACOS '+E(pct(r.acos))+'</p>';
  const rank={pause:0,bid:1,budget:2,investigate:3,shared:4,unknown:5,observe:6,keep:7,off:8};
@@ -224,8 +243,10 @@ export function adCampaignSection({adData={},reference={},sku="",window,marketYe
  const badge=a=>'<strong style="color:'+({pause:"#a43737",bid:"#a36518",budget:"#147355",keep:"#147355"}[a.code]||"#365568")+'">'+E(a.label)+'</strong>';
  const groupHtml=g=>{const a=advice(g,true);return '<div style="border-top:1px solid #e0e6e9;padding:10px 0"><div><b>'+E(g.name)+'</b> · '+E(label(g.state))+'</div>'+badge(a)+stats(g)+(g.bid!==null&&g.bid!==undefined?'<p>当前组默认竞价 '+E(show(g.bid))+' USD</p>':'')+'<small>'+E(a.reason)+'</small></div>'};
  const sorted=[...rows].sort((x,y)=>Math.min(rank[advice(x,false).code],...(x.groups||[]).map(g=>rank[advice(g,true).code]))-Math.min(rank[advice(y,false).code],...(y.groups||[]).map(g=>rank[advice(g,true).code])));
- const renderCampaign=c=>{const a=advice(c,false),gs=[...(c.groups||[])].sort((x,y)=>rank[advice(x,true).code]-rank[advice(y,true).code]);return '<div class="eo-ad-campaign-item"><div><b>'+E(c.name)+'</b> · '+E(label(c.state))+'</div>'+badge(a)+stats(c)+(c.budget!=null?'<p>当前'+(c.budgetType==="daily"?"每日":c.budgetType==="lifetime"?"总":"")+'预算 '+E(show(c.budget))+' USD'+(c.overBudget?' · 报告显示预算受限':'')+'</p>':'')+'<small>'+E(a.reason)+'</small>'+(gs.length?'<details '+(gs.some(g=>["pause","bid"].includes(advice(g,true).code))?'open':'')+'><summary>查看 '+gs.length+' 个广告组及建议</summary>'+gs.map(groupHtml).join("")+'</details>':'<p>'+E(c.detailNote||"广告组归属待核验")+'</p>')+'</div>'};
- const active=sorted.filter(c=>!stateDisabled(c.state)),inactive=sorted.filter(c=>stateDisabled(c.state));
- const list=active.slice(0,8).map(renderCampaign).join("")+(active.length>8?'<details><summary>其他投放活动（'+(active.length-8)+'）</summary><div class="eo-ad-campaign-grid">'+active.slice(8).map(renderCampaign).join("")+'</div></details>':"")+(inactive.length?'<details><summary>已暂停 / 归档活动（'+inactive.length+'）</summary><div class="eo-ad-campaign-grid">'+inactive.map(renderCampaign).join("")+'</div></details>':"");
- return '<section class="eo-ad-diagnostics"><div class="eo-ad-judgement">'+(rows.length?'广告活动诊断 · '+rows.length+' 个活动':'广告活动诊断待更新')+'</div>'+(adData.note?'<p role="status" class="eo-refresh-notice">'+E(adData.note)+'</p>':'')+(rows.length?'<div class="eo-cvr-grid">'+[["暂停广告组候选",counts.pause],["降竞价候选",counts.bid],["加预算候选",counts.budget],["继续观察 / 维持",counts.observe+counts.keep]].map(([k,v])=>'<div class="eo-cvr-metric"><span>'+E(k)+'</span><strong>'+E(v)+'</strong></div>').join("")+'</div><p>自身参考 ACOS '+E(pct(reference.acos))+' · CPA '+E(show(reference.cpa))+' USD；相对效率参考，非盈利目标。</p><div class="eo-ad-campaign-grid">'+list+'</div><p>活动由 ASIN 筛选，报告为整个活动口径；仅确认商品归属完整且单一 ASIN 才提出整组操作候选。近期广告归因可能回补，所有操作均需人工复核。</p>':'<p>更新后显示所属广告活动、广告组、具体调整建议及判断依据；不会以商品汇总数值代替活动分析。</p>')+form+'</section>';
+ const renderCampaign=c=>{const a=advice(c,false),gs=[...(c.groups||[])].sort((x,y)=>rank[advice(x,true).code]-rank[advice(y,true).code]);return '<div class="eo-ad-campaign-item"><div><b>'+E(c.name)+'</b> · '+E(label(c.state))+'</div>'+badge(a)+stats(c)+(c.budget!=null?'<p>当前'+(c.budgetType==="daily"?"每日":c.budgetType==="lifetime"?"总":"")+'预算 '+E(show(c.budget))+' USD'+(c.overBudget?' · 报告显示预算受限':'')+'</p>':'')+'<small>'+E(a.reason)+'</small>'+(gs.length?'<details '+(gs.some(g=>["pause","bid"].includes(advice(g,true).code))?'open':'')+'><summary>查看 '+gs.length+' 个广告组及建议</summary>'+gs.map(groupHtml).join("")+'</details>':'<p>'+E(c.allGroupsStopped?"当前无未暂停、未归档广告组。":c.detailNote||"广告组归属待核验")+'</p>')+'</div>'};
+ const list=sorted.slice(0,8).map(renderCampaign).join("")+(sorted.length>8?'<details><summary>其他投放活动（'+(sorted.length-8)+'）</summary><div class="eo-ad-campaign-grid">'+sorted.slice(8).map(renderCampaign).join("")+'</div></details>':"");
+ // Older stored successful notices count all historical campaigns. Re-express
+ // their coverage without rewriting or deleting the saved business reports.
+ const storedNote=adData.note||"",notice=/^已获取 \d+ 个广告活动；\d+ 个未暂停活动中，\d+ 个广告组及商品归属已核验。/.test(storedNote)?currentAdCoverageNote(rows)+(storedNote.includes("活动清单可能不完整")?" 活动清单可能不完整。":""):storedNote;
+ return '<section class="eo-ad-diagnostics"><div class="eo-ad-judgement">'+(rows.length?'广告活动诊断 · '+rows.length+' 个活动':historical.length?'当前无可分析广告活动':'广告活动诊断待更新')+'</div>'+(notice?'<p role="status" class="eo-refresh-notice">'+E(notice)+'</p>':'')+(rows.length?'<div class="eo-cvr-grid">'+[["暂停广告组候选",counts.pause],["降竞价候选",counts.bid],["加预算候选",counts.budget],["继续观察 / 维持",counts.observe+counts.keep]].map(([k,v])=>'<div class="eo-cvr-metric"><span>'+E(k)+'</span><strong>'+E(v)+'</strong></div>').join("")+'</div><p>自身参考 ACOS '+E(pct(reference.acos))+' · CPA '+E(show(reference.cpa))+' USD；相对效率参考，非盈利目标。</p><div class="eo-ad-campaign-grid">'+list+'</div><p>已暂停或归档的活动及广告组不参与诊断、建议统计和明细展示。活动报告仍为整个活动的历史统计口径；仅确认商品归属完整且单一 ASIN 才提出整组操作候选。近期广告归因可能回补，所有操作均需人工复核。</p>':historical.length?'<p>已取得的活动均已暂停或归档，不再参与广告诊断。历史统计数据保留；更新后重新判断投放状态。</p>':'<p>更新后显示所属广告活动、广告组、具体调整建议及判断依据；不会以商品汇总数值代替活动分析。</p>')+form+'</section>';
 }
