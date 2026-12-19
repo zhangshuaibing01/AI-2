@@ -1,6 +1,7 @@
 import {listingFacts,loadMcpProfile,refreshMcpProfile,renderMcpProfileCard} from "./profile_mcp.mjs";
 import {loadArchiveCosts,renderArchiveCostSummary,renderArchiveCostPanel,PROFILE_COST_CSS} from "./profile_costs.mjs";
 import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction} from "./p02_evidence_overview.mjs";
+import {refreshAnnualMarket} from "./p02_market_annual.mjs";
 import {runP02DiagnosisTick,renderP02Diagnosis,queueP02Analysis,renderP02Documents,renderP02Summary} from "./p02_diagnosis.mjs";
 import {AI_CAPABILITY_CSS,capabilityForAction,governedPrompt,renderCapabilities,saveCapability,saveAiRequestLimits,applyAiRequestLimits} from "./ai_capabilities.mjs";
 import {renderK00,renderK00Review,renderK00Management,renderK00Questions,runK00ResearchTick,prepareP02QuestionLogicTick,handleK00Action,K00_CSS} from "./k00.mjs";
@@ -2580,11 +2581,18 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   const selfUrl = url.pathname + (selected ? "?" + queryString : "");
   const planScope = selected ? {connectionName:scope.connectionName, customerId:scope.customer.id, storeId:selected.storeId, marketplaceId:"ATVPDKIKX0DER", asin:selected.asin, sku:selected.sku,parentAsin:selected.parentAsin} : null;
   if (request.method === "POST") {
-    if (!["plan", "market", "competitors", "keyword-library", "keywords-ads", "price-profit", "inventory"].includes(view.active[0])) return reply("请求方法不支持", 405);
+    if (!["overview", "plan", "market", "competitors", "keyword-library", "keywords-ads", "price-profit", "inventory"].includes(view.active[0])) return reply("请求方法不支持", 405);
     if (request.headers.get("Origin") !== url.origin) return reply("请求来源无效", 403);
     if (!selected || !request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")) return reply("请求无效", 400);
     const params = new URLSearchParams(await request.text());
     const data = Object.fromEntries(params);
+    if (view.active[0] === "overview") {
+      const kind=data.action==="annual_market_keywords"?"keywords":data.action==="annual_market_sales"?"sales":"";
+      if(!kind)return reply("请求无效",400);
+      if(!await loadP02OverviewBasis(db,owner,planScope,selected))return reply("产品尚未准入或身份待核实",403);
+      let notice;try{notice=await refreshAnnualMarket({db,owner,scope:planScope,product:selected,master,kind})}catch{notice="月度数据更新失败，请检查 SIF 接入和数据授权。"}
+      return redirect(productHref(selected,"/products/overview",{market_year:url.searchParams.get("market_year"),market_notice:notice})+"#eo-market");
+    }
     if (view.active[0] === "keyword-library") {
       const result=await handleParentKeywordAction({db,owner,scope:planScope,product:selected,master,form:params});
       return redirect(productHref(selected,"/products/keyword-library",result.params)+result.hash);
@@ -2727,7 +2735,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   let p06Overlays = "";
   let p07Overlays = "";
   if (activeTab === "overview") {
-    sections=await renderP02EvidenceOverview({db,owner,scope:planScope,product:selected,productHref,basis:overviewBasis});
+    sections=await renderP02EvidenceOverview({db,owner,scope:planScope,product:selected,productHref,basis:overviewBasis,marketYear:url.searchParams.get("market_year"),marketNotice:url.searchParams.get("market_notice")?.slice(0,240)});
   } else if (activeTab === "diagnostic-summary") {
     sections=selected?await renderP02Summary(db,owner,{customerId:scope.customer.id,storeId:selected.storeId,asin:selected.asin,parentAsin:selected.parentAsin,connectionName:scope.connectionName,sku:selected.sku,summaryScope:url.searchParams.get("diagnosis_scope")}):'<section class="card product-placeholder"><h2>产品综合诊断</h2><p>请从产品目录选择已准入商品，查看生命周期、经营状态与下一步运营方向。</p></section>';
   } else if (activeTab === "plan") {
@@ -3440,7 +3448,7 @@ async function handle(request, db, master, browser, searchKey="") {
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
   const integrationPaths = ["/integrations","/integrations/connections","/integrations/stores","/integrations/mapping","/integrations/permissions","/integrations/history"];
-  if ((request.method==="POST" && ["/products/plan","/products/market","/products/competitors","/products/keyword-library","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/profile-refresh","/products/diagnosis","/products/diagnosis-status","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/ai/capabilities","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/questions","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
+  if ((request.method==="POST" && ["/products/overview","/products/plan","/products/market","/products/competitors","/products/keyword-library","/products/keywords-ads","/products/price-profit","/products/inventory","/products/profile","/products/profile-refresh","/products/diagnosis","/products/diagnosis-status","/products/stage-target","/products/analyze","/products/report-task","/workspace/tasks","/workspace/tasks/analyze","/workspace/scope","/workspace/scope/sync","/workspace/products/mark","/integrations/connections","/ai/connections","/ai/capabilities","/knowledge/organize","/knowledge/review","/knowledge/manage","/knowledge/questions","/nav/toggle"].includes(path)) || (request.method==="POST" && integrationPaths.includes(path)) || (get && (views.has(path) || path==="/api/session" || path==="/settings"))) {
     const session = tokenHash && await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first();
     if (path==="/api/session") return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"});
     if (!session) return redirect(path==="/workspace" ? "/login" : "/login?next="+encodeURIComponent(path));

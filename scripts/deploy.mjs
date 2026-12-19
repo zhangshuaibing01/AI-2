@@ -16,6 +16,7 @@ const modules = [
   "profile_mcp.mjs",
   "p02_diagnosis.mjs",
   "p02_evidence_overview.mjs",
+  "p02_market_annual.mjs",
   "ai_capabilities.mjs",
   "k00.mjs",
   "plans.mjs",
@@ -145,6 +146,9 @@ console.log("W05 MCP profile snapshot migration verified");
 const p05HistorySql=await readFile("migrations/0036_p05_keyword_history.sql","utf8");
 const p05HistoryMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:p05HistorySql})});
 if(!p05HistoryMigration.ok||!(await p05HistoryMigration.json()).success)throw Error("P05 keyword history migration failed");
+const annualSql=await readFile("migrations/0037_p02_market_annual.sql","utf8");
+const annualMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:annualSql})});
+if(!annualMigration.ok||!(await annualMigration.json()).success)throw Error("P02 annual market evidence migration failed");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {
