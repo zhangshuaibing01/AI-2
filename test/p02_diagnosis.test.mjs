@@ -734,7 +734,7 @@ test("Manual SIF traffic overview uses explicit child identity, period scores an
  const html=trafficStructureCard({observation:got});
  assert.match(html,/总流量得分/);assert.match(html,/10,000/);assert.match(html,/广告流量主导/);assert.match(html,/40\.0%/);assert.match(html,/60\.0%/);
  assert.match(html,/SP\(常规\)流量/);assert.match(html,/SP\(推荐\)流量/);assert.match(html,/SB\(常规\)流量/);assert.match(html,/Picks from Amazon Influencers/);assert.match(html,/不是实际访问人数或点击数/);
- assert.match(html,/3,000/);assert.match(html,/77\.8%/);
+ assert.match(html,/3,000/);assert.match(html,/77\.8%/);assert.match(html,/占SP\(推荐\)流量得分/);
  failure=true;
  const retry=await queueP02Analysis(db,1,"a1","product","traffic");
  await runP02DiagnosisTick(db,null,key,{open,dataRunId:retry.id,owner:1,readyOnly:false});
@@ -755,6 +755,7 @@ test("Traffic overview respects provider ratios, dynamic channels, zeros, missin
  const html=trafficStructureCard({observation:partial});
  assert.match(html,/0\.0%/);assert.match(html,/40\.0%/);assert.match(html,/灰色：未覆盖比例/);assert.match(html,/动态推荐来源/);assert.doesNotMatch(html,/100\.0%/);
  assert.match(trafficStructureCard({observation:{total:20,overview:[],ad:[],recommend:[]}}),/SIF 未返回此组渠道数据/);
+ assert.match(trafficStructureCard({observation:{total:36425.94,overview:[],ad:[{name:"SBV",score:0.34532773,ratio:0.00001291}],recommend:[]}}),/0\.0013%/);
  assert.match(trafficStructureCard({refresh:{state:"failed",note:"SIF请求超时"}}),/SIF请求超时/);
  assert.match(trafficStructureCard({legacyObservation:{values:{totalScore:{"近30天":{mean:1214.2}}}}}),/历史趋势参考.*非本卡片期间总分/);
 });
