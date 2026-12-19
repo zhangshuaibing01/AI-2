@@ -14,7 +14,7 @@ const method=v=>{const s=str(v,30).toUpperCase();return s==='AFN'||s==='FBA'?'FB
 const feeLabels={purchase_costs:'采购成本',logistics_costs:'物流费用',fulfillment_fee:'履约配送费',selling_fee:'平台销售佣金'};
 export function listingFacts(row){
  const f=(k,p=str)=>value(row,k,p);
- const data={title:f(['local_name','item_name','product_name','title']),fnsku:f(['fnsku']),parent_asin:f(['parent_asin']),status:f(['status_text']),listing_id:f(['id'],scalar),brand:f(['brand_name','brand']),category:f(['category_name','category','large_category_name','big_category_name']),small_category:f(['small_category_name','small_category']),variation:f(['variation_theme','variation_name','variation_attributes']),fulfillment:f(['fulfillment_channel','delivery_method','fulfillment_type','delivery_type','fulfillment_method'],method),listing_date:f(['listing_cdate','listing_create_time','listing_date','listing_start_date','open_date','listing_created_at'],validDate),price:f(['listing_price'],nonnegative),currency:f(['currency_code','currency','listing_currency'],normCurrency),rating:f(['stars'],v=>{const n=num(v);return n!==null&&n>=0&&n<=5?n:null;}),reviews:f(['reviews_num'],integer),bsr:f(['small_rank'],v=>{const n=integer(v);return n>0?n:null;}),fba_available:f(['afn_fulfillable_quantity'],integer)};
+ const data={title:f(['local_name','item_name','product_name','title']),fnsku:f(['fnsku']),parent_asin:f(['parent_asin']),status:f(['status_text']),listing_id:f(['id'],scalar),brand:f(['brand_name','brand']),category:f(['category_name','category','large_category_name','big_category_name']),small_category:f(['small_category_name','small_category']),variation:f(['variation_theme','variation_name','variation_attributes']),fulfillment:f(['fulfillment_channel','delivery_method','fulfillment_type','delivery_type','fulfillment_method'],method),listing_date:f(['listing_cdate','listing_create_time','listing_date','listing_start_date','open_date','listing_created_at'],validDate),price:f(['listing_price'],nonnegative),currency:f(['currency_code','currency','listing_currency'],normCurrency),rating:f(['stars'],v=>{const n=num(v);return n!==null&&n>=0&&n<=5?n:null;}),reviews:f(['reviews_num'],integer),bsr:f(['small_rank'],v=>{const n=integer(v);return n>0?n:null;}),fba_available:f(['afn_fulfillable_quantity'],integer),sales7:f(['seven_volume'],integer),sales30:f(['thirty_volume'],integer),inbound_working:f(['afn_inbound_working_quantity'],integer),inbound_shipped:f(['afn_inbound_shipped_quantity'],integer),inbound_receiving:f(['afn_inbound_receiving_quantity'],integer)};
  return Object.fromEntries(Object.entries(data).filter(([,v])=>v!==null));
 }
 const sid=r=>scalar(r.store_id??r.sid??r.storeId??r.shop_id??(Array.isArray(r.sids)&&r.sids.length===1?r.sids[0]:r.sids));
@@ -45,6 +45,13 @@ export function extractSkuFees(payload,scope,window){
  if(!Object.keys(amounts).length)return null;
  return {source:PERFORMANCE,window,currency:'USD',amounts,units:nonnegative(r.volume),revenue:num(r.amount)};
 }
+// Inventory uses the exact admitted SKU and unit volume, never ASIN-wide units or orders.
+export function extractSkuSales(payload,scope,window){
+ const {rows,total}=rowsFrom(payload);if(rows.length!==1||total!==null&&total!==1)return null;
+ const r=rows[0];if(!r||sid(r)!==scope.storeId||sku(r)!==scope.sku||scalar(r.asin??r.ASIN).toUpperCase()!==scope.asin.toUpperCase())return null;
+ if(r.marketplace_id&&scalar(r.marketplace_id)!==scope.marketplaceId||r.mid!=null&&scalar(r.mid)!=='1'||r.start_date&&validDate(r.start_date)!==window.start||r.end_date&&validDate(r.end_date)!==window.end||r.date||r.day)return null;
+ return integer(r.volume);
+}
 const scopeWhere='owner_id=? AND connection_id=? AND customer_id=? AND store_id=? AND marketplace_id=? AND asin=? AND sku=?';
 const args=(owner,connectionId,s)=>[owner,connectionId,s.customerId,s.storeId,s.marketplaceId,s.asin,s.sku];
 export async function profileConnection(db,owner,scope){
@@ -53,7 +60,7 @@ export async function profileConnection(db,owner,scope){
 }
 export async function loadMcpProfile(db,owner,scope){try{const c=await profileConnection(db,owner,scope);if(!c)return null;const r=await icOne(db,`SELECT * FROM w05_mcp_snapshots WHERE ${scopeWhere}`,...args(owner,c.id,scope));return r?{...r,listing:icParse(r.listing_json,{}),fees:icParse(r.fees_json,{})}:null;}catch{return null;}}
 const matchConnection=(a,b)=>a&&b&&a.id===b.id&&a.admission_id===b.admission_id&&a.admission_generation===b.admission_generation;
-export async function refreshMcpProfile({db,owner,master,scope,open=icMcpOpen,credentials=icConnectionCreds,now=new Date(),listingOnly=false}){
+export async function refreshMcpProfile({db,owner,master,scope,open=icMcpOpen,credentials=icConnectionCreds,now=new Date(),listingOnly=false,inventoryOnly=false}){
  const c=await profileConnection(db,owner,scope);if(!c)return {ok:false,denied:true,note:'当前 SKU 未在有效的领星 MCP 准入范围内，未调用外部接口。'};
  const started=Date.now(),old=await icOne(db,`SELECT * FROM w05_mcp_snapshots WHERE ${scopeWhere}`,...args(owner,c.id,scope));
  let listing=null,fees=null,note=[],listingStatus='error',feeStatus='error';
@@ -72,6 +79,20 @@ export async function refreshMcpProfile({db,owner,master,scope,open=icMcpOpen,cr
    }
    if(listing===null)note.push('Listing 未返回唯一匹配店铺/ASIN/SKU');
   }catch{note.push('Listing 读取失败，保留此前成功资料');}
+  if(listing!==null&&inventoryOnly&&(listing.sales7===undefined||listing.sales30===undefined)){
+   try{
+    const w=feeWindow(now),detail=await mcp.call('search',{toolId:PERFORMANCE});
+    for(const days of [30,7]){
+     const k='sales'+days;if(listing[k]!==undefined)continue;
+     const window={start:shift(w.end,1-days),end:w.end},params=skuFeeRequest(detail,scope,window);
+     if(!params)continue;
+     params.query_order_profit=false;
+     const units=extractSkuSales(await mcp.call('action',{toolId:PERFORMANCE,params}),scope,window);
+     if(units!==null){listing[k]=units;listing[k+'_window']=window;}
+    }
+    if(listing.sales7===undefined&&listing.sales30===undefined)note.push('当前SKU销量数据未取得，不使用ASIN销量代替');
+   }catch{note.push('SKU销量查询暂不可用');}
+  }
   if(listing!==null&&!listingOnly){try{
    const window=feeWindow(now);const detail=await mcp.call('search',{toolId:PERFORMANCE});const params=skuFeeRequest(detail,scope,window);
    if(!params)note.push('领星费用查询的只读 SKU 参数尚未核实');
@@ -82,7 +103,7 @@ export async function refreshMcpProfile({db,owner,master,scope,open=icMcpOpen,cr
  const current=await profileConnection(db,owner,scope);if(!matchConnection(c,current))return {ok:false,denied:true,note:'读取期间准入已变化，结果未保存。'};
  const listingComplete=listing!==null,feeComplete=fees!==null;
  const status=listingOnly?(listingComplete?'success':'failed'):listingComplete&&feeStatus==='success'?'success':listingComplete||feeComplete?'partial':'failed';
- const summary=(status==='success'?(listingOnly?'当前SKU Listing 已获取':'Listing 和费用已获取'):status==='partial'?'部分资料已获取':'本次获取未完成')+(note.length?'；'+note.join('；'):'');
+ const summary=(status==='success'?(inventoryOnly?'当前SKU库存快照已更新'+(listing.sales7!==undefined||listing.sales30!==undefined?'，销量已取得':'，销量待获取'):listingOnly?'当前SKU Listing 已获取':'Listing 和费用已获取'):status==='partial'?'部分资料已获取':'本次获取未完成')+(note.length?'；'+note.join('；'):'');
  // Store only normalized whitelisted facts. Failed sections retain their last successful snapshot+date.
  // Never copy previous period fees into a new period when partial; show previous snapshot only when the new fee request failed.
  const timestamp=Math.floor(Date.now()/1000);

@@ -5,6 +5,7 @@ import {computeMarketModel,normalizePeriod} from "./market.mjs";
 import {annualWindow,loadAnnualMarket,loadSalesBenchmark} from "./p02_market_annual.mjs";
 import {loadKeywordRanks} from "./p02_keyword_ranks.mjs";
 import {fmtPct,selfArgs} from "./keywords_core.mjs";
+import {loadInventoryHealth} from "./p02_inventory_health.mjs";
 import {identityListingMetrics} from "./profile_mcp.mjs";
 
 const E=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
@@ -299,6 +300,11 @@ const overviewCSS=`<style>
 .eo-daily-block{margin-top:12px}.eo-daily-head{display:flex;align-items:baseline;justify-content:space-between;gap:6px;margin-bottom:3px}.eo-daily-head strong{font-size:14px;color:#254f7b}.eo-daily-head span{font-size:11px;color:#71869b;font-variant-numeric:tabular-nums}.eo-daily-plot{position:relative;margin:4px 0 1px}.eo-daily-svg{display:block;width:100%;height:auto;overflow:visible}.eo-daily-svg text{font-size:11px;fill:#6d8295;font-variant-numeric:tabular-nums}.eo-daily-grid{stroke:#dfe8ef;stroke-width:1}.eo-daily-line{stroke:#2686a9;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;fill:none}.eo-daily-dot{fill:#2686a9;stroke:#fff;stroke-width:.65}.eo-daily-dot:hover{r:4.5;fill:#174c73}.eo-daily-empty{position:absolute;inset:10px 5px 28px 38px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-size:12px;color:#74889b;background:#f9fbfdbb;pointer-events:none}.eo-daily-empty small{font-size:11px;color:#8193a4}.eo-daily-foot{font-size:11px!important}.eo-daily-list{display:grid;grid-template-columns:1fr auto;gap:4px 12px;max-height:190px;overflow:auto;font-size:11px;color:#60758b;padding:5px}.eo-daily-list strong{font-weight:600}.eo-series-choices form{display:inline-flex;margin:0!important}.eo-series-choices button{font:inherit;font-size:12px!important;color:#4d6b87!important;background:#fff!important;border:1px solid #dce6f0!important;border-radius:5px!important;padding:5px 9px!important;white-space:nowrap}.eo-series-choices button[aria-current="page"]{background:#e7f0fa!important;border-color:#a8c0da!important;color:#245783!important;font-weight:650}.eo-series-choices button:disabled{opacity:.7}
 .eo-analysis-action{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0!important}.eo-analysis-action button{background:#285d93!important;color:white!important;border:1px solid #285d93!important;border-radius:7px!important;padding:9px 13px!important;font-size:13px!important;font-weight:650;white-space:nowrap}.eo-analysis-action.parent-action button{background:#fff!important;color:#285d93!important;border-color:#bdd1e4!important}.eo-analysis-action button:disabled{opacity:.68;cursor:not-allowed}.eo-analysis-status{font-size:12px;color:#62788c;white-space:nowrap}.eo-analysis-status.success{color:#16724a}.eo-analysis-status.partial{color:#926213}.eo-analysis-status.error{color:#a63744}.eo-analysis-status.running{color:#285d93}.eo-refresh{color:#2b6399;font-size:12px;white-space:nowrap}.eo-page a:focus-visible,.eo-analysis-action button:focus-visible{outline:2px solid #447db7;outline-offset:2px}.eo-empty{color:#62788c;font-size:13px;line-height:1.6;padding:20px}
 @container(max-width:1100px){.eo-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.eo-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}@container(max-width:780px){.eo-grid,.eo-market .eo-grid,.eo-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.eo-panel{padding:15px}.eo-tile{min-height:100px;padding:12px}}@container(max-width:420px){.eo-grid,.eo-market .eo-grid,.eo-kpis{grid-template-columns:1fr}.eo-panel-head h2{font-size:17px}}
+ .eo-inventory-card .eo-inventory-state{font-size:23px;font-weight:720;line-height:1.3;margin:10px 0 4px;color:#345775}
+.eo-inventory-state.good{color:#16734a}.eo-inventory-state.warning{color:#9a5e13}.eo-inventory-state.danger{color:#b72b32}.eo-inventory-state.missing{color:#81939f}
+.eo-inventory-card .eo-inventory-action{color:#374f62;line-height:1.55;font-size:13px}
+.eo-inventory-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;margin:12px 0 6px}
+.eo-inventory-metrics>div{display:flex;flex-direction:column;gap:5px;border-top:1px solid #e1e7eb;padding:9px 0;min-width:0}.eo-inventory-metrics span{font-size:11px;color:#64788a}.eo-inventory-metrics strong{font-size:15px;color:#244663;font-weight:650;overflow-wrap:anywhere}
 </style>`;
 export function renderP02SelectedAnalysisAction(basis,returnTo,mode="product",manualLabel=""){
  const data=mode==="parent"?basis?.parent:basis?.product;
@@ -380,6 +386,15 @@ function marketAnnualCards(market,href,notice){
  return '<section class="eo-group eo-market" id="eo-market"><div class="eo-market-head"><h3>市场环境</h3>'+nav+'</div>'+(notice?'<p class="eo-market-notice" role="status">'+E(notice)+'</p>':'')+'<div class="eo-grid">'+trendCard+capacityCard+competitionCard+'</div></section>';
 }
 const pendingUpdate=reason=>'<div class="eo-update"><button type="button" disabled title="'+E(reason)+'">手动更新</button><small>'+E(reason)+'</small></div>';
+export function inventoryHealthCard({health:h,href,notice=""}){
+ const n=(v,u)=>Number.isFinite(v)?fmt(v)+" "+u:"待获取";
+ const metric=(label,value)=>'<div><span>'+E(label)+'</span><strong>'+E(value)+'</strong></div>';
+ const inbound=h.nextArrival?fmt(h.confirmedQty)+" 件 · "+h.nextArrival:Number.isFinite(h.inbound)?fmt(h.inbound)+" 件 · 到货待核实":"待核实";
+ const form='<div class="eo-update"><form method="post" data-eo-refresh-form action="'+E(href("/products/overview"))+'"><input type="hidden" name="action" value="update_child_inventory"><input type="hidden" name="update_anchor" value="eo-inventory"><button type="submit">更新库存健康</button></form><small>领星 · 同 SKU 库存与销量</small></div>';
+ const basis=h.configured?"按已配置补货周期判断":"参考覆盖天数 · 补货周期或供应资料未核实";
+ const detail='未计新增到货的预计耗尽日期：'+(h.depletion||"待计算")+'。近7天销量：'+n(h.sales7,"件")+'；近30天销量：'+n(h.sales30,"件")+'；取可取得的较高日均销量，避免近期起量低估风险。'+(h.configured?'已配置常规补货周期 '+h.lead+' 个自然日；安全库存 '+n(h.safety,"件")+'。':'未配置时暂用 ≤7天断货风险、≤30天需核对补货、30–90天覆盖正常、≥90天冗余风险参考线；不是正式采购建议。')+' 仅计入有预计可售日期、已发运/运输/接收的去重未来供应；未核实入库不得充当可售库存。';
+ return '<article class="eo-tile eo-inventory-card" id="eo-inventory"><div class="eo-tile-head"><h4>库存健康</h4><a href="'+E(href("/products/inventory"))+'">查看详情 ↗</a></div>'+(notice?'<p class="eo-refresh-notice" role="status">'+E(notice)+'</p>':'')+'<p>'+E(basis)+'</p><div class="eo-inventory-state '+E(h.tone)+'">'+E(h.label)+'</div><p class="eo-inventory-action">'+E(h.action)+'</p><div class="eo-inventory-metrics">'+metric("预计可售天数",n(h.cover,"天"))+metric("预测日均销量",n(h.avg,"件/天"))+metric("当前可售库存",n(h.stock,"件"))+metric("在途 / 最早预计可售",inbound)+'</div>'+(h.depletion?'<p>若无新增到货，预计 '+E(h.depletion)+' 耗尽（按美西日期）。</p>':'')+'<details class="eo-market-rule"><summary>查看判断依据</summary><p>'+E(detail)+'</p></details>'+form+'</article>';
+}
 function manualUpdate(href,action,anchor,caption="",busy=false,refresh=null){
  const form=(a,label,disabled=false)=>'<form method="post" data-eo-refresh-form action="'+E(href("/products/overview"))+'"><input type="hidden" name="action" value="'+E(a)+'"><input type="hidden" name="update_anchor" value="'+E(anchor)+'"><button type="submit"'+(disabled?' disabled':'')+'>'+E(label)+'</button></form>';
  if(refresh?.active){
@@ -430,7 +445,7 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
  const listing=Object.fromEntries(identityListingMetrics({live:product.listingFacts,checkedAt:listingCheckedAt,snapshot:listingSnapshot}).map(m=>[m.key,m]));
  const price=listing.price?.value!==null?listing.price.value+" "+listing.price.unit:Number.isFinite(stock?.price)?fmt(stock.price):"";
  const feedback=[listing.rating?.value!==null?listing.rating.value+" / 5":"",listing.reviews?.value!==null?listing.reviews.value+" 条评论":""].filter(Boolean).join(" · ");
- const available=listingSnapshot?.listing_at>=Number(listingCheckedAt||0)&&Number.isFinite(listingSnapshot?.listing?.fba_available)?listingSnapshot.listing.fba_available:Number.isFinite(product.listingFacts?.fba_available)?product.listingFacts.fba_available:stock?.available;
+ const inventoryHealth=await loadInventoryHealth({db,owner,scope,live:product.listingFacts,checkedAt:listingCheckedAt,snapshot:listingSnapshot,now:benchmarkNow});
  const keywordRanks=await loadKeywordRanks({db,owner,scope,product,member:basis.product?.members?.[0]}).catch(()=>({note:"关键词排名资料读取异常，请重试"}));
  const role=basis.role?.role!=="待判定"?basis.role?.role:null;
  const benchmark=await loadSalesBenchmark({db,owner,scope,product,member:basis.product?.members?.[0],competitors:market.competitors,now:benchmarkNow}).catch(()=>({note:"市场对比数据读取异常，请重试"}));
@@ -446,7 +461,7 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
   conversionCard({data:conversion,sku:scope.sku,window:range,marketYear})+
   advertisingPerformanceCard({data:conversion,sku:scope.sku,window:range,marketYear})+
   childCard("盈利能力",money(profit),profit?periodText(perf)+" · "+profitLabel(profit):"利润口径待验证，不估算为净利润",href("/products/price-profit"),productUpdate())+
-  childCard("库存健康",Number.isFinite(available)?fmt(available)+" 件":"","领星 Listing 可售库存快照，库龄与周转另行分析",href("/products/inventory"),listingUpdate())+
+  inventoryHealthCard({health:inventoryHealth,href,notice:updateTarget==="inventory"?updateNotice:""})+
   childCard("产品差异化","","自身及竞品 Listing 专项分析待接入",null,pendingUpdate("Listing 专项待接入"))+
   childCard("价格竞争力",price,"自身 Listing 快照价格 · 竞品对比尚需同币种及同价格类型",href("/products/price-profit"),listingUpdate())+
   childCard("评论与口碑",feedback,feedback?"领星 Listing 评分与评论数；评论明细待接入":Number.isFinite(star?.mean)?"领星评论明细待获取；SIF评分参考 "+fmt(star.mean)+" / 5":"领星评论数据待获取",null,listingUpdate()), "eo-own");

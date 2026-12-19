@@ -1,0 +1,50 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {computeInventoryHealth,inventoryInputs} from "../src/p02_inventory_health.mjs";
+import {inventoryHealthCard} from "../src/p02_evidence_overview.mjs";
+import {listingFacts,extractSkuSales} from "../src/profile_mcp.mjs";
+const now=new Date("2026-12-19T08:00:00Z");
+const base={now,sales7:140,sales30:600};
+const health=(stock,extra={})=>computeInventoryHealth({...base,stock,...extra});
+test("inventory reflects risk and replenishment rather than absolute stock quantity",()=>{
+ assert.equal(health(0).label,"已断货");
+ assert.equal(health(100).label,"面临断货风险");
+ assert.equal(health(201).label,"建议核对补货");
+ assert.equal(health(201).cover,10.05);
+ assert.equal(health(800).label,"覆盖正常（初步）");
+ assert.equal(health(1800).label,"库存冗余风险");
+ assert.equal(health(100,{sales7:null,sales30:null}).label,"待判断");
+ assert.equal(health(100,{sales7:0,sales30:0}).label,"积压风险");
+ assert.equal(health(null).label,"待判断");
+ assert.equal(health(201,{sales7:210}).avg,30);
+});
+test("actual replenishment lead, safety, timely shipment and dedup govern decision",()=>{
+ const params={lead_production_days:5,lead_prep_days:2,lead_transit_days:5,lead_receiving_days:2,buffer_days:1,safety_qty:50,safety_mode:"fixed"};
+ const batch={status:"shipped",remaining_qty:400,expected_sellable_date:"2026-12-22",shipment_id:"s1"};
+ assert.equal(health(201,{params}).label,"面临断货");
+ assert.equal(health(330,{params}).label,"需要补货");
+ assert.equal(health(201,{params,batches:[batch]}).label,"库存正常（预测）");
+ for(const x of [{status:"planned"},{counted_in_snapshot:1},{expected_sellable_date:"2026-12-18"},{expected_sellable_date:"2027-01-10"}])assert.equal(health(201,{params,batches:[{...batch,...x}]}).label,"面临断货");
+ assert.equal(health(201,{params,batches:[batch,{...batch}]}).label,"面临断货");
+ assert.equal(health(201,{params,batches:[batch],supplyRead:false}).label,"建议核对补货");
+});
+test("Listing exact normalized values and stale snapshots never become fresh evidence",()=>{
+ const at=now.getTime()/1000;
+ const f=listingFacts({afn_fulfillable_quantity:201,seven_volume:"140",thirty_volume:600,afn_inbound_shipped_quantity:0,afn_inbound_receiving_quantity:5});
+ assert.equal(f.sales7,140);assert.equal(f.sales30,600);
+ assert.equal(inventoryInputs({live:f,checkedAt:at,now}).inbound,5);
+ const stale=inventoryInputs({live:f,checkedAt:at-90000,now});assert.equal(stale.stock,null);assert.equal(stale.sales30,null);
+ const got=inventoryInputs({live:{fba_available:200},checkedAt:at,snapshot:{listing:{...f,sales30_window:{end:"2026-12-18"}},listing_at:at-100},now});
+ assert.equal(got.stock,200);assert.equal(got.sales30,600);
+ assert.equal(inventoryInputs({live:{fba_available:0,sales7:0},checkedAt:at,now}).stock,0);
+ const scope={storeId:"7",asin:"B000000001",sku:"SKU-1",marketplaceId:"US"},row={sid:"7",asin:scope.asin,msku:scope.sku,volume:0},w={start:"2026-11-19",end:"2026-12-18"};
+ const pack=r=>({data:{list:[r],total:1}});
+ assert.equal(extractSkuSales(pack(row),scope,w),0);
+ assert.equal(extractSkuSales(pack({...row,msku:"SKU-2"}),scope,w),null);
+ assert.equal(extractSkuSales(pack({...row,msku:undefined}),scope,w),null);
+});
+test("tile emphasizes operational decision, update stays on overview",()=>{
+ const html=inventoryHealthCard({health:health(201),href:p=>p});
+ assert.match(html,/id="eo-inventory"/);assert.match(html,/建议核对补货/);assert.match(html,/10\.05 天/);assert.match(html,/预计可售天数/);
+ assert.match(html,/update_child_inventory/);assert.match(html,/action="\/products\/overview"/);assert.match(html,/查看判断依据/);
+});

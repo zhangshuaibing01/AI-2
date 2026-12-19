@@ -18,6 +18,7 @@ const modules = [
   "p02_evidence_overview.mjs",
   "p02_market_annual.mjs",
   "p02_keyword_ranks.mjs",
+  "p02_inventory_health.mjs",
   "ai_capabilities.mjs",
   "k00.mjs",
   "plans.mjs",

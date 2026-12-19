@@ -69,3 +69,14 @@ test('Listing-only manual update does not request fees and keeps existing fee da
  assert.deepEqual(after.fees,before.fees);assert.equal(after.fees_at,before.fees_at);
  sql.close();
 });
+test('Inventory-only refresh falls back to exact SKU quantities, skips fee calculation and preserves explicit zero',async()=>{
+ const {db,sql}=fixture(),calls=[];
+ const open=async()=>({call:async(name,a)=>{calls.push([name,a]);if(a.toolId==='erp_listing')return pack(row);if(name==='search')return detail;
+ return pack({...feeRow,volume:a.params.start_date==='2026-11-18'?600:0});}});
+ const r=await refreshMcpProfile({db,owner:1,scope,master:'x',open,credentials,now:new Date('2026-12-18T12:00:00Z'),listingOnly:true,inventoryOnly:true});
+ assert.equal(r.status,'success');assert.equal(r.snapshot.listing.sales30,600);assert.equal(r.snapshot.listing.sales7,0);
+ assert.deepEqual(r.snapshot.listing.sales30_window,window);
+ assert.equal(calls.length,4);assert.equal(calls[2][1].params.query_order_profit,false);assert.equal(calls[2][1].params.summary_field,'msku');
+ assert.equal(r.snapshot.fees_at,undefined);
+ sql.close();
+});
