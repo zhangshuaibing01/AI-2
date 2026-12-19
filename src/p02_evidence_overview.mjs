@@ -475,6 +475,76 @@ const overviewCSS=`<style>
 @container(max-width:690px){.eo-page .eo-own>.eo-grid{grid-template-columns:minmax(0,1fr)}.eo-page .eo-own>.eo-grid>.eo-tile{grid-column:1/-1}.eo-page .eo-flow-groups{grid-template-columns:repeat(2,minmax(0,1fr))}.eo-page .eo-flow-section:last-child{grid-column:1/-1}}
 @container(max-width:570px){.eo-page{gap:18px}.eo-page .eo-panel-head{padding:13px 14px}.eo-page .eo-panel-head h2{font-size:19px}.eo-page .eo-grid,.eo-page .eo-own>.eo-grid{gap:12px}.eo-page .eo-tile,.eo-page .eo-series.eo-group{padding:13px!important}.eo-page .eo-market .eo-market-result,.eo-page .eo-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.eo-page .eo-kpis>.eo-tile{padding:11px!important}.eo-page .eo-kpis .eo-value{font-size:21px}.eo-page .eo-flow-groups,.eo-page .eo-ad-campaign-grid{grid-template-columns:minmax(0,1fr)}.eo-page .eo-flow-section:last-child{grid-column:auto}.eo-page .eo-review-metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr))}.eo-page .eo-jump{position:static}.eo-page [id^="eo-"]{scroll-margin-top:12px}}
 @container(max-width:350px){.eo-page .eo-kpis,.eo-page .eo-market .eo-market-result{grid-template-columns:minmax(0,1fr)}}
+/* Disclosure headers summarize the existing report without duplicating controls. */
+.eo-page.eo-compact{gap:16px;--eo-line:#dde5eb}
+.eo-compact .eo-panel-head{padding:2px 0;margin:3px 0 14px;background:none;border:0;box-shadow:none}
+.eo-compact .eo-panel-head>div:first-child{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 16px}
+.eo-compact .eo-panel-head h2{font-size:19px;letter-spacing:0}
+.eo-compact .eo-panel-head p{margin:0}
+.eo-compact .eo-market-head{margin-bottom:9px}
+.eo-compact .eo-market .eo-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.eo-compact .eo-market .eo-market-tile:last-child{grid-column:auto}
+.eo-compact .eo-market .eo-grid>.eo-expanded,.eo-compact .eo-market .eo-grid>.eo-expanded:last-child{grid-column:1/-1}
+.eo-compact .eo-market.eo-group{margin-bottom:10px}
+.eo-compact .eo-market .eo-market-result{grid-template-columns:repeat(4,minmax(0,1fr))}
+.eo-compact .eo-own>.eo-grid{gap:10px 16px}
+.eo-compact .eo-own>.eo-grid>.eo-fold{grid-column:1/-1}
+.eo-compact .eo-own>.eo-grid>.eo-fold,.eo-compact .eo-market .eo-fold,.eo-compact .eo-structure.eo-fold{padding:0!important;min-width:0;background:#fff;box-shadow:0 1px 3px #14355404;border-radius:11px}
+.eo-compact .eo-fold:has(>.eo-fold-toggle:hover){border-color:#a6c4d6}
+.eo-compact .eo-fold>.eo-fold-toggle{width:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.45fr) auto;align-items:center;gap:14px;text-align:left;cursor:pointer;border:0!important;box-shadow:none!important;background:transparent!important;padding:14px 18px!important;border-radius:10px;color:#18324b!important;font:inherit;white-space:normal}
+.eo-compact .eo-fold>.eo-fold-toggle:hover{background:#f6fafc!important}
+.eo-compact .eo-fold-info{display:grid;gap:4px;line-height:1.45;min-width:0}
+.eo-compact .eo-fold-name{font-size:15px;font-weight:680}
+.eo-compact .eo-fold-info small{font-size:11px;color:#596f83;font-weight:400;overflow-wrap:anywhere}
+.eo-compact .eo-fold-metrics,.eo-compact .eo-fold-item{display:flex;align-items:baseline;flex-wrap:wrap;justify-content:flex-end;gap:4px 14px;font-size:12px;color:#61778a;font-weight:400}
+.eo-compact .eo-fold-item{gap:5px}
+.eo-compact .eo-fold-metrics b{font-size:15px;font-weight:680;color:#174b68;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.eo-compact .eo-fold-metrics b.attention{color:#a15617}
+.eo-compact .eo-fold-action{font-size:12px;font-weight:550;display:flex;align-items:center;gap:8px;color:#356782;white-space:nowrap;padding-left:14px;border-left:1px solid #dce6ed}
+.eo-compact .eo-fold-action:after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
+.eo-compact .eo-expanded>.eo-fold-toggle .eo-fold-action:after{transform:translateY(2px) rotate(225deg)}
+.eo-compact .eo-fold-body{min-width:0;padding:0 18px 16px;border-top:1px solid #e6edf2}
+.eo-compact .eo-fold-body[hidden]{display:none!important}
+.eo-compact .eo-fold-body>:is(.eo-tile-head,.eo-structure-head){justify-content:flex-end;border:none;padding:0;margin:10px 0 0}
+.eo-compact .eo-fold-body>:is(.eo-tile-head,.eo-structure-head)>:is(h3,h4){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.eo-compact .eo-market .eo-fold:not(.eo-expanded)>.eo-fold-toggle{grid-template-columns:1fr auto;gap:8px;padding:14px!important;align-items:start}
+.eo-compact .eo-market .eo-fold:not(.eo-expanded) .eo-fold-info{display:contents}
+.eo-compact .eo-market .eo-fold:not(.eo-expanded) .eo-fold-info small{grid-column:1/-1;grid-row:3}
+.eo-compact .eo-market .eo-fold:not(.eo-expanded) .eo-fold-metrics{grid-column:1/-1;grid-row:2;justify-content:flex-start}
+.eo-compact .eo-market .eo-fold:not(.eo-expanded) .eo-fold-metrics b{font-size:21px}
+.eo-compact .eo-market .eo-fold:not(.eo-expanded) .eo-fold-action{border:0;padding:0;align-self:center}
+.eo-compact .eo-data-time[data-compact]{display:flex;flex-wrap:wrap;gap:4px 10px;background:transparent;padding:0;border:0;align-items:baseline}
+.eo-compact .eo-data-time[data-compact]>div:first-child>span{display:none}
+.eo-compact .eo-data-time[data-compact]>div:first-child strong{color:#546e83;font-weight:500}
+.eo-compact .eo-time-more{border:none!important;background:none!important;margin:0!important;padding:0!important;font-size:11px}
+.eo-compact .eo-time-more summary{color:#34678b;cursor:pointer}
+.eo-compact .eo-time-more[open]{width:100%}
+.eo-compact .eo-time-more div{display:flex;flex-wrap:wrap;gap:2px 6px;margin:3px 0}
+.eo-compact .eo-kpis .eo-tile>p{margin-top:3px}
+.eo-compact .eo-kpis .eo-tile .eo-data-time{margin:0;padding:0;border:none}
+.eo-compact .eo-kpis .eo-tile{box-shadow:none;background:transparent;border:0;border-radius:0;padding:4px 14px!important;border-left:1px solid #e3ebf0}
+.eo-compact .eo-kpis .eo-tile:first-child{border:0;padding-left:0!important}
+.eo-compact .eo-kpis{gap:12px 0;border-top:1px solid #e6edf1;padding-top:14px}
+.eo-compact .eo-series.eo-group{margin:12px 0 16px}
+.eo-compact .eo-group+.eo-own{margin-top:16px}
+.eo-compact .eo-series-tools{padding-top:0}
+.eo-compact .eo-series-choices button[aria-current="page"]{background:#215b84!important;color:white!important;border-color:#215b84!important}
+.eo-compact .eo-jump{gap:2px;padding:4px 6px;top:6px}
+.eo-compact .eo-jump a{padding:7px 9px}
+.eo-compact .eo-jump a:hover{background:#eaf3f9}
+@container(max-width:1020px){.eo-compact .eo-kpis .eo-tile:nth-child(3){border:0;padding-left:0!important}}
+@container(max-width:700px){.eo-compact .eo-market .eo-grid{grid-template-columns:minmax(0,1fr)}.eo-compact .eo-market .eo-market-result{grid-template-columns:repeat(2,minmax(0,1fr))}.eo-compact .eo-fold>.eo-fold-toggle{grid-template-columns:minmax(0,1fr) auto;gap:7px;padding:12px 14px!important}.eo-compact .eo-fold-metrics{grid-row:2;grid-column:1/-1;justify-content:flex-start}.eo-compact .eo-fold-body{padding:0 12px 12px}.eo-compact .eo-fold-action{grid-column:2;grid-row:1}.eo-compact .eo-kpis .eo-tile{padding:4px 8px!important}}
+@container(max-width:350px){.eo-compact .eo-kpis .eo-tile{border:none;padding:4px 0!important}}
+@container(min-width:760px){
+ .eo-compact .eo-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+ .eo-compact .eo-kpis .eo-tile:nth-child(3){border-left:1px solid #e3ebf0;padding-left:14px!important}
+ .eo-compact .eo-kpis .eo-tile .eo-value:not(.missing){font-size:clamp(18px,2.35cqi,26px)}
+ .eo-compact .eo-kpis .eo-data-time[data-compact]{align-content:start}
+}
+.eo-compact .eo-market .eo-grid>.eo-fold:not(.eo-expanded){align-self:stretch}
+.eo-compact .eo-fold-body>.eo-tile-head:has(a){padding-top:2px}
+.eo-compact .eo-structure .eo-fold-body .eo-update{margin-top:12px}
+.eo-compact .eo-time-more[open] p{margin-top:5px}
 </style>`;
 export function renderP02SelectedAnalysisAction(basis,returnTo,mode="product",manualLabel=""){
  const data=mode==="parent"?basis?.parent:basis?.product;
@@ -674,4 +744,91 @@ export async function renderP02EvidenceOverview({db,owner,scope,product,productH
   reviewReputationCard({data:reputation,href,window:range,notice:updateTarget==="reviews"?updateNotice:""}), "eo-own");
  const overviewJump='<nav class="eo-jump" aria-label="经营分析板块导航">'+(hasParent?'<a href="#eo-market">父级市场</a>':'')+'<a href="#eo-series">经营汇总</a><a href="#eo-sales-performance">销量与份额</a><a href="#eo-traffic">流量与排名</a><a href="#eo-conversion">转化与广告</a><a href="#eo-keyword-analysis">关键词分析</a><a href="#eo-inventory">库存与口碑</a></nav>';
  return overviewCSS+'<div class="eo-page">'+(!updateTarget?notice:"")+overviewJump+parentPanel+'<section class="eo-panel eo-child-panel" id="eo-child">'+panelHead(hasParent?"当前子ASIN分析":"当前ASIN分析","ASIN "+product.asin+" · "+dateNote(basis.product)+(role?" · 定位："+role:""))+(updateTarget==="child"?notice:"")+refreshStatus(basis.product)+(!hasParent?marketCards:"")+summary+own+'</section></div>';
+}
+
+// Progressive enhancement. Leave the server-rendered report fully readable without JS.
+export function initEvidenceFolds(root){
+ const page=root.querySelector(".eo-page");
+ if(!page)return;
+ const child=page.querySelector(".eo-child-panel");
+ const text=(node,s)=>node.querySelector(s)?.textContent.trim()||"";
+ const el=(tag,cls,label)=>{const node=document.createElement(tag);node.className=cls;if(label)node.textContent=label;return node};
+ const previews={
+  "eo-traffic":[["流量分",".eo-flow-score"],["",".eo-flow-tag"]],
+  "eo-keyword-ranks":[["自然位",".eo-rank-count>div:first-child strong"],["SP 广告位",".eo-rank-count>div:last-child strong"]],
+  "eo-conversion":[["商品",".eo-cvr-grid .eo-cvr-metric:first-child strong"],["广告",".eo-cvr-grid .eo-cvr-metric:nth-child(2) strong"]],
+  "eo-ad-performance":[["",".eo-ad-diagnostics .eo-ad-judgement"],["降竞价候选",".eo-ad-diagnostics .eo-cvr-metric:nth-child(2) strong"],["加预算候选",".eo-ad-diagnostics .eo-cvr-metric:nth-child(3) strong"]],
+  "eo-keyword-analysis":[["",".eo-ad-judgement"],["暂停 / 删除候选",".eo-cvr-metric:first-child strong"],["降低竞价候选",".eo-cvr-metric:nth-child(2) strong"],["否词候选",".eo-cvr-metric:nth-child(3) strong"]],
+  "eo-inventory":[["",".eo-inventory-state"],["预计可售",".eo-inventory-metrics strong"]],
+  "eo-price-competitiveness":[["",".eo-price-main strong"],["",".eo-price-state"]],
+  "eo-review":[["综合得分",".eo-review-metric:nth-child(3) strong"],["",".eo-review-head strong"]]
+ };
+ const state=new Map();
+ function prepare(card){
+  if(card.querySelector(":scope > .eo-fold-toggle"))return;
+  const heading=card.querySelector("h4,h3"),title=heading?.textContent;
+  if(!title)return;
+  const key=card.id||title,button=el("button","eo-fold-toggle"),name=el("span","eo-fold-name",title);
+  button.type="button";
+  const info=el("span","eo-fold-info"),period=text(card,".eo-data-time>div:first-child strong");
+  const metrics=el("span","eo-fold-metrics");
+  const fields=previews[key]||(card.matches(".eo-structure")?[["",":scope > p"]]:[["",".eo-value"]]);
+  for(const [label,selector] of fields){
+   const val=text(card,selector);
+   if(!val)continue;
+   const item=el("span","eo-fold-item");
+   if(label)item.append(el("span","",label));
+   const value=el("b","",val.replace(/^广告活动诊断 · /,""));
+   if(card.querySelector(selector)?.matches(".warning,.danger,.bad"))value.classList.add("attention");
+   item.append(value);metrics.append(item);
+  }
+  if(!metrics.children.length)metrics.append(el("b","","待获取"));
+  info.append(name,el("small","",period));
+  const action=el("span","eo-fold-action");
+  button.append(info,metrics,action);
+  const body=el("div","eo-fold-body");
+  body.id="eo-content-"+(card.id||Array.from(page.querySelectorAll(".eo-tile,.eo-structure")).indexOf(card));
+  button.setAttribute("aria-controls",body.id);
+  body.append(...Array.from(card.childNodes));
+  card.append(button,body);
+  card.classList.add("eo-fold");
+  const set=open=>{
+   state.set(key,open);button.setAttribute("aria-expanded",String(open));
+   action.textContent=open?"收起":"展开";body.hidden=!open;
+   card.classList.toggle("eo-expanded",open);
+   button.setAttribute("aria-label",(open?"收起":"展开")+title);
+  };
+  button.addEventListener("click",()=>set(body.hidden));
+  set(state.get(key)??(!child||!!card.id&&location.hash==="#"+card.id));
+ }
+ function compactTime(block){
+  if(block.dataset.compact||block.children.length<2)return;
+  block.dataset.compact="1";
+  const more=el("details","eo-time-more"),summary=el("summary","","时间明细");
+  more.append(summary,...Array.from(block.children).slice(1));block.append(more);
+  const note=block.closest(".eo-kpis .eo-tile")?.querySelector(":scope > p");
+  if(note&&note.textContent.includes("已核实口径"))more.append(note);
+ }
+ function enhance(){
+  page.querySelectorAll(".eo-market-tile,.eo-structure,.eo-own>.eo-grid>.eo-tile:not(#eo-sales-performance):not(#eo-market-share)").forEach(prepare);
+  page.querySelectorAll(".eo-kpis .eo-data-time,#eo-sales-performance .eo-data-time,#eo-market-share .eo-data-time").forEach(compactTime);
+ }
+ enhance();
+ page.classList.add("eo-compact");
+ function reveal(hash){
+  const card=document.getElementById(hash.slice(1));
+  if(!card||!page.contains(card))return;
+  const button=card.querySelector(':scope > .eo-fold-toggle[aria-expanded="false"]');
+  if(button)button.click();
+  card.scrollIntoView({block:"start"});
+ }
+ window.addEventListener("hashchange",()=>reveal(location.hash));
+ page.querySelector(".eo-jump")?.addEventListener("click",event=>{
+  const a=event.target.closest("a");if(a&&a.hash===location.hash)reveal(a.hash);
+ });
+ if(location.hash.startsWith("#eo-"))reveal(location.hash);
+ const grid=page.querySelector(".eo-own>.eo-grid");
+ if(grid)new MutationObserver(records=>{
+  if(records.some(r=>Array.from(r.addedNodes).some(n=>n.nodeType===1&&n.matches(".eo-tile,.eo-daily-block"))))enhance();
+ }).observe(grid,{childList:true,subtree:true});
 }

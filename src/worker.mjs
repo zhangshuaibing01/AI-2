@@ -8,7 +8,7 @@ import {APIFY_LISTING_PATH,APIFY_ACTIVE} from "./apify_listing.mjs";
 import {saveApifyConfig,startListingBatch,loadListingWorkspace,renderListingWorkspace,LISTING_IMAGE_HOSTS} from "./apify_listing_workspace.mjs";
 import {listingFacts,loadMcpProfile,refreshMcpProfile,renderMcpProfileCard,renderIdentityListingMetrics} from "./profile_mcp.mjs";
 import {loadArchiveCosts,renderArchiveCostSummary,renderArchiveCostPanel,PROFILE_COST_CSS} from "./profile_costs.mjs";
-import {renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod,dailySalesChart,conversionCard,advertisingPerformanceCard} from "./p02_evidence_overview.mjs";
+import {initEvidenceFolds,renderP02EvidenceOverview,loadP02OverviewBasis,renderP02SelectedAnalysisAction,seriesPeriod,dailySalesChart,conversionCard,advertisingPerformanceCard} from "./p02_evidence_overview.mjs";
 import {refreshPriceCompetitiveness} from "./p02_price_competitiveness.mjs";
 import {refreshAnnualMarket,refreshSelfSalesBenchmark} from "./p02_market_annual.mjs";
 import {refreshKeywordRanks} from "./p02_keyword_ranks.mjs";
@@ -3021,6 +3021,7 @@ async function productWorkspace(request,stmt,owner,master,url,view,navCollapsed,
   (function(){
     var root=document.querySelector("[data-product-workspace]");
     (${initParentKeywordSelection.toString()})(root);
+    ${activeTab==="overview"?"("+initEvidenceFolds.toString()+")(root);":""}
     var updating=false;
     setInterval(async function(){
       var node=document.getElementById("p02-manual");
