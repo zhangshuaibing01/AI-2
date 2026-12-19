@@ -1,3 +1,4 @@
+import {historyLink,renderBusinessHistory,deleteBusinessHistory} from "./mcp_history.mjs";
 import {catalogHash,loadCatalogSnapshot} from "./mcp_catalog_store.mjs";
 import {loadKeywordAnalysis,refreshKeywordAnalysis,keywordReference,keywordAnalysisCard} from "./p02_keyword_analysis.mjs";
 import {loadPeriodTraffic,refreshPeriodTraffic} from "./p02_period_traffic.mjs";
@@ -3475,6 +3476,8 @@ async function connectModel(request,stmt,owner,master) {
 }
 
 async function renderIntegrationRoute(request, url, stmt, owner, master, db, error = "", oneTimeToken = "", notice = "", status = 200) {
+  if(url.pathname==="/integrations/history"&&url.searchParams.get("business_history")==="1")
+    return reply(application(views.get(url.pathname),await renderBusinessHistory(db,owner,url),isNavCollapsed(request),url.pathname));
   let catalogError = "";
   try {
     if (db) {
@@ -3505,7 +3508,7 @@ async function renderIntegrationRoute(request, url, stmt, owner, master, db, err
     const url=new URL(location.href);url.searchParams.set('p12_msg','批量完成：成功 '+success+'，失败 '+failed+(errors.length?'；'+errors.slice(0,3).join('；'):''));location.href=url.href;
   });
   </script>`:"";
-  const response=reply(application(view, `${alert}${noticeBanner}${tokenBanner}${pageData.sections}${pageData.overlays}${script}`, isNavCollapsed(request), url.pathname),status);
+  const response=reply(application(view, `${alert}${noticeBanner}${tokenBanner}${url.pathname==="/integrations/history"?historyLink:""}${pageData.sections}${pageData.overlays}${script}`, isNavCollapsed(request), url.pathname),status);
   if(script)response.headers.set("Content-Security-Policy",response.headers.get("Content-Security-Policy")+"; script-src 'nonce-"+nonce+"'; connect-src 'self'");
   return response;
 }
@@ -3751,6 +3754,12 @@ async function handle(request, db, master, browser, searchKey="", ctx) {
     }
     if (request.method==="POST" && path==="/ai/connections") return connectModel(request,stmt,session.admin_id,master);
     if (get && ["/ai","/ai/connections"].includes(path)) return modelPage(stmt,session.admin_id,"",{},200,navCollapsed,path);
+    if(request.method==="POST"&&path==="/integrations/history"&&url.searchParams.get("business_history")==="1"){
+      if(request.headers.get("Origin")!==url.origin)return reply("请求来源无效",403);
+      if(!(request.headers.get("content-type")||"").startsWith("application/x-www-form-urlencoded"))return reply("表单格式无效",415);
+      if(!await deleteBusinessHistory(db,session.admin_id,new URLSearchParams(await request.text())))return reply("需明确确认删除",400);
+      return redirect("/integrations/history?business_history=1");
+    }
     if (request.method==="POST" && integrationPaths.includes(path)) return handleIntegrationPost(request, stmt, session.admin_id, master, url, db);
     if (get && path.startsWith("/integrations") && views.has(path)) return renderIntegrationRoute(request, url, stmt, session.admin_id, master, db);
     if (request.method==="POST" && path==="/workspace/scope") return saveWorkspaceScope(request,stmt,session.admin_id,master,url);

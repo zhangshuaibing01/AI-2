@@ -3,6 +3,7 @@ await mkdir("dist", { recursive: true });
 const modules = [
   "worker.mjs",
   "mcp_catalog_store.mjs",
+  "mcp_history.mjs",
   "profile_costs.mjs",
   "profile_mcp.mjs",
   "p02_diagnosis.mjs",

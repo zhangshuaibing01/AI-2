@@ -13,6 +13,7 @@ const metadata = {
 const modules = [
   "worker.mjs",
   "mcp_catalog_store.mjs",
+  "mcp_history.mjs",
   "profile_costs.mjs",
   "profile_mcp.mjs",
   "p02_diagnosis.mjs",
@@ -190,10 +191,26 @@ if(!periodTrafficMigration.ok||!(await periodTrafficMigration.json()).success)th
 const keywordAnalysisSql=await readFile("migrations/0047_p02_keyword_analysis.sql","utf8");
 const keywordAnalysisMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:keywordAnalysisSql})});
 if(!keywordAnalysisMigration.ok||!(await keywordAnalysisMigration.json()).success)throw Error("P02 keyword analysis migration failed");
-const persistenceSql=await readFile("migrations/0048_mcp_persistence.sql","utf8");
-const persistenceMigration=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql:persistenceSql})});
-if(!persistenceMigration.ok||!(await persistenceMigration.json()).success)throw Error("MCP persistence migration failed");
-console.log("MCP catalog persistence schema verified");
+async function historyMigration(sql){
+ const r=await fetch(sifD1Url,{method:"POST",headers:sifHeaders,body:JSON.stringify({sql})});
+ const j=await r.json();
+ if(!r.ok||!j.success)throw Error("MCP permanent history migration failed: "+JSON.stringify(j.errors||[]));
+ return j;
+}
+const historyCheck=await historyMigration("SELECT name FROM sqlite_master WHERE type='table' AND name='mcp_permanent_history'");
+if(!historyCheck.result[0].results.length)await historyMigration(await readFile("migrations/0048_mcp_persistence.sql","utf8"));
+const permanentSql=await readFile("migrations/0049_mcp_permanent_history.sql","utf8");
+const historyReady=await historyMigration("SELECT name FROM sqlite_master WHERE type='table' AND name='mcp_history_migrations'");
+let done=false;
+if(historyReady.result[0].results.length){
+ const marker=await historyMigration("SELECT name FROM mcp_history_migrations WHERE name='0049_complete'");
+ done=marker.result[0].results.length>0;
+}
+if(!done){
+ for(const batch of permanentSql.split("-- AI2_BATCH"))if(batch.trim())await historyMigration(batch);
+ await historyMigration("INSERT OR IGNORE INTO mcp_history_migrations(name) VALUES('0049_complete')");
+}
+console.log("MCP permanent business history schema verified");
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 for (const file of modules) {
