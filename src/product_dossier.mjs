@@ -48,7 +48,8 @@ const css=`<style>
 const categories=[['catalog','资料与同步记录'],['lists','竞品与关键词档案'],['reports','分析报告'],['operations','运营与任务记录'],['data','业务数据历史'],['actions','操作日志']]
 const parent=p=>p.parent_asin||p.asin
 const info=(sql,args)=>({sql,args})
-const join=(...parts)=>info(parts.map(x=>x.sql).join(' UNION ALL '),parts.flatMap(x=>x.args))
+// D1 limits compound SELECT terms; nest the union to stay within that limit.
+const join=(...parts)=>parts.length<=4?info(parts.map(x=>x.sql).join(' UNION ALL '),parts.flatMap(x=>x.args)):join(...Array.from({length:Math.ceil(parts.length/4)},(_,i)=>{const group=join(...parts.slice(i*4,i*4+4));return info('SELECT * FROM ('+group.sql+')',group.args)}))
 function sources(owner,p){
  const scope=[owner,p.connection_id,p.customer_id,p.store_id,p.marketplace_id,p.asin]
  const parentScope=[owner,p.connection_name,p.customer_id,p.store_id,p.marketplace_id,p.asin,parent(p)]
