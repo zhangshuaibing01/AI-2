@@ -220,7 +220,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
  if(b.action==="operating_context"){
   const conn=await get(db,"SELECT source_type,subtype FROM ic_connections WHERE owner_id=? AND id=?",OWNER,a.connection_id);
   const amazon=conn?.source_type==="amazon_api"&&conn.subtype==="sp_api";
-  return reply({ok:true,asin:a.asin,parent:a.parent_asin,sku:scope.sku,...await context(db,OWNER,a,scope.sku),primary_source:conn?.source_type||null,diagnosis_template:diagnosisInstructions+(amazon?'\n亚马逊API商品：优先以本店SP-API daily_sales 获取SKU逐日订单、件数、销售额、客单价；同操作 targets:["monthly"] 请求最近12完整月的真实月度销量及销售额（可至730天）。用 profile 获取Listing及报价、inventory获取FBA数量。销售统计使用美国太平洋时间和USD，不能把SKU销量当父体销量；对兄弟SKU分别读取后计算贡献，禁止跨商品引用证据冒充本SKU。SIF仍用于竞品、搜索及流量分。conversion 请求亚马逊 SKU 级销售流量报表（会话、浏览量、购物车、件数转化），ad_campaigns 请求 SP 商品广告日明细。每次最多31天，报表异步生成时通过相同 request_id 调用 refresh_status，至少间隔30秒，禁止重复创建；近7日广告有归因回补。实际采购费用、广告状态/搜索词、SB/SD若缺少，明确缺口；不能拿SIF流量分代替会话。':''),
+  return reply({ok:true,asin:a.asin,parent:a.parent_asin,sku:scope.sku,...await context(db,OWNER,a,scope.sku),primary_source:conn?.source_type||null,diagnosis_template:diagnosisInstructions+(amazon?'\n亚马逊API商品：优先以本店SP-API daily_sales 获取SKU逐日订单、件数、销售额、客单价；同操作 targets:["monthly"] 请求最近12完整月的真实月度销量及销售额（可至730天）。用 profile 获取Listing及报价、inventory获取FBA数量。销售统计使用美国太平洋时间和USD，不能把SKU销量当父体销量；对同店同父体已准入兄弟SKU分别读取后计算贡献；其Amazon销量证据可注明兄弟归属后关联到父体分析，禁止混为目标SKU销量或跨店引用。SIF仍用于竞品、搜索及流量分。conversion 请求亚马逊 SKU 级销售流量报表（会话、浏览量、购物车、件数转化），ad_campaigns 请求 SP 商品广告日明细。每次最多31天，报表异步生成时通过相同 request_id 调用 refresh_status，至少间隔30秒，禁止重复创建；近7日广告有归因回补。实际采购费用、广告状态/搜索词、SB/SD若缺少，明确缺口；不能拿SIF流量分代替会话。':''),
   last_complete_business_day:deps.perfWindows?.()[0]?.end||null});
  }
  if(b.action==="sif_live")return liveSif(db,env,deps,a,scope,b);
@@ -272,8 +272,19 @@ export async function handleChatgptBridge(request,env,ctx,deps){
   if(!requestId(b.request_id)||!date(b.start)||!date(b.end)||b.start>b.end||!Array.isArray(b.evidence_ids)||!b.evidence_ids.length||b.evidence_ids.length>60||b.evidence_ids.some(x=>!Number.isSafeInteger(x)||x<1)||new Set(b.evidence_ids).size!==b.evidence_ids.length)return reply({ok:false,error:"分析范围或证据ID无效"},400);
   const report=cleanReport(b.report);if(!report)return reply({ok:false,error:"请提交三问结论"},400);
   const rows=await all(db,"SELECT id,source,dataset,scope_json,period_start,period_end FROM mcp_permanent_history WHERE owner_id=? AND id IN (SELECT value FROM json_each(?))",OWNER,JSON.stringify(b.evidence_ids));
-  if(rows.length!==b.evidence_ids.length||rows.some(r=>!historyMatches(r,a,scope)))return reply({ok:false,error:"证据不属于当前授权范围"},403);
-  const validation=diagnosisQuality(report,b.end,rows);
+  if(rows.length!==b.evidence_ids.length)return reply({ok:false,error:"证据不存在"},403);
+  // The parent diagnosis may reference independently read, still-authorized
+  // sibling SKU order metrics. Never relax the evidence_detail access check,
+  // and never accept another store, seller, connection, parent or generation.
+  const ownRows=[];
+  for(const r of rows){
+   if(historyMatches(r,a,scope)){ownRows.push(r);continue}
+   const s=parse(r.scope_json,null);
+   if(r.dataset!=="amazon_order_metrics"||r.source!=="mixed"||!a.parent_asin||!s||s.connection_id!==a.connection_id||String(s.customer_id)!==String(a.customer_id)||String(s.store_id)!==String(a.store_id)||s.marketplace_id!==scope.marketplaceId||s.admission_id===a.id)return reply({ok:false,error:"证据不属于当前商品或已核实父体范围"},403);
+   const other=await admission(db,deps,s.admission_id,s.sku);
+   if(!other||!historyMatches(r,other.a,other.scope)||other.a.parent_asin!==a.parent_asin||other.a.connection_id!==a.connection_id||other.a.store_id!==a.store_id||other.a.customer_id!==a.customer_id||other.a.asin!==s.asin)return reply({ok:false,error:"兄弟SKU证据归属或准入状态未核实"},403);
+  }
+  const validation=diagnosisQuality(report,b.end,ownRows);
   if(validation.errors.length)return reply({ok:false,error:"V1.0 报告结构未通过校验，请按原证据修正后重试",details:validation.errors,expected_months:expectedMonths(b.end),template:diagnosisInstructions},422);
   report.quality=validation.quality;
   if(!same(a,await deps.selectedAdmission(db,OWNER,scope)))return reply({ok:false,error:"授权变化"},403);

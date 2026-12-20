@@ -55,3 +55,22 @@ test('V1.0 validates fixed titles, actual calendar months, six fields and qualit
  r.monthly[0].month='2026-12';assert.ok(diagnosisQuality(r,end,[]).errors.some(e=>e.includes('monthly')));
  assert.equal(expectedMonths('2026-12-31').at(-1),'2026-12');
 });
+
+test('same verified parent sibling sales may be linked only in report saving',async()=>{
+ const d=new DatabaseSync(':memory:'),schema=readFileSync('schema.sql','utf8');
+ d.exec(schema.match(/CREATE TABLE chatgpt_analysis_reports[^;]+;/)[0]+schema.match(/CREATE TABLE mcp_permanent_history[^;]+;/)[0]);
+ d.exec("CREATE TABLE ic_product_admissions(id,owner_id,generation,external_accessible,identity_verified,ops_enabled,asin,customer_id,store_id,connection_id,connection_name,parent_asin)");
+ const sibling={...a,id:'b',asin:'B012345680'},other={...a,id:'c2',asin:'B012345681',parent_asin:'B012345682'};
+ for(const x of [a,sibling,other])d.prepare("INSERT INTO ic_product_admissions VALUES(?,1,2,1,1,1,?,?,?,?,?,?)").run(x.id,x.asin,x.customer_id,x.store_id,x.connection_id,x.connection_name,x.parent_asin);
+ const add=(x,sku)=>d.prepare("INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,scope_json,payload_json) VALUES(1,'mixed','amazon_order_metrics',?,1,?,'{}')").run(x.id,JSON.stringify({customer_id:x.customer_id,store_id:x.store_id,connection_id:x.connection_id,marketplace_id:'ATVPDKIKX0DER',admission_id:x.id,generation:2,asin:x.asin,sku})).lastInsertRowid;
+ const own=add(a,'sku'),sameFamily=add(sibling,'sku-b'),bad=add(other,'sku-c');
+ const db={prepare(sql){return {bind(...args){return {first:()=>d.prepare(sql).get(...args),run:()=>({meta:d.prepare(sql).run(...args)}),all:()=>({results:d.prepare(sql).all(...args)})}}}}}
+ const secret=crypto.randomUUID(),env={DB:db,MCP_GATEWAY_SECRET:secret},deps={selectedAdmission:async(db,owner,s)=>[a,sibling,other].find(x=>x.asin===s.asin)};
+ const send=async(body)=>await handleChatgptBridge(new Request(endpoint,{method:'POST',headers:{"X-AI2-Gateway-Secret":secret},body:JSON.stringify({admission_id:a.id,sku:'sku',...body})}),env,null,deps);
+ const report=fixtureReport('2026-12-19',{stage:'fixture',state:'fixture',next:'fixture'});
+ const saved=await send({action:'save_analysis',request_id:'family_test_01',start:'2026-11-20',end:'2026-12-19',report,evidence_ids:[own,sameFamily]});
+ assert.equal(saved.status,200);
+ const failed=await send({action:'save_analysis',request_id:'family_test_02',start:'2026-11-20',end:'2026-12-19',report,evidence_ids:[own,bad]});assert.equal(failed.status,403);
+ assert.equal((await send({action:'evidence_detail',id:sameFamily})).status,403);
+ d.close();
+});
