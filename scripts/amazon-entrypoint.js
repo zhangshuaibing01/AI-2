@@ -22,6 +22,7 @@ export class Ai2Amazon extends WorkerEntrypoint {
     if(path==='/listings-us')return this.catalog(request);
     if(path==='/catalog-item-us')return this.catalogItem(request);
     if(path==='/operating-us')return this.operating(request);
+    if(path==='/operating-report-us')return this.operatingReport(request);
     if(path!=='/verify-us')return new Response(null,{status:404});
     const check = async ads => {
       const e=this.env;
@@ -104,6 +105,84 @@ export class Ai2Amazon extends WorkerEntrypoint {
       const complete=Date.parse(rows[0].interval.split('--')[0])===wantedStart&&Date.parse(rows.at(-1).interval.split('--')[1])===wantedEnd&&rows.every((x,i)=>x.units!==null&&x.sales!==null&&(!i||Date.parse(rows[i-1].interval.split('--')[1])===Date.parse(x.interval.split('--')[0])));
       return Response.json({ok:true,...identity,dataset:'amazon_order_metrics',granularity:grain,timezone:'America/Los_Angeles',currency:'USD',period_start:start,period_end:end,complete,rows});
     }catch{return fail('read_failed')}
+  }
+  // Report jobs are asynchronous. The main worker owns the request ID and
+  // stores only the upstream report ID; this worker downloads and filters
+  // reports server-side before returning the admitted ASIN/SKU.
+  async operatingReport(request){
+    const fail=(reason,status=502)=>Response.json({ok:false,reason},{status});
+    try{
+      const {sellerId,sku,asin,kind,start,end,reportId=''}=await request.json();
+      const market='ATVPDKIKX0DER',sp='https://sellingpartnerapi-na.amazon.com',ads='https://advertising-api.amazon.com';
+      const valid=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(Date.parse(d)).toISOString().slice(0,10)===d;
+      const days=valid(start)&&valid(end)?(Date.parse(end)-Date.parse(start))/86400000+1:0;
+      if(!/^[A-Z0-9]{5,40}$/.test(sellerId||'')||typeof sku!=='string'||!sku||sku.length>300||!/^[A-Z0-9]{10}$/.test(asin||'')||!['traffic','ads'].includes(kind)||days<1||days>31||typeof reportId!=='string'||reportId&&!/^[A-Za-z0-9_-]{1,100}$/.test(reportId))return fail('invalid',400);
+      const e=this.env,t=await exchangeLwaToken(e.AMAZON_SP_API_CLIENT_ID,e.AMAZON_SP_API_CLIENT_SECRET,e.AMAZON_LWA_REFRESH_TOKEN,10000);
+      if(!t.ok)return fail('sp_lwa',403);
+      const spHeaders={'x-amz-access-token':t.accessToken,'content-type':'application/json'};
+      const call=(url,headers,method='GET',payload)=>fetch(url,{method,headers,body:payload===undefined?undefined:JSON.stringify(payload),redirect:'manual',signal:AbortSignal.timeout(15000)});
+      const err=r=>r.status===429?'limited':r.status===403||r.status===401?'denied':r.status===404?'missing':r.status===400?'invalid':'upstream';
+      if(!reportId){
+        const l=await call(sp+'/listings/2021-08-01/items/'+encodeURIComponent(sellerId)+'/'+encodeURIComponent(sku)+'?'+new URLSearchParams({marketplaceIds:market,includedData:'summaries'}),spHeaders);
+        if(!l.ok)return fail('listing_'+err(l),l.status);
+        const ld=await l.json();
+        if(ld.sku!==sku||!ld.summaries?.some(x=>x.marketplaceId===market&&x.asin===asin))return fail('identity_mismatch',403);
+      }
+      const scope={asin,sku,marketplaceId:market,period_start:start,period_end:end};
+      const pending=id=>Response.json({ok:true,...scope,pending:true,reportId:String(id)});
+      async function download(url,gzip){
+        const u=new URL(url);if(u.protocol!=='https:'||u.username||u.password||!(/(^|\.)amazonaws\.com$/.test(u.hostname)||/(^|\.)cloudfront\.net$/.test(u.hostname)))throw Error('document_host');
+        const r=await fetch(u,{redirect:'manual',signal:AbortSignal.timeout(25000)});if(!r.ok||!r.body)throw Error('document_http');
+        const rd=(gzip?r.body.pipeThrough(new DecompressionStream('gzip')):r.body).getReader(),decoder=new TextDecoder();let bytes=0,out='';
+        for(;;){const {value,done}=await rd.read();if(done)break;bytes+=value.byteLength;if(bytes>20*1024*1024){await rd.cancel();throw Error('document_too_large')}out+=decoder.decode(value,{stream:true})}
+        return JSON.parse(out+decoder.decode());
+      }
+      const n=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0?v:null;
+      const money=v=>v?.currencyCode==='USD'&&v.amount!==null&&v.amount!==''&&Number.isFinite(Number(v.amount))?Number(v.amount):null;
+      if(kind==='traffic'){
+        const url=sp+'/reports/2021-06-30/reports';
+        if(!reportId){
+          const r=await call(url,spHeaders,'POST',{reportType:'GET_SALES_AND_TRAFFIC_REPORT',marketplaceIds:[market],dataStartTime:start+'T00:00:00Z',dataEndTime:end+'T23:59:59Z',reportOptions:{dateGranularity:'DAY',asinGranularity:'SKU'}});
+          if(!r.ok)return fail('report_'+err(r),r.status);
+          const d=await r.json();return d.reportId?pending(d.reportId):fail('missing_report_id');
+        }
+        const r=await call(url+'/'+encodeURIComponent(reportId),spHeaders);if(!r.ok)return fail('report_'+err(r),r.status);
+        const d=await r.json();
+        if(d.reportType!=='GET_SALES_AND_TRAFFIC_REPORT'||d.reportId!==reportId||!d.marketplaceIds?.includes(market))return fail('report_scope');
+        if(['IN_QUEUE','IN_PROGRESS'].includes(d.processingStatus))return pending(reportId);
+        if(d.processingStatus!=='DONE'||!d.reportDocumentId)return fail('report_'+String(d.processingStatus||'failed').slice(0,30));
+        const dr=await call(sp+'/reports/2021-06-30/documents/'+encodeURIComponent(d.reportDocumentId),spHeaders);if(!dr.ok)return fail('document_'+err(dr),dr.status);
+        const doc=await dr.json(),data=await download(doc.url,doc.compressionAlgorithm==='GZIP'),spec=data.reportSpecification;
+        if(spec?.reportType!=='GET_SALES_AND_TRAFFIC_REPORT'||spec.reportOptions?.asinGranularity!=='SKU'||!spec.marketplaceIds?.includes(market)||String(spec.dataStartTime).slice(0,10)!==start||String(spec.dataEndTime).slice(0,10)!==end)return fail('document_scope');
+        const rows=(data.salesAndTrafficByAsin||[]).filter(x=>x.sku===sku&&x.childAsin===asin);
+        if(rows.length!==1)return fail('no_unique_sku_row');
+        const x=rows[0],sales=x.salesByAsin||{},traffic=x.trafficByAsin||{};
+        return Response.json({ok:true,...scope,source:'amazon_sp_api',dataset:'amazon_sales_traffic',complete:n(traffic.sessions)!==null&&n(sales.unitsOrdered)!==null,grain:'sku_period',parentAsin:x.parentAsin||null,sales:{units:n(sales.unitsOrdered),orderItems:n(sales.totalOrderItems),revenue:money(sales.orderedProductSales),unitsRefunded:n(sales.unitsRefunded),refundRate:n(sales.refundRate)},traffic:{sessions:n(traffic.sessions),pageViews:n(traffic.pageViews),browserSessions:n(traffic.browserSessions),mobileAppSessions:n(traffic.mobileAppSessions),buyBoxPercentage:n(traffic.buyBoxPercentage),unitSessionPercentage:n(traffic.unitSessionPercentage),orderItemSessionPercentage:n(traffic.orderItemSessionPercentage)},note:'SKU区间汇总；salesAndTrafficByDate 是全店数据，未用于本商品。转化百分比保持Amazon原值。'});
+      }
+      // Strict profile/seller match. No selecting the first US profile.
+      const token=await exchangeLwaToken(e.AMAZON_ADS_CLIENT_ID,e.AMAZON_ADS_CLIENT_SECRET,e.AMAZON_ADS_REFRESH_TOKEN,10000);
+      if(!token.ok)return fail('ads_lwa',403);
+      const headers={Authorization:'Bearer '+token.accessToken,'Amazon-Advertising-API-ClientId':e.AMAZON_ADS_CLIENT_ID};
+      const pr=await call(ads+'/v2/profiles',headers);if(!pr.ok)return fail('ads_profile_'+err(pr),pr.status);
+      const profiles=await pr.json(),matched=Array.isArray(profiles)?profiles.filter(p=>p.countryCode==='US'&&p.currencyCode==='USD'&&p.accountInfo?.type==='seller'&&p.accountInfo?.id===sellerId&&(typeof p.profileId==='string'&&/^\d+$/.test(p.profileId)||Number.isSafeInteger(p.profileId))):[];
+      if(matched.length!==1)return fail('ads_profile_not_unique',403);
+      headers['Amazon-Advertising-API-Scope']=String(matched[0].profileId);
+      const url=ads+'/reporting/reports';
+      if(!reportId){
+        const r=await call(url,{...headers,'Content-Type':'application/vnd.createasyncreportrequest.v3+json'},'POST',{name:'AI-2 SKU operating diagnosis',startDate:start,endDate:end,configuration:{adProduct:'SPONSORED_PRODUCTS',groupBy:['advertiser'],columns:['date','campaignId','campaignName','adGroupId','adGroupName','advertisedAsin','advertisedSku','impressions','clicks','cost','purchases7d','sales7d','attributedSalesSameSku7d','unitsSoldSameSku7d'],reportTypeId:'spAdvertisedProduct',timeUnit:'DAILY',format:'GZIP_JSON'}});
+        if(!r.ok)return fail('ads_report_'+err(r),r.status);
+        const d=await r.json();return d.reportId?pending(d.reportId):fail('missing_report_id');
+      }
+      const r=await call(url+'/'+encodeURIComponent(reportId),headers);if(!r.ok)return fail('ads_report_'+err(r),r.status);
+      const d=await r.json();
+      if(d.reportId!==reportId||d.startDate!==start||d.endDate!==end||d.configuration?.reportTypeId!=='spAdvertisedProduct')return fail('ads_report_scope');
+      if(['PENDING','PROCESSING'].includes(d.status))return pending(reportId);
+      if(d.status!=='COMPLETED'||!d.url)return fail('ads_report_'+String(d.status||'failed').slice(0,30));
+      const data=await download(d.url,true);if(!Array.isArray(data))return fail('ads_document_format');
+      const rows=data.filter(x=>x.advertisedAsin===asin&&x.advertisedSku===sku&&valid(x.date)&&x.date>=start&&x.date<=end).map(x=>({date:x.date,campaignId:String(x.campaignId),campaignName:x.campaignName,adGroupId:String(x.adGroupId),adGroupName:x.adGroupName,impressions:n(x.impressions),clicks:n(x.clicks),cost:n(x.cost),purchases7d:n(x.purchases7d),sales7d:n(x.sales7d),salesSameSku7d:n(x.attributedSalesSameSku7d),unitsSameSku7d:n(x.unitsSoldSameSku7d)}));
+      if(!rows.length)return fail('no_scoped_ads_rows');
+      return Response.json({ok:true,...scope,source:'amazon_ads_api',dataset:'amazon_sp_advertised_product',currency:'USD',complete:false,attribution:'7-day click',rows,note:'仅SP广告的目标SKU分组日数据；未取得当前活动/广告组状态及搜索词、SB/SD，不将跨SKU归因销售当本SKU实收，末7天归因可能回补。'});
+    }catch{return fail('report_read_failed')}
   }
   // Private read-only catalog facts, only for an already-admitted US ASIN.
   async catalogItem(request){

@@ -125,23 +125,24 @@ async function amazonRefresh(db,env,deps,a,scope,b){
  const conn=await get(db,"SELECT source_type,subtype,auth_type,address,config_status,auth_status FROM ic_connections WHERE owner_id=? AND id=?",OWNER,a.connection_id);
  if(conn?.source_type!=="amazon_api"||conn.subtype!=="sp_api")return null;
  if(!["daily_sales","inventory","profile","conversion","ad_campaigns"].includes(b.operation))return null;
- if(b.operation==="conversion"||b.operation==="ad_campaigns")return {note:"当前亚马逊原生会话/广告异步报表尚未接入，需使用SP-API销售、库存及SIF证据；不转用其他店铺领星数据。",evidence:[]};
  if(!env.AMAZON||conn.auth_type!=="service_binding"||conn.address!=="amazon-api-integration"||conn.config_status!=="enabled"||conn.auth_status!=="valid")return {note:"SP-API授权或私有服务不可用",evidence:[]};
  const seller=String(a.store_id).match(/^amazon:([A-Z0-9]{5,40}):US$/)?.[1];
  if(!seller||a.customer_id!=="amazon:"+seller||a.marketplace_id!=="ATVPDKIKX0DER")return {note:"Amazon店铺身份未核实",evidence:[]};
- const kind=b.operation==="daily_sales"?"sales":b.operation==="profile"?"listing":"inventory",grain=b.targets?.[0]==="monthly"?"Month":"Day";
- const r=await env.AMAZON.fetch("https://amazon.internal/operating-us",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({sellerId:seller,asin:a.asin,sku:scope.sku,kind,grain,start:b.start,end:b.end})});
+ const kind=b.operation==="daily_sales"?"sales":b.operation==="profile"?"listing":b.operation==="conversion"?"traffic":b.operation==="ad_campaigns"?"ads":"inventory",grain=b.targets?.[0]==="monthly"?"Month":"Day";
+ const report=["traffic","ads"].includes(kind);
+ const r=await env.AMAZON.fetch(report?"https://amazon.internal/operating-report-us":"https://amazon.internal/operating-us",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({sellerId:seller,asin:a.asin,sku:scope.sku,kind,grain,start:b.start,end:b.end,...(b.amazonReportId?{reportId:b.amazonReportId}:{})})});
  const data=await r.json();
  if(!r.ok||!data.ok)return {note:"SP-API "+kind+" 读取失败："+String(data.reason||r.status).slice(0,100),evidence:[]};
  if(data.asin!==a.asin||data.sku!==scope.sku||data.marketplaceId!=="ATVPDKIKX0DER"||!same(a,await deps.selectedAdmission(db,OWNER,scope)))throw Error("amazon_scope");
- const dataset={sales:"amazon_order_metrics",listing:"amazon_listing",inventory:"amazon_inventory"}[kind];
+ if(data.pending&&report&&typeof data.reportId==="string"&&/^[A-Za-z0-9_-]{1,100}$/.test(data.reportId))return {note:"Amazon 异步报表已受理，用同一 request_id 查询 refresh_status；无需重新生成报表。",evidence:[],pending:{id:data.reportId,nextPoll:Math.floor(Date.now()/1000)+30}};
+ const dataset={sales:"amazon_order_metrics",listing:"amazon_listing",inventory:"amazon_inventory",traffic:"amazon_sales_traffic",ads:"amazon_sp_advertised_product"}[kind];
  if(data.dataset!==dataset)throw Error("amazon_dataset");
- const now=Math.floor(Date.now()/1000),period_start=kind==="sales"?b.start:"",period_end=kind==="sales"?b.end:"";
+ const now=Math.floor(Date.now()/1000),period_start=kind==="sales"||report?b.start:"",period_end=kind==="sales"||report?b.end:"";
  const identity={customer_id:a.customer_id,store_id:a.store_id,connection_id:a.connection_id,admission_id:a.id,generation:a.generation,asin:a.asin,sku:scope.sku,marketplace_id:a.marketplace_id};
  // Existing source CHECK allows mixed only for other providers; dataset and
  // payload explicitly identify SP-API. No destructive schema migration.
  const rec=await write(db,"INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,period_start,period_end,scope_json,payload_json) VALUES(?,'mixed',?,?,?,?,?,?,?)",OWNER,dataset,b.request_id,now,period_start,period_end,JSON.stringify(identity),JSON.stringify(data));
- return {note:"SP-API "+kind+" 实时取数成功",complete:data.complete===true,evidence:[{id:Number(rec.meta.last_row_id??rec.meta.lastInsertRowid),source:"mixed",dataset,acquired_at:now,period_start,period_end}],data};
+ return {note:(kind==="ads"?"Amazon Ads API ":"SP-API ")+kind+" 实时取数成功",complete:data.complete===true,evidence:[{id:Number(rec.meta.last_row_id??rec.meta.lastInsertRowid),source:"mixed",dataset,acquired_at:now,period_start,period_end}],data};
 }
 async function perform(db,master,deps,a,scope,b){
  const window={start:b.start,end:b.end},args={admission:a.id,sku:scope.sku,...window};
@@ -195,7 +196,22 @@ export async function handleChatgptBridge(request,env,ctx,deps){
   if(!r)return reply({ok:false,error:"not_found"},404);
   const parsed=parse(r.args_json),a=await admission(db,deps,r.admission_id,parsed.sku);
   if(!a||a.a.generation!==r.generation)return reply({ok:false,error:"authorization_changed"},403);
-  const result=parse(r.result_json);
+  let result=parse(r.result_json);
+  if(r.state==="running"&&result.amazonPending){
+   const now=Math.floor(Date.now()/1000);
+   if(now-r.started_at>86400){await write(db,"UPDATE chatgpt_mcp_requests SET state='failed',completed_at=unixepoch(),result_json=? WHERE owner_id=? AND request_id=? AND state='running'",JSON.stringify({note:"Amazon 报表超过24小时未取回",evidence:[]}),OWNER,r.request_id);return reply({ok:false,state:"failed",result:{note:"Amazon 报表超过24小时未取回"}})}
+   if(now<result.amazonPending.nextPoll)return reply({ok:true,request_id:r.request_id,state:"running",result});
+   const lock=JSON.stringify({...result,amazonPending:{...result.amazonPending,nextPoll:now+60}});
+   const claimed=await write(db,"UPDATE chatgpt_mcp_requests SET result_json=? WHERE owner_id=? AND request_id=? AND state='running' AND result_json=?",lock,OWNER,r.request_id,r.result_json);
+   if(!claimed.meta?.changes)return reply({ok:true,request_id:r.request_id,state:"running",result});
+   let v;
+   try{v=await amazonRefresh(db,env,deps,a.a,a.scope,{...parsed,request_id:r.request_id,amazonReportId:result.amazonPending.id})}catch{v={note:"Amazon 报表读取暂失败，待重试",evidence:[],pending:{id:result.amazonPending.id,nextPoll:now+60}}}
+   if(!v)v={note:"Amazon 连接不再可用",evidence:[]};
+   const state=v.pending?"running":v.evidence?.length?(v.complete?"complete":"partial"):"failed";
+   result={note:v.note,evidence:v.evidence||[],...(v.pending?{amazonPending:v.pending}:{})};
+   await write(db,"UPDATE chatgpt_mcp_requests SET state=?,completed_at=CASE WHEN ?='running' THEN 0 ELSE unixepoch() END,result_json=? WHERE owner_id=? AND request_id=? AND state='running' AND result_json=?",state,state,JSON.stringify(result),OWNER,r.request_id,lock);
+   return reply({ok:state!=="failed",request_id:r.request_id,state,result,evidence:result.evidence});
+  }
   return reply({ok:true,request_id:r.request_id,state:r.state==="running"&&r.started_at<Math.floor(Date.now()/1000)-180?"interrupted":r.state,result,evidence:r.state==="running"?await evidence(db,a.a,a.scope,r.baseline_id,r.operation):result.evidence||[]});
  }
  const resolved=await admission(db,deps,b.admission_id,b.sku);
@@ -204,7 +220,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
  if(b.action==="operating_context"){
   const conn=await get(db,"SELECT source_type,subtype FROM ic_connections WHERE owner_id=? AND id=?",OWNER,a.connection_id);
   const amazon=conn?.source_type==="amazon_api"&&conn.subtype==="sp_api";
-  return reply({ok:true,asin:a.asin,parent:a.parent_asin,sku:scope.sku,...await context(db,OWNER,a,scope.sku),primary_source:conn?.source_type||null,diagnosis_template:diagnosisInstructions+(amazon?'\n亚马逊API商品：优先以本店SP-API daily_sales 获取SKU逐日订单、件数、销售额、客单价；同操作 targets:["monthly"] 请求最近12完整月的真实月度销量及销售额（可至730天）。用 profile 获取Listing及报价、inventory获取FBA数量。销售统计使用美国太平洋时间和USD，不能把SKU销量当父体销量；对兄弟SKU分别读取后计算贡献，禁止跨商品引用证据冒充本SKU。SIF仍用于竞品、搜索及流量分。亚马逊会话和广告报告、实际费用若接口暂缺或授权不足，明确缺口；不能拿SIF流量分代替会话。':''),
+  return reply({ok:true,asin:a.asin,parent:a.parent_asin,sku:scope.sku,...await context(db,OWNER,a,scope.sku),primary_source:conn?.source_type||null,diagnosis_template:diagnosisInstructions+(amazon?'\n亚马逊API商品：优先以本店SP-API daily_sales 获取SKU逐日订单、件数、销售额、客单价；同操作 targets:["monthly"] 请求最近12完整月的真实月度销量及销售额（可至730天）。用 profile 获取Listing及报价、inventory获取FBA数量。销售统计使用美国太平洋时间和USD，不能把SKU销量当父体销量；对兄弟SKU分别读取后计算贡献，禁止跨商品引用证据冒充本SKU。SIF仍用于竞品、搜索及流量分。conversion 请求亚马逊 SKU 级销售流量报表（会话、浏览量、购物车、件数转化），ad_campaigns 请求 SP 商品广告日明细。每次最多31天，报表异步生成时通过相同 request_id 调用 refresh_status，至少间隔30秒，禁止重复创建；近7日广告有归因回补。实际采购费用、广告状态/搜索词、SB/SD若缺少，明确缺口；不能拿SIF流量分代替会话。':''),
   last_complete_business_day:deps.perfWindows?.()[0]?.end||null});
  }
  if(b.action==="sif_live")return liveSif(db,env,deps,a,scope,b);
@@ -238,11 +254,11 @@ export async function handleChatgptBridge(request,env,ctx,deps){
    const count=await get(db,"SELECT count(*) n"+base,OWNER,r.id);
    return reply({ok:true,...meta,complete:parent?.complete===1,window:parse(parent?.window,null),active_campaign_count:count?.n,campaigns:rows.slice(0,limit).map(x=>({...parse(x.item),group_count:x.group_count})),next_offset:rows.length>limit?offset+limit:null,note:"按广告花费降序，仅启用中活动；指定campaign_id可分页读取广告组。共享活动不能归因给单SKU。"});
   }
-  if(r.dataset==="live_sif_demand"&&payload_json===null){
+  if(["live_sif_demand","amazon_sp_advertised_product"].includes(r.dataset)&&payload_json===null){
    const offset=b.offset??0,limit=b.limit??3;
-   if(!Number.isInteger(offset)||offset<0||!Number.isInteger(limit)||limit<1||limit>3)return reply({ok:false,error:"年度关键词证据请按每页1–3词读取"},400);
+   if(!Number.isInteger(offset)||offset<0||!Number.isInteger(limit)||limit<1||limit>3)return reply({ok:false,error:"长证据请按每页1–3行读取"},400);
    const entries=await all(db,"SELECT value FROM mcp_permanent_history h,json_each(h.payload_json,'$.rows') WHERE h.owner_id=? AND h.id=? ORDER BY key LIMIT ? OFFSET ?",OWNER,r.id,limit+1,offset);
-   return reply({ok:true,...meta,rows:entries.slice(0,limit).map(x=>parse(x.value)),next_offset:entries.length>limit?offset+limit:null,note:"年度需求证据按关键词分页，真实业务日期以每个时间点为准。"});
+   return reply({ok:true,...meta,rows:entries.slice(0,limit).map(x=>parse(x.value)),next_offset:entries.length>limit?offset+limit:null,note:"长证据分页，实际业务日期以每条记录为准。"});
   }
   if(payload_json===null)return reply({ok:false,error:"证据超过单次上限，请查看AI-2历史档案",...meta},413);
   return reply({ok:true,...meta,payload:parse(payload_json),date_basis:r.period_start&&r.period_end?"explicit":"relative_or_undated"});
@@ -270,7 +286,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
  }
  if(b.action!=="refresh"||!ops.has(b.operation)||!requestId(b.request_id)||b.confirm_refresh!==true||(["daily_sales","conversion","ad_campaigns","traffic"].includes(b.operation)&&!periodValid(b,deps)))return reply({ok:false,error:"刷新参数无效；须明确确认实时刷新"},400);
  const argsJson=JSON.stringify({operation:b.operation,sku:scope.sku,start:b.start||"",end:b.end||"",targets:b.targets||[]});
- await write(db,"UPDATE chatgpt_mcp_requests SET state='failed',completed_at=unixepoch(),result_json=? WHERE owner_id=? AND state='running' AND started_at<unixepoch()-180",JSON.stringify({note:"上次刷新中断，请查看已保存证据"}),OWNER);
+ await write(db,"UPDATE chatgpt_mcp_requests SET state='failed',completed_at=unixepoch(),result_json=? WHERE owner_id=? AND state='running' AND started_at<unixepoch()-180 AND json_extract(result_json,'$.amazonPending') IS NULL",JSON.stringify({note:"上次刷新中断，请查看已保存证据"}),OWNER);
  const prev=await get(db,"SELECT * FROM chatgpt_mcp_requests WHERE owner_id=? AND request_id=?",OWNER,b.request_id);
  if(prev){if(prev.admission_id!==a.id||prev.generation!==a.generation||prev.args_json!==argsJson)return reply({ok:false,error:"request_id_conflict"},409);const result=parse(prev.result_json);return reply({ok:prev.state!=="failed",request_id:b.request_id,state:prev.state,result,evidence:prev.state==="running"?await evidence(db,a,scope,prev.baseline_id,prev.operation):result.evidence||[]})}
  const baseline=(await get(db,"SELECT COALESCE(MAX(id),0) AS id FROM mcp_permanent_history WHERE owner_id=?",OWNER)).id;
@@ -288,8 +304,8 @@ export async function handleChatgptBridge(request,env,ctx,deps){
    const records=amazon?amazon.evidence:await evidence(db,a,scope,baseline,b.operation);
    // Return persisted evidence IDs instead of unbounded adapter/raw data.
    const note=typeof received?.note==="string"?received.note:received?.data?.note||received?.data?.message||received?.data?.data?.note||received?.data?.params?.pk_notice||"更新调用已结束";
-   state=records.length?(amazon?.complete||b.operation==="daily_sales"&&received.data?.valid===received.data?.total&&received.data?.total>0?"complete":"partial"):"failed";
-   result={note:String(note).slice(0,1200),evidence:records,verification:"只以永久历史证据为准；部分字段仍可能缺失。"};
+   state=amazon?.pending?"running":records.length?(amazon?.complete||b.operation==="daily_sales"&&received.data?.valid===received.data?.total&&received.data?.total>0?"complete":"partial"):"failed";
+   result={note:String(note).slice(0,1200),evidence:records,...(amazon?.pending?{amazonPending:amazon.pending}:{}),verification:"只以永久历史证据为准；部分字段仍可能缺失。"};
   }catch{result={note:"刷新失败或范围不匹配，保留原有数据"}}
   await write(db,"UPDATE chatgpt_mcp_requests SET state=?,completed_at=unixepoch(),result_json=? WHERE owner_id=? AND request_id=? AND state='running'",state,JSON.stringify(result),OWNER,b.request_id);
   return {ok:state!=="failed",request_id:b.request_id,state,result};

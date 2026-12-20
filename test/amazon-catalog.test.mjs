@@ -102,7 +102,7 @@ test('private SP-API listing endpoint reads US summaries and real relationship d
  let calls=0
  const Entry=Function('WorkerEntrypoint','fetch',code)(class{env={AMAZON_SP_API_CLIENT_ID:'id',AMAZON_SP_API_CLIENT_SECRET:'secret',AMAZON_LWA_REFRESH_TOKEN:'refresh'}},async(url,opt)=>{
   assert.equal(opt.redirect,'manual')
-  if(url.endsWith('/token'))return Response.json({access_token:'token'})
+  if(String(url).endsWith('/token'))return Response.json({access_token:'token'})
   assert.equal(opt.headers['x-amz-access-token'],'token')
   if(url.endsWith('marketplaceParticipations'))return Response.json({payload:[{marketplace:{id:market},participation:{isParticipating:true},storeName:'Test US'}]})
   const u=new URL(url);assert.match(u.pathname,/\/items\/SELLERTEST$/);assert.equal(u.searchParams.get('marketplaceIds'),market);assert.equal(u.searchParams.get('includedData'),'summaries,relationships')
@@ -119,7 +119,7 @@ test('private Catalog Items endpoint maps only matching US catalog facts',async(
  const code=readFileSync('scripts/amazon-entrypoint.js','utf8').replace(/^import .*$/m,'').replace(/^export default .*$/m,'').replace('export class','return class')
  let calls=0,wrong=false
  const Entry=Function('WorkerEntrypoint','fetch',code)(class{env={AMAZON_SP_API_CLIENT_ID:'id',AMAZON_SP_API_CLIENT_SECRET:'secret',AMAZON_LWA_REFRESH_TOKEN:'refresh'}},async(url,opt)=>{
-  if(url.endsWith('/token'))return Response.json({access_token:'token'})
+  if(String(url).endsWith('/token'))return Response.json({access_token:'token'})
   calls++;const u=new URL(url);assert.equal(u.pathname,'/catalog/2022-04-01/items/B012345678');assert.equal(u.searchParams.get('marketplaceIds'),market);assert.equal(u.searchParams.get('includedData'),'summaries,images,productTypes,relationships');assert.equal(opt.headers['x-amz-access-token'],'token')
   return Response.json({asin:wrong?'B012345679':'B012345678',summaries:[{marketplaceId:'OTHER',brand:'wrong'},{marketplaceId:market,itemName:'Catalog product',brand:'Brand',size:'Large',browseClassification:{displayName:'Tools'}}],productTypes:[{marketplaceId:market,productType:'TOOL'}],images:[{marketplaceId:market,images:[{variant:'MAIN',link:'https://m.media-amazon.com/images/I/fixture.jpg',width:500}]}],relationships:[{marketplaceId:market,relationships:[{type:'VARIATION',variationTheme:{theme:'SIZE_NAME'}}]}]})
  })
@@ -134,7 +134,7 @@ test('private SP-API operating endpoint confirms identity, queries SKU only and 
  const code=readFileSync('scripts/amazon-entrypoint.js','utf8').replace(/^import .*$/m,'').replace(/^export default .*$/m,'').replace('export class','return class')
  let calls=0,wrong=false
  const Entry=Function('WorkerEntrypoint','fetch',code)(class{env={AMAZON_SP_API_CLIENT_ID:'id',AMAZON_SP_API_CLIENT_SECRET:'secret',AMAZON_LWA_REFRESH_TOKEN:'refresh'}},async(url,opt)=>{
-  if(url.endsWith('/token'))return Response.json({access_token:'token'})
+  if(String(url).endsWith('/token'))return Response.json({access_token:'token'})
   const u=new URL(url);assert.equal(opt.headers['x-amz-access-token'],'token')
   if(u.pathname.startsWith('/listings/'))return Response.json({sku:'child',summaries:[{marketplaceId:market,asin:wrong?'B012345679':'B012345678'}]})
   if(u.pathname==='/fba/inventory/v1/summaries'){assert.equal(u.searchParams.get('sellerSkus'),'child');return Response.json({payload:{inventorySummaries:[{asin:'B012345678',sellerSku:'child',inventoryDetails:{fulfillableQuantity:4}}]}})}
@@ -147,4 +147,22 @@ test('private SP-API operating endpoint confirms identity, queries SKU only and 
  assert.equal(res.ok,true);assert.equal(res.complete,true);assert.equal(res.rows[0].units,3);assert.equal(res.rows[0].averageUnitPrice,null)
  const inv=await (await entry.fetch(req('inventory'))).json();assert.equal(inv.rows[0].fulfillable,4);assert.equal(inv.rows[0].reserved,null)
  wrong=true;assert.equal((await entry.fetch(req('sales'))).status,403);assert.equal(calls,1)
+})
+
+test('private SP-API async report creates once and filters SKU sales/traffic instead of shop totals',async()=>{
+ const code=readFileSync('scripts/amazon-entrypoint.js','utf8').replace(/^import .*$/m,'').replace(/^export default .*$/m,'').replace('export class','return class')
+ let create=0
+ const Entry=Function('WorkerEntrypoint','fetch',code)(class{env={AMAZON_SP_API_CLIENT_ID:'id',AMAZON_SP_API_CLIENT_SECRET:'secret',AMAZON_LWA_REFRESH_TOKEN:'refresh'}},async(url,opt)=>{
+  if(String(url).endsWith('/token'))return Response.json({access_token:'token'})
+  const u=new URL(url);
+  if(u.pathname.startsWith('/listings/'))return Response.json({sku:'child',summaries:[{marketplaceId:market,asin:'B012345678'}]})
+  if(u.pathname.endsWith('/reports')&&opt.method==='POST'){create++;assert.equal(JSON.parse(opt.body).reportOptions.asinGranularity,'SKU');return Response.json({reportId:'100'})}
+  if(u.pathname.endsWith('/reports/100'))return Response.json({reportId:'100',reportType:'GET_SALES_AND_TRAFFIC_REPORT',marketplaceIds:[market],processingStatus:'DONE',reportDocumentId:'doc-100'})
+  if(u.pathname.endsWith('/documents/doc-100'))return Response.json({url:'https://reports.s3.amazonaws.com/fixture'})
+  assert.equal(u.hostname,'reports.s3.amazonaws.com');assert.equal(opt.headers,undefined)
+  return Response.json({reportSpecification:{reportType:'GET_SALES_AND_TRAFFIC_REPORT',reportOptions:{asinGranularity:'SKU'},marketplaceIds:[market],dataStartTime:'2026-12-01',dataEndTime:'2026-12-07'},salesAndTrafficByDate:[{trafficByDate:{sessions:99999}}],salesAndTrafficByAsin:[{sku:'other',childAsin:'B012345678',trafficByAsin:{sessions:8888}},{sku:'child',childAsin:'B012345678',salesByAsin:{unitsOrdered:20,orderedProductSales:{currencyCode:'USD',amount:40}},trafficByAsin:{sessions:100,unitSessionPercentage:20}}]})
+ })
+ const e=new Entry(),req=reportId=>new Request('https://internal/operating-report-us',{method:'POST',body:JSON.stringify({sellerId:seller,sku:'child',asin:'B012345678',kind:'traffic',start:'2026-12-01',end:'2026-12-07',reportId})})
+ const initial=await (await e.fetch(req(''))).json();assert.equal(initial.pending,true)
+ const res=await (await e.fetch(req(initial.reportId))).json();assert.equal(res.ok,true);assert.equal(res.traffic.sessions,100);assert.equal(res.sales.units,20);assert.equal(create,1)
 })
