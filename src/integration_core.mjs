@@ -1,3 +1,4 @@
+import {catalogFacts} from './catalog_facts.mjs';
 const encode = new TextEncoder();
 export const icUid = (prefix = "p12") => prefix + "_" + crypto.randomUUID();
 export const icNow = () => Math.floor(Date.now() / 1000);
@@ -313,11 +314,11 @@ export async function syncLingxingProducts(db, owner, connection, creds) {
         skuSeen.add(sku);
         const existingSku = skuByProduct.get(disc.id)?.get(sku);
         if (existingSku) {
-          queue("UPDATE ic_product_skus SET fnsku=?, title=?, listing_id=?, status_text=?, source_json=?, last_sync_at=unixepoch() WHERE id=? AND owner_id=?",
-            fnsku, String(row?.local_name || row?.item_name || row?.product_name || "").trim(), String(row?.id ?? row?.id_hash ?? ""), String(row?.status_text || row?.status || ""), icJson({parent_asin:row?.parent_asin || "", marketplace_id:row?.marketplace_id || marketplaceId, price:listingNumber(row.listing_price), available:listingNumber(row.afn_fulfillable_quantity)}), existingSku.id, owner);
+          queue("UPDATE ic_product_skus SET fnsku=?, title=?, listing_id=?, status_text=?, source_json=json_patch(CASE WHEN json_valid(source_json) THEN source_json ELSE '{}' END,?), last_sync_at=unixepoch() WHERE id=? AND owner_id=?",
+            fnsku, String(row?.local_name || row?.item_name || row?.product_name || "").trim(), String(row?.id ?? row?.id_hash ?? ""), String(row?.status_text || row?.status || ""), icJson({parent_asin:row?.parent_asin || "", marketplace_id:row?.marketplace_id || marketplaceId, price:listingNumber(row.listing_price), available:listingNumber(row.afn_fulfillable_quantity),...catalogFacts(row)}), existingSku.id, owner);
         } else {
           queue("INSERT INTO ic_product_skus(id,owner_id,discovery_product_id,asin,sku,fnsku,title,listing_id,status_text,source_json,last_sync_at) VALUES(?,?,?,?,?,?,?,?,?,?,unixepoch())",
-            icUid("sku"), owner, disc.id, group.asin, sku, fnsku, String(row?.local_name || row?.item_name || row?.product_name || "").trim(), String(row?.id ?? row?.id_hash ?? ""), String(row?.status_text || row?.status || ""), icJson({parent_asin:row?.parent_asin || "", marketplace_id:row?.marketplace_id || marketplaceId, price:listingNumber(row.listing_price), available:listingNumber(row.afn_fulfillable_quantity)}));
+            icUid("sku"), owner, disc.id, group.asin, sku, fnsku, String(row?.local_name || row?.item_name || row?.product_name || "").trim(), String(row?.id ?? row?.id_hash ?? ""), String(row?.status_text || row?.status || ""), icJson({parent_asin:row?.parent_asin || "", marketplace_id:row?.marketplace_id || marketplaceId, price:listingNumber(row.listing_price), available:listingNumber(row.afn_fulfillable_quantity),...catalogFacts(row)}));
         }
       }
       if (!partial) {

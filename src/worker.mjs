@@ -1,3 +1,4 @@
+import {imageHosts} from "./catalog_facts.mjs";
 import {login} from "./login.mjs";
 import {desk} from "./workbench.mjs";
 import {scopeSql} from "./p02_diagnosis.mjs";
@@ -21,7 +22,7 @@ async function passwordHash(password, salt) {
 }
 function reply(body, status=200, headers={}) {
   return new Response(body,{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store",
-    "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; img-src " + imageHosts.map(host=>"https://"+host).join(" ") + "; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     "Referrer-Policy":"same-origin","X-Content-Type-Options":"nosniff",...headers}});
 }
 const redirect = (location, headers={}) => reply(null,303,{Location:location,...headers});

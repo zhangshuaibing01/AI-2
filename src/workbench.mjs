@@ -1,4 +1,5 @@
 import {theme,symbol} from "./design.mjs"
+import {archivePage} from './archive.mjs'
 import {normalizeKeyword} from './keywords_core.mjs'
 const e=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const rows=async(db,q,...args)=>(await db.prepare(q).bind(...args).all()).results
@@ -36,15 +37,17 @@ export async function context(db,owner,a,sku){
  for(const x of log)if(x.manual&&!tasks.some(t=>t.item===x.item))tasks.push({item:x.item,title:x.title,due:x.due,priority:x.priority,criteria:x.criteria,reason:x.reason,report:x.report})
  return {competitors:c.map(x=>x.asin),keywords:k.map(x=>x.keyword),brief:latest('brief')||{},tasks:tasks.map(t=>({phase:phases[0],revision:0,...t,...latest(t.item)})),log}
 }
-const tabs=['运营首页','产品档案','运营信息输入','经营分析','综合诊断','任务与记录','插件对接','商品准入']
+const tabs=['运营首页','产品档案','运营信息输入','经营分析','综合诊断','任务与记录','插件对接','商品准入','商品档案']
 const css=`${theme}
 *{box-sizing:border-box}body{margin:0;background:#f3f6f9;color:var(--ink);font:15px/1.65 var(--font)}a{text-decoration:none;color:#08776f}main{margin-left:222px;padding:30px clamp(18px,3vw,54px);max-width:1560px}aside{position:fixed;inset:0 auto 0 0;width:222px;padding:26px 17px;background:#102739;color:white;overflow:auto}strong{font-size:19px}aside strong{display:flex;align-items:center;gap:8px;margin:0 8px 36px}aside a{display:block;color:#b9cbd7;padding:12px 16px;border-radius:8px;margin:5px 0}aside a:hover,.active{background:#20505b;color:white}aside .nav-divider{border-top:1px solid #355060;margin:15px 10px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{margin-bottom:20px}h1,h2,h3,p{margin:0 0 10px}h1{font-size:26px}h2{font-size:18px}h3{font-size:15px}small,.muted{color:var(--muted);font-size:13px}section,article{background:white;border:1px solid #dfe7ed;border-radius:13px;padding:22px;margin-bottom:16px;min-width:0;overflow-wrap:anywhere}article{background:linear-gradient(115deg,#11334a,#12645f);color:white;border:0;padding:28px}article small{color:#a9e5da}article p{font-size:16px;max-width:82ch}article a{color:white}b{display:block;font-size:26px;color:#123c53}.grid,.stats{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr))}.stats{grid-template-columns:repeat(4,minmax(0,1fr))}.stats a{background:white;border:1px solid #dfe7ed;padding:16px;border-radius:12px;margin-bottom:16px}button,.btn{display:inline-block;border:0;border-radius:7px;background:var(--accent);color:white;cursor:pointer;padding:9px 16px;font:inherit}button:hover,.btn:hover{background:#115551}form{margin:8px 0}input,select,textarea{max-width:100%;border:1px solid #cedbe3;padding:9px;font:inherit;border-radius:7px;background:white;color:inherit}textarea{width:100%;display:block;margin:6px 0 12px;min-height:95px}select{max-width:min(430px,65vw)}.tag{display:inline-block;margin:3px 4px 3px 0;background:#eaf5f3;color:#176b64;padding:3px 9px;border-radius:6px;font-size:13px}.line,details{padding:13px 0;border-top:1px solid #e6edf2}.body{white-space:pre-wrap;line-height:1.9}summary{cursor:pointer;color:#136961}.bar{display:grid;grid-template-columns:80px 1fr 60px;align-items:center;margin:8px 0}.bar i{background:#2ba795;height:12px;border-radius:3px}.warn{background:#fff5de;color:#855621;padding:12px;border-radius:8px;margin:10px 0}
 @media(max-width:960px){aside{overflow-x:auto;position:static;width:auto;padding:10px;white-space:nowrap}aside strong,aside a{display:inline-flex;vertical-align:middle;margin:0;padding:8px}aside .nav-divider{display:inline-block;border:0;border-left:1px solid #355060;height:28px;vertical-align:middle;margin:0 5px}main{margin:0;padding:16px}.stats{grid-template-columns:1fr 1fr;gap:8px}.grid{display:block}section,article{padding:16px}.stats a{margin-bottom:8px}}
 `
 const html=(title,content)=>`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · AI-2 智能运营管理平台</title><style>${css}</style><body>${content}</body></html>`
+const baseNav=tab=>'<aside><strong>'+symbol+'AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+[6,7,8].map(i=>'<a class="'+(tab===i?'active':'')+'" '+(tab===i?'aria-current="page"':'')+' href="/workspace?tab='+i+'">'+tabs[i]+'</a>').join('')+'</aside>'
 export async function desk({request,url,db,owner,reply,redirect,scopeSql,settings,admissions}){
  const q=url.searchParams,post=request.method==='POST',requested=Number(q.get('tab'))||0
  if(post&&(request.headers.get('Origin')!==url.origin||!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')))return reply('请求来源无效',403)
+ if(requested===8)return archivePage({request,url,db,owner,reply,redirect,scopeSql,render:body=>reply(html(tabs[8],baseNav(8)+'<main>'+body+'</main>'))})
  const products=await rows(db,`SELECT DISTINCT a.id,a.generation,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
  (SELECT max(created_at) FROM chatgpt_analysis_reports r WHERE r.admission_id=a.id AND r.generation=a.generation AND r.sku=k.sku AND r.owner_id=a.owner_id) recent`+scopeSql.replace(' WHERE a.ops_enabled',' JOIN ic_product_skus k ON k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND k.asin=d.asin WHERE a.ops_enabled')+' AND a.owner_id=? ORDER BY recent DESC,a.asin,k.sku'+([6,7].includes(requested)?' LIMIT 1':''),owner)
  const id=p=>JSON.stringify([p.id,p.generation,p.sku])
@@ -52,13 +55,13 @@ export async function desk({request,url,db,owner,reply,redirect,scopeSql,setting
  if(!post&&requested===6&&q.get('view')==='products'){
   const next=new URLSearchParams(q);next.set('tab','7');next.delete('view');next.delete('product');return redirect('/workspace?'+next)
  }
+ if(!post&&!q.has('tab')&&!q.has('asin')&&!q.has('product')&&products.length)return redirect('/workspace?tab=8')
  const adminTab=requested===6||requested===7
  const a=adminTab?products[0]:q.has('product')?products.find(p=>id(p)===q.get('product')):q.has('asin')?products.find(p=>p.asin===q.get('asin')&&p.sku===q.get('sku')&&String(p.store_id)===q.get('store')):products[0]
  if(!a&&!adminTab&&(post||q.has('product')||q.has('asin')))return reply('商品未准入或授权已变更。<a href="/workspace">返回首页</a>',403)
  const tab=adminTab?requested:a&&requested>=0&&requested<=5?requested:a?0:6
  const link=(t,p=a,v='')=>'/workspace?'+new URLSearchParams({tab:t,...(p&&t<6?{product:id(p)}:{}),...(v&&t<6?{version:v}:{})})
- const navLink=i=>`<a class="${tab===i?'active':''}" ${tab===i?'aria-current="page"':''} href="${e(link(i))}">${tabs[i]}</a>`
- const nav='<aside><strong>'+symbol+'AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+[6,7].map(navLink).join('')+(a?'<div class="nav-divider"></div>'+[0,1,2,3,4,5].map(navLink).join(''):'')+'</aside>'
+ const nav=baseNav(tab)
  if(tab===6||tab===7){
   if(post)return reply('请使用页面上的操作按钮。',405)
   const render=tab===6?settings:admissions

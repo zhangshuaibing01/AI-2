@@ -1,0 +1,70 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {DatabaseSync} from 'node:sqlite'
+import {readFileSync} from 'node:fs'
+import {desk,context} from '../src/workbench.mjs'
+import {scopeSql} from '../src/p02_diagnosis.mjs'
+import {catalogFacts} from '../src/catalog_facts.mjs'
+
+test('P03 admitted product archive shares lists by parent, isolates stores and preserves history',async()=>{
+ const d=new DatabaseSync(':memory:')
+ d.exec(readFileSync('schema.sql','utf8'))
+ d.exec("INSERT INTO admin(id) VALUES(1); INSERT INTO ic_connections(id,owner_id,source_type,remark_name,config_status,auth_status,conn_status,customer_bind) VALUES('c',1,'lingxing_mcp','fixture','enabled','valid','connected','user')")
+ for(const shop of ['s1','s2'])d.prepare("INSERT INTO ic_stores(id,owner_id,customer_id,connection_id,store_key,name,marketplace_id) VALUES(?,1,'user','c',?,?,'ATVPDKIKX0DER')").run(shop,shop,shop)
+ const parent='B000000001',other='B000000010'
+ const add=(id,asin,shop,p,enabled=1,type='child')=>{
+  d.prepare("INSERT INTO ic_discovered_products(id,owner_id,connection_id,product_identity_id,customer_id,store_id,store_key,store_name,asin,parent_asin,product_name,identity_type,mapping_status,identity_verified) VALUES(?,1,'c',?,'user',?,?,?,?,?,?,?,'verified',1)").run(id,id,shop,shop,shop,asin,p,'title '+id,type)
+  d.prepare("INSERT INTO ic_product_admissions(id,owner_id,product_identity_id,discovery_product_id,connection_id,connection_name,customer_id,store_id,store_name,asin,ops_enabled,identity_verified) VALUES(?,1,?,?,'c','fixture','user',?,?,?,?,1)").run(id,id,id,shop,shop,asin,enabled)
+  d.prepare("INSERT INTO ic_product_skus(id,owner_id,discovery_product_id,asin,sku,source_json) VALUES(?,1,?,?,?,?)").run(id,id,asin,'sku-'+id,JSON.stringify({brand:'Test Brand',image_url:'https://m.media-amazon.com/images/I/test.jpg'}))
+ }
+ add('a','B000000002','s1',parent);add('b','B000000003','s1',parent)
+ add('c','B000000004','s2',parent);add('d','B000000011','s1',other)
+ add('solo','B000000012','s1','B000000012',1,'standalone')
+ add('off','B000000009','s1',parent,0)
+ const db={prepare(sql){return {bind(...args){const s=d.prepare(sql);return{first:()=>s.get(...args),all:()=>({results:s.all(...args)}),run:()=>({meta:s.run(...args)})}}}},batch:xs=>xs.map(x=>x.run())}
+ const origin='https://test.invalid'
+ const run=(item,body,extra='')=>{
+  const url=new URL(origin+'/workspace?tab=8'+(item?'&item='+item:'')+extra)
+  return desk({request:new Request(url,body?{method:'POST',headers:{origin},body:new URLSearchParams(body)}:{}),url,db,owner:1,reply:(s,n=200)=>({body:s,status:n}),redirect:location=>({status:303,location}),scopeSql})
+ }
+ const page=(await run('a')).body
+ assert.match(page,/商品档案/)
+ for(const i of [1,2,3,4])assert.match(page,new RegExp('data-block="W0'+i+'"'))
+ assert.equal((page.match(/<aside>[\s\S]*?<\/aside>/)[0].match(/<a /g)||[]).length,3)
+ assert.doesNotMatch(page,/B000000009|运营首页|运营信息输入|经营分析|综合诊断|任务与记录/)
+ assert.match(page,/Test Brand|m.media-amazon.com/)
+ assert.match((await run(null,null,'&find=sku-b')).body,/hero-asin">B000000003/)
+ const post=(id,kind,values,generation='1')=>run(id,{kind,op:'add',values,generation})
+ assert.equal((await post('a','competitors','B123456789,B123456789')).status,303)
+ assert.equal((await post('b','competitors','B123456789')).status,303)
+ assert.equal((await post('a','keywords','Camping Fixture,camping fixture,lantern')).status,303)
+ assert.equal(d.prepare('SELECT count(*) n FROM market_competitors').get().n,1)
+ assert.equal(d.prepare('SELECT count(*) n FROM kw_keywords').get().n,2)
+ let shared=(await run('b')).body
+ assert.match(shared,/B123456789/);assert.match(shared,/camping fixture/)
+ for(const id of ['c','d','solo'])assert.doesNotMatch((await run(id)).body,/B123456789|camping fixture/)
+ assert.match((await run('solo')).body,/独立商品资料/)
+ assert.equal((await post('solo','keywords','standalone keyword')).status,303)
+ assert.match((await run('solo')).body,/standalone keyword/)
+ assert.doesNotMatch((await run('a')).body,/standalone keyword/)
+ assert.equal((await post('off','keywords','not allowed')).status,403)
+ assert.equal((await post('a','keywords','not allowed','0')).status,409)
+ assert.match(decodeURIComponent((await post('a','competitors','B000000003')).location),/本店铺自有商品/)
+ const kw=d.prepare("SELECT id FROM kw_keywords WHERE normalized_key='camping fixture'").get().id
+ const remove=id=>run(id,{kind:'keywords',op:'remove',generation:'1',remove_id:kw})
+ await remove('c');assert.equal(d.prepare('SELECT archived FROM kw_keywords WHERE id=?').get(kw).archived,0)
+ await remove('b');assert.equal(d.prepare('SELECT archived FROM kw_keywords WHERE id=?').get(kw).archived,1)
+ assert.doesNotMatch((await run('a')).body,/camping fixture/)
+ await post('a','keywords','camping fixture')
+ assert.equal(d.prepare("SELECT count(*) n FROM kw_keywords WHERE normalized_key='camping fixture'").get().n,2)
+ const scope={id:'b',generation:1,connection_name:'fixture',customer_id:'user',store_id:'s1',marketplace_id:'ATVPDKIKX0DER',parent_asin:parent,asin:'B000000003'}
+ assert.deepEqual((await context(db,1,scope,'sku-b')).competitors,['B123456789'])
+ assert.deepEqual((await context(db,1,scope,'sku-b')).keywords,['camping fixture','lantern'])
+ // Disable all admissions; previously entered records remain.
+ d.exec('UPDATE ic_product_admissions SET ops_enabled=0')
+ assert.match((await run()).body,/暂无已准入商品/)
+ assert.equal(d.prepare('SELECT count(*) n FROM market_competitors').get().n,1)
+ assert.equal(d.prepare('SELECT count(*) n FROM kw_keywords').get().n,4)
+ assert.deepEqual(catalogFacts({image_url:'https://example.invalid/x',brand:'test'}),{brand:'test'})
+ d.close()
+})
