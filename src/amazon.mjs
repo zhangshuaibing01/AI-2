@@ -5,7 +5,7 @@ export async function verifyAmazon(db,owner,service){
  try{
   const r=await service.fetch('https://amazon.internal/verify-us',{method:'POST',signal:AbortSignal.timeout(26000)})
   if(r.ok)data=await r.json();else console.warn('Amazon service status',r.status)
- }catch(err){console.warn('Amazon service unavailable',err.name,err.message?.slice(0,120))}
+ }catch(err){console.warn('Amazon service unavailable',err.name)}
  const result={}
  const changes=['sp','ads'].map(k=>{
   const value=data?.[k]

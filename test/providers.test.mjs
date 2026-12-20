@@ -53,3 +53,21 @@ test('four sources, encryption, credential failure, billing confirmation',async 
  assert.ok(!html.includes(key))
  d.close()
 })
+test('private Amazon entrypoint checks active US seller and US ad profile only',async()=>{
+ const source=readFileSync('scripts/amazon-entrypoint.js','utf8').replace('export class','return class')
+ let calls=0,active=false
+ const Entry=Function('WorkerEntrypoint','exchangeLwaToken','fetch',source)(
+  class {env={}},async()=>({ok:true,accessToken:'test'}),
+  async(url,options)=>{
+   calls++
+   assert.equal(options.redirect,'manual')
+   return Response.json(url.endsWith('/profiles')?[{profileId:1,countryCode:active?'US':'CA'}]:{payload:[{marketplace:{id:'ATVPDKIKX0DER'},participation:{isParticipating:active}}]})
+  })
+ const service=new Entry()
+ const check=async()=> (await service.fetch(new Request('https://local/verify-us',{method:'POST'}))).json()
+ assert.equal((await service.fetch(new Request('https://local/verify-us'))).status,404)
+ assert.deepEqual(await check(),{sp:'missing',ads:'missing'})
+ active=true
+ assert.deepEqual(await check(),{sp:'ok',ads:'ok'})
+ assert.equal(calls,4)
+})
