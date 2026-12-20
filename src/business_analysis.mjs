@@ -72,9 +72,9 @@ const css=`<style>
 .ba .product-panel dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:5px 0 0;border-top:1px solid #e0eaee;padding-top:14px}
 .ba .product-panel dt{font-size:13px;color:#536a78}.ba .product-panel dd{margin:3px 0 0;font-weight:600;font-size:16px}
 .ba .report-strip{display:flex;gap:12px 24px;flex-wrap:wrap;align-items:center;border-top:1px solid #e0eaee;padding-top:12px;margin-top:6px}.ba .report-strip form{margin:0;flex:1 1 330px;min-width:0}
-.ba .pick{display:contents}.ba .pick>summary{grid-column:2;grid-row:1;display:flex;align-items:center;gap:12px;background:#08766e;color:white;padding:10px 17px;border-radius:8px;min-height:44px;font-weight:600;list-style:none}
-.ba .pick>summary::-webkit-details-marker{display:none}.ba .pick>summary:after{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}.ba .pick[open]>summary:after{transform:translateY(2px) rotate(225deg)}
-.ba .pick>summary:hover{background:#065d58}.ba .pick-body{grid-column:1/-1;min-width:0;border-radius:10px;padding:14px;background:#f2f7f8}.ba .pick:not([open])>.pick-body{display:none}
+.ba .switch-button{flex:none;display:flex;align-items:center;gap:12px;background:#08766e;color:white;padding:10px 17px;border-radius:8px;min-height:44px;font-weight:600;list-style:none}
+.ba .pick>summary::-webkit-details-marker{display:none}.ba .pick .switch-button:after{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}.ba .pick[open] .switch-button:after{transform:translateY(2px) rotate(225deg)}
+.ba .pick>summary:hover .switch-button{background:#065d58}.ba .pick-body{grid-column:1/-1;min-width:0;border-radius:10px;padding:14px;background:#f2f7f8}.ba .pick:not([open])>.pick-body{display:none}
 .ba .pick form{display:flex;gap:10px;align-items:center;margin:0 0 12px;flex-wrap:wrap}.ba .pick input[type=search]{min-width:0;flex:1 1 140px;font-size:16px;height:44px}
 .ba .pick-list{max-height:45vh;overflow:auto;overscroll-behavior:contain}.ba .pick-list details{padding:0}.ba .pick-list summary,.ba .pick-sku{padding:10px 12px;min-height:44px;color:#244957;overflow-wrap:anywhere}
 .ba .pick-store>summary{font-weight:650}.ba .pick-family,.ba .pick-child{margin-left:14px}.ba .pick-child strong{font-size:15px}.ba .pick-child small{margin-left:10px}
@@ -82,9 +82,8 @@ const css=`<style>
 .ba .pending-report{display:grid;gap:18px}.ba .pending-report h2{margin-bottom:5px}.ba .outline{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.ba .outline>div{padding:16px;background:#f5f8fa;border-radius:10px}.ba .outline h3{color:#12665e;margin-bottom:8px}.ba .outline p{font-size:15px;line-height:1.85;color:#385363}
 .ba .ba-group-title{background:#edf5f5}.ba .ba-group-title h2{color:#155656}.ba .ba-summary{border-top:1px solid #dce6eb}.ba .ba-analysis-grid{align-items:stretch}
 @media(max-width:1100px){.ba .outline{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:640px){.ba .product-panel{padding:15px;gap:12px 6px}.ba .product-panel dl,.ba .outline{grid-template-columns:minmax(0,1fr)}.ba .product-panel dl>div{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:baseline}.ba .product-panel dd{margin:0;font-size:15px}.ba .product-panel dl{gap:8px}.ba .pick>summary{padding:10px;gap:8px}.ba .ba-asin{font-size:18px}.ba .pick-body{padding:8px}.ba .pick-family,.ba .pick-child,.ba .pick-sku{margin-left:4px}.ba .product-label{gap:5px}.ba .pick-list summary,.ba .pick-sku{padding:10px 6px}}
-.ba .product-panel{position:relative;grid-template-columns:minmax(0,1fr)}.ba .product-label{padding-right:135px;min-height:44px}.ba .pick{display:block;grid-column:1/-1;min-width:0;margin:0;border:0;padding:0}.ba .pick:not([open]){height:0;margin-top:-10px}.ba .pick>summary{position:absolute;right:24px;top:20px}.ba .pick-body{margin-top:3px}
-@media(max-width:640px){.ba .pick>summary{right:15px;top:15px}.ba .product-label{padding-right:105px}.ba .pick:not([open]){margin-top:-12px}}
+@media(max-width:640px){.ba .product-panel{padding:15px;gap:12px 6px}.ba .product-panel dl,.ba .outline{grid-template-columns:minmax(0,1fr)}.ba .product-panel dl>div{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:baseline}.ba .product-panel dd{margin:0;font-size:15px}.ba .product-panel dl{gap:8px}.ba .switch-button{padding:10px;gap:8px}.ba .ba-asin{font-size:18px}.ba .pick-body{padding:8px}.ba .pick-family,.ba .pick-child,.ba .pick-sku{margin-left:4px}.ba .product-label{gap:5px}.ba .pick-list summary,.ba .pick-sku{padding:10px 6px}}
+.ba .product-panel{grid-template-columns:minmax(0,1fr)}.ba .pick{display:block;min-width:0;margin:0;border:0;padding:0}.ba .pick>summary{display:flex;justify-content:space-between;align-items:center;gap:8px;list-style:none;min-height:44px}.ba .pick-body{margin-top:14px}
 </style>`
 // Render only a small escaped subset of Markdown. Older reports retain their full text.
 const tableCells=s=>s.trim().replace(/^\||\|$/g,'').split('|').map(x=>x.trim())
@@ -128,7 +127,7 @@ function chart(report){
 }
 const sourceTitle={lingxing:'领星 MCP',sif:'SIF MCP',mixed:'多来源'}
 const datasets={daily_sales:'每日销量',conversion:'转化数据',conversion_prior:'基期转化数据',ad_campaigns:'广告活动',keyword_ad_report:'广告搜索词',listing:'商品资料与库存',fees:'费用',period_traffic:'流量结构',competitor_profile:'竞品资料',keyword_economics:'关键词推广指标',keyword_history:'关键词历史',keyword_month_history:'关键词月度趋势',keyword_tool:'关键词工具结果',keyword_ranks:'关键词排名',live_sif_demand:'关键词需求',live_sif_profiles:'竞品资料',live_sif_ranks:'关键词排名',live_sif_trend:'流量趋势'}
-function switcher(products,a,q,selected){
+function switcher(products,a,q,selected,raw){
  const query=(q.get('find')||'').trim().slice(0,160), stores=new Map()
  for(const p of products){
   if(query&&![p.asin,p.sku,p.parent_asin,p.product_name,p.store_name,p.connection_name].some(x=>String(x||'').toLowerCase().includes(query.toLowerCase())))continue
@@ -154,7 +153,7 @@ function switcher(products,a,q,selected){
    return rows.map(children).join('')
   }).join('')+'</details>'
  }).join('')
- return `<details class="pick" id="switch" ${q.has('find')?'open':''}><summary>切换商品</summary>
+ return `<details class="pick" id="switch" ${q.has('find')?'open':''}><summary><span class="product-label"><span class="ba-asin">${e(a.asin)}</span><span class="ba-status ${raw?'':'pending'}">${raw?'已归档 · 待复核':'待分析'}</span></span><span class="switch-button">切换商品</span></summary>
  <div class="pick-body"><form method="get" action="/workspace#switch"><input type="hidden" name="tab" value="9"><input type="hidden" name="product" value="${e(id(a))}">${selected?'<input type="hidden" name="version" value="'+e(selected.id)+'">':''}<input type="search" name="find" value="${e(query)}" maxlength="160" placeholder="店铺、ASIN、SKU 或标题" aria-label="搜索已准入商品"><button>搜索</button>${query?'<a href="'+link(a)+(selected?'&amp;version='+encodeURIComponent(selected.id):'')+'&amp;find=#switch">清除</a>':''}</form>
  <div class="pick-list">${list||'<p role="status">没有匹配的已准入商品，请更换搜索词。</p>'}</div></div></details>`
 }
@@ -173,8 +172,8 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  const raw=selected?await icOne(db,'SELECT report_json,evidence_json FROM chatgpt_analysis_reports WHERE '+where+' AND id=?',...args,selected.id):null
  const report=icParse(raw?.report_json,{})||{},ids=icParse(raw?.evidence_json,[]),evidenceIds=Array.isArray(ids)?ids.filter(n=>Number.isSafeInteger(n)&&n>0):[]
  const versionPicker=versions.length>1?'<form class="ba-select ba-report-form" method="get" action="/workspace"><input type="hidden" name="tab" value="9"><input type="hidden" name="product" value="'+e(id(a))+'"><div><label for="ba-version">历史报告</label><select id="ba-version" name="version">'+versions.map(v=>'<option value="'+e(v.id)+'" '+(v===selected?'selected':'')+'>'+e(stamp(v.created_at)+' · '+v.period_start+' — '+v.period_end)+'</option>').join('')+'</select></div><button>查看</button></form>':''
- const context=`<section class="product-panel" data-block="W01"><div class="product-label"><h2 class="ba-asin">${e(a.asin)}</h2><span class="ba-status ${raw?'':'pending'}">${raw?'已归档 · 待复核':'待分析'}</span></div>
- ${switcher(products,a,q,selected)}
+ const context=`<section class="product-panel" data-block="W01">
+ ${switcher(products,a,q,selected,raw)}
  <div class="ba-product-title">${e(a.product_name||'商品标题未同步')}</div>
  <dl><div><dt>店铺</dt><dd>${e(a.store_name)}</dd></div><div><dt>父 ASIN</dt><dd>${e(a.parent_asin&&a.parent_asin!==a.asin?a.parent_asin:'独立商品')}</dd></div><div><dt>当前 SKU</dt><dd>${e(a.sku)}</dd></div></dl>
  ${raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
