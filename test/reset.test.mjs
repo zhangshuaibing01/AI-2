@@ -18,7 +18,13 @@ test('clean database / login / manual discovery / admission / manual lists',asyn
  assert.equal((await req('/workspace')).status,303)
  const login=await req('/login',{password})
  cookie=login.headers.get('set-cookie').split(';')[0]
- assert.match(await (await req('/workspace')).text(),/同步领星商品/)
+ const home=await (await req('/workspace')).text()
+ assert.match(home,/<h1>插件对接<\/h1>/)
+ assert.doesNotMatch(home,/同步领星商品|系统管理/)
+ assert.equal((home.match(/class="tile"/g)||[]).length,4)
+ assert.match(home,/data-block="W04"/)
+ assert.match(await (await req('/workspace?tab=7')).text(),/暂无可准入商品/)
+ assert.equal((await req('/workspace?tab=6&view=products')).headers.get('location'),'/workspace?tab=7')
  assert.equal((await req('/knowledge')).status,404)
  t.mock.method(globalThis,'fetch',async(u,opt)=>{
   const {id,method,params}=JSON.parse(opt.body)
@@ -29,7 +35,18 @@ test('clean database / login / manual discovery / admission / manual lists',asyn
  assert.equal(r.ok,true,r.error)
  const a=db.prepare('SELECT * FROM ic_product_admissions').get()
  assert.equal(a.ops_enabled,0)
- assert.equal((await req('/manage',{op:'on',id:a.id})).status,303)
+ const available=await (await req('/workspace?tab=7&find=test-sku')).text()
+ assert.match(available,/<h1>商品准入<\/h1>/)
+ assert.match(available,/B012345678/)
+ assert.match(available,/B012345679/)
+ assert.match(available,/aria-checked="false"/)
+ assert.doesNotMatch(available,/class="tile"/)
+ assert.match((await req('/manage',{op:'on',id:a.id,find:'test-sku',limit:'50'})).headers.get('location'),/^\/workspace\?tab=7&find=test-sku.*limit=50/)
+ assert.match(await (await req('/workspace?tab=7&status=on')).text(),/aria-checked="true"/)
+ assert.doesNotMatch(await (await req('/workspace?tab=7&status=off')).text(),/aria-checked="true"/)
+ assert.match(await (await req('/workspace?tab=7&find=unmatched')).text(),/没有匹配的商品/)
+ assert.match(await (await req('/workspace?tab=6&product=stale')).text(),/<h1>插件对接<\/h1>/)
+ assert.match(await (await req('/workspace?tab=7&product=stale')).text(),/<h1>商品准入<\/h1>/)
  const url='/workspace?tab=2&product='+encodeURIComponent(JSON.stringify([a.id,a.generation,'test-sku']))
  assert.match(await (await req(url)).text(),/父体共享清单/)
  for(let op of ['words','competitors','remove_words','remove_competitors']){
@@ -48,7 +65,21 @@ test('clean database / login / manual discovery / admission / manual lists',asyn
  assert.ok(saved.ok,saved.error)
  assert.equal((await call('analysis_history',{request_id})).reports[0].id,saved.id)
  assert.match(await (await req('/workspace?tab=5')).text(),/test task/)
- assert.equal((await req('/manage',{op:'off',id:a.id})).status,303)
+ const historyBefore=db.prepare('SELECT count(*) n FROM mcp_permanent_history').get().n
+ assert.match((await req('/manage',{op:'off',id:a.id})).headers.get('location'),/^\/workspace\?tab=7/)
+ assert.match(await (await req('/workspace?tab=7')).text(),/aria-checked="false"/)
+ assert.equal(db.prepare('SELECT count(*) n FROM mcp_permanent_history').get().n,historyBefore)
  assert.equal((await call('operating_context')).ok,false)
+ // Paginate a real local SQLite catalog; no actual business records or remote API calls.
+ for(let i=0;i<24;i++){
+  const asin='T'+String(i).padStart(9,'0'),id='fixture-'+i
+  db.prepare("INSERT INTO ic_discovered_products(id,owner_id,connection_id,product_identity_id,customer_id,store_id,store_key,store_name,asin,parent_asin,product_name,identity_type,identity_verified) VALUES(?,1,?,?,?,?,?,?,?,?,?,'child',1)").run(id,a.connection_id,id,a.customer_id,a.store_id,a.store_id,a.store_name,asin,'B012345679','fixture product '+i)
+  db.prepare("INSERT INTO ic_product_admissions(id,owner_id,product_identity_id,discovery_product_id,connection_id,customer_id,store_id,store_name,asin,identity_verified) VALUES(?,1,?,?,?,?,?,?,?,1)").run(id,id,id,a.connection_id,a.customer_id,a.store_id,a.store_name,asin)
+ }
+ for(const [query,n] of [['limit=20&page=1',20],['limit=20&page=2',5],['limit=50',25],['limit=100',25]]){
+  const html=await (await req('/workspace?tab=7&'+query)).text()
+  assert.equal((html.match(/role="switch"/g)||[]).length,n,query)
+ }
+ assert.match(await (await req('/workspace?tab=7&limit=20&page=999')).text(),/第 2 \/ 2 页/)
  db.close()
 })

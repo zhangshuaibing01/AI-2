@@ -11,17 +11,36 @@ try {
  const response=await worker.fetch(new Request('https://example.invalid/login'),{})
  const src=(await response.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
  const sizes=[[320,568],[390,844],[768,1024],[1024,768],[1440,900]]
- const DB={prepare:()=>({bind:()=>({first:()=>({admin_id:1,verified_at:1700000000}),all:()=>({results:[]})})})}
+ const DB={prepare:sql=>({bind:()=>({
+  first:()=>({admin_id:1,verified_at:1700000000,total:1,enabled:1}),
+  all:()=>({results:sql.startsWith('SELECT DISTINCT a.id')?[{id:'test',generation:1,sku:'SAMPLE',asin:'B012345678'}]:sql.includes('SELECT a.id,a.asin')?[{id:'test',asin:'B012345678',store_name:'美国站测试店铺',product_name:'测试商品标题 · 用于多尺寸布局检查',ops_enabled:1,remark_name:'领星测试连接',parent_asin:'B012345679',sku_count:2,external_accessible:1,config_status:'enabled',auth_status:'valid',store_auth:'valid'}]:sql.includes('SELECT id,remark_name,auth_status')?[{id:'test',remark_name:'领星测试连接'}]:[]})
+ })})}
  const system=await worker.fetch(new Request('https://example.invalid/workspace?tab=6',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
  const admin=(await system.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
+ const admissionResponse=await worker.fetch(new Request('https://example.invalid/workspace?tab=7',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
+ assert.equal(admissionResponse.status,200)
+ const admission=(await admissionResponse.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
  const page=join(directory,'check.html')
  writeFileSync(page,`<!doctype html><meta charset=utf-8><title>checking</title>
  ${sizes.map(([w,h])=>`<iframe width="${w}" height="${h}" srcdoc="${src}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-admin width="${w}" height="${h}" srcdoc="${admin}"></iframe>`).join('')}
+ ${sizes.map(([w,h])=>`<iframe data-admission width="${w}" height="${h}" srcdoc="${admission}"></iframe>`).join('')}
  <script>window.onload=()=>{
  const errors=[]
  for(const frame of document.querySelectorAll('iframe')){
   const d=frame.contentDocument, w=+frame.width, h=+frame.height
+  if(frame.hasAttribute('data-admission')){
+   const sw=d.querySelector('[role=switch]'),search=d.querySelector('input[type=search]')
+   if(!sw||!search||d.querySelector('[data-page=P02] h1')?.textContent!=='商品准入')errors.push(w+' missing admission')
+   if(d.documentElement.scrollWidth>w)errors.push(w+' admission overflow')
+   const panel=d.querySelector('.catalog').getBoundingClientRect()
+   for(const el of d.querySelectorAll('.catalog button,.catalog select,.catalog input:not([type=hidden]),.catalog a')){
+    const r=el.getBoundingClientRect()
+    if(r.right>panel.right+1||r.left<panel.left-1)errors.push(w+' admission control clipped')
+   }
+   if(sw?.getBoundingClientRect().height<44||search?.getBoundingClientRect().height<44)errors.push(w+' admission controls too small')
+   continue
+  }
   if(frame.hasAttribute('data-admin')){
    if(d.querySelectorAll('.tile').length!==4||!d.querySelector('aside svg'))errors.push(w+' missing data source')
    for(const el of d.querySelectorAll('details'))el.open=true

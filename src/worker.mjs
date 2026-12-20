@@ -9,7 +9,7 @@ import {refreshKeywordRanks} from "./p02_keyword_ranks.mjs";
 import {selectedAdmission,dailyDates,perfWindows,loadP02DailySales,refreshP02DailySales,refreshP02Conversion} from "./p02_diagnosis.mjs";
 import {parentMarketScope,refreshCompetitors} from "./p04_competitors.mjs";
 import {parentKeywordScope,loadParentKeywords,handleParentKeywordAction} from "./p05_parent_keywords.mjs";
-import {settings,manage} from "./manage.mjs";
+import {settings,admissions,manage} from "./manage.mjs";
 const cookieName = "__Host-ai2_session";
 const encode = new TextEncoder();
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,"0")).join("");
@@ -44,7 +44,7 @@ export default {
  if(path==="/api/session")return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"})
  if(!session&&path!=='/login')return redirect('/login')
  if(path==='/manage'&&!get)return await manage(request,db,session.admin_id,env.CONNECTION_MASTER_KEY,redirect,reply,env.AMAZON)
- if(path==='/workspace')return await desk({request,url,db,owner:session.admin_id,reply,redirect,scopeSql,settings})
+ if(path==='/workspace')return await desk({request,url,db,owner:session.admin_id,reply,redirect,scopeSql,settings,admissions})
  if(get)return redirect('/workspace')
   if (path==="/logout") {
     if (tokenHash) await stmt("DELETE FROM sessions WHERE token_hash=?",tokenHash).run();
