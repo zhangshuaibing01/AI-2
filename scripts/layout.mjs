@@ -11,13 +11,23 @@ try {
  const response=await worker.fetch(new Request('https://example.invalid/login'),{})
  const src=(await response.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
  const sizes=[[320,568],[390,844],[768,1024],[1024,768],[1440,900]]
+ const DB={prepare:()=>({bind:()=>({first:()=>({admin_id:1,verified_at:1700000000}),all:()=>({results:[]})})})}
+ const system=await worker.fetch(new Request('https://example.invalid/workspace?tab=6',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
+ const admin=(await system.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
  const page=join(directory,'check.html')
  writeFileSync(page,`<!doctype html><meta charset=utf-8><title>checking</title>
  ${sizes.map(([w,h])=>`<iframe width="${w}" height="${h}" srcdoc="${src}"></iframe>`).join('')}
+ ${sizes.map(([w,h])=>`<iframe data-admin width="${w}" height="${h}" srcdoc="${admin}"></iframe>`).join('')}
  <script>window.onload=()=>{
  const errors=[]
  for(const frame of document.querySelectorAll('iframe')){
   const d=frame.contentDocument, w=+frame.width, h=+frame.height
+  if(frame.hasAttribute('data-admin')){
+   if(d.querySelectorAll('.tile').length!==4||!d.querySelector('aside svg'))errors.push(w+' missing data source')
+   for(const el of d.querySelectorAll('details'))el.open=true
+   if(d.documentElement.scrollWidth>w)errors.push(w+' admin overflow')
+   continue
+  }
   const rect=s=>d.querySelector(s).getBoundingClientRect()
   const button=rect('.enter'),input=rect('input')
   if(d.documentElement.scrollWidth>w)errors.push(w+' overflow')

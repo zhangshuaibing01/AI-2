@@ -52,9 +52,9 @@ export async function desk({request,url,db,owner,reply,redirect,scopeSql,setting
  if(!a&&(post||q.has('product')||q.has('asin')))return reply('商品未准入或授权已变更。<a href="/workspace">返回首页</a>',403)
  const tab=a?(Number(q.get('tab'))||0):6
  const link=(t,p=a,v='')=>'/workspace?'+new URLSearchParams({tab:t,...(p?{product:id(p)}:{}),...(v?{version:v}:{})})
- const nav='<aside><strong>${symbol}AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+tabs.map((x,i)=>!a&&i!==6?'':`<a class="${tab===i?'active':''}" href="${e(link(i))}"><i>0${i+1}</i>${x}</a>`).join('')+'</aside>'
+ const nav='<aside><strong>'+symbol+'AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+tabs.map((x,i)=>!a&&i!==6?'':`<a class="${tab===i?'active':''}" href="${e(link(i))}">${a?`<i>0${i+1}</i>`:""}${x}</a>`).join('')+'</aside>'
  const system=(!a||tab===6)&&settings?await settings(db,owner,e,q):''
- if(!a)return reply(html('系统管理',nav+'<main><header><h1>接入第一款商品</h1></header><section><h2>尚无已准入商品</h2>手动同步领星商品，选择需要分析的 ASIN。准入后即可维护竞品、关键词和经营目标。</section>'+system+'</main>'))
+ if(!a||tab===6)return reply(html('数据源与商品',nav+'<main>'+system+'</main>'))
  const args=key(owner,a,a.sku),c=await context(db,owner,a,a.sku)
  const versions=await rows(db,'SELECT id,created_at,period_start,period_end FROM chatgpt_analysis_reports WHERE '+where+' ORDER BY created_at DESC,id DESC',...args)
  const v=q.has('version')?versions.find(x=>x.id===q.get('version')):versions[0]

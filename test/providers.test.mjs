@@ -1,0 +1,44 @@
+import {DatabaseSync} from 'node:sqlite'
+import {readFileSync} from 'node:fs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {manage,settings} from '../src/manage.mjs'
+test('four sources, encryption, credential failure, billing confirmation',async t=>{
+ const d=new DatabaseSync(':memory:')
+ d.exec(readFileSync('schema.sql','utf8'))
+ d.exec('INSERT INTO admin(id) VALUES(1)')
+ const db={prepare(sql){return{bind(...args){const s=d.prepare(sql);return {first:()=>s.get(...args),all:()=>({results:s.all(...args)}),run:()=>({meta:s.run(...args)})}}}},batch:qs=>qs.map(x=>x.run())}
+ const key=crypto.randomUUID(),master=Buffer.alloc(32,9).toString('base64')
+ const post=async body=>decodeURIComponent(await manage(new Request('https://test.invalid/manage',{method:'POST',body:new URLSearchParams(body)}),db,1,master,x=>x,()=>'' ))
+ let runs=0
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  assert.ok(['manual','error'].includes(options.redirect))
+  if(url.includes('/actors/')){runs++;return Response.json({data:{id:'run123'}})}
+  if(url.endsWith('/users/me'))return Response.json({data:{id:'owner'}})
+  if(url.endsWith('/token'))return Response.json({access_token:'token'})
+  if(url.endsWith('/profiles'))return Response.json([{countryCode:'US',profileId:1}])
+  if(url.endsWith('marketplaceParticipations'))return Response.json({payload:[{marketplace:{id:'ATVPDKIKX0DER'},participation:{isParticipating:true}}]})
+  const {id,method}=JSON.parse(options.body)
+  return Response.json({jsonrpc:'2.0',id,result:method==='initialize'?{protocolVersion:'2025-03-26',capabilities:{tools:{}}}:{tools:[{name:'market_get_keyword_history'}]}})
+ })
+ for(const kind of ['lingxing_mcp','sif_mcp','sp_api','ads_api']){
+  const input={op:'configure',kind,label:kind,key:'sifmcp'+key,principal:'123',client_id:'id',client_secret:key,refresh_token:key}
+  assert.match(await post(input),/已验证并保存/)
+  const {id}=d.prepare('SELECT id FROM ic_connections WHERE remark_name=?').get(kind)
+  assert.match(await post({op:'verify',kind,id}),/验证成功/)
+  const cipher=()=>d.prepare('SELECT encrypted_config FROM ic_credential_versions WHERE connection_id=?').get(id).encrypted_config
+  const old=cipher()
+  assert.ok(!old.includes(key))
+  assert.match(await post({...input,id,key:'',refresh_token:''}),/验证未通过/)
+  assert.equal(cipher(),old)
+ }
+ assert.match(await post({op:'save-apify',key:'apify_api_'+key}),/验证成功/)
+ assert.match(await post({op:'verify-apify'}),/验证成功/)
+ await post({op:'scrape',asin:'B012345678'})
+ assert.equal(runs,0)
+ assert.match(await post({op:'scrape',asin:'B012345678',confirm:'yes'}),/run123/)
+ const html=await settings(db,1,x=>x,new URLSearchParams())
+ assert.equal(html.match(/class="tile"/g).length,4)
+ assert.ok(!html.includes(key))
+ d.close()
+})
