@@ -44,7 +44,7 @@ try {
  assert.equal(analysisResponse.status,200)
  const analysis=await analysisResponse.text()
  assert.match(analysis,/data-page="P04"/)
- assert.match(analysis,/报告已覆盖 1 \/ 15 项/)
+ assert.match(analysis,/已填写 1 \/ 15 项/)
  const analysisDoc=analysis.replaceAll('&','&amp;').replaceAll('"','&quot;')
  const page=join(directory,'check.html')
  writeFileSync(page,`<!doctype html><meta charset=utf-8><title>checking</title>
