@@ -1,3 +1,4 @@
+import {diagnosisTitles,expectedMonths} from "../src/diagnosis_contract.mjs";
 import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
 import test from 'node:test'
@@ -68,11 +69,11 @@ test('clean database / login / manual discovery / admission / manual lists',asyn
  }
  const secret=crypto.randomUUID()
  const call=async(action,extra={})=> (await app.fetch(new Request(origin+'/api/internal/chatgpt-mcp',{method:'POST',headers:{'X-AI2-Gateway-Secret':secret},body:JSON.stringify({action,admission_id:a.id,sku:'test-sku',...extra})}),{DB,MCP_GATEWAY_SECRET:secret})).json()
- assert.equal((await call('operating_context')).asin,'B012345678')
+ const operating=await call('operating_context');assert.equal(operating.asin,'B012345678');assert.match(operating.diagnosis_template,/利润及投入回收/)
  const data=JSON.stringify({customer_id:a.customer_id,store_id:a.store_id,admission_id:a.id,generation:a.generation})
  const row=db.prepare("INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,scope_json,payload_json) VALUES(1,'lingxing','daily_sales','fixture',unixepoch(),?,'{}')").run(data)
  const request_id=crypto.randomUUID()
- const report={stage:'test stage',state:'test reason',next:'test action',tasks:[{title:'test task',priority:'P1',due:'2027-01-02',reason:'test reason',criteria:'test result'}]}
+ const report={sections:diagnosisTitles.map(title=>({title,body:'状态：部分\n业务问题：测试\n数据与对照：待核验\n判断与反证：待核验\n经营影响：待核验\n动作与复核：待核验\n来源与缺口：测试'})),monthly:expectedMonths('2026-12-07').map(month=>({month,sales:null})),gaps:'测试缺口',stage:'test stage',state:'test reason',next:'test action',tasks:[{title:'test task',priority:'P1',due:'2027-01-02',reason:'test reason',criteria:'test result'}]}
  const saved=await call('save_analysis',{request_id,report,start:'2026-12-01',end:'2026-12-07',evidence_ids:[row.lastInsertRowid]})
  assert.ok(saved.ok,saved.error)
  assert.equal((await call('analysis_history',{request_id})).reports[0].id,saved.id)

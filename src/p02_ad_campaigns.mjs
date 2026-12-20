@@ -98,7 +98,7 @@ export function membership(groups,products,selected,complete){
   return {...g,belongs,exclusive:allKnown&&members.length>0&&members.every(p=>asin(p)===selected),shared:members.some(p=>!!asin(p)&&asin(p)!==selected)};
  }).filter(g=>g.belongs),matched:any.length>0,verified:allKnown};
 }
-export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},master,{open=icMcpOpen,now=new Date(),detailLimit=6}={}){
+export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},master,{open=icMcpOpen,now=new Date(),detailLimit=6,freshOnly=false}={}){
  const window={start,end},days=dailyDates(window).length;if(!days||end>perfWindows(now)[0].end||!admission||admission.length>160||typeof sku!=="string"||sku.length>300)return null;
  const r=await one(db,"SELECT * FROM ic_product_admissions WHERE owner_id=? AND id=?",owner,admission);if(!r)return null;
  const scope={customerId:r.customer_id,connectionName:r.connection_name,storeId:r.store_id,asin:r.asin,sku},a=await selectedAdmission(db,owner,scope);if(a?.id!==r.id||a.generation!==r.generation)return null;
@@ -152,7 +152,7 @@ export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},mast
   if(groupCandidates){for(const c of campaigns){c.groups=groupCandidates.rows.filter(x=>cid(x)===c.id).map(x=>record(x,"group")).filter(Boolean).map(x=>({...x,belongs:true,exclusive:false}));c.detailNote="按 ASIN 筛选的广告组，待广告商品报告核验归属。"}}
 
   const prior=await one(db,"SELECT snapshot_json,fetched_at FROM p02_ad_campaign_diagnostics WHERE owner_id=? AND admission_id=? AND generation=? AND start_date=? AND end_date=?",...key);
-  const old=parse(prior?.snapshot_json,{}),resume=now.getTime()/1000-(prior?.fetched_at||0)<=600&&old.profile===profile&&old.campaigns?.some(c=>!c.detailComplete)&&old.campaigns?.every(c=>campaigns.some(v=>v.id===c.id));
+  const old=parse(prior?.snapshot_json,{}),resume=!freshOnly&&now.getTime()/1000-(prior?.fetched_at||0)<=600&&old.profile===profile&&old.campaigns?.some(c=>!c.detailComplete)&&old.campaigns?.every(c=>campaigns.some(v=>v.id===c.id));
   const oldById=new Map(resume?old.campaigns.map(c=>[c.id,c]):[]);
   const skus=await all(db,"SELECT sku FROM ic_product_skus WHERE owner_id=? AND discovery_product_id=? AND asin=?",owner,a.discovery_product_id,a.asin);
   const ownSkus=new Set(skus.map(x=>x.sku));

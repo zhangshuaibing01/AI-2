@@ -13,6 +13,8 @@ import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
 import {dispatchTool} from '../gateway/worker.mjs'
 import {desk} from '../src/workbench.mjs'
+import {diagnosisTitles,expectedMonths,diagnosisQuality} from '../src/diagnosis_contract.mjs'
+const fixtureReport=(end,base)=>({...base,gaps:'费用和市场证据待补齐',sections:diagnosisTitles.map(title=>({title,body:'状态：部分\n业务问题：测试\n数据与对照：证据不足\n判断与反证：还需核实\n经营影响：暂不扩大\n动作与复核：继续核验\n来源与缺口：测试证据'})),monthly:expectedMonths(end).map(month=>({month,sales:null})),tasks:[{title:'验证数据',priority:'P0',due:end,reason:'需要数据',criteria:'核对原始证据'}]})
 test('ChatGPT saves a scoped report, verifies its receipt and opens the matching P04 SKU',async()=>{
  const d=new DatabaseSync(':memory:')
  const schema=readFileSync('schema.sql','utf8')
@@ -24,19 +26,32 @@ test('ChatGPT saves a scoped report, verifies its receipt and opens the matching
  const secret=crypto.randomUUID(),payload={request_id:'fixture_readback',admission_id:'a',sku:'sku'}
  const env={MCP_GATEWAY_SECRET:secret,AI2:{fetch:req=>handleChatgptBridge(req,{DB:db,MCP_GATEWAY_SECRET:secret},{},{selectedAdmission:async()=>a})}}
  const call=async(action,extra)=>(await dispatchTool('ai2_'+action,{...payload,...extra},env)).structuredContent
- const saved=await call('save_analysis',{start:'2026-01-01',end:'2026-01-07',evidence_ids:[1],report:{stage:'fixture stage',state:'fixture conclusion',next:'fixture plan'}})
- assert.equal(saved.ok,true)
+ const report=fixtureReport('2026-01-07',{stage:'fixture stage',state:'fixture conclusion',next:'fixture plan'})
+ const bad=await call('save_analysis',{start:'2026-01-01',end:'2026-01-07',evidence_ids:[1],report:{stage:'fixture stage',state:'fixture conclusion',next:'fixture plan'}})
+ assert.equal(bad.ok,false);assert.match(bad.error,/V1.0/);assert.equal(d.prepare('SELECT count(*) n FROM chatgpt_analysis_reports').get().n,0)
+ const saved=await call('save_analysis',{start:'2026-01-01',end:'2026-01-07',evidence_ids:[1],report})
+ assert.equal(saved.ok,true);assert.equal(saved.quality.state,'partial');assert.equal(saved.quality.counts.partial,15)
  const history=await call('analysis_history')
  assert.equal(history.reports[0].id,saved.id)
  const url=new URL(saved.url)
  assert.equal(url.searchParams.get('tab'),'9')
  assert.equal(url.searchParams.get('version'),saved.id)
  assert.equal(history.url,saved.url)
- const newer=await call('save_analysis',{request_id:'fixture_new_report',start:'2026-02-01',end:'2026-02-07',evidence_ids:[1],report:{stage:'newer',state:'later conclusion',next:'later plan'}})
+ const newer=await call('save_analysis',{request_id:'fixture_new_report',start:'2026-02-01',end:'2026-02-07',evidence_ids:[1],report:fixtureReport('2026-02-07',{stage:'newer',state:'later conclusion',next:'later plan'})})
  assert.notEqual(newer.id,saved.id)
  d.prepare('UPDATE chatgpt_analysis_reports SET created_at=created_at+1 WHERE id=?').run(newer.id)
  const body=await desk({request:new Request(url),url,db,owner:1,scopeSql:'',reply:s=>s})
- assert.match(body,/fixture conclusion/)
+ assert.match(body,/fixture conclusion/);assert.match(body,/部分分析 · 待补齐/);assert.equal(history.reports[0].report.sections.length,15)
  assert.match(body,/data-page="P04"/)
  d.close()
 })
+
+test('V1.0 validates fixed titles, actual calendar months, six fields and quality gaps',()=>{
+ const end='2026-12-19',r=fixtureReport(end,{stage:'fixture',state:'fixture',next:'fixture'});
+ assert.deepEqual(expectedMonths(end),['2025-12',...Array.from({length:11},(_,i)=>'2026-'+String(i+1).padStart(2,'0'))]);
+ const q=diagnosisQuality(r,end,[{source:'lingxing',dataset:'daily_sales'}]);assert.deepEqual(q.errors,[]);assert.equal(q.quality.state,'partial');
+ r.sections[12].title='广告分析';assert.ok(diagnosisQuality(r,end,[]).errors.length);
+ r.sections[12].title=diagnosisTitles[12];r.sections[1].body='状态：完整';assert.ok(diagnosisQuality(r,end,[]).errors.length);
+ r.monthly[0].month='2026-12';assert.ok(diagnosisQuality(r,end,[]).errors.some(e=>e.includes('monthly')));
+ assert.equal(expectedMonths('2026-12-31').at(-1),'2026-12');
+});

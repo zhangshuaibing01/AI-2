@@ -129,3 +129,22 @@ test('private Catalog Items endpoint maps only matching US catalog facts',async(
  assert.equal(res.ok,true);assert.equal(res.facts.brand,'Brand');assert.equal(res.facts.category,'Tools / TOOL');assert.match(res.facts.variation,/Large.*SIZE_NAME/);assert.match(res.facts.image_url,/fixture.jpg/)
  wrong=true;assert.equal((await entry.fetch(req('B012345678'))).status,502)
 })
+
+test('private SP-API operating endpoint confirms identity, queries SKU only and keeps missing values null',async()=>{
+ const code=readFileSync('scripts/amazon-entrypoint.js','utf8').replace(/^import .*$/m,'').replace(/^export default .*$/m,'').replace('export class','return class')
+ let calls=0,wrong=false
+ const Entry=Function('WorkerEntrypoint','fetch',code)(class{env={AMAZON_SP_API_CLIENT_ID:'id',AMAZON_SP_API_CLIENT_SECRET:'secret',AMAZON_LWA_REFRESH_TOKEN:'refresh'}},async(url,opt)=>{
+  if(url.endsWith('/token'))return Response.json({access_token:'token'})
+  const u=new URL(url);assert.equal(opt.headers['x-amz-access-token'],'token')
+  if(u.pathname.startsWith('/listings/'))return Response.json({sku:'child',summaries:[{marketplaceId:market,asin:wrong?'B012345679':'B012345678'}]})
+  if(u.pathname==='/fba/inventory/v1/summaries'){assert.equal(u.searchParams.get('sellerSkus'),'child');return Response.json({payload:{inventorySummaries:[{asin:'B012345678',sellerSku:'child',inventoryDetails:{fulfillableQuantity:4}}]}})}
+  calls++;assert.equal(u.pathname,'/sales/v1/orderMetrics');assert.equal(u.searchParams.get('sku'),'child');assert.equal(u.searchParams.has('asin'),false)
+  assert.equal(u.searchParams.get('granularityTimeZone'),'America/Los_Angeles');assert.equal(u.searchParams.get('interval'),'2026-12-01T00:00:00-08:00--2026-12-02T00:00:00-08:00')
+  return Response.json({payload:[{interval:'2026-12-01T00:00:00-08:00--2026-12-02T00:00:00-08:00',unitCount:3,orderCount:2,totalSales:{currencyCode:'USD',amount:45}}]})
+ })
+ const entry=new Entry(),req=kind=>new Request('https://internal/operating-us',{method:'POST',body:JSON.stringify({sellerId:seller,sku:'child',asin:'B012345678',kind,start:'2026-12-01',end:'2026-12-01'})})
+ const res=await (await entry.fetch(req('sales'))).json()
+ assert.equal(res.ok,true);assert.equal(res.complete,true);assert.equal(res.rows[0].units,3);assert.equal(res.rows[0].averageUnitPrice,null)
+ const inv=await (await entry.fetch(req('inventory'))).json();assert.equal(inv.rows[0].fulfillable,4);assert.equal(inv.rows[0].reserved,null)
+ wrong=true;assert.equal((await entry.fetch(req('sales'))).status,403);assert.equal(calls,1)
+})

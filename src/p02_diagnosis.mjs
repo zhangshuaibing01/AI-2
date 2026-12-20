@@ -285,7 +285,7 @@ export function extractP02Conversion(payload,store,asin,window){
  const ratio=(n,d)=>n!==null&&d>0?n/d:null;
  return {...out,cvr:ratio(out.orders,out.sessions),unitCvr:ratio(out.units,out.sessions),adCvr:ratio(out.adOrders,out.clicks),ctr:ratio(out.clicks,out.impressions),advertising};
 }
-const conversionDates=window=>[7,14,30,90,180].includes(dailyDates(window).length);
+const conversionDates=window=>dailyDates(window).length>0;
 const conversionPrior=window=>{const n=dailyDates(window).length;return {start:dateShift(window.start,-n),end:dateShift(window.start,-1)}};
 export async function loadP02Conversion(db,owner,scope,window){
  if(!conversionDates(window))return {note:"统计周期无效。"};
