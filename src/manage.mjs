@@ -1,4 +1,4 @@
-import {verifyAmazon,reasons} from './amazon.mjs'
+import {verifyAmazon,reasons,syncAmazonProducts} from './amazon.mjs'
 import {icAll,icOne,icConnectionCreds,syncLingxingProducts,enableAdmission,disableAdmission} from "./integration_core.mjs"
 import {configure,apify} from './providers.mjs'
 const css=`<style>
@@ -47,9 +47,21 @@ const css=`<style>
 .hub .sync-panel{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-bottom:20px}
 .hub .sync-panel h2{margin:0 0 3px}
 .hub .sync-panel form{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.hub .sync-panel select{max-width:250px}
+.hub .sync-panel select{max-width:330px}
+.hub .source-panel{padding:22px;margin-bottom:18px}
+.hub .source-panel h2{margin:0 0 4px}
+.hub .source-picker{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin-top:16px!important}
+.hub .source-picker label{margin:0;flex:1;min-width:min(100%,240px)}
+.hub .source-picker select{display:block;width:100%;max-width:100%;margin-top:5px}
+.hub .selected-source{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:18px 0 0;margin-top:18px;border-top:1px solid #e3eaef;flex-wrap:wrap}
+.hub .selected-source h3{font-size:16px;margin:0 0 4px}
+.hub .selected-source form{display:flex;align-items:end;gap:10px;flex-wrap:wrap}
+.hub .selected-source label{margin:0;min-width:min(100%,215px)}
+.hub .selected-source .info{max-width:60ch}
+.hub .selected-source .note{flex-basis:100%;margin-top:0}
+@media(max-width:720px){.hub .source-panel{padding:16px}.hub .source-picker,.hub .selected-source form{width:100%}.hub .source-picker label,.hub .selected-source label{flex:1;min-width:100%}}
 .hub .catalog{padding:0;overflow:hidden}
-.hub .filters{padding:20px;display:grid;grid-template-columns:minmax(180px,2fr) minmax(124px,1fr) minmax(124px,1fr) minmax(116px,1fr) minmax(84px,.65fr) auto;gap:12px;align-items:end}
+.hub .filters{padding:20px;display:grid;grid-template-columns:minmax(180px,2fr) minmax(124px,1fr) minmax(116px,1fr) minmax(84px,.65fr) auto;gap:12px;align-items:end}
 .hub .filters label{margin:0;min-width:0}
 .hub .filters select{width:100%;margin-top:4px;display:block}
 .hub .filters input{min-width:0}
@@ -134,43 +146,55 @@ const filters=q=>({
  page:String(Math.max(1,Math.min(1000000,Math.floor(Number(q.get('page'))) || 1)))
 })
 export async function admissions(db,owner,e,q){
- const f=filters(q),pageHeadHtml=pageHead(e,q,'P02','商品准入','从领星同步商品，选择需要进入 AI-2 运营工作台的 ASIN。')
- const sources=await icAll(db,"SELECT id,remark_name,auth_status,conn_status,last_verified_at FROM ic_connections WHERE owner_id=? AND source_type='lingxing_mcp' AND config_status='enabled' ORDER BY remark_name,id",owner)
- const stores=await icAll(db,"SELECT DISTINCT a.store_id,a.store_name FROM ic_product_admissions a JOIN ic_connections c ON c.owner_id=a.owner_id AND c.id=a.connection_id WHERE a.owner_id=? AND c.source_type='lingxing_mcp' ORDER BY a.store_name,a.store_id",owner)
- const scope=" FROM ic_product_admissions a JOIN ic_discovered_products d ON d.owner_id=a.owner_id AND d.id=a.discovery_product_id AND d.connection_id=a.connection_id AND d.customer_id=a.customer_id AND d.store_key=a.store_id AND d.asin=a.asin JOIN ic_connections c ON c.owner_id=a.owner_id AND c.id=a.connection_id LEFT JOIN ic_stores s ON s.owner_id=a.owner_id AND s.connection_id=a.connection_id AND s.store_key=a.store_id WHERE a.owner_id=? AND a.identity_verified=1 AND d.identity_verified=1 AND d.identity_type IN ('child','standalone') AND d.marketplace_id='ATVPDKIKX0DER' AND c.source_type='lingxing_mcp'"
- const count=await icOne(db,"SELECT count(*) total,coalesce(sum(a.ops_enabled=1),0) enabled"+scope,owner)
+ const f=filters(q),pageHeadHtml=pageHead(e,q,'P02','商品准入','先选择数据源连接，再同步商品、筛选店铺和选择准入 ASIN。')
+ const allowed="(c.source_type='lingxing_mcp' OR (c.source_type='amazon_api' AND c.subtype='sp_api' AND c.auth_type='service_binding' AND c.address='amazon-api-integration'))"
+ const sources=await icAll(db,"SELECT c.id,c.remark_name,c.source_type,c.auth_status,c.conn_status,c.last_verified_at,c.external_account_id,json_extract(c.scope_json,'$.catalogStage.cursor') catalog_cursor FROM ic_connections c WHERE c.owner_id=? AND c.config_status='enabled' AND "+allowed+" ORDER BY c.source_type DESC,c.remark_name,c.id",owner)
+ const selected=sources.find(s=>s.id===f.source)
+ const stores=await icAll(db,"SELECT DISTINCT s.store_key store_id,s.name store_name FROM ic_stores s JOIN ic_connections c ON c.owner_id=s.owner_id AND c.id=s.connection_id WHERE s.owner_id=? AND "+allowed+" AND s.marketplace_id='ATVPDKIKX0DER' AND (?='' OR s.connection_id=?) ORDER BY s.name,s.store_key",owner,f.source,f.source)
+ const scope=" FROM ic_product_admissions a JOIN ic_discovered_products d ON d.owner_id=a.owner_id AND d.id=a.discovery_product_id AND d.connection_id=a.connection_id AND d.customer_id=a.customer_id AND d.store_key=a.store_id AND d.asin=a.asin JOIN ic_connections c ON c.owner_id=a.owner_id AND c.id=a.connection_id LEFT JOIN ic_stores s ON s.owner_id=a.owner_id AND s.connection_id=a.connection_id AND s.store_key=a.store_id WHERE a.owner_id=? AND d.marketplace_id='ATVPDKIKX0DER' AND "+allowed+" AND (c.source_type='amazon_api' AND d.identity_type<>'parent_group' OR a.identity_verified=1 AND d.identity_verified=1 AND d.identity_type IN ('child','standalone'))"
  const condition=[],args=[owner]
  if(f.source){condition.push('a.connection_id=?');args.push(f.source)}
  if(f.store){condition.push('a.store_id=?');args.push(f.store)}
+ const count=await icOne(db,"SELECT count(*) total,coalesce(sum(a.ops_enabled=1),0) enabled"+scope+condition.map(x=>' AND '+x).join(''),...args)
  if(f.status){condition.push('a.ops_enabled=?');args.push(f.status==='on'?1:0)}
  if(f.find){condition.push("(instr(lower(a.asin),lower(?))>0 OR instr(lower(d.product_name),lower(?))>0 OR instr(lower(d.parent_asin),lower(?))>0 OR EXISTS(SELECT 1 FROM ic_product_skus k WHERE k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND instr(lower(k.sku),lower(?))>0))");args.push(f.find,f.find,f.find,f.find)}
  const where=scope+condition.map(x=>' AND '+x).join('')
  const {total}=await icOne(db,'SELECT count(*) total'+where,...args)
  const pages=Math.max(1,Math.ceil(total/Number(f.limit))),page=Math.min(Number(f.page),pages)
  f.page=String(page)
- const list=await icAll(db,"SELECT a.id,a.asin,a.store_name,a.ops_enabled,a.status,a.external_accessible,d.product_name,d.parent_asin,d.mapping_status,c.remark_name,c.config_status,c.auth_status,c.conn_status,s.auth_status store_auth,s.mapping_status store_mapping,(SELECT count(*) FROM ic_product_skus k WHERE k.owner_id=a.owner_id AND k.discovery_product_id=d.id) sku_count"+where+" ORDER BY a.store_name,d.parent_asin,a.asin,a.id LIMIT ? OFFSET ?",...args,Number(f.limit),(page-1)*Number(f.limit))
+ const list=await icAll(db,"SELECT a.id,a.asin,a.store_name,a.ops_enabled,a.status,a.external_accessible,a.identity_verified,d.identity_type,d.product_name,d.parent_asin,d.mapping_status,c.remark_name,c.config_status,c.auth_status,c.conn_status,s.auth_status store_auth,s.mapping_status store_mapping,(SELECT count(*) FROM ic_product_skus k WHERE k.owner_id=a.owner_id AND k.discovery_product_id=d.id) sku_count"+where+" ORDER BY a.store_name,d.parent_asin,a.asin,a.id LIMIT ? OFFSET ?",...args,Number(f.limit),(page-1)*Number(f.limit))
  const href=changes=>'/workspace?'+new URLSearchParams({tab:'7',...f,...changes})
  const hidden=Object.entries(f).map(([k,v])=>`<input type="hidden" name="${k}" value="${e(v)}">`).join('')
  const option=(v,l,selected)=>`<option value="${e(v)}"${v===selected?' selected':''}>${e(l)}</option>`
- const sync=sources.length?manageForm(e,'','sync',`<select name="connection" aria-label="选择要同步的领星连接" required>${sources.map(s=>option(s.id,s.remark_name,f.source||sources[0].id)).join('')}</select><button>同步领星商品</button>`,'',hidden):'<a class="go" href="/workspace?tab=6">配置领星 MCP</a>'
+ const sourceLabel=s=>s.source_type==='amazon_api'?'亚马逊 API · '+(s.remark_name||'SP-API'):'领星 MCP · '+s.remark_name
+ const providerOptions=sources.map(s=>option(s.id,sourceLabel(s),f.source)).join('')
+ const amazonAvailable=sources.some(s=>s.source_type==='amazon_api')
+ const lingxingAvailable=sources.some(s=>s.source_type==='lingxing_mcp')
+ const picker=`<form class="source-picker" action="/workspace" method="get"><input type="hidden" name="tab" value="7"><label>数据源连接<select name="source" aria-label="选择数据源连接">${option('','请选择连接',f.source)}${providerOptions}${amazonAvailable?'':'<option disabled>亚马逊 API（待在插件对接验证）</option>'}${lingxingAvailable?'':'<option disabled>领星 MCP（待配置）</option>'}</select></label><button class="quiet">选择连接</button></form>`
+ const isAmazon=selected?.source_type==='amazon_api'
+ let sync=''
+ if(selected){
+  const sellerField=isAmazon?`<label>Seller ID（卖家标识）<input name="seller" autocomplete="off" required pattern="[A-Z0-9]{5,40}" maxlength="40" placeholder="Merchant Token" value="${e(selected.external_account_id||'')}" ${selected.external_account_id?'readonly':''}></label>`:''
+  const label=isAmazon?(selected.catalog_cursor?'继续同步':'同步亚马逊商品'):'同步领星商品'
+  sync=`<div class="selected-source"><div><h3>${e(sourceLabel(selected))}　${badge(selected)}</h3><p class="info">${isAmazon?'美国站 SP-API；读取店铺、ASIN 及 SKU。Ads API 用于广告，不单独识别商品。':'通过当前领星连接同步美国站店铺与商品。'}</p></div>${manageForm(e,selected.id,'sync',sellerField+'<button>'+label+'</button>','',hidden)}${isAmazon?'<p class="note">首次同步请填写 Seller Central 的 Merchant Token（Seller ID）。商品准入后可建立档案；亚马逊经营数据分析仍需独立接入相应接口。</p>':''}</div>`
+ }else sync='<p class="note">选择已配置的领星 MCP 或亚马逊 SP-API 后，即可同步该连接下的店铺与商品。　<a href="/workspace?tab=6">管理插件授权</a></p>'
  const stat=(label,n,cls='')=>`<section class="metric"><p>${label}</p><b class="${cls}">${Number(n)||0}</b></section>`
  const filtersHtml=`<form action="/workspace" method="get" class="filters"><input type="hidden" name="tab" value="7">
  <label>搜索商品<input type="search" name="find" placeholder="ASIN、SKU 或商品标题" value="${e(f.find)}" maxlength="100"></label>
- <label>领星连接<select name="source">${option('','全部连接',f.source)}${sources.map(s=>option(s.id,s.remark_name,f.source)).join('')}</select></label>
+ <input type="hidden" name="source" value="${e(f.source)}">
  <label>店铺<select name="store">${option('','全部店铺',f.store)}${stores.map(s=>option(s.store_id,s.store_name||s.store_id,f.store)).join('')}</select></label>
  <label>准入状态<select name="status">${option('','全部状态',f.status)}${option('on','已准入',f.status)}${option('off','未准入',f.status)}</select></label>
  <label>每页<select name="limit">${[20,50,100].map(n=>option(String(n),n+' 条',f.limit)).join('')}</select></label><button class="quiet">筛选</button>
  </form>`
  const row=p=>{
-  const on=!!p.ops_enabled,blocked=!p.external_accessible||['blocked','auth_invalid'].includes(p.status)||p.config_status!=='enabled'||p.auth_status!=='valid'||p.conn_status==='error'||p.store_auth!=='valid'||p.store_mapping==='conflict'||p.mapping_status==='conflict'
-  const title=on?'已准入':'未准入', button=`<button type="submit" class="switch${on?' is-on':''}" role="switch" aria-checked="${on}" aria-label="${e('商品 '+p.asin+' 准入')}" ${!on&&blocked?'disabled':''}><span class="track" aria-hidden="true"></span>${title}</button>`
-  return `<div class="product-grid"><div><div class="asin">${e(p.asin)}</div><p>${e(p.product_name||'暂无商品标题')}</p></div><div class="mobile-label" data-label="店铺 / 来源"><div class="store">${e(p.store_name||'未命名店铺')}</div><p>${e(p.remark_name)}</p></div><div class="mobile-label" data-label="父体 / SKU"><div>${e(p.parent_asin||'独立商品')}</div><p>${p.sku_count} 个 SKU</p></div><div class="admission-action">${manageForm(e,p.id,on?'off':'on',button,'',hidden)}${blocked?'<p>授权或身份受限</p>':''}</div></div>`
+  const on=!!p.ops_enabled,blocked=!p.identity_verified||!p.external_accessible||['blocked','auth_invalid'].includes(p.status)||p.config_status!=='enabled'||p.auth_status!=='valid'||p.conn_status==='error'||p.store_auth!=='valid'||p.store_mapping==='conflict'||p.mapping_status==='conflict'
+  const title=on?'已准入':!p.identity_verified?'待核实':'未准入', button=`<button type="submit" class="switch${on?' is-on':''}" role="switch" aria-checked="${on}" aria-label="${e('商品 '+p.asin+' 准入')}" ${!on&&blocked?'disabled':''}><span class="track" aria-hidden="true"></span>${title}</button>`
+  return `<div class="product-grid"><div><div class="asin">${e(p.asin)}</div><p>${e(p.product_name||'暂无商品标题')}</p></div><div class="mobile-label" data-label="店铺 / 来源"><div class="store">${e(p.store_name||'未命名店铺')}</div><p>${e(p.remark_name)}</p></div><div class="mobile-label" data-label="父体 / SKU"><div>${e(p.identity_verified?(p.identity_type==='standalone'?'独立商品':p.parent_asin||'独立商品'):'父子关系待核实')}</div><p>${p.sku_count} 个 SKU</p></div><div class="admission-action">${manageForm(e,p.id,on?'off':'on',button,'',hidden)}${blocked?'<p>授权或身份待核实</p>':''}</div></div>`
  }
- const empty=`<div class="blank"><h2>${count.total?'没有匹配的商品':'暂无可准入商品'}</h2><p>${count.total?'请调整筛选条件或清空搜索。':sources.length?'使用上方同步按钮读取领星商品，成功后会显示在此处。':'先在插件对接中配置领星 MCP。'}</p>${count.total?'<a class="quiet link" style="margin-top:12px" href="/workspace?tab=7">清空筛选</a>':''}</div>`
+ const empty=`<div class="blank"><h2>${count.total?'没有匹配的商品':'暂无可准入商品'}</h2><p>${count.total?'请调整筛选条件或清空搜索。':selected?'使用上方同步按钮读取所选连接的商品。':sources.length?'请选择连接，随后同步或筛选商品。':'先在插件对接中配置领星 MCP 或验证亚马逊 SP-API。'}</p>${count.total?'<a class="quiet link" style="margin-top:12px" href="'+e(href({find:'',status:'',store:'',page:1}))+'">清空筛选</a>':''}</div>`
  const pager=(n,label,disabled)=>disabled?'<span class="disabled">'+label+'</span>':`<a class="quiet" href="${e(href({page:n}))}">${label}</a>`
- return pageHeadHtml+`<div class="metrics">${stat('已核实商品',count.total)}${stat('已准入',count.enabled,'green')}${stat('未准入',count.total-count.enabled)}</div>
- <section class="sync-panel"><div><h2>同步商品</h2><p>仅同步美国站；新增商品默认关闭准入。</p></div>${sync}</section>
- <section class="catalog" aria-label="商品准入列表">${filtersHtml}<div class="listing-summary"><span class="info">共 ${total} 个符合条件的 ASIN</span><a href="/workspace?tab=7">重置筛选</a></div>
+ return pageHeadHtml+`<section class="source-panel"><h2>选择同步连接</h2><p>先选连接，再同步该连接的店铺与商品。新增商品默认关闭准入。</p>${picker}${sync}</section><div class="metrics">${stat('已识别商品',count.total)}${stat('已准入',count.enabled,'green')}${stat('未准入',count.total-count.enabled)}</div>
+ <section class="catalog" aria-label="商品准入列表">${filtersHtml}<div class="listing-summary"><span class="info">共 ${total} 个符合条件的 ASIN</span><a href="${e(href({find:'',status:'',store:'',page:1}))}">重置筛选</a></div>
  ${list.length?'<div class="product-grid table-head" aria-hidden="true"><div>商品 / ASIN</div><div>店铺 / 数据源</div><div>父 ASIN / SKU</div><div style="text-align:right">准入开关</div></div>'+list.map(row).join(''):empty}
  <div class="pagination"><span class="info">第 ${page} / ${pages} 页 · ${total?((page-1)*Number(f.limit)+1)+'–'+Math.min(page*Number(f.limit),total):'0'} / ${total} 条</span><nav aria-label="分页">${pager(page-1,'上一页',page<=1)}${pager(page+1,'下一页',page>=pages)}</nav></div></section>
  <p class="note">绿色表示已准入，灰色表示未准入。关闭准入不会删除历史数据；重新开启将建立新的准入版本。</p></div>`
@@ -198,8 +222,13 @@ export async function manage(request,db,owner,master,redirect,reply,service){
   return done(r.ok?'准入状态已更新':r.error)
  }
  if(op!=='sync')return reply('无效操作',400)
- const conn=await icOne(db,"SELECT * FROM ic_connections WHERE owner_id=? AND id=? AND config_status='enabled' AND source_type='lingxing_mcp'",owner,id)
- if(!conn)return reply('连接不可用',403)
+ const conn=await icOne(db,"SELECT * FROM ic_connections WHERE owner_id=? AND id=? AND config_status='enabled' AND (source_type='lingxing_mcp' OR (source_type='amazon_api' AND subtype='sp_api' AND auth_type='service_binding' AND address='amazon-api-integration'))",owner,id)
+ if(!conn)return done('连接不可用，请重新选择')
+ f.set('source',conn.id)
+ if(conn.source_type==='amazon_api'){
+  const r=await syncAmazonProducts(db,owner,conn,service,f.get('seller'))
+  return done(r.message)
+ }
  const r=await syncLingxingProducts(db,owner,conn,await icConnectionCreds(db,owner,master,conn))
  return done(r.ok?'已读取 '+r.fetched+' 条，'+(r.partial?'部分数据未完成，请检查连接':'请手动选择准入商品'):'同步失败，请检查领星授权')
  }catch{return done('操作未完成，请检查连接与授权')}
