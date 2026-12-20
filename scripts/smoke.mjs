@@ -1,0 +1,14 @@
+import assert from "node:assert/strict";
+const origin = "https://ai-2.sorilo-uk.com";
+const get = path => fetch(origin + path, { redirect: "manual", signal: AbortSignal.timeout(20000) });
+const home = await get("/");
+assert.equal(home.status, 200);
+assert.match(await home.text(), /AI-2 智能运营管理平台/);
+const session = await get("/api/session");
+assert.equal(session.status, 401);
+assert.deepEqual(await session.json(), {authenticated:false});
+assert.equal((await get("/workspace")).status,303)
+if(process.env.POST_DEPLOY){
+ assert.match(await (await get("/")).text(),/V2\.1/)
+ for(const path of ["/knowledge","/tasks","/integrations","/products/overview","/ai"])assert.equal((await get(path)).status,404)
+}

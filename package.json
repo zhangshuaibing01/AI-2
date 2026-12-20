@@ -1,0 +1,14 @@
+{
+  "name": "ai-2",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs gateway/*.test.mjs",
+    "build": "node --check src/worker.mjs && node scripts/build.mjs",
+    "deploy": "node scripts/deploy.mjs",
+    "smoke": "node scripts/smoke.mjs"
+  }
+}

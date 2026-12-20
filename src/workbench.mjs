@@ -1,0 +1,127 @@
+import {normalizeKeyword} from './keywords_core.mjs'
+const e=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const rows=async(db,q,...args)=>(await db.prepare(q).bind(...args).all()).results
+const time=t=>new Date(t*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})
+const key=(owner,a,sku)=>[owner,a.id,a.generation,sku]
+const where='owner_id=? AND admission_id=? AND generation=? AND sku=?'
+const phases=['待确认','执行中','待复盘','已完成','已取消']
+export function extras(b){
+ const out={}
+ for(const k of ['sections','tasks','monthly']){
+  if(b[k]===undefined)continue
+  if(!Array.isArray(b[k])||b[k].length>30)return null
+  const fields=k==='tasks'?['title','priority','due','criteria','reason']:k==='monthly'?['month','sales']:['title','body']
+  out[k]=[]
+  for(const x of b[k]){
+   if(!x||fields.some(f=>f==='sales'?(x[f]!==null&&(!Number.isSafeInteger(x[f])||x[f]<0)):typeof x[f]!=='string'||!x[f].trim()||x[f].length>4000))return null
+   if(k==='monthly'&&!/^\d{4}-(0[1-9]|1[012])$/.test(x.month))return null
+   if(k==='tasks'&&(!/^P[012]$/.test(x.priority)||!/^\d{4}-\d\d-\d\d$/.test(x.due)||!Number.isFinite(Date.parse(x.due))||new Date(x.due).toISOString().slice(0,10)!==x.due))return null
+   out[k].push(Object.fromEntries(fields.map(f=>[f,x[f]])))
+  }
+ }
+ return out
+}
+export async function context(db,owner,a,sku){
+ const args=[owner,a.customer_id,a.store_id,a.connection_name,a.marketplace_id,a.parent_asin||a.asin,a.parent_asin?'':sku]
+ const base='owner_id=? AND customer_id=? AND store_id=? AND connection_name=? AND marketplace_id=? AND '
+ const [c,k,j,r]=await Promise.all([
+ rows(db,"SELECT DISTINCT asin FROM market_competitors WHERE "+base+"self_asin=? AND self_sku=? AND monitor_status='active' AND source='manual' ORDER BY asin",...args),
+ rows(db,"SELECT DISTINCT keyword FROM kw_keywords WHERE "+base+"asin=? AND sku=? AND archived=0 AND source='manual' ORDER BY keyword",...args),
+ rows(db,"SELECT * FROM ops_journal WHERE "+where+" ORDER BY id DESC",...key(owner,a,sku)),
+ rows(db,"SELECT id,created_at,json_extract(report_json,'$.tasks') tasks FROM chatgpt_analysis_reports WHERE "+where+" AND json_array_length(report_json,'$.tasks')>0 ORDER BY created_at DESC",...key(owner,a,sku))])
+ const log=j.map(x=>({item:x.item,revision:x.revision,at:x.created_at,...JSON.parse(x.payload)}))
+ const latest=item=>log.find(x=>x.item===item)
+ const tasks=r.flatMap(x=>JSON.parse(x.tasks).map((t,i)=>({item:x.id+'-'+i,report:x.id,at:x.created_at,...t})))
+ for(const x of log)if(x.manual&&!tasks.some(t=>t.item===x.item))tasks.push({item:x.item,title:x.title,due:x.due,priority:x.priority,criteria:x.criteria,reason:x.reason,report:x.report})
+ return {competitors:c.map(x=>x.asin),keywords:k.map(x=>x.keyword),brief:latest('brief')||{},tasks:tasks.map(t=>({phase:phases[0],revision:0,...t,...latest(t.item)})),log}
+}
+const tabs=['运营首页','产品档案','运营信息输入','经营分析','综合诊断','任务与记录','系统管理']
+const css=`
+*{box-sizing:border-box}body{margin:0;background:#f3f6f9;color:#182d42;font:14px/1.65 system-ui,"PingFang SC",sans-serif}a{text-decoration:none;color:#08776f}main{margin-left:222px;padding:30px clamp(18px,3vw,54px);max-width:1560px}aside{position:fixed;inset:0 auto 0 0;width:222px;padding:26px 17px;background:#102739;color:white;overflow:auto}strong{font-size:19px}aside strong{display:block;margin:0 8px 36px}aside a{display:block;color:#b9cbd7;padding:12px 16px;border-radius:8px;margin:5px 0}aside a:hover,.active{background:#20505b;color:white}aside i{font:12px monospace;margin-right:14px;color:#6dd4c3}header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{margin-bottom:20px}h1,h2,h3,p{margin:0 0 10px}h1{font-size:26px}h2{font-size:18px}h3{font-size:15px}small,.muted{color:#62768b;font-size:13px}section,article{background:white;border:1px solid #dfe7ed;border-radius:13px;padding:22px;margin-bottom:16px;min-width:0;overflow-wrap:anywhere}article{background:linear-gradient(115deg,#11334a,#12645f);color:white;border:0;padding:28px}article small{color:#a9e5da}article p{font-size:16px;max-width:82ch}article a{color:white}b{display:block;font-size:26px;color:#123c53}.grid,.stats{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr))}.stats{grid-template-columns:repeat(4,minmax(0,1fr))}.stats a{background:white;border:1px solid #dfe7ed;padding:16px;border-radius:12px;margin-bottom:16px}button,.btn{display:inline-block;border:0;border-radius:7px;background:#087a72;color:white;cursor:pointer;padding:9px 16px;font:inherit}button:hover,.btn:hover{background:#115551}form{margin:8px 0}input,select,textarea{max-width:100%;border:1px solid #cedbe3;padding:9px;font:inherit;border-radius:7px;background:white;color:inherit}textarea{width:100%;display:block;margin:6px 0 12px;min-height:95px}select{max-width:min(430px,65vw)}.tag{display:inline-block;margin:3px 4px 3px 0;background:#eaf5f3;color:#176b64;padding:3px 9px;border-radius:6px;font-size:13px}.line,details{padding:13px 0;border-top:1px solid #e6edf2}.body{white-space:pre-wrap;line-height:1.9}summary{cursor:pointer;color:#136961}.bar{display:grid;grid-template-columns:80px 1fr 60px;align-items:center;margin:8px 0}.bar i{background:#2ba795;height:12px;border-radius:3px}.warn{background:#fff5de;color:#855621;padding:12px;border-radius:8px;margin:10px 0}
+@media(max-width:960px){aside{position:static;width:auto;padding:10px;white-space:nowrap}aside strong,aside a{display:inline-block;margin:0;padding:8px}aside i{display:none}main{margin:0;padding:16px}.stats{grid-template-columns:1fr 1fr;gap:8px}.grid{display:block}section,article{padding:16px}.stats a{margin-bottom:8px}}
+`
+const html=(title,content)=>`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · AI-2 智能运营管理平台</title><style>${css}</style><body>${content}</body></html>`
+export const landing=html('运营工作台',`<main style="max-width:940px;margin:9vh auto"><header><strong>AI-2　运营工作台</strong><small>AMAZON　/　V2.1</small></header><article style="padding:clamp(24px,6vw,74px)"><small>CHATGPT　×　AI-2</small><h1 style="margin:22px 0;font-size:clamp(26px,4vw,44px)">从商品诊断到执行复盘</h1><p>维护竞品与关键词，查看 ChatGPT 回传的经营分析，跟进每一项运营任务。</p><br><a class="btn" style="background:white;color:#12554e" href="/workspace">进入工作台　→</a></article><div class="grid"><section><h2>01　经营分析</h2>查看领星与 SIF 的证据来源、季节变化和经营结论。</section><section><h2>02　执行跟进</h2>确认优先级和截止日，记录执行结果与复盘意见。</section></div></main>`)
+export async function desk({request,url,db,owner,reply,redirect,scopeSql,settings}){
+ const q=url.searchParams,post=request.method==='POST'
+ if(post&&(request.headers.get('Origin')!==url.origin||!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')))return reply('请求来源无效',403)
+ const products=await rows(db,`SELECT DISTINCT a.id,a.generation,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
+ (SELECT max(created_at) FROM chatgpt_analysis_reports r WHERE r.admission_id=a.id AND r.generation=a.generation AND r.sku=k.sku AND r.owner_id=a.owner_id) recent`+scopeSql.replace(' WHERE a.ops_enabled',' JOIN ic_product_skus k ON k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND k.asin=d.asin WHERE a.ops_enabled')+' AND a.owner_id=? ORDER BY recent DESC,a.asin,k.sku',owner)
+ const id=p=>JSON.stringify([p.id,p.generation,p.sku])
+ const a=q.has('product')?products.find(p=>id(p)===q.get('product')):q.has('asin')?products.find(p=>p.asin===q.get('asin')&&p.sku===q.get('sku')&&String(p.store_id)===q.get('store')):products[0]
+ if(!a&&(post||q.has('product')||q.has('asin')))return reply('商品未准入或授权已变更。<a href="/workspace">返回首页</a>',403)
+ const tab=a?(Number(q.get('tab'))||0):6
+ const link=(t,p=a,v='')=>'/workspace?'+new URLSearchParams({tab:t,...(p?{product:id(p)}:{}),...(v?{version:v}:{})})
+ const nav='<aside><strong>AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+tabs.map((x,i)=>!a&&i!==6?'':`<a class="${tab===i?'active':''}" href="${e(link(i))}"><i>0${i+1}</i>${x}</a>`).join('')+'</aside>'
+ const system=(!a||tab===6)&&settings?await settings(db,owner,e,q):''
+ if(!a)return reply(html('系统管理',nav+'<main><header><h1>接入第一款商品</h1></header><section><h2>尚无已准入商品</h2>手动同步领星商品，选择需要分析的 ASIN。准入后即可维护竞品、关键词和经营目标。</section>'+system+'</main>'))
+ const args=key(owner,a,a.sku),c=await context(db,owner,a,a.sku)
+ const versions=await rows(db,'SELECT id,created_at,period_start,period_end FROM chatgpt_analysis_reports WHERE '+where+' ORDER BY created_at DESC,id DESC',...args)
+ const v=q.has('version')?versions.find(x=>x.id===q.get('version')):versions[0]
+ if(q.has('version')&&!v)return reply('报告版本不存在',404)
+ const raw=v?await db.prepare('SELECT report_json,evidence_json FROM chatgpt_analysis_reports WHERE '+where+' AND id=?').bind(...args,v.id).first():null
+ const report=raw?JSON.parse(raw.report_json):{},ids=raw?JSON.parse(raw.evidence_json):[]
+ const scope={connectionName:a.connection_name,customerId:a.customer_id,storeId:a.store_id,marketplaceId:a.marketplace_id,asin:a.asin,sku:a.sku,parentAsin:a.parent_asin}
+ if(post){
+  const f=new URLSearchParams(await request.text()),get=k=>(f.get(k)||'').trim(),op=f.getAll('op').at(-1)
+  let item,payload,rev=0
+  if(['words','competitors','remove_words','remove_competitors'].includes(op)){
+   const words=op.endsWith('words'),remove=op.startsWith('remove')
+   const list=[...new Set(get(words?'keywords':'asins').split(words?/[\r\n,，;；]+/:/[\s,，;；]+/).map(x=>words?x.trim().replace(/\s+/g,' '):x.toUpperCase()).filter(Boolean))]
+   if(!list.length||list.length>50||list.some(x=>words?!normalizeKeyword(x)||x.length>160:!/^[A-Z0-9]{10}$/.test(x)))return reply('请检查格式，每次最多 50 项',400)
+   if(!words&&!remove){
+    const own=await rows(db,'SELECT DISTINCT asin,parent_asin FROM ic_discovered_products WHERE owner_id=? AND customer_id=? AND store_key=?',owner,a.customer_id,a.store_id)
+    if(own.some(x=>list.includes(x.asin)||list.includes(x.parent_asin)))return reply('包含自身商品',400)
+   }
+   const keys=[owner,a.connection_name,a.customer_id,a.store_id,a.marketplace_id,a.parent_asin||a.asin,a.parent_asin?'':a.sku]
+   const filter='owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND '+(words?'asin=? AND sku=? AND normalized_key=? AND archived=0':'self_asin=? AND self_sku=? AND asin=? AND monitor_status!="removed"').replace('"removed"',"'removed'")
+   const results=await db.batch(list.map(x=>{
+    const k=words?normalizeKeyword(x):x
+    if(remove)return db.prepare((words?'UPDATE kw_keywords SET archived=1':"UPDATE market_competitors SET monitor_status='removed',removed_at=unixepoch()")+" WHERE source='manual' AND "+filter).bind(...keys,k)
+    const sql=words?"INSERT INTO kw_keywords(id,owner_id,connection_name,customer_id,store_id,marketplace_id,asin,sku,keyword,normalized_key,source) SELECT ?,?,?,?,?,?,?,?,?,?,'manual' WHERE NOT EXISTS(SELECT 1 FROM kw_keywords WHERE ":"INSERT INTO market_competitors(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,asin,internal_name,category,watch_level,monitor_status,source) SELECT ?,?,?,?,?,?,?,?,?,?,'direct','normal','active','manual' WHERE NOT EXISTS(SELECT 1 FROM market_competitors WHERE "
+    return db.prepare(sql+filter+')').bind(crypto.randomUUID(),...keys,x,k,...keys,k)
+   }))
+   return redirect(link(2)+'&notice='+encodeURIComponent('已更新 '+results.reduce((n,r)=>n+r.meta.changes,0)+' 项'))
+  }
+  if(op==='brief'){
+   item='brief';rev=c.brief.revision||0;payload={role:get('role'),goal:get('goal'),note:get('note')}
+  }else if(op==='new'){
+   if(!get('title')||!/^P[012]$/.test(get('priority'))||!/^\d{4}-\d\d-\d\d$/.test(get('due')))return reply('请检查任务信息',400)
+   item='manual-'+crypto.randomUUID();payload={manual:true,title:get('title'),priority:get('priority'),criteria:get('criteria'),due:get('due'),reason:get('reason'),phase:phases[0],report:v?.id||''}
+  }else if(op==='update'){
+   const t=c.tasks.find(x=>x.item===get('item'))
+   if(!t||!phases.includes(get('phase'))||!get('note'))return reply('请检查任务及反馈',400)
+   item=t.item;rev=t.revision;payload={phase:get('phase'),note:get('note')}
+  }else return reply('无效操作',400)
+  if(Object.values(payload).some(x=>String(x).length>4000))return reply('单项最多 4000 字',400)
+  if(op!=='new'&&String(rev)!==get('revision'))return reply('记录已变化，请刷新后重试',409)
+  const saved=await db.prepare('INSERT OR IGNORE INTO ops_journal(owner_id,admission_id,generation,sku,item,revision,payload) VALUES(?,?,?,?,?,?,?)').bind(...args,item,rev+1,JSON.stringify(payload)).run()
+  if(!saved.meta.changes)return reply('并发修改，请刷新后重试',409)
+  return redirect(link(op==='brief'?2:5)+'&notice='+encodeURIComponent('已保存'))
+ }
+ const tag=x=>'<span class="tag">'+e(x)+'</span>'
+ const btn=(t,x,ver='')=>'<a class="btn" href="'+e(link(t,a,ver))+'">'+x+'</a>'
+ const form=(op,body,t=tab)=>`<form method="post" action="${e(link(t,a,v?.id))}"><input type="hidden" name="op" value="${op}">${body}</form>`
+ const picker=`<form method="get" action="/workspace"><input type="hidden" name="tab" value="${tab}"><select aria-label="商品" name="product">${products.map(p=>`<option value="${e(id(p))}" ${p===a?'selected':''}>${e(p.asin+' · '+p.sku+' · '+p.store_name)}</option>`).join('')}</select> <button>切换</button></form>`
+ const version=v?`<section><div class="row"><strong>ChatGPT　${tag('待人工复核')}</strong><small>归档于 ${time(v.created_at)} 北京时间</small></div>业务区间　${e(v.period_start)} — ${e(v.period_end)}<details><summary>报告版本（${versions.length}）</summary>${versions.map((x,i)=>`<div><a href="${e(link(tab,a,x.id))}">V${versions.length-i}　${time(x.created_at)}　${v.id===x.id?'当前':''}</a></div>`).join('')}</details></section>`:''
+ const empty='<section><h2>等待 ChatGPT 回传报告</h2>请先核对人工清单，再到已授权的 ChatGPT 对话发起分析。<br><br>'+btn(2,'准备分析资料')+'</section>'
+ const cards=items=>items.map(([title,body])=>`<section><h2>${e(title)}</h2><div class="body">${e(body||'未提供')}</div></section>`).join('')
+ const questions=[['01　生命周期与季节阶段',report.stage],['02　经营状态及原因',report.state],['03　是否继续投入与下一步',report.next]]
+ const todo=c.tasks.filter(t=>!['已完成','已取消'].includes(t.phase))
+ const stats='<div class="stats">'+[[2,'人工竞品',c.competitors.length],[2,'关键词',c.keywords.length],[3,'报告版本',versions.length],[5,'待跟进任务',todo.length]].map(([t,l,n])=>`<a href="${e(link(t))}"><small>${l}　↗</small><b>${n}</b></a>`).join('')+'</div>'
+ let body=''
+ if(tab===0)body=`<article><small>${e(a.store_name)}　/　${e(a.sku)}</small><h1>${e(a.asin)}</h1><p>${e(a.product_name)}</p>${v?'最近报告　'+e(v.period_start)+' 至 '+e(v.period_end)+'　 ·　<a href="'+e(link(4))+'">查看诊断 →</a>':'尚无报告'}</article>${stats}<div class="grid"><section><h2>优先跟进</h2>${todo.sort((x,y)=>x.priority.localeCompare(y.priority)||x.due.localeCompare(y.due)).slice(0,5).map(t=>'<div class="line">'+tag(t.priority)+e(t.title)+'<br>'+e(t.due)+' · '+e(t.phase)+'</div>').join('')||'<p>暂无未完成任务</p>'}${btn(5,'管理任务')}</section><section><h2>最近诊断 · 待复核</h2><p>${e(report.state?.slice(0,240)||'暂无诊断')}</p>${btn(v?4:2,v?'阅读完整结论':'准备分析资料')}</section></div>`+(report.gaps?cards([['证据缺口',report.gaps]]):'')
+ else if(tab===1)body=`<section><h2>已准入商品　${products.length}</h2>${products.map(p=>`<div class="line"><a href="${e(link(0,p))}">${e(p.asin)}　${e(p.sku)} →</a> ${tag(p.recent?'有报告':'待分析')}<br>${e(p.product_name)}<br><small>${e(p.store_name)}　父体 ${e(p.parent_asin||'独立商品')}</small></div>`).join('')}</section>`
+ else if(tab===2)body=`<section><h2>${a.parent_asin?'父体共享清单':'商品清单'}　${e(a.parent_asin||a.asin)}</h2><div class="grid">${[['competitors','竞品 ASIN','asins',c.competitors,'competitors'],['words','关键词','keywords',c.keywords,'keyword-library']].map(([op,label,name,data,path])=>`<div><h3>${label} · ${data.length}</h3>${form(op,'<textarea required name="'+name+'" placeholder="每行一个'+label+'"></textarea><button>添加'+label+'</button> <button name="op" value="remove_'+op+'">移除所填项</button>')}${data.map(tag).join('')}</div>`).join('')}</div></section><section><h2>当前 SKU 的经营要求</h2>${form('brief','<input type="hidden" name="revision" value="'+(c.brief.revision||0)+'">'+[['role','产品定位'],['goal','经营目标'],['note','限制与补充说明']].map(([k,l])=>'<label>'+l+'<textarea maxlength="4000" name="'+k+'">'+e(c.brief[k])+'</textarea></label>').join('')+'<button>保存经营要求</button>')}</section><section><h2>发送给 ChatGPT</h2>保存后将下方指令复制到已授权的对话中。保存本身不会发起调用。<textarea readonly>深度分析 ${e(a.asin)}，SKU ${e(a.sku)}。用 ai2_operating_context 读取人工资料和任务反馈，重新从领星和 SIF 取数，按 ASIN 诊断模板 v1.0 完成三问、十五项分析、全年趋势、突降预案和任务，通过 ai2_save_analysis 回写并核验。</textarea></section>`
+
+ else if(tab===3||tab===4){
+  const monthly=report.monthly||[],max=Math.max(1,...monthly.map(m=>m.sales))
+  const chart=monthly.length?'<section><h2>月度销量 · 件</h2>'+monthly.map(m=>`<div class="bar">${e(m.month)}<i style="width:${100*m.sales/max}%"></i>${e(m.sales??'缺失')}</div>`).join('')+'</section>':'<section>本版未提供月度序列，无法绘制全年趋势。</section>'
+  const evidence=ids.length?await rows(db,'SELECT id,source,dataset,period_start,period_end FROM mcp_permanent_history WHERE owner_id=? AND id IN (SELECT value FROM json_each(?))',owner,JSON.stringify(ids)):[]
+  body=!v?empty:version+(tab===4?cards(questions):chart+cards(report.sections?.length?report.sections.map(x=>[x.title,x.body]):[questions[1]]))+(report.gaps?cards([['证据缺口与风险',report.gaps]]):'')+'<section><details><summary>数据来源与证据 · '+evidence.length+' / '+ids.length+'</summary>'+evidence.map(x=>'<div class="line">'+e([x.source,x.dataset,'#'+x.id,x.period_start,x.period_end].join('　'))+'</div>').join('')+'</details>'+btn(tab===4?3:4,tab===4?'经营分析':'综合诊断',v.id)+'　'+btn(5,'跟进此报告',v.id)+'</section>'
+ }else if(tab===5){
+ const tasks=q.has('version')?c.tasks.filter(t=>t.report===v?.id):c.tasks
+ body='<section><div class="row"><h2>任务跟进 · '+tasks.length+'</h2>'+btn(5,'查看全部任务')+'</div><small>新增任务关联'+(v?time(v.created_at)+' 的报告':'当前 SKU')+'，不自动调整广告或库存。</small>'+form('new','<input name="title" placeholder="任务名称" required> <select name="priority"><option>P0</option><option selected>P1</option><option>P2</option></select> <input type="date" name="due" required><textarea name="reason" placeholder="操作依据与风险"></textarea><input name="criteria" placeholder="验收标准" required> <button>新增任务</button>')+'</section>'+tasks.map(t=>`<section><h2>${tag(t.priority)} ${e(t.title)}　${tag(t.phase)}</h2>截止 ${e(t.due)}　${t.report?'<a href="'+e(link(4,a,t.report))+'">来源报告 →</a>':''}<p>${e(t.reason)}</p>验收标准　${e(t.criteria)}${form('update','<input type="hidden" name="item" value="'+e(t.item)+'"><input type="hidden" name="revision" value="'+t.revision+'"><textarea name="note" required placeholder="记录执行结果、复盘结论或变更原因"></textarea><select name="phase">'+phases.map(p=>'<option '+(p===t.phase?'selected':'')+'>'+p+'</option>').join('')+'</select> <button>保存进度</button>')}${c.log.filter(x=>x.item===t.item).map(x=>'<div class="line">'+time(x.at)+'　'+tag(x.phase)+e(x.note||'创建任务')+'</div>').join('')}</section>`).join('')
+ }else body=system
+ return reply(html(tabs[tab]||'运营工作台',nav+`<main><header><div><small>AI-2　/　${e(a.asin)}</small><h1>${e(tabs[tab])}</h1></div>${picker}</header>${q.get('notice')?'<div class="warn">'+e(q.get('notice'))+'</div>':''}${body}</main>`))
+}

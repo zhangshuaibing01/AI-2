@@ -1,0 +1,10 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {handleChatgptBridge,historyMatches} from "../src/chatgpt_bridge.mjs";
+const endpoint="https://ai2.internal/api/internal/chatgpt-mcp";
+const a={id:"a",generation:2,customer_id:"u",store_id:"s",asin:"B012345678",parent_asin:"B012345679",connection_id:"c",connection_name:"C"};
+const scope={sku:"sku",marketplaceId:"ATVPDKIKX0DER"};
+const row=(s,dataset="daily_sales")=>({dataset,scope_json:JSON.stringify({customer_id:"u",store_id:"s",...s})});
+test("scope denies revoked generation, different SKU and unrelated parent data",()=>{assert.equal(historyMatches(row({admission_id:"a",generation:2}),a,scope),true);assert.equal(historyMatches(row({admission_id:"a",generation:1}),a,scope),false);assert.equal(historyMatches(row({admission_id:"a",generation:2,sku:"other"}),a,scope),false);assert.equal(historyMatches(row({self_asin:a.parent_asin},"competitor_profile"),a,scope),true);assert.equal(historyMatches(row({asin:a.parent_asin}),a,scope),false);});
+test("internal endpoint rejects unauthenticated access before DB",async()=>{const r=await handleChatgptBridge(new Request(endpoint,{method:"POST",body:"{}"}),{},null,{});assert.equal(r.status,401)});
+test("internal endpoint rejects invalid secret before DB",async()=>{const r=await handleChatgptBridge(new Request(endpoint,{method:"POST",headers:{"X-AI2-Gateway-Secret":"wrong"},body:"{}"}),{MCP_GATEWAY_SECRET:"a".repeat(64)},null,{});assert.equal(r.status,401)});

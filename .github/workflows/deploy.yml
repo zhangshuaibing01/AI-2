@@ -1,0 +1,26 @@
+name: AI-2 delivery
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['src/**', 'scripts/**', 'gateway/**', 'test/**', 'schema.sql', 'package*.json', '.github/workflows/deploy.yml']
+permissions:
+  contents: read
+concurrency: ai-2-delivery
+jobs:
+  production:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npm run deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - run: npm run smoke
+        env:
+          POST_DEPLOY: '1'
