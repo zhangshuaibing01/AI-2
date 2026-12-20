@@ -1,3 +1,4 @@
+import {productDossier} from './product_dossier.mjs'
 import {latestArchiveSync,syncArchive,safeArchiveFacts} from './archive_sync.mjs'
 import {icAll,icOne,icParse} from './integration_core.mjs'
 import {normalizeKeyword} from './keywords_core.mjs'
@@ -155,7 +156,7 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
     const pending=eligible.filter(v=>!existingSet.has(v))
     const sql="INSERT OR IGNORE INTO market_competitors(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,asin,internal_name,category,watch_level,monitor_status,source) SELECT ?,?,?,?,?,?,?,?,?,?,'direct','normal','active','manual' WHERE NOT EXISTS(SELECT 1 FROM market_competitors WHERE "+s.base+" AND "+s.active+" AND asin=?)"
     const results=pending.length?await db.batch(pending.map(v=>db.prepare(sql).bind(crypto.randomUUID(),...keys,v,v,...keys,v))):[]
-    const added=results.reduce((n,r)=>n+Number(r.meta.changes||0),0)
+    const added=results.filter(r=>Number(r.meta.changes||0)>0).length
     const failed=pending.filter((v,i)=>!Number(results[i]?.meta?.changes||0))
     const detail=(label,values)=>values.length?'\n'+label+'：'+values.join('、'):''
     return notice('录入 '+vals.length+' 项 · 新增 '+added+' 项 · 已存在 '+existing.length+' 项 · 重复 '+duplicates.length+' 项 · 自有商品 '+own.length+' 项 · 格式错误 '+invalid.length+' 项 · 未保存 '+failed.length+' 项'+detail('本店铺自有商品（已跳过）',own)+detail('本次重复',duplicates)+detail('已存在',existing)+detail('格式错误',invalid)+detail('未保存，请核对连接或重试',failed),'#'+kind)
@@ -167,14 +168,14 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
     const sql="INSERT INTO kw_keywords(id,owner_id,connection_name,customer_id,store_id,marketplace_id,asin,sku,keyword,normalized_key,source) SELECT ?,?,?,?,?,?,?,?,?,?,'manual'"
     return db.prepare(sql+' WHERE NOT EXISTS(SELECT 1 FROM '+s.table+' WHERE '+s.base+' AND '+s.active+' AND '+s.norm+'=?)').bind(crypto.randomUUID(),...keys,v,norm,...keys,norm)
    }))
-   const added=results.reduce((n,r)=>n+Number(r.meta.changes||0),0)
+   const added=results.filter(r=>Number(r.meta.changes||0)>0).length
    return notice('已添加 '+added+' 项'+(unique.size>added?'，'+(unique.size-added)+' 项已存在。':'。'),'#'+kind)
   }
   const ids=[...new Set(form.has('remove_id')?[form.get('remove_id')]:form.getAll('ids'))]
   if(!ids.length||ids.length>100||ids.some(x=>!x||x.length>160))return notice('请先勾选需要移除的项目。','#'+kind)
   const sql=kind==='competitors'?"UPDATE market_competitors SET monitor_status='removed',removed_at=unixepoch(),removed_reason='商品档案人工移除',updated_at=unixepoch()":"UPDATE kw_keywords SET archived=1,removed_at=unixepoch(),removed_reason='商品档案人工移除',updated_at=unixepoch()"
-  const result=await db.prepare(sql+' WHERE '+listCondition(s)+' AND id IN (SELECT value FROM json_each(?))').bind(...keys,JSON.stringify(ids)).run()
-  return notice('已移除 '+result.meta.changes+' 项，历史记录仍保留。','#'+kind)
+  const result=await db.prepare(sql+' WHERE '+listCondition(s)+' AND id IN (SELECT value FROM json_each(?)) RETURNING id').bind(...keys,JSON.stringify(ids)).all()
+  return notice('已移除 '+result.results.length+' 项，历史记录仍保留。','#'+kind)
  }
  const feedback=kind=>q.get('notice')&&q.get('notice_kind')===kind?'<div class="'+(kind==='basic'?'sync-status '+(['success','partial','failed'].includes(q.get('notice_status'))?q.get('notice_status'):''):'notice')+'" role="status">'+E(q.get('notice'))+'</div>':''
  const head=layout+`<div class="archive" data-page="P03"><header><div><h1>商品档案</h1><p>整理已准入商品，并为每个父体维护竞品与关键词。</p></div><a class="subtle" href="/workspace?tab=7">管理商品准入</a></header>`+(!q.get('notice_kind')&&q.get('notice')?'<div class="notice" role="status">'+E(q.get('notice'))+'</div>':'')
@@ -230,6 +231,7 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
   ${sizeForm}<div class="list-items">${entries.length?`${formStart('remove')}${entries.map(r=>`<div class="list-item"><input name="ids" type="checkbox" value="${E(r.id)}" aria-label="${E('选择 '+r.value)}"><span class="item-value">${E(r.value)}${r.title?'<small>'+E(r.title)+'</small>':''}</span><button name="remove_id" value="${E(r.id)}" class="remove" aria-label="${E('移除 '+r.value)}">移除</button></div>`).join('')}<div class="batch-action"><button class="quiet-button">移除选中</button><span style="font-size:13px;color:var(--muted)">保留历史记录</span></div></form>`:'<p class="empty">尚未添加'+(kind==='competitors'?'竞品':'关键词')+'</p>'}
   ${pages>1?`<div class="pagination"><span>第 ${page} / ${pages} 页 · ${total} 项</span><nav aria-label="${s.title}分页">${page>1?pager(page-1,'上一页'):''}${page<pages?pager(page+1,'下一页'):''}</nav></div>`:''}</div></div></details></section>`
  }
+ const dossier=await productDossier({db,owner,selected,q,href})
  const lists=await Promise.all([listCard('competitors','W03','cpage'),listCard('keywords','W04','kpage')])
- return render(head+`<div class="archive-grid">${sidebar}<div class="archive-main">${basic}<div class="row" style="justify-content:space-between"><div><h2>${selected.identity_type==='standalone'?'独立商品资料':'父体共享资料'}</h2><p style="font-size:14px">${selected.identity_type==='standalone'?'独立商品按自身 ASIN 归档。':'同一父体的所有已准入子体共用下方清单。'}</p></div></div><div class="lists">${lists.join('')}</div></div></div></div>`)
+ return render(head+`<div class="archive-grid">${sidebar}<div class="archive-main"><div class="archive-top">${basic}${dossier.card}</div>${dossier.detail}<div class="row" style="justify-content:space-between"><div><h2>${selected.identity_type==='standalone'?'独立商品资料':'父体共享资料'}</h2><p style="font-size:14px">${selected.identity_type==='standalone'?'独立商品按自身 ASIN 归档。':'同一父体的所有已准入子体共用下方清单。'}</p></div></div><div class="lists">${lists.join('')}</div></div></div></div>`)
 }

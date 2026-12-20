@@ -89,11 +89,11 @@ export async function desk({request,url,db,owner,reply,redirect,scopeSql,setting
    const filter='owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND '+(words?'asin=? AND sku=? AND normalized_key=? AND archived=0':'self_asin=? AND self_sku=? AND asin=? AND monitor_status!="removed"').replace('"removed"',"'removed'")
    const results=await db.batch(list.map(x=>{
     const k=words?normalizeKeyword(x):x
-    if(remove)return db.prepare((words?'UPDATE kw_keywords SET archived=1':"UPDATE market_competitors SET monitor_status='removed',removed_at=unixepoch()")+" WHERE source='manual' AND "+filter).bind(...keys,k)
+    if(remove)return db.prepare((words?'UPDATE kw_keywords SET archived=1':"UPDATE market_competitors SET monitor_status='removed',removed_at=unixepoch()")+" WHERE source='manual' AND "+filter+' RETURNING id').bind(...keys,k)
     const sql=words?"INSERT INTO kw_keywords(id,owner_id,connection_name,customer_id,store_id,marketplace_id,asin,sku,keyword,normalized_key,source) SELECT ?,?,?,?,?,?,?,?,?,?,'manual' WHERE NOT EXISTS(SELECT 1 FROM kw_keywords WHERE ":"INSERT INTO market_competitors(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,asin,internal_name,category,watch_level,monitor_status,source) SELECT ?,?,?,?,?,?,?,?,?,?,'direct','normal','active','manual' WHERE NOT EXISTS(SELECT 1 FROM market_competitors WHERE "
     return db.prepare(sql+filter+')').bind(crypto.randomUUID(),...keys,x,k,...keys,k)
    }))
-   return redirect(link(2)+'&notice='+encodeURIComponent('已更新 '+results.reduce((n,r)=>n+r.meta.changes,0)+' 项'))
+   return redirect(link(2)+'&notice='+encodeURIComponent('已更新 '+(remove?results.reduce((n,r)=>n+(r.results?.length||0),0):results.filter(r=>Number(r.meta.changes||0)>0).length)+' 项'))
   }
   if(op==='brief'){
    item='brief';rev=c.brief.revision||0;payload={role:get('role'),goal:get('goal'),note:get('note')}

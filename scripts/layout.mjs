@@ -37,7 +37,7 @@ try {
  assert.equal(archiveResponse.status,200)
  const archive=await archiveResponse.text()
  assert.match(archive,/data-page="P03"/)
- for(let i=1;i<=4;i++)assert.ok(archive.includes('data-block="W0'+i+'"'))
+ for(let i=1;i<=5;i++)assert.ok(archive.includes('data-block="W0'+i+'"'))
  const archiveDoc=archive.replaceAll('&','&amp;').replaceAll('"','&quot;')
  const page=join(directory,'check.html')
  writeFileSync(page,`<!doctype html><meta charset=utf-8><title>checking</title>
@@ -50,7 +50,10 @@ try {
  for(const frame of document.querySelectorAll('iframe')){
   const d=frame.contentDocument, w=+frame.width, h=+frame.height
   if(frame.hasAttribute('data-archive')){
-   if(d.querySelectorAll('aside a').length!==3||d.querySelector('aside [aria-current=page]')?.textContent!=='商品档案'||d.querySelectorAll('[data-block]').length!==4)errors.push(w+' missing archive')
+   if(d.querySelectorAll('aside a').length!==3||d.querySelector('aside [aria-current=page]')?.textContent!=='商品档案'||d.querySelectorAll('[data-block]').length!==5)errors.push(w+' missing archive')
+   const dossier=d.querySelector('[data-block=W05]'),basic=d.querySelector('[data-block=W02]')
+   if(!dossier||dossier.querySelectorAll('.dossier-link').length!==6)errors.push(w+' missing dossier categories')
+   if(w===1440&&dossier.getBoundingClientRect().left<=basic.getBoundingClientRect().left)errors.push(w+' dossier not to right')
    const folds=[...d.querySelectorAll('.list-fold')]
    if(folds.length!==2||folds.some(el=>el.open)||!d.querySelector('.sync-button'))errors.push(w+' archive fold or sync missing')
    if(folds.some(el=>el.querySelector('textarea').getBoundingClientRect().height!==0))errors.push(w+' archive not collapsed')
