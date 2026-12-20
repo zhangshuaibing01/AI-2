@@ -54,11 +54,16 @@ test('four sources, encryption, credential failure, billing confirmation',async 
  d.close()
 })
 test('private Amazon entrypoint checks active US seller and US ad profile only',async()=>{
- const source=readFileSync('scripts/amazon-entrypoint.js','utf8').replace('export class','return class')
+ const source=readFileSync('scripts/amazon-entrypoint.js','utf8').replace(/^import .*$/m,'').replace(/^export default .*$/m,'').replace('export class','return class')
  let calls=0,active=false
- const Entry=Function('WorkerEntrypoint','exchangeLwaToken','fetch',source)(
-  class {env={}},async()=>({ok:true,accessToken:'test'}),
+ const Entry=Function('WorkerEntrypoint','fetch',source)(
+  class {env={AMAZON_ADS_CLIENT_ID:'ads',AMAZON_ADS_CLIENT_SECRET:'a',AMAZON_ADS_REFRESH_TOKEN:'aa',AMAZON_SP_API_CLIENT_ID:'sp',AMAZON_SP_API_CLIENT_SECRET:'s',AMAZON_LWA_REFRESH_TOKEN:'ss'}},
   async(url,options)=>{
+   if(url==='https://api.amazon.com/auth/o2/token'){
+    const f=new URLSearchParams(options.body)
+    assert.equal(f.get('refresh_token'),f.get('client_id')==='ads'?'aa':'ss')
+    return Response.json({access_token:'test'})
+   }
    calls++
    assert.equal(options.redirect,'manual')
    return Response.json(url.endsWith('/profiles')?[{profileId:1,countryCode:active?'US':'CA'}]:{payload:[{marketplace:{id:'ATVPDKIKX0DER'},participation:{isParticipating:active}}]})
