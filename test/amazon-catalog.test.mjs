@@ -3,6 +3,9 @@ import {readFileSync} from 'node:fs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {admissions,manage} from '../src/manage.mjs'
+import {desk} from '../src/workbench.mjs'
+import {scopeSql} from '../src/p02_diagnosis.mjs'
+import {syncArchive} from '../src/archive_sync.mjs'
 import {verifyAmazon} from '../src/amazon.mjs'
 
 const market='ATVPDKIKX0DER'
@@ -71,6 +74,27 @@ test('P02 choice of source, SP-API pagination, verified ASIN relationship, admis
  assert.match(await post({op:'sync',id,source:id,seller}),/同步完成/)
  assert.equal(d.prepare('SELECT ops_enabled FROM ic_product_admissions WHERE id=?').get(child.id).ops_enabled,1)
  assert.equal(d.prepare('SELECT count(*) n FROM ic_product_admissions').get().n,3)
+ const origin='https://test.invalid',url=new URL(origin+'/workspace?tab=8&item='+child.id)
+ let catalogCalls=0,variant=0
+ const catalogService={fetch:async(u,opt)=>{
+  assert.equal(u,'https://amazon.internal/catalog-item-us');assert.deepEqual(JSON.parse(opt.body),{asin:child.asin});catalogCalls++
+  if(variant===2)return Response.json({ok:false,reason:'limited'},{status:429})
+  return Response.json({ok:true,asin:child.asin,marketplaceId:market,facts:variant===0?{title:'Catalog title',brand:'Fixture Brand',category:'Tool',variation:'Size: large',image_url:'https://m.media-amazon.com/images/I/fixture.jpg'}:{brand:'New Brand'}})
+ }}
+ const run=body=>desk({request:new Request(url,body?{method:'POST',headers:{origin},body:new URLSearchParams(body)}:{}),url,db,owner:1,reply:(body,status=200)=>({body,status}),redirect:location=>({status:303,location}),scopeSql,service:catalogService})
+ const loaded=await run();assert.match(loaded.body,/同步基础信息/);assert.equal(catalogCalls,0)
+ const action={kind:'basic',op:'sync',generation:String(child.generation)}
+ assert.equal((await run(action)).status,303)
+ assert.match((await run()).body,/Fixture Brand/);assert.match((await run()).body,/Catalog title/);assert.match((await run()).body,/m.media-amazon.com\/images\/I\/fixture.jpg/)
+ variant=1;assert.equal((await run(action)).status,303)
+ assert.match((await run()).body,/New Brand/);assert.match((await run()).body,/Catalog title/);assert.match((await run()).body,/部分资料已同步/)
+ variant=2;assert.equal((await run(action)).status,303)
+ const failed=await run();assert.match(failed.body,/New Brand/);assert.match(failed.body,/亚马逊接口限流/);assert.equal(catalogCalls,3)
+ assert.equal(d.prepare('SELECT count(*) n FROM p03_catalog_history').get().n,3)
+ assert.equal(d.prepare("SELECT json_extract(facts_json,'$.brand') b FROM p03_catalog_history ORDER BY id LIMIT 1").get().b,'Fixture Brand')
+ assert.equal((await run({...action,generation:'0'})).status,409)
+ d.prepare("UPDATE ic_product_admissions SET ops_enabled=0 WHERE id=?").run(child.id)
+ assert.equal((await run(action)).status,403);assert.equal(catalogCalls,3)
  d.close()
 })
 test('private SP-API listing endpoint reads US summaries and real relationship data',async()=>{
@@ -89,4 +113,19 @@ test('private SP-API listing endpoint reads US summaries and real relationship d
  assert.equal((await entry.fetch(new Request('https://local/listings-us'))).status,404)
  const result=await (await entry.fetch(new Request('https://local/listings-us',{method:'POST',body:JSON.stringify({sellerId:seller,cursor:''})}))).json()
  assert.equal(result.ok,true);assert.equal(result.items.length,2);assert.deepEqual(result.items[0].parentSkus,['parent']);assert.equal(result.items[1].isParent,true);assert.equal(result.storeName,'Test US')
+})
+
+test('private Catalog Items endpoint maps only matching US catalog facts',async()=>{
+ const code=readFileSync('scripts/amazon-entrypoint.js','utf8').replace(/^import .*$/m,'').replace(/^export default .*$/m,'').replace('export class','return class')
+ let calls=0,wrong=false
+ const Entry=Function('WorkerEntrypoint','fetch',code)(class{env={AMAZON_SP_API_CLIENT_ID:'id',AMAZON_SP_API_CLIENT_SECRET:'secret',AMAZON_LWA_REFRESH_TOKEN:'refresh'}},async(url,opt)=>{
+  if(url.endsWith('/token'))return Response.json({access_token:'token'})
+  calls++;const u=new URL(url);assert.equal(u.pathname,'/catalog/2022-04-01/items/B012345678');assert.equal(u.searchParams.get('marketplaceIds'),market);assert.equal(u.searchParams.get('includedData'),'summaries,images,productTypes,relationships');assert.equal(opt.headers['x-amz-access-token'],'token')
+  return Response.json({asin:wrong?'B012345679':'B012345678',summaries:[{marketplaceId:'OTHER',brand:'wrong'},{marketplaceId:market,itemName:'Catalog product',brand:'Brand',size:'Large',browseClassification:{displayName:'Tools'}}],productTypes:[{marketplaceId:market,productType:'TOOL'}],images:[{marketplaceId:market,images:[{variant:'MAIN',link:'https://m.media-amazon.com/images/I/fixture.jpg',width:500}]}],relationships:[{marketplaceId:market,relationships:[{type:'VARIATION',variationTheme:{theme:'SIZE_NAME'}}]}]})
+ })
+ const entry=new Entry(),req=asin=>new Request('https://internal/catalog-item-us',{method:'POST',body:JSON.stringify({asin})})
+ assert.equal((await entry.fetch(req('invalid'))).status,400);assert.equal(calls,0)
+ const res=await (await entry.fetch(req('B012345678'))).json()
+ assert.equal(res.ok,true);assert.equal(res.facts.brand,'Brand');assert.equal(res.facts.category,'Tools / TOOL');assert.match(res.facts.variation,/Large.*SIZE_NAME/);assert.match(res.facts.image_url,/fixture.jpg/)
+ wrong=true;assert.equal((await entry.fetch(req('B012345678'))).status,502)
 })

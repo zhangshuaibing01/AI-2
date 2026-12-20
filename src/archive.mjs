@@ -1,3 +1,4 @@
+import {latestArchiveSync,syncArchive,safeArchiveFacts} from './archive_sync.mjs'
 import {icAll,icOne,icParse} from './integration_core.mjs'
 import {normalizeKeyword} from './keywords_core.mjs'
 import {catalogFacts,catalogImage} from './catalog_facts.mjs'
@@ -55,9 +56,26 @@ const layout=`<style>
 .archive .sku-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:10px 0;border-top:1px solid #e3eaef}
 .archive .sku-row span{overflow-wrap:anywhere}
 .archive .sku-row small{display:block}
-.archive .lists{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start;min-width:0}
-.archive .list-header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
-.archive .list-header .total{font-size:22px;font-weight:650;color:#0a7167}
+.archive .lists{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start;min-width:0}
+.archive .sync-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.archive .sync-actions form{margin:0}
+.archive .sync-status{padding:10px 12px;border-radius:8px;background:#eef6f5;color:#176b64;font-size:14px;margin:0 0 16px}
+.archive .sync-status.failed{background:#fff1eb;color:#8b3021}.archive .sync-status.partial{background:#fff5de;color:#855621}
+.archive .list-card{padding:0;overflow:hidden}
+.archive .list-fold{border:0;margin:0;padding:0}
+.archive .list-fold>summary{display:flex;align-items:center;gap:12px;list-style:none;padding:16px 20px;min-height:66px;color:#173c51}
+.archive .list-fold>summary::-webkit-details-marker{display:none}
+.archive .list-fold>summary::before{content:"";border-top:6px solid transparent;border-bottom:6px solid transparent;border-left:8px solid #527883;flex:none}
+.archive .list-fold[open]>summary::before{transform:rotate(90deg)}
+.archive .list-fold>summary:hover{background:#eff7f6}.archive .list-fold>summary:focus-visible{outline-offset:-4px}
+.archive .fold-title{flex:1;font-size:17px;font-weight:650;min-width:0}
+.archive .fold-title small{display:block;font-weight:400;font-size:13px}
+.archive .fold-count{color:#08766e;font-size:18px;font-weight:650;white-space:nowrap}
+.archive .fold-count small{font-size:13px;font-weight:400}
+.archive .fold-body{border-top:1px solid #e0e8ed;padding:18px 20px}
+.archive .fold-body .page-size{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin:14px 0 0;justify-content:flex-end}
+.archive .fold-body .page-size select{min-height:44px}
+@media(max-width:720px){.archive .list-card{padding:0}.archive .list-fold>summary,.archive .fold-body{padding:14px}}
 .archive .list-card label{font-size:14px;font-weight:600}
 .archive .list-card .hint{font-size:13px;font-weight:400;margin-top:9px}
 .archive .list-card form{margin:0}
@@ -75,7 +93,7 @@ const layout=`<style>
 .archive .empty-page{display:grid;place-items:center;min-height:240px;text-align:center;gap:8px}
 .archive .archive-note{font-size:13px;margin-top:12px}
 @media(max-width:1260px){.archive .lists{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:960px){.archive .archive-grid{grid-template-columns:minmax(0,1fr)}.archive .sidebar-card{position:static;max-height:380px}.archive .lists{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:960px){.archive .archive-grid{grid-template-columns:minmax(0,1fr)}.archive .sidebar-card{position:static;max-height:380px}.archive .lists{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:720px){.archive section{padding:16px}.archive .lists{grid-template-columns:minmax(0,1fr)}.archive .facts{grid-template-columns:repeat(2,minmax(0,1fr))}.archive .product-hero{grid-template-columns:84px minmax(0,1fr);gap:12px}.archive .product-photo{width:84px;height:84px}.archive h1{font-size:24px}.archive .hero-asin{font-size:18px}.archive .list-item{gap:7px}.archive .list-card .remove{padding:7px 9px}}
 </style>`
 const parentOf=p=>p.parent_asin||p.asin
@@ -88,7 +106,7 @@ const listSpec={
  keywords:{table:'kw_keywords',base:scopePrefix+'asin=? AND sku=?',active:'archived=0',value:'keyword',norm:'normalized_key',title:'关键词库',placeholder:'每行一个关键词，例如 portable camping light'}
 }
 const listCondition=s=>s.base+" AND "+s.active+" AND source='manual'"
-export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,render}){
+export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,render,master,service}){
  const q=url.searchParams,post=request.method==='POST',query=text(q.get('find')).slice(0,100)
  const limit=[20,50,100].includes(Number(q.get('limit')))?Number(q.get('limit')):20
  const admitted=await icAll(db,`SELECT a.id,a.generation,a.connection_id,a.connection_name,a.customer_id,a.store_id,a.store_name,a.asin,d.id discovery_id,d.product_name,d.parent_asin,d.marketplace_id,d.identity_type,d.last_sync_at,d.site_code,c.source_type${scopeSql} AND a.owner_id=? ORDER BY a.store_name,d.parent_asin,a.asin,a.id`,owner)
@@ -101,11 +119,16 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
  const selected=q.has('item')?admitted.find(p=>p.id===q.get('item')):admitted.find(p=>matchedIds?.has(p.id))||admitted[0]
  if(q.has('item')&&!selected&&post)return reply('商品已取消准入或授权已变化，请重新选择。',403)
  const href=(changes={})=>'/workspace?'+new URLSearchParams({tab:'8',...(selected?{item:selected.id}:{}),...(query?{find:query}:{}),limit:String(limit),cpage:String(pageNumber(q.get('cpage'))),kpage:String(pageNumber(q.get('kpage'))),...changes})
- const notice=(message,anchor='')=>redirect(href({notice:message,notice_kind:anchor.slice(1)})+anchor)
+ const notice=(message,anchor='',status='')=>redirect(href({notice:message,notice_kind:anchor.slice(1),...(status?{notice_status:status}:{})})+anchor)
  if(post){
   if(!selected)return reply('请先在商品准入中选择商品。',403)
   const form=new URLSearchParams(await request.text()),kind=form.get('kind'),s=Object.hasOwn(listSpec,kind)?listSpec[kind]:null,op=form.get('op')
-  if(!s||!['add','remove'].includes(op)||form.get('generation')!==String(selected.generation))return reply('商品准入版本已变化或操作无效，请刷新。',409)
+  if(form.get('generation')!==String(selected.generation))return reply('商品准入版本已变化或操作无效，请刷新。',409)
+  if(kind==='basic'&&op==='sync'){
+   const result=await syncArchive({db,owner,selected,scopeSql,master,service})
+   return notice(result.note,'#basic',result.status)
+  }
+  if(!s||!['add','remove'].includes(op))return reply('操作无效，请刷新。',409)
   const keys=sharedKeys(owner,selected)
   // Parent key and all authority originate from the current admission, never from form input.
   if(op==='add'){
@@ -153,9 +176,11 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
   const result=await db.prepare(sql+' WHERE '+listCondition(s)+' AND id IN (SELECT value FROM json_each(?))').bind(...keys,JSON.stringify(ids)).run()
   return notice('已移除 '+result.meta.changes+' 项，历史记录仍保留。','#'+kind)
  }
- const feedback=kind=>q.get('notice')&&q.get('notice_kind')===kind?'<div class="notice" role="status">'+E(q.get('notice'))+'</div>':''
+ const feedback=kind=>q.get('notice')&&q.get('notice_kind')===kind?'<div class="'+(kind==='basic'?'sync-status '+(['success','partial','failed'].includes(q.get('notice_status'))?q.get('notice_status'):''):'notice')+'" role="status">'+E(q.get('notice'))+'</div>':''
  const head=layout+`<div class="archive" data-page="P03"><header><div><h1>商品档案</h1><p>整理已准入商品，并为每个父体维护竞品与关键词。</p></div><a class="subtle" href="/workspace?tab=7">管理商品准入</a></header>`+(!q.get('notice_kind')&&q.get('notice')?'<div class="notice" role="status">'+E(q.get('notice'))+'</div>':'')
  if(!selected)return render(head+`<section class="empty-page"><div><h2>${admitted.length?'商品档案不可用':'暂无已准入商品'}</h2><p>${admitted.length?'该商品未在当前有效准入范围内，请重新选择。':'在商品准入中开启商品后，会自动出现在此处。'}</p><a class="btn" style="margin-top:14px" href="${admitted.length?'/workspace?tab=8':'/workspace?tab=7'}">${admitted.length?'返回商品档案':'前往商品准入'}</a></div></section></div>`)
+ const synced=await latestArchiveSync(db,owner,selected)
+ const syncedFacts=safeArchiveFacts(icParse(synced?.display_json,{}))
  const ownSkus=await icAll(db,`SELECT k.sku,k.fnsku,k.title,k.status_text,k.source_json,k.last_sync_at,w.listing_json,w.listing_at FROM ic_product_skus k LEFT JOIN w05_mcp_snapshots w ON w.owner_id=k.owner_id AND w.connection_id=? AND w.customer_id=? AND w.store_id=? AND w.marketplace_id=? AND w.asin=k.asin AND w.sku=k.sku WHERE k.owner_id=? AND k.discovery_product_id=? AND k.asin=? ORDER BY k.sku`,selected.connection_id,selected.customer_id,selected.store_id,selected.marketplace_id,owner,selected.discovery_id,selected.asin)
  const shopGroups=new Map()
  for(const p of admitted){
@@ -178,17 +203,18 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
  }).join('')||'<p class="empty">没有匹配的档案。</p>'}</section>`
  // Do not invent images, attributes, brands or parent titles if discovery did not provide them.
  const savedFacts=ownSkus.map(k=>({...catalogFacts(icParse(k.source_json,{})),...catalogFacts(icParse(k.listing_json,{}))}))
- const values=field=>[...new Set(savedFacts.map(f=>f[field]).filter(Boolean))]
- const field=key=>values(key).join(' / ')||'待同步'
+ const values=field=>syncedFacts[field]?[syncedFacts[field]]:[...new Set(savedFacts.map(f=>f[field]).filter(Boolean))]
+ const field=key=>values(key).join(' / ')||(synced?.last_success_at?'来源未提供':'待同步')
  const image=values('image_url').map(catalogImage).find(Boolean)
  const skuLabel=!ownSkus.length?'待同步':ownSkus.length===1?ownSkus[0].sku:ownSkus.length+' 个 SKU'
  const photo=image?`<img src="${E(image)}" alt="商品主图" loading="lazy" referrerpolicy="no-referrer">`:'<span class="photo-placeholder">暂无商品图片</span>'
- const facts=[['父 ASIN',selected.identity_type==='standalone'?'独立商品':parentOf(selected)],['SKU',skuLabel],['品牌',field('brand')],['类目 / 商品类型',field('category')],['商品属性 / 变体',field('variation')],['店铺 / 站点',(selected.store_name||'—')+' · '+(selected.site_code||'—')],['数据源',selected.connection_name],['最近同步',stamp(selected.last_sync_at)+' 北京时间']]
- const basic=`<section data-block="W02"><div class="section-head"><div><h2>商品基础信息</h2><p>${selected.identity_type==='standalone'?'独立商品档案':'当前子 ASIN · 父体资料共享'}</p></div><span class="archive-badge">已准入</span></div>
- <div class="product-hero"><div class="product-photo">${photo}</div><div><div class="hero-asin">${E(selected.asin)}</div><div class="product-title">${E(selected.product_name||ownSkus.find(s=>s.title)?.title||'商品标题待同步')}</div><p style="margin-top:8px">${E(selected.source_type==='amazon_api'?'亚马逊 API':'领星 MCP')} · ${E(selected.store_name||'—')}</p></div></div>
+ const facts=[['父 ASIN',selected.identity_type==='standalone'?'独立商品':parentOf(selected)],['SKU',skuLabel],['品牌',field('brand')],['类目 / 商品类型',field('category')],['商品属性 / 变体',field('variation')],['店铺 / 站点',(selected.store_name||'—')+' · '+(selected.site_code||'—')],['数据源',selected.connection_name],['基础信息同步',synced?.last_success_at?stamp(synced.last_success_at)+' 北京时间':'待同步']]
+ const basic=`<section data-block="W02" id="basic"><div class="section-head"><div><h2>商品基础信息</h2><p>${selected.identity_type==='standalone'?'独立商品档案':'当前子 ASIN · 父体资料共享'}</p></div><div class="sync-actions"><span class="archive-badge">已准入</span><form method="post" action="${E(href())}"><input type="hidden" name="kind" value="basic"><input type="hidden" name="op" value="sync"><input type="hidden" name="generation" value="${selected.generation}"><button class="sync-button">同步基础信息</button></form></div></div>
+ ${feedback('basic')|| (synced?.note?'<div class="sync-status '+E(synced.status)+'" role="status">'+E(synced.note)+'</div>':'')}
+ <div class="product-hero"><div class="product-photo">${photo}</div><div><div class="hero-asin">${E(selected.asin)}</div><div class="product-title">${E(syncedFacts.title||selected.product_name||ownSkus.find(s=>s.title)?.title||'商品标题待同步')}</div><p style="margin-top:8px">${E(selected.source_type==='amazon_api'?'亚马逊 API':'领星 MCP')} · ${E(selected.store_name||'—')}</p></div></div>
  <dl class="facts">${facts.map(([label,v])=>`<div><dt>${label}</dt><dd>${E(v)}</dd></div>`).join('')}</dl>
  ${ownSkus.length?`<details class="sku-panel"><summary>查看 SKU 明细（${ownSkus.length}）</summary>${ownSkus.map(s=>`<div class="sku-row"><span><small>SKU</small>${E(s.sku)}</span><span><small>FNSKU</small>${E(s.fnsku||'待同步')}</span></div>`).join('')}</details>`:'<p class="archive-note">暂无 SKU 明细。</p>'}
- <p class="archive-note">仅展示已同步的真实资料，缺失字段标记为待同步。</p></section>`
+ <p class="archive-note">点击同步读取当前商品所属数据源；未返回的字段不会由 AI 填写。</p></section>`
  const keys=sharedKeys(owner,selected)
  const listCard=async(kind,code,pageParam)=>{
   const s=listSpec[kind],condition=listCondition(s)
@@ -196,13 +222,14 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
   const total=Number(n?.total)||0,pages=Math.max(1,Math.ceil(total/limit)),page=Math.min(pageNumber(q.get(pageParam)),pages)
   const entries=await icAll(db,'SELECT id,'+s.value+' value'+(kind==='competitors'?',title':'')+' FROM '+s.table+' WHERE '+condition+' ORDER BY created_at DESC,id LIMIT ? OFFSET ?',...keys,limit,(page-1)*limit)
   const formStart=op=>`<form method="post" action="${E(href())}"><input type="hidden" name="kind" value="${kind}"><input type="hidden" name="op" value="${op}"><input type="hidden" name="generation" value="${selected.generation}">`
-  const pager=(p,label)=>`<a class="subtle" href="${E(href({[pageParam]:p})+'#'+kind)}">${label}</a>`
-  return `<section id="${kind}" class="list-card" data-block="${code}"><div class="list-header"><h2>${s.title}</h2><span class="total">${total}</span></div><p class="hint">${selected.identity_type==='standalone'?'归属商品':'归属父 ASIN'}：<strong style="font-size:14px">${E(parentOf(selected))}</strong></p>
+  const pager=(p,label)=>`<a class="subtle" href="${E(href({[pageParam]:p,open:kind})+'#'+kind)}">${label}</a>`
+  const isOpen=q.get('open')===kind||q.get('notice_kind')===kind
+  const sizeForm=`<form action="/workspace" method="get" class="page-size"><input type="hidden" name="tab" value="8"><input type="hidden" name="item" value="${E(selected.id)}"><input type="hidden" name="find" value="${E(query)}"><input type="hidden" name="open" value="${kind}"><label for="limit-${kind}" class="muted">每页</label><select id="limit-${kind}" name="limit">${[20,50,100].map(n=>`<option value="${n}" ${n===limit?'selected':''}>${n} 项</option>`).join('')}</select><button class="quiet-button">应用</button></form>`
+  return `<section id="${kind}" class="list-card" data-block="${code}"><details class="list-fold" ${isOpen?'open':''}><summary><span class="fold-title">${s.title}<small>${selected.identity_type==='standalone'?'归属商品':'归属父 ASIN'}：${E(parentOf(selected))}</small></span><span class="fold-count">${total} <small>项</small></span></summary><div class="fold-body">
   ${feedback(kind)}${formStart('add')}<label>${kind==='competitors'?'输入竞品 ASIN':'输入关键词'}<textarea name="values" required maxlength="12000" placeholder="${E(s.placeholder)}"></textarea></label><button>添加${kind==='competitors'?'竞品':'关键词'}</button><p class="hint">一次最多 50 项，自动去重。${kind==='competitors'?'自有商品及无效格式将跳过，其他有效 ASIN 正常保存。':''}</p></form>
-  <div class="list-items">${entries.length?`${formStart('remove')}${entries.map(r=>`<div class="list-item"><input name="ids" type="checkbox" value="${E(r.id)}" aria-label="${E('选择 '+r.value)}"><span class="item-value">${E(r.value)}${r.title?'<small>'+E(r.title)+'</small>':''}</span><button name="remove_id" value="${E(r.id)}" class="remove" aria-label="${E('移除 '+r.value)}">移除</button></div>`).join('')}<div class="batch-action"><button class="quiet-button">移除选中</button><span style="font-size:13px;color:var(--muted)">保留历史记录</span></div></form>`:'<p class="empty">尚未添加'+(kind==='competitors'?'竞品':'关键词')+'</p>'}
-  ${pages>1?`<div class="pagination"><span>第 ${page} / ${pages} 页 · ${total} 项</span><nav aria-label="${s.title}分页">${page>1?pager(page-1,'上一页'):''}${page<pages?pager(page+1,'下一页'):''}</nav></div>`:''}</div></section>`
+  ${sizeForm}<div class="list-items">${entries.length?`${formStart('remove')}${entries.map(r=>`<div class="list-item"><input name="ids" type="checkbox" value="${E(r.id)}" aria-label="${E('选择 '+r.value)}"><span class="item-value">${E(r.value)}${r.title?'<small>'+E(r.title)+'</small>':''}</span><button name="remove_id" value="${E(r.id)}" class="remove" aria-label="${E('移除 '+r.value)}">移除</button></div>`).join('')}<div class="batch-action"><button class="quiet-button">移除选中</button><span style="font-size:13px;color:var(--muted)">保留历史记录</span></div></form>`:'<p class="empty">尚未添加'+(kind==='competitors'?'竞品':'关键词')+'</p>'}
+  ${pages>1?`<div class="pagination"><span>第 ${page} / ${pages} 页 · ${total} 项</span><nav aria-label="${s.title}分页">${page>1?pager(page-1,'上一页'):''}${page<pages?pager(page+1,'下一页'):''}</nav></div>`:''}</div></div></details></section>`
  }
  const lists=await Promise.all([listCard('competitors','W03','cpage'),listCard('keywords','W04','kpage')])
- const pageSize=`<form action="/workspace" method="get" class="row" style="margin:0;justify-content:flex-end;gap:8px"><input type="hidden" name="tab" value="8"><input type="hidden" name="item" value="${E(selected.id)}"><input type="hidden" name="find" value="${E(query)}"><label for="archive-limit" class="muted">清单每页</label><select id="archive-limit" name="limit" aria-label="竞品与关键词每页显示数量">${[20,50,100].map(n=>`<option value="${n}" ${n===limit?'selected':''}>${n} 项</option>`).join('')}</select><button class="quiet-button">应用</button></form>`
- return render(head+`<div class="archive-grid">${sidebar}<div class="archive-main">${basic}<div class="row" style="justify-content:space-between"><div><h2>${selected.identity_type==='standalone'?'独立商品资料':'父体共享资料'}</h2><p style="font-size:14px">${selected.identity_type==='standalone'?'独立商品按自身 ASIN 归档。':'同一父体的所有已准入子体共用下方清单。'}</p></div>${pageSize}</div><div class="lists">${lists.join('')}</div></div></div></div>`)
+ return render(head+`<div class="archive-grid">${sidebar}<div class="archive-main">${basic}<div class="row" style="justify-content:space-between"><div><h2>${selected.identity_type==='standalone'?'独立商品资料':'父体共享资料'}</h2><p style="font-size:14px">${selected.identity_type==='standalone'?'独立商品按自身 ASIN 归档。':'同一父体的所有已准入子体共用下方清单。'}</p></div></div><div class="lists">${lists.join('')}</div></div></div></div>`)
 }

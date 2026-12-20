@@ -20,6 +20,7 @@ export class Ai2Amazon extends WorkerEntrypoint {
     if(request.method!=='POST')return new Response(null,{status:404});
     const path=new URL(request.url).pathname;
     if(path==='/listings-us')return this.catalog(request);
+    if(path==='/catalog-item-us')return this.catalogItem(request);
     if(path!=='/verify-us')return new Response(null,{status:404});
     const check = async ads => {
       const e=this.env;
@@ -40,6 +41,29 @@ export class Ai2Amazon extends WorkerEntrypoint {
     };
     const [sp,ads]=await Promise.all([check(false),check(true)]);
     return Response.json({sp,ads});
+  }
+  // Private read-only catalog facts, only for an already-admitted US ASIN.
+  async catalogItem(request){
+    const fail=(reason,status=502)=>Response.json({ok:false,reason},{status})
+    try{
+      const {asin}=await request.json(),market='ATVPDKIKX0DER'
+      if(typeof asin!=='string'||!/^[A-Z0-9]{10}$/.test(asin))return fail('invalid',400)
+      const env=this.env,t=await exchangeLwaToken(env.AMAZON_SP_API_CLIENT_ID,env.AMAZON_SP_API_CLIENT_SECRET,env.AMAZON_LWA_REFRESH_TOKEN,10000)
+      if(!t.ok)return fail('lwa',403)
+      const q=new URLSearchParams({marketplaceIds:market,includedData:'summaries,images,productTypes,relationships'})
+      const r=await fetch('https://sellingpartnerapi-na.amazon.com/catalog/2022-04-01/items/'+asin+'?'+q,{headers:{'x-amz-access-token':t.accessToken},redirect:'manual',signal:AbortSignal.timeout(15000)})
+      if(!r.ok)return fail(r.status===429?'limited':r.status===403||r.status===401?'denied':r.status===404?'missing':r.status===400?'invalid':'error',r.status)
+      const d=await r.json()
+      if(d.asin!==asin)return fail('error')
+      const forMarket=rows=>Array.isArray(rows)?rows.filter(x=>x?.marketplaceId===market):[]
+      const summary=forMarket(d.summaries)[0]||{},types=forMarket(d.productTypes),images=forMarket(d.images).flatMap(x=>Array.isArray(x.images)?x.images:[]),relations=forMarket(d.relationships).flatMap(x=>Array.isArray(x.relationships)?x.relationships:[])
+      const clean=(x,n=240)=>typeof x==='string'?x.trim().slice(0,n):''
+      const category=[clean(summary.browseClassification?.displayName),...types.map(x=>clean(x.productType))].filter(Boolean)
+      const parts=[['颜色',summary.color],['尺寸',summary.size],['款式',summary.style],['型号',summary.modelNumber],...relations.filter(x=>x.type==='VARIATION').map(x=>['变体主题',x.variationTheme?.theme])].map(([label,v])=>clean(v)?label+'：'+clean(v,100):'').filter(Boolean)
+      const main=images.filter(x=>x?.variant==='MAIN'&&typeof x.link==='string').sort((a,b)=>(Number(b.width)||0)-(Number(a.width)||0))[0]
+      const facts={title:clean(summary.itemName,400),brand:clean(summary.brand),category:[...new Set(category)].join(' / ').slice(0,200),variation:[...new Set(parts)].join('；').slice(0,200),image_url:clean(main?.link,1200)}
+      return Response.json({ok:true,asin,marketplaceId:market,facts})
+    }catch{return fail('error')}
   }
   // Private, read-only Listings Items search. Keep the cursor opaque, and return
   // only the identity fields needed by product admission.

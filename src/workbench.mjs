@@ -44,10 +44,10 @@ const css=`${theme}
 `
 const html=(title,content)=>`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · AI-2 智能运营管理平台</title><style>${css}</style><body>${content}</body></html>`
 const baseNav=tab=>'<aside><strong>'+symbol+'AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+[6,7,8].map(i=>'<a class="'+(tab===i?'active':'')+'" '+(tab===i?'aria-current="page"':'')+' href="/workspace?tab='+i+'">'+tabs[i]+'</a>').join('')+'</aside>'
-export async function desk({request,url,db,owner,reply,redirect,scopeSql,settings,admissions}){
+export async function desk({request,url,db,owner,reply,redirect,scopeSql,settings,admissions,master,service}){
  const q=url.searchParams,post=request.method==='POST',requested=Number(q.get('tab'))||0
  if(post&&(request.headers.get('Origin')!==url.origin||!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')))return reply('请求来源无效',403)
- if(requested===8)return archivePage({request,url,db,owner,reply,redirect,scopeSql,render:body=>reply(html(tabs[8],baseNav(8)+'<main>'+body+'</main>'))})
+ if(requested===8)return archivePage({request,url,db,owner,reply,redirect,scopeSql,master,service,render:body=>reply(html(tabs[8],baseNav(8)+'<main>'+body+'</main>'))})
  const products=await rows(db,`SELECT DISTINCT a.id,a.generation,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
  (SELECT max(created_at) FROM chatgpt_analysis_reports r WHERE r.admission_id=a.id AND r.generation=a.generation AND r.sku=k.sku AND r.owner_id=a.owner_id) recent`+scopeSql.replace(' WHERE a.ops_enabled',' JOIN ic_product_skus k ON k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND k.asin=d.asin WHERE a.ops_enabled')+' AND a.owner_id=? ORDER BY recent DESC,a.asin,k.sku'+([6,7].includes(requested)?' LIMIT 1':''),owner)
  const id=p=>JSON.stringify([p.id,p.generation,p.sku])

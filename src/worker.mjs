@@ -45,7 +45,7 @@ export default {
  if(path==="/api/session")return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"})
  if(!session&&path!=='/login')return redirect('/login')
  if(path==='/manage'&&!get)return await manage(request,db,session.admin_id,env.CONNECTION_MASTER_KEY,redirect,reply,env.AMAZON)
- if(path==='/workspace')return await desk({request,url,db,owner:session.admin_id,reply,redirect,scopeSql,settings,admissions})
+ if(path==='/workspace')return await desk({request,url,db,owner:session.admin_id,reply,redirect,scopeSql,settings,admissions,master:env.CONNECTION_MASTER_KEY,service:env.AMAZON})
  if(get)return redirect('/workspace')
   if (path==="/logout") {
     if (tokenHash) await stmt("DELETE FROM sessions WHERE token_hash=?",tokenHash).run();

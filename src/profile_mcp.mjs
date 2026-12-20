@@ -1,3 +1,4 @@
+import {catalogFacts} from './catalog_facts.mjs'
 import {icAll,icOne,icRun,icJson,icParse,icMcpOpen,icConnectionCreds,recordRun} from "./integration_core.mjs";
 const LISTING='erp_listing', PERFORMANCE='query_product_performance_asin_lists';
 const str=(v,n=300)=>typeof v==='string'?v.trim().slice(0,n):'';
@@ -13,7 +14,7 @@ const feeLabels={purchase_costs:'采购成本',logistics_costs:'物流费用',fu
 export function listingFacts(row){
  const f=(k,p=str)=>value(row,k,p);
  const data={title:f(['local_name','item_name','product_name','title']),fnsku:f(['fnsku']),parent_asin:f(['parent_asin']),status:f(['status_text']),listing_id:f(['id'],scalar),brand:f(['brand_name','brand']),category:f(['category_name','category','large_category_name','big_category_name']),small_category:f(['small_category_name','small_category']),variation:f(['variation_theme','variation_name','variation_attributes']),fulfillment:f(['fulfillment_channel','delivery_method','fulfillment_type','delivery_type','fulfillment_method'],method),listing_date:f(['listing_cdate','listing_create_time','listing_date','listing_start_date','open_date','listing_created_at'],validDate),price:f(['listing_price'],nonnegative),currency:f(['currency_code','currency','listing_currency'],normCurrency),rating:f(['stars'],v=>{const n=num(v);return n!==null&&n>=0&&n<=5?n:null;}),reviews:f(['reviews_num'],integer),bsr:f(['small_rank'],v=>{const n=integer(v);return n>0?n:null;}),fba_available:f(['afn_fulfillable_quantity'],integer),sales7:f(['seven_volume'],integer),sales30:f(['thirty_volume'],integer),inbound_working:f(['afn_inbound_working_quantity'],integer),inbound_shipped:f(['afn_inbound_shipped_quantity'],integer),inbound_receiving:f(['afn_inbound_receiving_quantity'],integer)};
- return Object.fromEntries(Object.entries(data).filter(([,v])=>v!==null));
+ const image=catalogFacts(row).image_url;return {...Object.fromEntries(Object.entries(data).filter(([,v])=>v!==null)),...(image?{image_url:image}:{})};
 }
 const sid=r=>scalar(r.store_id??r.sid??r.storeId??r.shop_id??(Array.isArray(r.sids)&&r.sids.length===1?r.sids[0]:r.sids));
 const sku=r=>scalar(r.msku??r.seller_sku,500);

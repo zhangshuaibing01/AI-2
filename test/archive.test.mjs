@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
 import {desk,context} from '../src/workbench.mjs'
 import {scopeSql} from '../src/p02_diagnosis.mjs'
+import {syncArchive} from '../src/archive_sync.mjs'
 import {catalogFacts} from '../src/catalog_facts.mjs'
 
 test('P03 admitted product archive shares lists by parent, isolates stores and preserves history',async()=>{
@@ -29,6 +30,9 @@ test('P03 admitted product archive shares lists by parent, isolates stores and p
  }
  const page=(await run('a')).body
  assert.match(page,/商品档案/)
+ assert.match(page,/同步基础信息/)
+ assert.equal((page.match(/<details class="list-fold" /g)||[]).length,2)
+ assert.doesNotMatch(page,/<details class="list-fold" open/)
  for(const i of [1,2,3,4])assert.match(page,new RegExp('data-block="W0'+i+'"'))
  assert.equal((page.match(/<aside>[\s\S]*?<\/aside>/)[0].match(/<a /g)||[]).length,3)
  assert.doesNotMatch(page,/B000000009|运营首页|运营信息输入|经营分析|综合诊断|任务与记录/)
@@ -57,7 +61,7 @@ test('P03 admitted product archive shares lists by parent, isolates stores and p
  assert.match(receipt.get('notice'),/本店铺自有商品（已跳过）：B000000003/)
  assert.equal(receipt.get('notice_kind'),'competitors')
  const receiptPage=(await run('a',null,'&notice_kind=competitors&notice='+encodeURIComponent(receipt.get('notice')))).body
- assert.match(receiptPage,/<section id="competitors"[\s\S]*?<div class="notice" role="status">录入 5 项/)
+ assert.match(receiptPage,/<section id="competitors"[\s\S]*?<details class="list-fold" open[\s\S]*?<div class="notice" role="status">录入 5 项/)
  assert.equal(d.prepare('SELECT count(*) n FROM market_competitors').get().n,2)
  const over=Array.from({length:51},(_,i)=>'T'+String(i).padStart(9,'0')).join('\n')
  assert.match(new URL(origin+(await post('a','competitors',over)).location).searchParams.get('notice'),/51 项，未写入/)
@@ -72,6 +76,17 @@ test('P03 admitted product archive shares lists by parent, isolates stores and p
  const scope={id:'b',generation:1,connection_name:'fixture',customer_id:'user',store_id:'s1',marketplace_id:'ATVPDKIKX0DER',parent_asin:parent,asin:'B000000003'}
  assert.deepEqual((await context(db,1,scope,'sku-b')).competitors,['B123456788','B123456789'])
  assert.deepEqual((await context(db,1,scope,'sku-b')).keywords,['camping fixture','lantern'])
+ // Lingxing button scope must be the current SKU, and a revoke during acquisition must not append a result.
+ const selected={id:'a',generation:1,connection_id:'c',asin:'B000000002'}
+ let reads=0
+ const rr=await syncArchive({db,owner:1,selected,scopeSql,refresh:async({scope,listingOnly})=>{
+  assert.equal(scope.sku,'sku-a');assert.equal(scope.asin,selected.asin);assert.equal(scope.storeId,'s1');assert.equal(listingOnly,true);reads++
+  return {ok:true,snapshot:{listing:{brand:'Lingxing fixture',title:'Actual listing',category:'Tools',image_url:'https://m.media-amazon.com/images/I/fixture.jpg'}}}
+ }})
+ assert.equal(rr.status,'partial');assert.equal(reads,1);assert.match((await run('a')).body,/Lingxing fixture/)
+ assert.doesNotMatch((await run('b')).body,/Lingxing fixture/)
+ const revoked=await syncArchive({db,owner:1,selected,scopeSql,refresh:async()=>{d.exec("UPDATE ic_product_admissions SET ops_enabled=0 WHERE id='a'");return {ok:true,snapshot:{listing:{brand:'should not save'}}}}})
+ assert.equal(revoked.status,'failed');assert.equal(d.prepare('SELECT count(*) n FROM p03_catalog_history').get().n,1)
  // Disable all admissions; previously entered records remain.
  d.exec('UPDATE ic_product_admissions SET ops_enabled=0')
  assert.match((await run()).body,/暂无已准入商品/)

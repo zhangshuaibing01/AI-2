@@ -51,7 +51,12 @@ try {
   const d=frame.contentDocument, w=+frame.width, h=+frame.height
   if(frame.hasAttribute('data-archive')){
    if(d.querySelectorAll('aside a').length!==3||d.querySelector('aside [aria-current=page]')?.textContent!=='商品档案'||d.querySelectorAll('[data-block]').length!==4)errors.push(w+' missing archive')
+   const folds=[...d.querySelectorAll('.list-fold')]
+   if(folds.length!==2||folds.some(el=>el.open)||!d.querySelector('.sync-button'))errors.push(w+' archive fold or sync missing')
+   if(folds.some(el=>el.querySelector('textarea').getBoundingClientRect().height!==0))errors.push(w+' archive not collapsed')
    if(d.documentElement.scrollWidth>w)errors.push(w+' archive overflow')
+   for(const el of folds)el.querySelector('summary').click()
+   if(folds.some(el=>!el.open)||d.documentElement.scrollWidth>w)errors.push(w+' expanded archive overflow')
    for(const el of d.querySelectorAll('.archive button,.archive textarea,.archive select,.archive input[type=search],.archive summary')){
     const r=el.getBoundingClientRect(),panel=el.closest('section')?.getBoundingClientRect()
     if(r.height<44||panel&&(r.right>panel.right+1||r.left<panel.left-1))errors.push(w+' archive control clipped or too small: '+el.tagName+' '+el.textContent.slice(0,10))
