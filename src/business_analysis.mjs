@@ -1,0 +1,143 @@
+// P04 only reads results saved by ChatGPT. No upstream calls, report generation or operational writes.
+import {icAll,icOne,icParse} from './integration_core.mjs'
+const e=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const stamp=x=>Number(x)>0?new Date(Number(x)*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'未记录'
+const fmt=x=>Number(x).toLocaleString('zh-CN')
+const id=p=>JSON.stringify([p.id,p.generation,p.sku])
+const groups=[
+ ['产品与经营定位',[
+  ['1','产品身份和父子结构',/父子|父体结构|产品身份|商品身份|产品定位|商品定位/],
+  ['2','生命周期',/生命周期|季节阶段/]]],
+ ['全年市场与季节',[
+  ['3','全年自身销量与利润',/全年.*(?:自身|销量|利润)|年度.*(?:自身|销量|利润)|月度销量/],
+  ['4','全年市场趋势与容量',/市场趋势|市场容量|市场需求|市场季节/],
+  ['5','竞争与市场份额',/市场份额|市场竞争|竞争格局|竞争与市场|竞品竞争/]]],
+ ['商品竞争力',[
+  ['6','价格与产品差异',/价格|差异|竞争力|listing|卖点/i],
+  ['7','评论与口碑',/评论|口碑|评分|差评|退货/]]],
+ ['销售与获客',[
+  ['8','销量及异常归因',/销量|销售额|销售表现|下滑归因|异常归因|订单变化/],
+  ['9','流量结构',/流量|会话|访问/],
+  ['10','关键词需求与排名',/关键词|自然排名|广告排名/],
+  ['11','转化能力',/转化/],
+  ['12','广告活动、广告组及搜索词',/广告|搜索词|投放/]]],
+ ['利润与供应',[
+  ['13','利润及投入回收',/利润|毛利|成本|盈利|投入回收/],
+  ['14','动态库存与补货',/库存|补货|货件|断货|供应/]]],
+ ['经营决策',[
+  ['15','突发下滑、退出及恢复',/突发|预案|退出|恢复|经营决策|运营日历|突降/]]]
+]
+const dimensions=groups.flatMap(x=>x[1])
+const cleanTitle=s=>String(s??'').trim().replace(/^[#\s]+/,'')
+function findDimension(title){
+ const t=cleanTitle(title)
+ const numbered=t.match(/^(?:[A-F][\s·｜:：-]*)?(?:第\s*)?(0?[1-9]|1[0-5])(?:\s*[.、．.｜|:：)）-]|\s+)/i)
+ if(numbered){
+  const target=dimensions.find(x=>x[0]===String(Number(numbered[1])))
+  if(target&&target[2].test(t))return target[0]
+ }
+ const exact=dimensions.find(x=>t.includes(x[1]));if(exact)return exact[0]
+ // More specific labels are matched first. Preserve unknown headings in their own section.
+ const order=['15','1','2','3','4','5','7','10','11','12','14','13','6','8','9']
+ return order.find(n=>dimensions.find(x=>x[0]===n)[2].test(t))||null
+}
+const css=`<style>
+.ba{max-width:1360px;margin:0 auto;display:grid;gap:20px;min-width:0}
+.ba h1{font-size:29px;margin:0;line-height:1.35;letter-spacing:-.4px}.ba header{margin:0;gap:16px}.ba h2{font-size:20px;margin:0;line-height:1.45}.ba h3{font-size:16px;margin:0;line-height:1.45}
+.ba p{margin:0;color:#526a78}.ba section{margin:0;padding:23px;border:1px solid #dce6eb;box-shadow:0 3px 14px #17384c07;border-radius:14px;min-width:0}
+.ba .ba-subtitle{margin-top:5px;font-size:14px}.ba .ba-link,.ba button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:9px 14px;border-radius:8px;font-size:15px;font-weight:550}
+.ba .ba-link{border:1px solid #cbdcdf;background:white;color:#245660}.ba .ba-link:hover{background:#e9f6f4}
+.ba .ba-select{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px;margin:0}
+.ba label{display:block;font-size:13px;color:#506976;font-weight:600;margin-bottom:5px}.ba select{width:100%;max-width:100%;min-height:46px;font-size:16px}
+.ba .ba-context{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:22px;align-items:start}
+.ba .ba-product{border-right:1px solid #e4ebee;padding-right:22px;min-width:0}.ba .ba-asin{color:#0d4257;font-size:22px;font-weight:750;margin:0 0 4px}.ba .ba-product-title{color:#1e3949;font-weight:550;line-height:1.55;font-size:16px;overflow-wrap:anywhere}.ba .ba-identity{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:#526a78;padding:10px 0 14px}
+.ba .ba-version-title{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}.ba .ba-status{font-size:13px;color:#09705a;background:#e9f6ec;border-radius:20px;padding:4px 10px;white-space:nowrap;font-weight:600}.ba .ba-status.pending{color:#795620;background:#fff3dc}.ba .ba-status.partial{color:#795620;background:#fff3dc}
+.ba .ba-report-date{font-size:16px;font-weight:650;color:#163d51;margin:0 0 5px}.ba .ba-quiet{font-size:13px;color:#526a78}.ba .ba-report-form{margin:14px 0 0}
+.ba .ba-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.ba .ba-summary{background:#fff;border-top:4px solid #08766e}.ba .ba-summary-main{font-size:17px;font-weight:550;color:#163c50;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}
+.ba .ba-summary-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:16px;margin-top:18px}.ba .ba-summary-card{background:#f2f7f7;border:1px solid #e0ecea;border-radius:10px;padding:16px;min-width:0}.ba .ba-summary-card h3{color:#16655f;margin-bottom:7px}
+.ba .ba-prose{font-size:15px;line-height:1.8;color:#263e4c;min-width:0;overflow-wrap:anywhere}.ba .ba-prose p{color:inherit;white-space:pre-wrap;margin:7px 0}.ba .ba-prose h4{font-size:16px;color:#153e52;margin:15px 0 6px}.ba .ba-prose ul{margin:6px 0;padding-left:21px}.ba .ba-table-scroll{overflow-x:auto;max-width:100%;border:1px solid #dce5e9;border-radius:8px;margin:10px 0}.ba table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.6}.ba th,.ba td{text-align:left;vertical-align:top;padding:9px 11px;border-bottom:1px solid #e4ebee;min-width:85px;overflow-wrap:anywhere}.ba th{background:#eef4f6;color:#244c5f;font-weight:650}.ba td{color:#253d4b}.ba tr:last-child td{border-bottom:0}
+.ba .ba-chart-wrap{margin:12px 0 0;min-width:0}.ba .ba-chart-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:7px;align-items:end;padding:12px 0 7px}.ba .ba-chart-col{display:flex;flex-direction:column;align-items:center;justify-content:end;text-align:center;gap:6px;min-width:0;font-size:12px;color:#526a78}.ba .ba-chart-number{font-size:12px;font-weight:650;color:#174f60;min-height:19px;overflow-wrap:anywhere}.ba .ba-track{height:118px;width:100%;max-width:48px;background:#eef3f5;border-radius:5px;display:flex;align-items:end;overflow:hidden}.ba .ba-column{width:100%;height:var(--h);background:linear-gradient(0deg,#0c746c,#50b8a3);border-radius:4px 4px 0 0;min-height:0}.ba .ba-missing{background:repeating-linear-gradient(135deg,#e4e9ed 0 5px,#f7f9fa 5px 10px)}.ba .ba-month-label{font-weight:550;font-size:12px;white-space:nowrap}.ba .ba-chart-year{font-size:14px;font-weight:600;color:#456372;margin:8px 0 0}.ba .ba-chart-foot{position:relative;border-top:1px solid #e4ebee;padding-top:10px;font-size:13px;color:#526a78}
+.ba .ba-analysis-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;align-items:start}.ba .ba-group{padding:0;overflow:hidden}.ba .ba-group-title{padding:16px 19px;background:#f8fafb;border-bottom:1px solid #e2ebee;display:flex;justify-content:space-between;align-items:center;gap:10px}.ba .ba-group-title h2{font-size:17px}.ba .ba-count{font-size:13px;color:#526a78;white-space:nowrap}
+.ba .ba-dimension{border:0;border-top:1px solid #e5edf0;padding:0;margin:0}.ba .ba-dimension:first-of-type{border-top:0}.ba .ba-dimension:not([open])>.ba-detail{display:none}
+.ba .ba-dimension>summary{list-style:none;display:flex;align-items:center;gap:10px;padding:14px 17px;min-height:58px;color:#1b4054;cursor:pointer}.ba .ba-dimension>summary::-webkit-details-marker{display:none}.ba .ba-dimension>summary::before{content:"";width:0;height:0;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:7px solid #62818d;flex:none}.ba .ba-dimension[open]>summary::before{transform:rotate(90deg)}.ba .ba-dimension>summary:hover{background:#eaf6f4}.ba .ba-dimension>summary:focus-visible{outline-offset:-4px}.ba .ba-row-title{flex:1;min-width:0;font-size:15px;font-weight:650}.ba .ba-preview{display:block;margin-top:4px;white-space:normal;overflow-wrap:anywhere;font-size:13px;line-height:1.6;font-weight:400;color:#526a78}.ba .ba-row-status{font-size:13px;color:#18746e;white-space:nowrap}.ba .ba-row-status.empty{color:#687c87}.ba .ba-detail{padding:0 18px 15px 34px}
+.ba .ba-no-report{padding:27px;background:#f8fafb;border:1px dashed #c8d9e0;border-radius:10px;color:#526a78;text-align:center}.ba .ba-no-report h3{color:#183e52;margin-bottom:7px;font-size:19px}.ba .ba-no-report p{font-size:15px}.ba .ba-no-report .ba-link{margin-top:14px}
+.ba .ba-gaps{border-left:4px solid #bb8a35}.ba .ba-evidence{border:0;margin:0;padding:0}.ba .ba-evidence>summary{min-height:44px;display:flex;align-items:center;gap:10px;font-weight:600}.ba .ba-evidence-list{display:grid;gap:8px;margin-top:12px}.ba .ba-evidence-row{padding:10px 12px;border:1px solid #dfe8ed;border-radius:8px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:#254b5c;font-size:14px}
+@media(max-width:1080px){.ba .ba-context{grid-template-columns:minmax(0,1fr);gap:16px}.ba .ba-product{border-right:0;border-bottom:1px solid #e4ebee;padding:0 0 16px}.ba .ba-chart-grid{grid-template-columns:repeat(6,minmax(0,1fr));row-gap:15px}}
+@media(max-width:740px){.ba{gap:14px}.ba section{padding:16px}.ba .ba-analysis-grid,.ba .ba-summary-grid{grid-template-columns:minmax(0,1fr)}.ba .ba-group{padding:0}.ba h1{font-size:25px}.ba .ba-track{height:86px}.ba .ba-select{grid-template-columns:minmax(0,1fr) auto}.ba .ba-detail{padding-left:18px}.ba .ba-chart-grid{gap:4px}}
+@media(max-width:380px){.ba .ba-select{grid-template-columns:minmax(0,1fr)}.ba .ba-select button{width:100%}.ba .ba-chart-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.ba .ba-dimension>summary{padding:12px}.ba .ba-row-status{font-size:12px}}
+</style>`
+// Render only a small escaped subset of Markdown. Older reports retain their full text.
+const tableCells=s=>s.trim().replace(/^\||\|$/g,'').split('|').map(x=>x.trim())
+function prose(v){
+ if(typeof v!=='string'||!v.trim())return '<p class="ba-quiet">未提供分析结果</p>'
+ const lines=v.replace(/\r/g,'').split('\n'),out=[]
+ let i=0,buf=[]
+ const flush=()=>{if(buf.length){out.push('<p>'+e(buf.join('\n'))+'</p>');buf=[]}}
+ while(i<lines.length){
+  const l=lines[i],t=l.trim()
+  if(t.startsWith('|')&&i+1<lines.length&&/^\s*\|?\s*:?-{3,}/.test(lines[i+1])&&lines[i+1].includes('|')){
+   flush();const headers=tableCells(t);i+=2;const items=[]
+   while(i<lines.length&&lines[i].trim().startsWith('|')){items.push(tableCells(lines[i++]));}
+   // If columns differ, keep the exact original rows as readable text rather than dropping cells.
+   if(items.every(row=>row.length===headers.length))out.push('<div class="ba-table-scroll" tabindex="0"><table><thead><tr>'+headers.map(x=>'<th scope="col">'+e(x)+'</th>').join('')+'</tr></thead><tbody>'+items.map(row=>'<tr>'+row.map(x=>'<td>'+e(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>')
+   else out.push('<p>'+e([t,...items.map(row=>'| '+row.join(' | ')+' |')].join('\n'))+'</p>')
+   continue
+  }
+  if(/^#{1,6}\s+/.test(t)){flush();out.push('<h4>'+e(t.replace(/^#{1,6}\s+/,''))+'</h4>')}
+  else if(!t)flush()
+  else if(/^[-*•]\s+/.test(t)){flush();const items=[];while(i<lines.length&&/^\s*[-*•]\s+/.test(lines[i]))items.push(lines[i++].replace(/^\s*[-*•]\s+/,''));out.push('<ul>'+items.map(x=>'<li>'+e(x)+'</li>').join('')+'</ul>');continue}
+  else buf.push(l)
+  i++
+ }
+ flush();return '<div class="ba-prose">'+out.join('')+'</div>'
+}
+const concise=v=>typeof v==='string'&&v.length>350?prose(v.slice(0,320)+'…')+'<details class="ba-evidence"><summary>查看完整结论</summary>'+prose(v)+'</details>':prose(v)
+const preview=s=>{const line=String(s??'').split('\n').map(x=>x.trim().replace(/^#+\s*|^[-*•]\s+/g,'')).find(x=>x&&!x.startsWith('|'));return line?(line.length>115?line.slice(0,115)+'…':line):'点击查看分析详情'}
+function chart(report){
+ const map=new Map()
+ for(const m of Array.isArray(report?.monthly)?report.monthly:[])if(m&&/^\d{4}-(0[1-9]|1[0-2])$/.test(m.month)&&(m.sales===null||Number.isSafeInteger(m.sales)&&m.sales>=0)&&!map.has(m.month))map.set(m.month,m.sales)
+ if(!map.size)return '<div class="ba-no-report"><p>本报告尚未提供月度销量序列。</p></div>'
+ const points=[...map.entries()].sort((a,b)=>a[0].localeCompare(b[0])),max=Math.max(1,...points.map(([,v])=>v??0)),years=[...new Set(points.map(([m])=>m.slice(0,4)))]
+ return '<div class="ba-chart-wrap">'+years.map(year=>{
+  const months=Array.from({length:12},(_,i)=>year+'-'+String(i+1).padStart(2,'0'))
+  return '<p class="ba-chart-year">'+e(year)+' 年</p><div class="ba-chart-grid" role="list" aria-label="'+e(year)+' 年月度销量">'+months.map(m=>{
+   const v=map.get(m),known=typeof v==='number'
+   return '<div role="listitem" class="ba-chart-col" aria-label="'+e(m+' '+(known?fmt(v)+' 件':'未提供'))+'"><span class="ba-chart-number">'+(known?fmt(v):'—')+'</span><div class="ba-track '+(!known?'ba-missing':'')+'">'+(known?'<div class="ba-column" style="--h:'+100*v/max+'%"></div>':'')+'</div><span class="ba-month-label">'+e(m.slice(5))+'月</span></div>'
+  }).join('')+'</div>'
+ }).join('')+'<div class="ba-chart-foot">单位：件 · “—”表示未提供，不等于 0。不同年份使用相同刻度。</div></div>'
+}
+const sourceTitle={lingxing:'领星 MCP',sif:'SIF MCP',mixed:'多来源'}
+const datasets={daily_sales:'每日销量',conversion:'转化数据',conversion_prior:'基期转化数据',ad_campaigns:'广告活动',keyword_ad_report:'广告搜索词',listing:'商品资料与库存',fees:'费用',period_traffic:'流量结构',competitor_profile:'竞品资料',keyword_economics:'关键词推广指标',keyword_history:'关键词历史',keyword_month_history:'关键词月度趋势',keyword_tool:'关键词工具结果',keyword_ranks:'关键词排名',live_sif_demand:'关键词需求',live_sif_profiles:'竞品资料',live_sif_ranks:'关键词排名',live_sif_trend:'流量趋势'}
+export async function businessAnalysis({request,url,db,owner,reply,scopeSql,render}){
+ if(request.method!=='GET')return reply('商品经营分析仅用于阅读已归档的分析结果。',405)
+ const q=url.searchParams
+ const products=await icAll(db,`SELECT DISTINCT a.id,a.generation,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
+ (SELECT max(created_at) FROM chatgpt_analysis_reports r WHERE r.admission_id=a.id AND r.generation=a.generation AND r.sku=k.sku AND r.owner_id=a.owner_id) recent`+scopeSql.replace(' WHERE a.ops_enabled',' JOIN ic_product_skus k ON k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND k.asin=d.asin WHERE a.ops_enabled')+' AND a.owner_id=? ORDER BY recent DESC,a.store_name,a.asin,k.sku',owner)
+ const a=q.has('product')?products.find(p=>id(p)===q.get('product')):q.has('item')?products.find(p=>p.id===q.get('item')&&(!q.has('sku')||p.sku===q.get('sku'))):products[0]
+ const base=`<div class="ba" data-page="P04">${css}<header><div><h1>商品经营分析</h1><p class="ba-subtitle">ChatGPT 已归档的经营分析结果</p></div><a class="ba-link" href="/workspace?tab=8${a?'&amp;item='+encodeURIComponent(a.id):''}">商品档案</a></header>`
+ if(!a)return render(base+'<section class="ba-no-report"><h3>'+ (products.length?'该商品不可用':'暂无已准入商品')+'</h3><p>'+(products.length?'请选择当前有效准入的商品。':'商品准入后，经营分析结果将在此展示。')+'</p><a class="ba-link" href="'+(products.length?'/workspace?tab=9':'/workspace?tab=7')+'">'+(products.length?'重新选择商品':'前往商品准入')+'</a></section></div>')
+ const args=[owner,a.id,a.generation,a.sku],where='owner_id=? AND admission_id=? AND generation=? AND sku=?'
+ const versions=await icAll(db,'SELECT id,created_at,period_start,period_end FROM chatgpt_analysis_reports WHERE '+where+' ORDER BY created_at DESC,id DESC',...args)
+ const selected=q.has('version')?versions.find(v=>v.id===q.get('version')):versions[0]
+ if(q.has('version')&&!selected)return render(base+'<section class="ba-no-report"><h3>报告不可用</h3><p>该报告不属于当前商品、SKU 或准入版本。</p><a class="ba-link" href="/workspace?tab=9&amp;product='+encodeURIComponent(id(a))+'">查看当前报告</a></section></div>')
+ const raw=selected?await icOne(db,'SELECT report_json,evidence_json FROM chatgpt_analysis_reports WHERE '+where+' AND id=?',...args,selected.id):null
+ const report=icParse(raw?.report_json,{})||{},ids=icParse(raw?.evidence_json,[]),evidenceIds=Array.isArray(ids)?ids.filter(n=>Number.isSafeInteger(n)&&n>0):[]
+ const byStore=new Map();for(const p of products){const key=p.store_name+' · '+p.connection_name;if(!byStore.has(key))byStore.set(key,[]);byStore.get(key).push(p)}
+ const picker='<form class="ba-select" method="get" action="/workspace"><input type="hidden" name="tab" value="9"><div><label for="ba-product">选择已准入商品 / SKU</label><select id="ba-product" name="product">'+[...byStore].map(([label,rows])=>'<optgroup label="'+e(label)+'">'+rows.map(p=>'<option value="'+e(id(p))+'" '+(p===a?'selected':'')+'>'+e(p.asin+' · '+p.sku+(p.recent?' · 有报告':''))+'</option>').join('')+'</optgroup>').join('')+'</select></div><button>切换商品</button></form>'
+ const versionPicker=versions.length>1?'<form class="ba-select ba-report-form" method="get" action="/workspace"><input type="hidden" name="tab" value="9"><input type="hidden" name="product" value="'+e(id(a))+'"><div><label for="ba-version">历史报告</label><select id="ba-version" name="version">'+versions.map(v=>'<option value="'+e(v.id)+'" '+(v===selected?'selected':'')+'>'+e(stamp(v.created_at)+' · '+v.period_start+' — '+v.period_end)+'</option>').join('')+'</select></div><button>查看</button></form>':''
+ const context='<section class="ba-context" data-block="W01"><div class="ba-product"><div class="ba-asin">'+e(a.asin)+'</div><div class="ba-product-title">'+e(a.product_name||'商品标题未同步')+'</div><div class="ba-identity"><span>'+e(a.store_name)+'</span><span>SKU '+e(a.sku)+'</span><span>父 ASIN '+e(a.parent_asin||'独立商品')+'</span></div>'+picker+'</div><div><div class="ba-version-title"><h2>分析报告</h2><span class="ba-status '+(raw?'':'pending')+'">'+(raw?'已归档 · 待复核':'待分析')+'</span></div>'+(raw?'<p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档时间 '+e(stamp(selected.created_at))+' 北京时间</p><p class="ba-quiet">共 '+versions.length+' 份报告 · 当前 SKU</p>':'<p>当前 SKU 尚无已归档分析结果。</p><p class="ba-quiet">ChatGPT 回传报告后自动显示。</p>')+versionPicker+'</div></section>'
+ const map=new Map(dimensions.map(d=>[d[0],[]])),other=[]
+ for(const s of Array.isArray(report.sections)?report.sections:[]){if(!s||typeof s.title!=='string'||typeof s.body!=='string'||!s.body.trim())continue;const k=findDimension(s.title);if(k)map.get(k).push(s);else other.push(s)}
+ const covered=[...map.values()].filter(x=>x.length).length
+ const summary='<section class="ba-summary" data-block="W02"><div class="ba-head"><h2>经营概览</h2>'+(raw?'<span class="ba-quiet">ChatGPT 分析结论</span>':'')+'</div>'+(raw?'<div class="ba-summary-main">'+concise(report.state)+'</div><div class="ba-summary-grid"><div class="ba-summary-card"><h3>生命周期及季节阶段</h3>'+concise(report.stage)+'</div><div class="ba-summary-card"><h3>下一阶段经营策略</h3>'+concise(report.next)+'</div></div>':'<div class="ba-no-report"><h3>等待分析结果</h3><p>页面不会自行推断或调用数据源。已完成的分析将同步显示在这里，并归档至商品档案。</p></div>')+'</section>'
+ const trend='<section data-block="W03"><div class="ba-head"><h2>全年销量趋势</h2>'+(raw?'<span class="ba-quiet">报告已提供的月度数据</span>':'')+'</div>'+chart(report)+'</section>'
+ const detailBody=arr=>arr.map(s=>'<div>'+ (arr.length>1?'<h3>'+e(s.title)+'</h3>':'')+prose(s.body)+'</div>').join('')
+ const dimensionsBlock='<div data-block="W04"><div class="ba-head"><div><h2>分维度经营分析</h2><p class="ba-subtitle">六类十五项 · '+(raw?'报告已覆盖 '+covered+' / 15 项':'等待分析结果')+'</p></div></div><div class="ba-analysis-grid">'+groups.map(([group,ds])=>'<section class="ba-group"><div class="ba-group-title"><h2>'+e(group)+'</h2><span class="ba-count">'+ds.filter(d=>map.get(d[0]).length).length+' / '+ds.length+' 项</span></div>'+ds.map(([i,title])=>{const arr=map.get(i);return '<details class="ba-dimension"><summary><span class="ba-row-title">'+e(title)+(arr.length?'<span class="ba-preview">'+e(preview(arr[0].body))+'</span>':'')+'</span><span class="ba-row-status '+(arr.length?'':'empty')+'">'+(arr.length?'查看详情':raw?'未提供':'待分析')+'</span></summary><div class="ba-detail">'+(arr.length?detailBody(arr):'<p class="ba-quiet">没有已归档的本项分析内容。</p>')+'</div></details>'}).join('')+'</section>').join('')+'</div></div>'
+ const otherBlock=other.length?'<section><div class="ba-head"><h2>其他分析与对照表</h2></div>'+other.map(s=>'<details class="ba-dimension"><summary><span class="ba-row-title">'+e(s.title)+'</span><span class="ba-row-status">查看详情</span></summary><div class="ba-detail">'+prose(s.body)+'</div></details>').join('')+'</section>':''
+ const tasks=Array.isArray(report.tasks)?report.tasks.filter(t=>t&&typeof t.title==='string'):[]
+ const taskBlock=tasks.length?'<section><div class="ba-head"><h2>报告建议与复核条件</h2><span class="ba-quiet">仅展示建议，未代表执行</span></div>'+tasks.map(t=>'<details class="ba-dimension"><summary><span class="ba-row-title">'+e(t.priority)+' · '+e(t.title)+'</span><span class="ba-row-status">'+e(t.due)+'</span></summary><div class="ba-detail">'+prose(t.reason)+(t.criteria?'<h3>验收条件</h3>'+prose(t.criteria):'')+'</div></details>').join('')+'</section>':''
+ const evidence=evidenceIds.length?await icAll(db,'SELECT id,source,dataset,period_start,period_end,acquired_at FROM mcp_permanent_history WHERE owner_id=? AND id IN (SELECT value FROM json_each(?)) ORDER BY acquired_at DESC,id DESC',owner,JSON.stringify(evidenceIds)):[]
+ const proof='<section data-block="W05"><div class="ba-head"><h2>数据来源与证据</h2><a class="ba-link" href="/workspace?tab=8&amp;item='+encodeURIComponent(a.id)+'&amp;dossier=reports#dossier">查看历史档案</a></div>'+(report.gaps?'<div class="ba-summary-card ba-gaps"><h3>证据缺口与风险</h3>'+prose(report.gaps)+'</div>':'')+(raw?'<details class="ba-evidence"><summary>已保存证据 '+evidence.length+' / '+evidenceIds.length+'</summary><div class="ba-evidence-list">'+evidence.map(x=>'<div class="ba-evidence-row"><span>'+e(sourceTitle[x.source]||x.source)+' · '+e(datasets[x.dataset]||x.dataset)+' · #'+e(x.id)+'</span><span>'+e(x.period_start&&x.period_end?x.period_start+' — '+x.period_end:'业务日期未记录')+'</span></div>').join('')+'</div></details>':'<p>尚无分析报告及关联证据。</p>')+'</section>'
+ return render(base+context+summary+trend+dimensionsBlock+otherBlock+taskBlock+proof+'</div>')
+}

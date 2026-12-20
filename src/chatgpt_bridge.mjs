@@ -151,7 +151,7 @@ async function perform(db,master,deps,a,scope,b){
  default:throw Error("unknown");
  }
 }
-const reportUrl=(a,scope)=>"https://ai-2.sorilo-uk.com/workspace?tab=4&"+new URLSearchParams({store:a.store_id,asin:a.asin,sku:scope.sku,diagnosis_scope:"product"});
+const reportUrl=(a,scope)=>"https://ai-2.sorilo-uk.com/workspace?tab=9&"+new URLSearchParams({item:a.id,sku:scope.sku});
 function cleanReport(b){
  if(!b||typeof b!=="object")return null;
  const stage=text(b.stage,1200),state=text(b.state,5000),next=text(b.next,5000),gaps=typeof b.gaps==="string"?text(b.gaps,3000):"";

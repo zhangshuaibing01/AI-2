@@ -34,8 +34,9 @@ test('P03 admitted product archive shares lists by parent, isolates stores and p
  assert.equal((page.match(/<details class="list-fold" /g)||[]).length,2)
  assert.doesNotMatch(page,/<details class="list-fold" open/)
  for(const i of [1,2,3,4,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
- assert.equal((page.match(/<aside>[\s\S]*?<\/aside>/)[0].match(/<a /g)||[]).length,3)
- assert.doesNotMatch(page,/B000000009|运营首页|运营信息输入|经营分析|综合诊断|任务与记录/)
+ assert.equal((page.match(/<aside>[\s\S]*?<\/aside>/)[0].match(/<a /g)||[]).length,4)
+ assert.match(page,/商品经营分析/)
+ assert.doesNotMatch(page,/B000000009|运营首页|运营信息输入|>经营分析<|综合诊断|任务与记录/)
  assert.match(page,/Test Brand|m.media-amazon.com/)
  assert.match((await run(null,null,'&find=sku-b')).body,/hero-asin">B000000003/)
  const post=(id,kind,values,generation='1')=>run(id,{kind,op:'add',values,generation})
@@ -106,6 +107,21 @@ test('P03 admitted product archive shares lists by parent, isolates stores and p
  const h=history.run(JSON.stringify({admission_id:'a',generation:0,asin:'B000000002',connection_id:'c',customer_id:'user',store_id:'s1',marketplace_id:'ATVPDKIKX0DER'}),JSON.stringify({sample:'旧数据历史独有内容'}))
  assert.match((await run('a',null,'&dossier=data&record=data%3A'+h.lastInsertRowid)).body,/旧数据历史独有内容/)
  assert.match((await run('b',null,'&dossier=data&record=data%3A'+h.lastInsertRowid)).body,/该记录不存在或不属于当前商品档案/)
+ // P04 is read-only and displays only the selected current-generation SKU report.
+ const p04=(query='',body)=>{const url=new URL(origin+'/workspace?tab=9'+query);return desk({request:new Request(url,body?{method:'POST',headers:{origin},body:new URLSearchParams(body)}:{}),url,db,owner:1,reply:(s,n=200)=>({body:s,status:n}),redirect:location=>({status:303,location}),scopeSql})}
+ const pending=(await p04('&item=a')).body
+ assert.match(pending,/等待分析结果/)
+ assert.doesNotMatch(pending,/历史分析独有内容|其他店铺的秘密报告/)
+ report.run('r-current','request-current','a',1,'s1','B000000002','sku-a',JSON.stringify({stage:'测试成长期',state:'本期真实经营结论 <script>alert(1)</script>',next:'测试策略',gaps:'测试证据缺口',monthly:[{month:'2025-01',sales:33},{month:'2025-02',sales:0},{month:'2025-03',sales:null}],sections:[{title:'08 销量及异常归因',body:'销量分析测试结论\n\n| 日期 | 件数 |\n| --- | --- |\n| 2025-02-01 | 33 |'},{title:'13 利润及投入回收',body:'利润测试结果'},{title:'逐日异常表',body:'自定义补充分析'}]}))
+ const shown=(await p04('&item=a&sku=sku-a')).body
+ assert.match(shown,/data-page="P04"/);assert.match(shown,/本期真实经营结论/);assert.match(shown,/&lt;script&gt;/)
+ assert.match(shown,/报告已覆盖 2 \/ 15 项/);assert.match(shown,/销量分析测试结论/);assert.match(shown,/利润测试结果/);assert.match(shown,/自定义补充分析/)
+ assert.match(shown,/<th scope="col">日期<\/th>/);assert.match(shown,/2025-02 0 件/);assert.match(shown,/2025-03 未提供/)
+ assert.doesNotMatch(shown,/历史分析独有内容|其他店铺的秘密报告|不属于当前子体的秘密报告|<script>alert/)
+ assert.match((await p04('&item=a&version=r-other')).body,/报告不可用/)
+ assert.match((await p04('&item=off')).body,/该商品不可用/)
+ assert.equal((await p04('&item=a',{op:'save'})).status,405)
+ assert.equal(d.prepare("SELECT count(*) n FROM chatgpt_analysis_reports WHERE admission_id='a'").get().n,2)
  // Disable all admissions; previously entered records remain.
  d.exec('UPDATE ic_product_admissions SET ops_enabled=0')
  assert.match((await run()).body,/暂无已准入商品/)
