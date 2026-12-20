@@ -71,7 +71,7 @@ const layout=`<style>
 .archive .batch-action{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
 .archive .pagination{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px;font-size:13px;color:var(--muted)}
 .archive .pagination nav{display:flex;gap:8px}.archive .empty{padding:20px 8px;text-align:center;color:var(--muted)}
-.archive .notice{padding:12px 16px;border-radius:10px;margin-bottom:16px;background:#e7f4ee;color:#165940}
+.archive .notice{padding:12px 16px;border-radius:10px;margin:10px 0 16px;background:#e7f4ee;color:#165940;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
 .archive .empty-page{display:grid;place-items:center;min-height:240px;text-align:center;gap:8px}
 .archive .archive-note{font-size:13px;margin-top:12px}
 @media(max-width:1260px){.archive .lists{grid-template-columns:minmax(0,1fr)}}
@@ -101,7 +101,7 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
  const selected=q.has('item')?admitted.find(p=>p.id===q.get('item')):admitted.find(p=>matchedIds?.has(p.id))||admitted[0]
  if(q.has('item')&&!selected&&post)return reply('商品已取消准入或授权已变化，请重新选择。',403)
  const href=(changes={})=>'/workspace?'+new URLSearchParams({tab:'8',...(selected?{item:selected.id}:{}),...(query?{find:query}:{}),limit:String(limit),cpage:String(pageNumber(q.get('cpage'))),kpage:String(pageNumber(q.get('kpage'))),...changes})
- const notice=(message,anchor='')=>redirect(href({notice:message})+anchor)
+ const notice=(message,anchor='')=>redirect(href({notice:message,notice_kind:anchor.slice(1)})+anchor)
  if(post){
   if(!selected)return reply('请先在商品准入中选择商品。',403)
   const form=new URLSearchParams(await request.text()),kind=form.get('kind'),s=Object.hasOwn(listSpec,kind)?listSpec[kind]:null,op=form.get('op')
@@ -111,16 +111,37 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
   if(op==='add'){
    const raw=text(form.get('values'))
    if(raw.length>12000)return notice('单次输入过长，请分批添加。','#'+kind)
-   const vals=raw.split(kind==='competitors'?/[\s,，;；]+/:/[\r\n,，;；]+/).map(v=>kind==='competitors'?v.trim().toUpperCase():v.trim().replace(/\s+/g,' ')).filter(Boolean)
-   if(!vals.length||vals.length>50||vals.some(v=>kind==='competitors'?!validAsin(v):v.length>160||!normalizeKeyword(v)))return notice('请检查格式，每次添加 1–50 项。','#'+kind)
-   const unique=new Map(vals.map(v=>[kind==='competitors'?v:normalizeKeyword(v),v]))
    if(kind==='competitors'){
-    const candidates=JSON.stringify([...unique.keys()])
-    const own=await icOne(db,`SELECT count(*) n FROM ic_discovered_products WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_key=? AND marketplace_id=? AND (asin IN (SELECT value FROM json_each(?)) OR parent_asin IN (SELECT value FROM json_each(?)))`,owner,selected.connection_id,selected.customer_id,selected.store_id,selected.marketplace_id,candidates,candidates)
-    if(own?.n||unique.has(parentOf(selected))||unique.has(selected.asin))return notice('输入包含本店铺自有商品，请核对竞品 ASIN。','#'+kind)
+    // Pasted plain lists, Excel cells and Markdown tables all work. Never reject unrelated valid ASINs.
+    const vals=raw.split(/[\s,，;；|]+/).map(v=>v.trim().toUpperCase()).filter(v=>v&&!/^:?-{3,}:?$/.test(v))
+    if(!vals.length||vals.length>50)return notice('每次可录入 1–50 个 ASIN；本次识别 '+vals.length+' 项，未写入，请分批。','#'+kind)
+    const invalid=[],duplicates=[],unique=new Set()
+    vals.forEach((v,i)=>{
+     if(!validAsin(v))invalid.push('第 '+(i+1)+' 项'+(/^[A-Z0-9_-]{1,20}$/.test(v)?'（'+v+'）':''))
+     else if(unique.has(v))duplicates.push(v)
+     else unique.add(v)
+    })
+    const candidates=JSON.stringify([...unique])
+    const owned=await icAll(db,`SELECT DISTINCT asin,parent_asin FROM ic_discovered_products WHERE owner_id=? AND connection_id=? AND customer_id=? AND store_key=? AND marketplace_id=? AND (asin IN (SELECT value FROM json_each(?)) OR parent_asin IN (SELECT value FROM json_each(?)))`,owner,selected.connection_id,selected.customer_id,selected.store_id,selected.marketplace_id,candidates,candidates)
+    const ownSet=new Set([selected.asin,parentOf(selected),...owned.flatMap(r=>[r.asin,r.parent_asin])])
+    const own=[...unique].filter(v=>ownSet.has(v))
+    const eligible=[...unique].filter(v=>!ownSet.has(v))
+    const existingRows=await icAll(db,"SELECT asin FROM market_competitors WHERE "+s.base+" AND "+s.active+" AND asin IN (SELECT value FROM json_each(?))",...keys,JSON.stringify(eligible))
+    const existingSet=new Set(existingRows.map(r=>r.asin))
+    const existing=eligible.filter(v=>existingSet.has(v))
+    const pending=eligible.filter(v=>!existingSet.has(v))
+    const sql="INSERT OR IGNORE INTO market_competitors(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,asin,internal_name,category,watch_level,monitor_status,source) SELECT ?,?,?,?,?,?,?,?,?,?,'direct','normal','active','manual' WHERE NOT EXISTS(SELECT 1 FROM market_competitors WHERE "+s.base+" AND "+s.active+" AND asin=?)"
+    const results=pending.length?await db.batch(pending.map(v=>db.prepare(sql).bind(crypto.randomUUID(),...keys,v,v,...keys,v))):[]
+    const added=results.reduce((n,r)=>n+Number(r.meta.changes||0),0)
+    const failed=pending.filter((v,i)=>!Number(results[i]?.meta?.changes||0))
+    const detail=(label,values)=>values.length?'\n'+label+'：'+values.join('、'):''
+    return notice('录入 '+vals.length+' 项 · 新增 '+added+' 项 · 已存在 '+existing.length+' 项 · 重复 '+duplicates.length+' 项 · 自有商品 '+own.length+' 项 · 格式错误 '+invalid.length+' 项 · 未保存 '+failed.length+' 项'+detail('本店铺自有商品（已跳过）',own)+detail('本次重复',duplicates)+detail('已存在',existing)+detail('格式错误',invalid)+detail('未保存，请核对连接或重试',failed),'#'+kind)
    }
+   const vals=raw.split(/[\r\n,，;；]+/).map(v=>v.trim().replace(/\s+/g,' ')).filter(Boolean)
+   if(!vals.length||vals.length>50||vals.some(v=>v.length>160||!normalizeKeyword(v)))return notice('请检查格式，每次添加 1–50 项。','#'+kind)
+   const unique=new Map(vals.map(v=>[normalizeKeyword(v),v]))
    const results=await db.batch([...unique].map(([norm,v])=>{
-    const sql=kind==='competitors'?"INSERT OR IGNORE INTO market_competitors(id,owner_id,connection_name,customer_id,store_id,marketplace_id,self_asin,self_sku,asin,internal_name,category,watch_level,monitor_status,source) SELECT ?,?,?,?,?,?,?,?,?,?,'direct','normal','active','manual'":"INSERT INTO kw_keywords(id,owner_id,connection_name,customer_id,store_id,marketplace_id,asin,sku,keyword,normalized_key,source) SELECT ?,?,?,?,?,?,?,?,?,?,'manual'"
+    const sql="INSERT INTO kw_keywords(id,owner_id,connection_name,customer_id,store_id,marketplace_id,asin,sku,keyword,normalized_key,source) SELECT ?,?,?,?,?,?,?,?,?,?,'manual'"
     return db.prepare(sql+' WHERE NOT EXISTS(SELECT 1 FROM '+s.table+' WHERE '+s.base+' AND '+s.active+' AND '+s.norm+'=?)').bind(crypto.randomUUID(),...keys,v,norm,...keys,norm)
    }))
    const added=results.reduce((n,r)=>n+Number(r.meta.changes||0),0)
@@ -132,7 +153,8 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
   const result=await db.prepare(sql+' WHERE '+listCondition(s)+' AND id IN (SELECT value FROM json_each(?))').bind(...keys,JSON.stringify(ids)).run()
   return notice('已移除 '+result.meta.changes+' 项，历史记录仍保留。','#'+kind)
  }
- const head=layout+`<div class="archive" data-page="P03"><header><div><h1>商品档案</h1><p>整理已准入商品，并为每个父体维护竞品与关键词。</p></div><a class="subtle" href="/workspace?tab=7">管理商品准入</a></header>`+(q.get('notice')?'<div class="notice" role="status">'+E(q.get('notice'))+'</div>':'')
+ const feedback=kind=>q.get('notice')&&q.get('notice_kind')===kind?'<div class="notice" role="status">'+E(q.get('notice'))+'</div>':''
+ const head=layout+`<div class="archive" data-page="P03"><header><div><h1>商品档案</h1><p>整理已准入商品，并为每个父体维护竞品与关键词。</p></div><a class="subtle" href="/workspace?tab=7">管理商品准入</a></header>`+(!q.get('notice_kind')&&q.get('notice')?'<div class="notice" role="status">'+E(q.get('notice'))+'</div>':'')
  if(!selected)return render(head+`<section class="empty-page"><div><h2>${admitted.length?'商品档案不可用':'暂无已准入商品'}</h2><p>${admitted.length?'该商品未在当前有效准入范围内，请重新选择。':'在商品准入中开启商品后，会自动出现在此处。'}</p><a class="btn" style="margin-top:14px" href="${admitted.length?'/workspace?tab=8':'/workspace?tab=7'}">${admitted.length?'返回商品档案':'前往商品准入'}</a></div></section></div>`)
  const ownSkus=await icAll(db,`SELECT k.sku,k.fnsku,k.title,k.status_text,k.source_json,k.last_sync_at,w.listing_json,w.listing_at FROM ic_product_skus k LEFT JOIN w05_mcp_snapshots w ON w.owner_id=k.owner_id AND w.connection_id=? AND w.customer_id=? AND w.store_id=? AND w.marketplace_id=? AND w.asin=k.asin AND w.sku=k.sku WHERE k.owner_id=? AND k.discovery_product_id=? AND k.asin=? ORDER BY k.sku`,selected.connection_id,selected.customer_id,selected.store_id,selected.marketplace_id,owner,selected.discovery_id,selected.asin)
  const shopGroups=new Map()
@@ -176,7 +198,7 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
   const formStart=op=>`<form method="post" action="${E(href())}"><input type="hidden" name="kind" value="${kind}"><input type="hidden" name="op" value="${op}"><input type="hidden" name="generation" value="${selected.generation}">`
   const pager=(p,label)=>`<a class="subtle" href="${E(href({[pageParam]:p})+'#'+kind)}">${label}</a>`
   return `<section id="${kind}" class="list-card" data-block="${code}"><div class="list-header"><h2>${s.title}</h2><span class="total">${total}</span></div><p class="hint">${selected.identity_type==='standalone'?'归属商品':'归属父 ASIN'}：<strong style="font-size:14px">${E(parentOf(selected))}</strong></p>
-  ${formStart('add')}<label>${kind==='competitors'?'输入竞品 ASIN':'输入关键词'}<textarea name="values" required maxlength="12000" placeholder="${E(s.placeholder)}"></textarea></label><button>添加${kind==='competitors'?'竞品':'关键词'}</button><p class="hint">一次最多 50 项，自动去重。</p></form>
+  ${feedback(kind)}${formStart('add')}<label>${kind==='competitors'?'输入竞品 ASIN':'输入关键词'}<textarea name="values" required maxlength="12000" placeholder="${E(s.placeholder)}"></textarea></label><button>添加${kind==='competitors'?'竞品':'关键词'}</button><p class="hint">一次最多 50 项，自动去重。${kind==='competitors'?'自有商品及无效格式将跳过，其他有效 ASIN 正常保存。':''}</p></form>
   <div class="list-items">${entries.length?`${formStart('remove')}${entries.map(r=>`<div class="list-item"><input name="ids" type="checkbox" value="${E(r.id)}" aria-label="${E('选择 '+r.value)}"><span class="item-value">${E(r.value)}${r.title?'<small>'+E(r.title)+'</small>':''}</span><button name="remove_id" value="${E(r.id)}" class="remove" aria-label="${E('移除 '+r.value)}">移除</button></div>`).join('')}<div class="batch-action"><button class="quiet-button">移除选中</button><span style="font-size:13px;color:var(--muted)">保留历史记录</span></div></form>`:'<p class="empty">尚未添加'+(kind==='competitors'?'竞品':'关键词')+'</p>'}
   ${pages>1?`<div class="pagination"><span>第 ${page} / ${pages} 页 · ${total} 项</span><nav aria-label="${s.title}分页">${page>1?pager(page-1,'上一页'):''}${page<pages?pager(page+1,'下一页'):''}</nav></div>`:''}</div></section>`
  }

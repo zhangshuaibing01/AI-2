@@ -50,6 +50,18 @@ test('P03 admitted product archive shares lists by parent, isolates stores and p
  assert.equal((await post('off','keywords','not allowed')).status,403)
  assert.equal((await post('a','keywords','not allowed','0')).status,409)
  assert.match(decodeURIComponent((await post('a','competitors','B000000003')).location),/本店铺自有商品/)
+ // A copied table containing existing, new, duplicate, invalid and own ASINs must save the valid new item.
+ const mixed=await post('a','competitors','| |\n| --- |\n| B123456789 |\n| B123456788 |\n| B123456788 |\n| B000000003 |\n| WRONG |')
+ const receipt=new URL(origin+mixed.location).searchParams
+ assert.match(receipt.get('notice'),/录入 5 项 · 新增 1 项 · 已存在 1 项 · 重复 1 项 · 自有商品 1 项 · 格式错误 1 项 · 未保存 0 项/)
+ assert.match(receipt.get('notice'),/本店铺自有商品（已跳过）：B000000003/)
+ assert.equal(receipt.get('notice_kind'),'competitors')
+ const receiptPage=(await run('a',null,'&notice_kind=competitors&notice='+encodeURIComponent(receipt.get('notice')))).body
+ assert.match(receiptPage,/<section id="competitors"[\s\S]*?<div class="notice" role="status">录入 5 项/)
+ assert.equal(d.prepare('SELECT count(*) n FROM market_competitors').get().n,2)
+ const over=Array.from({length:51},(_,i)=>'T'+String(i).padStart(9,'0')).join('\n')
+ assert.match(new URL(origin+(await post('a','competitors',over)).location).searchParams.get('notice'),/51 项，未写入/)
+ assert.equal(d.prepare('SELECT count(*) n FROM market_competitors').get().n,2)
  const kw=d.prepare("SELECT id FROM kw_keywords WHERE normalized_key='camping fixture'").get().id
  const remove=id=>run(id,{kind:'keywords',op:'remove',generation:'1',remove_id:kw})
  await remove('c');assert.equal(d.prepare('SELECT archived FROM kw_keywords WHERE id=?').get(kw).archived,0)
@@ -58,12 +70,12 @@ test('P03 admitted product archive shares lists by parent, isolates stores and p
  await post('a','keywords','camping fixture')
  assert.equal(d.prepare("SELECT count(*) n FROM kw_keywords WHERE normalized_key='camping fixture'").get().n,2)
  const scope={id:'b',generation:1,connection_name:'fixture',customer_id:'user',store_id:'s1',marketplace_id:'ATVPDKIKX0DER',parent_asin:parent,asin:'B000000003'}
- assert.deepEqual((await context(db,1,scope,'sku-b')).competitors,['B123456789'])
+ assert.deepEqual((await context(db,1,scope,'sku-b')).competitors,['B123456788','B123456789'])
  assert.deepEqual((await context(db,1,scope,'sku-b')).keywords,['camping fixture','lantern'])
  // Disable all admissions; previously entered records remain.
  d.exec('UPDATE ic_product_admissions SET ops_enabled=0')
  assert.match((await run()).body,/暂无已准入商品/)
- assert.equal(d.prepare('SELECT count(*) n FROM market_competitors').get().n,1)
+ assert.equal(d.prepare('SELECT count(*) n FROM market_competitors').get().n,2)
  assert.equal(d.prepare('SELECT count(*) n FROM kw_keywords').get().n,4)
  assert.deepEqual(catalogFacts({image_url:'https://example.invalid/x',brand:'test'}),{brand:'test'})
  d.close()
