@@ -6,21 +6,31 @@ const OWNER = 1;
 const out=(data,status=200,headers={})=>new Response(data===null?null:JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers}});
 const decode=s=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));
 const parse=s=>JSON.parse(new TextDecoder().decode(decode(s)));
-export async function verifyAccess(token,fetcher=fetch,now=Math.floor(Date.now()/1000)){
+export async function verifyAccess(token,fetcher=fetch,now=Math.floor(Date.now()/1000),onFailure=()=>{}){
+  const fail=code=>{onFailure(code);return false}
+  let phase="encoding"
   try {
-    if(!token||token.length>12000)return false;
+    if(!token)return fail("missing_assertion");if(token.length>12000)return fail("size");
     const parts=token.split(".");
-    if(parts.length!==3)return false;
+    if(parts.length!==3)return fail("format");
     const [h,p,s]=parts, head=parse(h), claims=parse(p);
-    if(head.alg!=="RS256"||typeof head.kid!=="string"||claims.iss!==ISS||!Array.isArray(claims.aud)||!claims.aud.includes(AUD)||claims.email?.toLowerCase()!==EMAIL||typeof claims.sub!=="string"||!claims.sub||!Number.isFinite(claims.exp)||claims.exp<=now||!Number.isFinite(claims.iat)||claims.iat>now+30||(claims.nbf!==undefined&&(!Number.isFinite(claims.nbf)||claims.nbf>now+30)))return false;
+    if(head.alg!=="RS256"||typeof head.kid!=="string")return fail("header");
+    if(claims.iss!==ISS)return fail("issuer");
+    if(!(Array.isArray(claims.aud)?claims.aud.includes(AUD):claims.aud===AUD))return fail("audience");
+    if(typeof claims.email!=="string"||claims.email.toLowerCase()!==EMAIL)return fail("email");
+    if(typeof claims.sub!=="string"||!claims.sub)return fail("subject");
+    if(!Number.isFinite(claims.exp)||claims.exp<=now)return fail("expired");
+    if(!Number.isFinite(claims.iat)||claims.iat>now+30)return fail("issued_at");
+    if(claims.nbf!==undefined&&(!Number.isFinite(claims.nbf)||claims.nbf>now+30))return fail("not_before");
+    phase="certs";
     const resp=await fetcher(ISS+"/cdn-cgi/access/certs",{redirect:"error",signal:AbortSignal.timeout(5000)});
-    if(!resp.ok)return false;
+    if(!resp.ok)return fail("certs_http");
     const {keys}=await resp.json();
     const jwk=keys?.find(k=>k.kid===head.kid&&k.kty==="RSA"&&(!k.alg||k.alg==="RS256"));
-    if(!jwk)return false;
+    if(!jwk)return fail("key_id");phase="signature";
     const key=await crypto.subtle.importKey("jwk",jwk,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);
-    return await crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,decode(s),new TextEncoder().encode(h+"."+p));
-  } catch {return false;}
+    return await crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,decode(s),new TextEncoder().encode(h+"."+p))||fail("signature");
+  } catch {return fail(phase);}
 }
 const defs=[
   {name:"ai2_source_status",description:"查看 AI-2 中领星与 SIF 已登记连接状态及历史数据量，不调用上游。",inputSchema:{type:"object",additionalProperties:false,properties:{}},annotations:{readOnlyHint:true,openWorldHint:false,destructiveHint:false}},
@@ -60,15 +70,23 @@ async function execute(db,name,a){
   }
   return toolError("工具未开放");
 }
-// Record only authenticated requests, no credentials, business arguments or report content.
+// Authentication failures record only a fixed stage code. Never log tokens, claims or arguments.
 async function audit(env,method,tool,success){
  if(!env.DB)return;
  try{await env.DB.prepare("INSERT INTO chatgpt_mcp_audit(owner_id,method,tool_name,success) VALUES(?,?,?,?)").bind(OWNER,method,tool,success?1:0).run()}catch{}
 }
+export async function dispatchTool(name,args,env){
+ if(!defs.some(t=>t.name===name))return toolError("工具未开放");
+ return Object.hasOwn(bridgeTools,name)?bridge(env,name,args):execute(env.DB,name,args)
+}
 export async function handle(request,env,verify=verifyAccess){
   const url=new URL(request.url);
   if(url.hostname!==HOST||url.pathname!=="/mcp")return out({error:"not_found"},404);
-  if(!await verify(request.headers.get("Cf-Access-Jwt-Assertion")))return out({error:"unauthorized"},401);
+  let failure="denied";
+  if(!await verify(request.headers.get("Cf-Access-Jwt-Assertion"),fetch,undefined,code=>{failure=code})){
+    await audit(env,"access_denied",failure,false);
+    return out({error:"unauthorized"},401);
+  }
   const origin=request.headers.get("Origin");
   if(origin&&origin!=="https://chatgpt.com"&&origin!=="https://"+HOST)return out({error:"origin_not_allowed"},403);
   if(request.method!=="POST")return out({error:"method_not_allowed"},405,{allow:"POST"});
@@ -90,7 +108,7 @@ export async function handle(request,env,verify=verifyAccess){
   if(m.method==="tools/list"){await audit(env,"tools/list","",true);return ok(m.id,{tools:defs})}
   if(m.method==="tools/call"){
     const name=defs.some(t=>t.name===m.params?.name)?m.params.name:"unknown";
-    try{const result=await (Object.hasOwn(bridgeTools,name)?bridge(env,name,m.params?.arguments??{}):execute(env.DB,name,m.params?.arguments??{}));await audit(env,"tools/call",name,!result.isError);return ok(m.id,result)}
+    try{const result=await dispatchTool(name,m.params?.arguments??{},env);await audit(env,"tools/call",name,!result.isError);return ok(m.id,result)}
     catch{await audit(env,"tools/call",name,false);return ok(m.id,toolError("AI-2 数据查询失败"))}
   }
   return err(m.id,-32601,"Method not found");

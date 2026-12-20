@@ -22,6 +22,12 @@ test("JWT verifies key signature and rejects other audiences and expired tokens"
  const enc=x=>Buffer.from(JSON.stringify(x)).toString("base64url");
  const mk=async(overrides={})=>{const text=enc({alg:"RS256",kid:"test"})+"."+enc({iss:"https://still-dew-e77d.cloudflareaccess.com",aud:["61138aca671bdb4ce55bd3534c324d95f636a4f36e212985ae757e0d2c4ef091"],email:"zhangshuaibing01@gmail.com",sub:"test",iat:100,exp:200,...overrides});return text+"."+Buffer.from(await crypto.subtle.sign("RSASSA-PKCS1-v1_5",key.privateKey,new TextEncoder().encode(text))).toString("base64url")};
  assert.equal(await verifyAccess(await mk(),fetcher,150),true);
+ const aud=JSON.parse(Buffer.from((await mk()).split('.')[1],'base64url')).aud[0]
+ assert.equal(await verifyAccess(await mk({aud}),fetcher,150),true)
+ assert.equal(await verifyAccess(await mk({aud:'wrong'}),fetcher,150),false)
+ let failure
+ assert.equal(await verifyAccess(await mk({email:'wrong'}),fetcher,150,v=>failure=v),false)
+ assert.equal(failure,'email')
  assert.equal(await verifyAccess(await mk({aud:["other"]}),fetcher,150),false);
  assert.equal(await verifyAccess(await mk({exp:120}),fetcher,150),false);
  assert.equal(await verifyAccess(await mk({email:"other@example.com"}),fetcher,150),false);
@@ -29,4 +35,4 @@ test("JWT verifies key signature and rejects other audiences and expired tokens"
 });
 
 test("bridge fixes action and passes secret only to service",async()=>{let seen;const env={MCP_GATEWAY_SECRET:"test",AI2:{fetch:async r=>{seen={headers:r.headers,body:await r.json()};return Response.json({ok:true,products:[]})}}};const r=await(await handle(request("tools/call",{name:"ai2_list_products",arguments:{action:"save_analysis"}}),env,async()=>true)).json();assert.equal(seen.body.action,"list_products");assert.equal(seen.headers.get("X-AI2-Gateway-Secret"),"test");assert.equal(r.result.structuredContent.ok,true)});
-test("authenticated tools list is audited without arguments",async()=>{let entries=[];const DB={prepare(){return{bind(...args){return{run:async()=>entries.push(args)}}}}};await handle(request("tools/list"),{DB},async()=>true);assert.deepEqual(entries,[[1,"tools/list","",1]]);await handle(request("tools/list"),{DB},async()=>false);assert.equal(entries.length,1)});
+test("authenticated tools list is audited without arguments",async()=>{let entries=[];const DB={prepare(){return{bind(...args){return{run:async()=>entries.push(args)}}}}};await handle(request("tools/list"),{DB},async()=>true);assert.deepEqual(entries,[[1,"tools/list","",1]]);await handle(request("tools/list"),{DB},async()=>false);assert.deepEqual(entries[1],[1,"access_denied","denied",0])});
