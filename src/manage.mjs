@@ -1,3 +1,4 @@
+import {verifyAmazon,reasons} from './amazon.mjs'
 import {icAll,icOne,icConnectionCreds,syncLingxingProducts,enableAdmission,disableAdmission} from "./integration_core.mjs"
 import {configure,apify} from './providers.mjs'
 const css=`<style>
@@ -67,7 +68,7 @@ const box=(i,title,status,desc,info,actions)=>{
  return `<section class="tile"><div class="top"><div class="mark" style="--brand:${brand};--wash:${wash}"><svg aria-hidden="true" width="30" height="30" viewBox="0 0 30 30">${svg}</svg></div><h2>${title}</h2>${status}</div><p class="desc">${desc}</p><div style="margin-bottom:16px">${info}</div><div class="actions">${actions}</div></section>`
 }
 export async function settings(db,owner,e,q){
- const conns=await icAll(db,"SELECT id,remark_name,source_type,subtype,auth_status,conn_status,last_verified_at FROM ic_connections WHERE owner_id=? AND config_status='enabled' AND source_type IN ('lingxing_mcp','sif_mcp','amazon_api') ORDER BY updated_at DESC",owner)
+ const conns=await icAll(db,"SELECT id,remark_name,source_type,subtype,last_error,auth_status,conn_status,last_verified_at FROM ic_connections WHERE owner_id=? AND config_status='enabled' AND (source_type IN ('lingxing_mcp','sif_mcp') OR (source_type='amazon_api' AND auth_type='service_binding' AND address='amazon-api-integration')) ORDER BY updated_at DESC",owner)
  const ap=await icOne(db,'SELECT verified_at FROM apify_listing_config WHERE owner_id=?',owner)
  const products=q.get('view')==='products',base='/workspace?tab=6',productLink=base+'&amp;view=products'
  const form=(id,op,body,kind='')=>`<form method="post" action="/manage"><input type="hidden" name="id" value="${e(id)}"><input type="hidden" name="op" value="${op}"><input type="hidden" name="kind" value="${kind}">${body}</form>`
@@ -85,21 +86,25 @@ export async function settings(db,owner,e,q){
  const info=c=>c?'<div class="info">'+e(c.remark_name)+'　·　上次验证 '+stamp(c.last_verified_at)+'</div>':'<div class="info">尚未添加授权</div>'
  const verify=(c,k)=>c?form(c.id,'verify','<button class="quiet">验证连接</button>',k):''
  const mcp=(c,k)=>verify(c,k)+fold(c?'更新密钥':'配置连接',form(c?.id,'configure',(c?'':field('label','连接备注','text')+(k==='lingxing_mcp'?field('principal','领星负责人 UID','text'):''))+field('key',k==='lingxing_mcp'?'领星 X-Mcp-Key':'SIF Secret Key')+'<button>验证并保存</button>',k))
- const amazon=(c,k,label)=>fold(label+' · '+(c?'管理':'配置'),'<div class="fields">'+info(c)+verify(c,k)+form(c?.id,'configure',field('label','店铺备注','text')+field('client_id','Client ID','text')+field('client_secret','Client Secret')+field('refresh_token','Refresh Token')+'<button>验证并保存</button>',k)+'</div>')
- const apiState=ok(sp)&&ok(ads)?state('已验证','ok'):ok(sp)||ok(ads)?state('部分已验证','bad'):sp||ads?state('待验证','bad'):state('未配置')
+ const amazon=(c,label)=>'<div class="info">'+label+'　'+(!c?state('待验证'):ok(c)?badge(c):state(Object.hasOwn(reasons,c.last_error)?reasons[c.last_error]:'验证失败','bad'))+'</div>'
+ const apiState=ok(sp)&&ok(ads)?state('已验证','ok'):ok(sp)||ok(ads)?state('部分已验证','bad'):sp||ads?state('验证失败','bad'):state('待验证')
  const scrape=ap?fold('抓取商品',form('','scrape',field('asin','美国站 ASIN','text')+'<label><input type="checkbox" required name="confirm" value="yes"> 确认运行一次 Apify，可能计费。每次提交一个商品。</label><button>确认抓取</button>')):''
  return head+'<div class="cards">'+
  box(0,'领星 MCP',badge(lx),'同步店铺商品，读取销量、广告、利润与库存。',info(lx),mcp(lx,'lingxing_mcp'))+
  box(1,'SIF MCP',badge(sif),'查询竞品表现、关键词排名和市场需求趋势。',info(sif),mcp(sif,'sif_mcp'))+
- box(2,'亚马逊 API',apiState,'美国站卖家与广告授权独立管理，使用各自的 LWA 凭证。','<div class="info">卖家 '+badge(sp)+'　广告 '+badge(ads)+'</div>',amazon(sp,'sp_api','SP-API')+amazon(ads,'ads_api','Ads API'))+
+ box(2,'亚马逊 API',apiState,'美国站 · 通过 amazon-api-integration 验证授权。',amazon(sp,'卖家 SP-API')+amazon(ads,'广告 Ads API')+'<div class="info">上次检查 '+stamp(sp?.last_verified_at)+'</div>',form('','verify-amazon','<button>验证连接</button>'))+
  box(3,'Apify',ap?state('已配置','ok'):state('未配置'),'按 ASIN 抓取亚马逊前台商品详情、图片与卖点。','<div class="info">'+(ap?'上次验证 '+stamp(ap.verified_at)+' · 验证账号不启动抓取':'使用 Apify API Token 连接')+'</div>',(ap?form('','verify-apify','<button class="quiet">验证账号</button>'):'')+fold(ap?'更新密钥':'配置连接',form('','save-apify',field('key','Apify API Token')+'<button>验证并保存</button>'))+scrape)+
  '</div><div class="row how"><div><h3>商品准入</h3>从领星同步商品，再选择要分析的 ASIN。同步不会自动准入。</div><div class="pair">'+sync+'<a class="quiet" href="'+productLink+'">管理商品 →</a></div></div><p class="info">时间为北京时间。状态取自最近一次验证记录。</p></div>'
 }
-export async function manage(request,db,owner,master,redirect,reply){
+export async function manage(request,db,owner,master,redirect,reply,service){
  if(!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded'))return reply("表单格式无效",415)
  const f=new URLSearchParams(await request.text()),op=f.get('op'),id=f.get('id')
  const done=(m,extra='')=>redirect('/workspace?tab=6'+(['sync','on','off'].includes(op)?'&view=products':'')+'&message='+encodeURIComponent(m)+extra)
  try{
+ if(op==='verify-amazon'){
+  const r=await verifyAmazon(db,owner,service)
+  return done('美国站卖家 · '+reasons[r.sp]+'　广告 · '+reasons[r.ads])
+ }
  if(['verify-apify','save-apify','scrape'].includes(op))return await apify(db,owner,master,f,done)
  if(['verify','configure'].includes(op))return await configure(db,owner,master,f,done)
  if(['on','off'].includes(op)){

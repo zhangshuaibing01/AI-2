@@ -43,7 +43,7 @@ export default {
  if(path==='/')return reply("请求无效",405)
  if(path==="/api/session")return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"})
  if(!session&&path!=='/login')return redirect('/login')
- if(path==='/manage'&&!get)return await manage(request,db,session.admin_id,env.CONNECTION_MASTER_KEY,redirect,reply)
+ if(path==='/manage'&&!get)return await manage(request,db,session.admin_id,env.CONNECTION_MASTER_KEY,redirect,reply,env.AMAZON)
  if(path==='/workspace')return await desk({request,url,db,owner:session.admin_id,reply,redirect,scopeSql,settings})
  if(get)return redirect('/workspace')
   if (path==="/logout") {

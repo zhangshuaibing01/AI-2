@@ -21,7 +21,7 @@ test('four sources, encryption, credential failure, billing confirmation',async 
   const {id,method}=JSON.parse(options.body)
   return Response.json({jsonrpc:'2.0',id,result:method==='initialize'?{protocolVersion:'2025-03-26',capabilities:{tools:{}}}:{tools:[{name:'market_get_keyword_history'}]}})
  })
- for(const kind of ['lingxing_mcp','sif_mcp','sp_api','ads_api']){
+ for(const kind of ['lingxing_mcp','sif_mcp']){
   const input={op:'configure',kind,label:kind,key:'sifmcp'+key,principal:'123',client_id:'id',client_secret:key,refresh_token:key}
   assert.match(await post(input),/已验证并保存/)
   const {id}=d.prepare('SELECT id FROM ic_connections WHERE remark_name=?').get(kind)
@@ -37,8 +37,19 @@ test('four sources, encryption, credential failure, billing confirmation',async 
  await post({op:'scrape',asin:'B012345678'})
  assert.equal(runs,0)
  assert.match(await post({op:'scrape',asin:'B012345678',confirm:'yes'}),/run123/)
+ const {verifyAmazon}=await import('../src/amazon.mjs')
+ const check=ads=>verifyAmazon(db,1,{fetch:async(url,opt)=>{
+  assert.equal(url,'https://amazon.internal/verify-us')
+  assert.equal(opt.method,'POST')
+  return Response.json({sp:'ok',ads})
+ }})
+ assert.deepEqual(await check('ok'),{sp:'ok',ads:'ok'})
+ assert.deepEqual(await check('unexpected'),{sp:'ok',ads:'error'})
+ assert.equal(d.prepare("select count(*) n from ic_connections where source_type='amazon_api'").get().n,2)
  const html=await settings(db,1,x=>x,new URLSearchParams())
  assert.equal(html.match(/class="tile"/g).length,4)
+ assert.match(html,/部分已验证/)
+ assert.ok(!html.includes('refresh_token'))
  assert.ok(!html.includes(key))
  d.close()
 })

@@ -10,14 +10,6 @@ async function json(url,options){
  if(!r.ok)throw Error('api')
  return r.json()
 }
-export async function amazon(kind,c){
- const ads=kind==='ads_api'
- const token=await json('https://api.amazon.com/auth/o2/token',{method:'POST',body:new URLSearchParams({grant_type:'refresh_token',client_id:c.client_id,client_secret:c.client_secret,refresh_token:c.refresh_token})})
- if(!token.access_token)throw Error('token')
- const data=await json(ads?'https://advertising-api.amazon.com/v2/profiles':'https://sellingpartnerapi-na.amazon.com/sellers/v1/marketplaceParticipations',{headers:ads?{Authorization:'Bearer '+token.access_token,'Amazon-Advertising-API-ClientId':c.client_id,Accept:'application/json'}:{'x-amz-access-token':token.access_token,'x-amz-date':new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d+Z$/,'Z'),'User-Agent':'AI-2/2.1 (Language=JavaScript)','Accept':'application/json'}})
- const found=ads?Array.isArray(data)&&data.some(x=>x.profileId&&x.countryCode==='US'):data.payload?.some(x=>x.marketplace?.id==='ATVPDKIKX0DER'&&x.participation?.isParticipating)
- if(!found)throw Error('market')
-}
 export async function apify(db,owner,master,f,done){
  const op=f.get('op'),ctx=[owner,'apify_listing_v1']
  const row=await icOne(db,'SELECT encrypted_config FROM apify_listing_config WHERE owner_id=?',owner)
@@ -43,9 +35,8 @@ export async function apify(db,owner,master,f,done){
 }
 export async function configure(db,owner,master,f,done){
  const kind=f.get('kind'),id=f.get('id'),read=k=>(f.get(k)||'').trim()
- const isAmazon=['sp_api','ads_api'].includes(kind)
- if(!isAmazon&&!['lingxing_mcp','sif_mcp'].includes(kind))throw Error('kind')
- const source=isAmazon?'amazon_api':kind,sub=isAmazon?kind:'mcp'
+ if(!['lingxing_mcp','sif_mcp'].includes(kind))throw Error('kind')
+ const source=kind,sub='mcp'
  const old=id?await icOne(db,"SELECT * FROM ic_connections WHERE owner_id=? AND id=? AND source_type=? AND subtype=? AND config_status='enabled'",owner,id,source,sub):null
  if(id&&!old)throw Error('scope')
  const save=f.get('op')==='configure',label=read('label')||old?.remark_name
@@ -53,32 +44,26 @@ export async function configure(db,owner,master,f,done){
  const key=read('key'),cid=old?.id||crypto.randomUUID()
  let cfg
  if(!save)cfg=await icConnectionCreds(db,owner,master,old)
- else if(isAmazon)cfg={client_id:read('client_id'),client_secret:read('client_secret'),refresh_token:read('refresh_token')}
  else if(old)cfg={...await icConnectionCreds(db,owner,master,old),key}
  else cfg=kind==='sif_mcp'?{address:SIF_ENDPOINT,key}:{address:ling,key,header_name:'X-Mcp-Key'}
  if(Object.values(cfg).some(v=>typeof v==='string'&&v.length>4096))throw Error('length')
  let count=0,tools=[]
  try{
-  if(isAmazon){
-   if(!cfg.client_id||!cfg.client_secret||!cfg.refresh_token)throw Error('token')
-   await amazon(kind,cfg)
-  }else{
    const c=kind==='sif_mcp'?sifTransportConfig(cfg):cfg
    if(!c.key||c.address!==(kind==='sif_mcp'?SIF_ENDPOINT:ling))throw Error('address')
    tools=await (await icMcpOpen(c.address,c.key,18000,c.header_name)).listTools()
    count=tools.length
    if(!count)throw Error('tools')
-  }
  }catch(err){
   if(old&&!save)await db.prepare("UPDATE ic_connections SET conn_status='error' WHERE owner_id=? AND id=?").bind(owner,id).run()
-  return done(err.message==='market'?'授权成功，但未找到已启用的美国站账号':'验证未通过，请检查密钥、接口权限或网络。原凭证未更改。')
+  return done('验证未通过，请检查密钥、接口权限或网络。原凭证未更改。')
  }
  const changes=[]
- if(old)changes.push(db.prepare("UPDATE ic_connections SET remark_name=?,auth_status='valid',conn_status='connected',last_error='',last_verified_at=unixepoch(),tool_count=? WHERE owner_id=? AND id=?").bind(isAmazon?label:old.remark_name,count,owner,cid))
+ if(old)changes.push(db.prepare("UPDATE ic_connections SET remark_name=?,auth_status='valid',conn_status='connected',last_error='',last_verified_at=unixepoch(),tool_count=? WHERE owner_id=? AND id=?").bind(old.remark_name,count,owner,cid))
  else {
   const principal=kind==='lingxing_mcp'?read('principal'):''
   if(kind==='lingxing_mcp'&&!/^\d{1,25}$/.test(principal))return done('请填写领星负责人 UID')
-  changes.push(db.prepare("INSERT INTO ic_connections(id,owner_id,source_type,subtype,remark_name,address,auth_type,customer_bind,scope_json,config_status,conn_status,auth_status,tool_count,last_verified_at) VALUES(?,?,?,?,?,?,?,?,?,'enabled','connected','valid',?,unixepoch())").bind(cid,owner,source,sub,label,cfg.address||'',isAmazon?'lwa':kind==='sif_mcp'?'bearer':'x_mcp_key',principal,JSON.stringify(principal?{principal_uid:principal}:{}),count))
+  changes.push(db.prepare("INSERT INTO ic_connections(id,owner_id,source_type,subtype,remark_name,address,auth_type,customer_bind,scope_json,config_status,conn_status,auth_status,tool_count,last_verified_at) VALUES(?,?,?,?,?,?,?,?,?,'enabled','connected','valid',?,unixepoch())").bind(cid,owner,source,sub,label,cfg.address||'',kind==='sif_mcp'?'bearer':'x_mcp_key',principal,JSON.stringify(principal?{principal_uid:principal}:{}),count))
  }
  if(save){
   const sealed=await encryptConfig(master,[owner,cid],cfg)
