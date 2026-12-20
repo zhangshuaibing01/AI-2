@@ -67,14 +67,33 @@ const css=`<style>
 .hub .filters input{min-width:0}
 .hub .listing-summary{padding:0 20px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .hub .listing-summary a{font-size:14px}
-.hub .product-grid{display:grid;grid-template-columns:minmax(0,2.3fr) minmax(0,1.25fr) minmax(0,1fr) minmax(125px,.85fr);gap:18px;align-items:center;padding:17px 20px;border-top:1px solid #e3eaef}
-.hub .table-head{background:#f5f8fa;color:var(--muted);font-size:13px;font-weight:650;padding-top:10px;padding-bottom:10px}
-.hub .product-grid>div{min-width:0}
-.hub .product-grid .asin{font-size:16px;font-weight:700;color:#173c51;letter-spacing:.025em}
-.hub .product-grid p{font-size:14px;line-height:1.5;margin-top:3px;overflow-wrap:anywhere}
-.hub .product-grid .store{font-weight:550}
-.hub .product-grid .admission-action{justify-self:end}
-.hub .product-grid form{width:100%}
+.hub .shop-tree{padding:0 20px 12px}
+.hub .shop-node{border:1px solid #dfe7ed;border-radius:12px;margin-bottom:10px;overflow:hidden;background:#fff}
+.hub .tree-toggle{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:58px;padding:13px 16px;color:var(--ink)}
+.hub .tree-toggle:hover{background:#f0f7f6;color:var(--hover)}
+.hub .tree-toggle[aria-expanded=true]{background:#edf6f5;color:#174f4b}
+.hub .tree-triangle{width:0;height:0;border-top:6px solid transparent;border-bottom:6px solid transparent;border-left:8px solid #5b747d;transition:transform .15s}
+.hub .tree-toggle[aria-expanded=true] .tree-triangle{transform:rotate(90deg);border-left-color:var(--accent)}
+.hub .tree-title{display:block;min-width:0;overflow-wrap:anywhere;font-weight:650;font-size:16px;line-height:1.5}
+.hub .tree-subtitle{display:block;font-size:13px;font-weight:400;color:var(--muted);line-height:1.5;margin-top:2px}
+.hub .tree-meta{font-size:13px;color:var(--muted);display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px 14px;text-align:right}
+.hub .tree-meta .admitted{color:#096849;font-weight:600}
+.hub .shop-children{padding:5px 16px 10px 28px;border-top:1px solid #dfe7ed;background:#f8fafb}
+.hub .parent-node{border-left:2px solid #d8e6e9;margin-left:5px}
+.hub .parent-node+.parent-node{border-top:1px solid #e3eaef}
+.hub .parent-node .tree-toggle{min-height:50px;border-radius:6px;padding:10px 12px}
+.hub .child-list{margin:0 0 8px 16px;border-left:2px solid #b4d4ce;padding:0 0 4px 12px}
+.hub .tree-child{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;padding:13px 12px;border-top:1px solid #e3eaef;background:#fff}
+.hub .tree-child .asin{font-size:16px;font-weight:650;color:#173c51;letter-spacing:.025em}
+.hub .tree-child .child-title{font-size:15px;line-height:1.5;overflow-wrap:anywhere;margin-top:3px}
+.hub .tree-child .child-meta{font-size:13px;margin-top:4px}
+.hub .tree-child .admission-action{text-align:right}
+.hub .tree-empty{font-size:14px;padding:14px 16px;color:var(--muted)}
+.hub .branch-pagination{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:10px 12px}
+.hub .branch-pagination nav{display:flex;gap:8px;align-items:center}
+.hub .branch-pagination .quiet{display:inline-flex;align-items:center;min-height:44px}
+.hub .branch-pagination .disabled{padding:9px 10px;color:#75848e;font-size:14px}
+@media(max-width:720px){.hub .shop-tree{padding:0 12px 10px}.hub .tree-toggle{grid-template-columns:12px minmax(0,1fr);gap:4px 9px;padding:12px}.hub .tree-meta{grid-column:2;justify-content:flex-start;text-align:left}.hub .shop-children{padding:4px 7px 8px 12px}.hub .parent-node .tree-toggle{padding:10px 8px}.hub .child-list{margin-left:8px;padding-left:6px}.hub .tree-child{grid-template-columns:minmax(0,1fr);gap:8px;padding:12px 9px}.hub .tree-child .admission-action{text-align:left}.hub .branch-pagination{padding:8px 4px}}
 .hub .switch{display:inline-flex;gap:9px;align-items:center;justify-content:flex-start;border:1px solid #d6e0e5;color:#4c6271;background:#fff;border-radius:9px;padding:9px 11px;font-size:14px;white-space:nowrap;min-width:126px}
 .hub .switch:hover{background:#f0f7f6;border-color:#83bcb6;color:var(--hover)}
 .hub .switch.is-on{color:#096849;border-color:#a8d7c6;background:#f0faf5}
@@ -90,7 +109,7 @@ const css=`<style>
 .hub .pagination .disabled{padding:9px 14px;color:#75848e;font-size:14px}
 .hub .note{margin-top:14px;line-height:1.65;font-size:13px}
 @media(max-width:1160px){.hub .filters{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.hub .filters label:first-child{grid-column:span 2}.hub .filters button{align-self:end;justify-self:start}}
-@media(max-width:720px){.hub .product-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 18px;padding:15px 16px}.hub .product-grid>div:first-child{grid-column:span 2}.hub .table-head{display:none}.hub .product-grid .admission-action{justify-self:start;grid-column:span 2}.hub .product-grid .mobile-label:before{content:attr(data-label);display:block;font-size:13px;color:var(--muted)}.hub .metrics{gap:8px}.hub .metric{padding:12px 10px}.hub .metric b{font-size:25px}.hub .filters,.hub .listing-summary,.hub .pagination{padding-left:16px;padding-right:16px}.hub .sync-panel form,.hub .sync-panel select{width:100%;max-width:100%}}
+@media(max-width:720px){.hub .metrics{gap:8px}.hub .metric{padding:12px 10px}.hub .metric b{font-size:25px}.hub .filters,.hub .listing-summary,.hub .pagination{padding-left:16px;padding-right:16px}.hub .sync-panel form,.hub .sync-panel select{width:100%;max-width:100%}}
 @media(max-width:380px){.hub .filters{grid-template-columns:minmax(0,1fr)}.hub .filters label:first-child{grid-column:auto}.hub .metric{padding:10px 8px}.hub .metric p{font-size:13px}}
 @media(max-width:1050px) and (min-width:961px), (max-width:760px){.hub .cards{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:540px){.hub .tile,.hub section{padding:16px}.hub .top{gap:8px}.hub .top h2{font-size:17px}.hub .mark{width:36px;height:36px}.hub .state{padding:4px 8px}.hub h1{font-size:23px}.hub header{margin:0 0 16px}.hub .cards{gap:14px}.hub .quiet,.hub summary{padding:9px 11px}}
@@ -137,20 +156,26 @@ export async function settings(db,owner,e,q){
  '</div><p class="note">连接状态取自最近一次验证记录，时间均为北京时间。</p></div>'
 }
 // P02: selecting existing admission records never changes discovery history or credentials.
+const pageValue=v=>String(Math.max(1,Math.min(1000000,Math.floor(Number(v))||1)))
 const filters=q=>({
  find:(q.get('find')||'').trim().slice(0,100),
  source:(q.get('source')||'').slice(0,120),
  store:(q.get('store')||'').slice(0,160),
  status:['on','off'].includes(q.get('status'))?q.get('status'):'',
  limit:[20,50,100].includes(Number(q.get('limit')))?String(Number(q.get('limit'))):'20',
- page:String(Math.max(1,Math.min(1000000,Math.floor(Number(q.get('page'))) || 1)))
+ page:pageValue(q.get('page')),
+ open_connection:(q.get('open_connection')||'').slice(0,120),
+ open_store:(q.get('open_store')||'').slice(0,160),
+ open_parent:(q.get('open_parent')||'').slice(0,100),
+ parent_page:pageValue(q.get('parent_page')),
+ child_page:pageValue(q.get('child_page'))
 })
 export async function admissions(db,owner,e,q){
- const f=filters(q),pageHeadHtml=pageHead(e,q,'P02','商品准入','先选择数据源连接，再同步商品、筛选店铺和选择准入 ASIN。')
+ const f=filters(q),pageHeadHtml=pageHead(e,q,'P02','商品准入','先选择数据源连接，再按店铺、父 ASIN、子 ASIN 逐级展开和准入。')
  const allowed="(c.source_type='lingxing_mcp' OR (c.source_type='amazon_api' AND c.subtype='sp_api' AND c.auth_type='service_binding' AND c.address='amazon-api-integration'))"
  const sources=await icAll(db,"SELECT c.id,c.remark_name,c.source_type,c.auth_status,c.conn_status,c.last_verified_at,c.external_account_id,json_extract(c.scope_json,'$.catalogStage.cursor') catalog_cursor FROM ic_connections c WHERE c.owner_id=? AND c.config_status='enabled' AND "+allowed+" ORDER BY c.source_type DESC,c.remark_name,c.id",owner)
  const selected=sources.find(s=>s.id===f.source)
- const stores=await icAll(db,"SELECT DISTINCT s.store_key store_id,s.name store_name FROM ic_stores s JOIN ic_connections c ON c.owner_id=s.owner_id AND c.id=s.connection_id WHERE s.owner_id=? AND "+allowed+" AND s.marketplace_id='ATVPDKIKX0DER' AND (?='' OR s.connection_id=?) ORDER BY s.name,s.store_key",owner,f.source,f.source)
+ const stores=await icAll(db,"SELECT DISTINCT s.connection_id,s.store_key store_id,s.name store_name,c.remark_name,c.source_type FROM ic_stores s JOIN ic_connections c ON c.owner_id=s.owner_id AND c.id=s.connection_id WHERE s.owner_id=? AND "+allowed+" AND s.marketplace_id='ATVPDKIKX0DER' AND (?='' OR s.connection_id=?) ORDER BY s.name,s.store_key",owner,f.source,f.source)
  const scope=" FROM ic_product_admissions a JOIN ic_discovered_products d ON d.owner_id=a.owner_id AND d.id=a.discovery_product_id AND d.connection_id=a.connection_id AND d.customer_id=a.customer_id AND d.store_key=a.store_id AND d.asin=a.asin JOIN ic_connections c ON c.owner_id=a.owner_id AND c.id=a.connection_id LEFT JOIN ic_stores s ON s.owner_id=a.owner_id AND s.connection_id=a.connection_id AND s.store_key=a.store_id WHERE a.owner_id=? AND d.marketplace_id='ATVPDKIKX0DER' AND "+allowed+" AND (c.source_type='amazon_api' AND d.identity_type<>'parent_group' OR a.identity_verified=1 AND d.identity_verified=1 AND d.identity_type IN ('child','standalone'))"
  const condition=[],args=[owner]
  if(f.source){condition.push('a.connection_id=?');args.push(f.source)}
@@ -159,12 +184,40 @@ export async function admissions(db,owner,e,q){
  if(f.status){condition.push('a.ops_enabled=?');args.push(f.status==='on'?1:0)}
  if(f.find){condition.push("(instr(lower(a.asin),lower(?))>0 OR instr(lower(d.product_name),lower(?))>0 OR instr(lower(d.parent_asin),lower(?))>0 OR EXISTS(SELECT 1 FROM ic_product_skus k WHERE k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND instr(lower(k.sku),lower(?))>0))");args.push(f.find,f.find,f.find,f.find)}
  const where=scope+condition.map(x=>' AND '+x).join('')
- const {total}=await icOne(db,'SELECT count(*) total'+where,...args)
- const pages=Math.max(1,Math.ceil(total/Number(f.limit))),page=Math.min(Number(f.page),pages)
+ // Fetch aggregate counts at the store level; request only one expanded store
+ // and its selected parent branch. Parent families never split across store pages.
+ const groupKey="CASE WHEN a.identity_verified=1 AND d.identity_verified=1 AND d.identity_type='child' AND d.parent_asin<>'' THEN 'parent:'||d.parent_asin WHEN a.identity_verified=1 AND d.identity_verified=1 AND d.identity_type='standalone' THEN 'standalone' ELSE 'unverified' END"
+ const groupedStores=await icAll(db,`SELECT a.connection_id,a.store_id,max(a.store_name) store_name,c.remark_name,c.source_type,count(*) total,coalesce(sum(a.ops_enabled=1),0) enabled,count(DISTINCT CASE WHEN ${groupKey} LIKE 'parent:%' THEN d.parent_asin END) parents${where} GROUP BY a.connection_id,a.store_id,c.remark_name,c.source_type ORDER BY store_name,a.connection_id,a.store_id`,...args)
+ const key=s=>JSON.stringify([s.connection_id,s.store_id])
+ const root=new Map(groupedStores.map(s=>[key(s),s]))
+ // A synchronized store with no identified listings still has its own node.
+ if(!f.find&&!f.status)for(const s of stores)if(!f.store||s.store_id===f.store){
+  const previous=root.get(key(s))
+  root.set(key(s),previous?{...previous,store_name:s.store_name||previous.store_name}:{...s,total:0,enabled:0,parents:0})
+ }
+ const storeList=[...root.values()].sort((a,b)=>String(a.store_name||'').localeCompare(String(b.store_name||''),'zh-CN')||String(a.connection_id).localeCompare(String(b.connection_id))||String(a.store_id).localeCompare(String(b.store_id)))
+ const total=groupedStores.reduce((n,s)=>n+Number(s.total||0),0)
+ const limit=Number(f.limit),pageCount=n=>Math.max(1,Math.ceil(n/limit)),pages=pageCount(storeList.length),page=Math.min(Number(f.page),pages)
  f.page=String(page)
- const list=await icAll(db,"SELECT a.id,a.asin,a.store_name,a.ops_enabled,a.status,a.external_accessible,a.identity_verified,d.identity_type,d.product_name,d.parent_asin,d.mapping_status,c.remark_name,c.config_status,c.auth_status,c.conn_status,s.auth_status store_auth,s.mapping_status store_mapping,(SELECT count(*) FROM ic_product_skus k WHERE k.owner_id=a.owner_id AND k.discovery_product_id=d.id) sku_count"+where+" ORDER BY a.store_name,d.parent_asin,a.asin,a.id LIMIT ? OFFSET ?",...args,Number(f.limit),(page-1)*Number(f.limit))
+ const visibleStores=storeList.slice((page-1)*limit,page*limit)
+ const opened=visibleStores.find(s=>s.connection_id===f.open_connection&&s.store_id===f.open_store)
+ let parentList=[],parentTotal=0,parentPages=1,parentPage=1,openedParent=null,childList=[],childTotal=0,childPages=1,childPage=1
+ if(opened){
+  const branchWhere=where+' AND a.connection_id=? AND a.store_id=?',branchArgs=[...args,opened.connection_id,opened.store_id]
+  const parentCount=await icOne(db,`SELECT count(DISTINCT ${groupKey}) total${branchWhere}`,...branchArgs)
+  parentTotal=Number(parentCount.total)||0;parentPages=pageCount(parentTotal);parentPage=Math.min(Number(f.parent_page),parentPages)
+  f.parent_page=String(parentPage)
+  parentList=await icAll(db,`SELECT ${groupKey} group_key,count(*) total,coalesce(sum(a.ops_enabled=1),0) enabled${branchWhere} GROUP BY group_key ORDER BY CASE WHEN group_key LIKE 'parent:%' THEN 0 WHEN group_key='standalone' THEN 1 ELSE 2 END,group_key LIMIT ? OFFSET ?`,...branchArgs,limit,(parentPage-1)*limit)
+  openedParent=parentList.find(p=>p.group_key===f.open_parent)
+  if(openedParent){
+   childTotal=Number(openedParent.total)||0;childPages=pageCount(childTotal);childPage=Math.min(Number(f.child_page),childPages)
+   f.child_page=String(childPage)
+   childList=await icAll(db,"SELECT a.id,a.asin,a.store_name,a.ops_enabled,a.status,a.external_accessible,a.identity_verified,d.identity_type,d.product_name,d.parent_asin,d.mapping_status,c.remark_name,c.config_status,c.auth_status,c.conn_status,s.auth_status store_auth,s.mapping_status store_mapping,(SELECT count(*) FROM ic_product_skus k WHERE k.owner_id=a.owner_id AND k.discovery_product_id=d.id) sku_count"+branchWhere+" AND ("+groupKey+")=? ORDER BY a.asin,a.id LIMIT ? OFFSET ?",...branchArgs,openedParent.group_key,limit,(childPage-1)*limit)
+  }else{f.open_parent='';f.child_page='1'}
+ }else{f.open_connection='';f.open_store='';f.open_parent='';f.parent_page='1';f.child_page='1'}
  const href=changes=>'/workspace?'+new URLSearchParams({tab:'7',...f,...changes})
  const hidden=Object.entries(f).map(([k,v])=>`<input type="hidden" name="${k}" value="${e(v)}">`).join('')
+ const reset={find:'',status:'',store:'',page:1,open_connection:'',open_store:'',open_parent:'',parent_page:1,child_page:1}
  const option=(v,l,selected)=>`<option value="${e(v)}"${v===selected?' selected':''}>${e(l)}</option>`
  const sourceLabel=s=>s.source_type==='amazon_api'?'亚马逊 API · '+(s.remark_name||'SP-API'):'领星 MCP · '+s.remark_name
  const providerOptions=sources.map(s=>option(s.id,sourceLabel(s),f.source)).join('')
@@ -182,21 +235,37 @@ export async function admissions(db,owner,e,q){
  const filtersHtml=`<form action="/workspace" method="get" class="filters"><input type="hidden" name="tab" value="7">
  <label>搜索商品<input type="search" name="find" placeholder="ASIN、SKU 或商品标题" value="${e(f.find)}" maxlength="100"></label>
  <input type="hidden" name="source" value="${e(f.source)}">
- <label>店铺<select name="store">${option('','全部店铺',f.store)}${stores.map(s=>option(s.store_id,s.store_name||s.store_id,f.store)).join('')}</select></label>
+ <label>店铺<select name="store">${option('','全部店铺',f.store)}${stores.map(s=>option(s.store_id,(s.store_name||s.store_id)+(f.source?'':' · '+s.remark_name),f.store)).join('')}</select></label>
  <label>准入状态<select name="status">${option('','全部状态',f.status)}${option('on','已准入',f.status)}${option('off','未准入',f.status)}</select></label>
- <label>每页<select name="limit">${[20,50,100].map(n=>option(String(n),n+' 条',f.limit)).join('')}</select></label><button class="quiet">筛选</button>
+ <label>每页<select name="limit">${[20,50,100].map(n=>option(String(n),n+' 项',f.limit)).join('')}</select></label><button class="quiet">筛选</button>
  </form>`
  const row=p=>{
   const on=!!p.ops_enabled,blocked=!p.identity_verified||!p.external_accessible||['blocked','auth_invalid'].includes(p.status)||p.config_status!=='enabled'||p.auth_status!=='valid'||p.conn_status==='error'||p.store_auth!=='valid'||p.store_mapping==='conflict'||p.mapping_status==='conflict'
   const title=on?'已准入':!p.identity_verified?'待核实':'未准入', button=`<button type="submit" class="switch${on?' is-on':''}" role="switch" aria-checked="${on}" aria-label="${e('商品 '+p.asin+' 准入')}" ${!on&&blocked?'disabled':''}><span class="track" aria-hidden="true"></span>${title}</button>`
-  return `<div class="product-grid"><div><div class="asin">${e(p.asin)}</div><p>${e(p.product_name||'暂无商品标题')}</p></div><div class="mobile-label" data-label="店铺 / 来源"><div class="store">${e(p.store_name||'未命名店铺')}</div><p>${e(p.remark_name)}</p></div><div class="mobile-label" data-label="父体 / SKU"><div>${e(p.identity_verified?(p.identity_type==='standalone'?'独立商品':p.parent_asin||'独立商品'):'父子关系待核实')}</div><p>${p.sku_count} 个 SKU</p></div><div class="admission-action">${manageForm(e,p.id,on?'off':'on',button,'',hidden)}${blocked?'<p>授权或身份待核实</p>':''}</div></div>`
+  return `<div class="tree-child"><div><div class="asin">${e(p.asin)}</div><p class="child-title">${e(p.product_name||'暂无商品标题')}</p><p class="child-meta">${p.identity_type==='standalone'?'独立商品':!p.identity_verified?'父子关系待核实':'子 ASIN'} · ${Number(p.sku_count)||0} 个 SKU</p></div><div class="admission-action">${manageForm(e,p.id,on?'off':'on',button,'',hidden)}${blocked?'<p class="info">授权或身份待核实</p>':''}</div></div>`
  }
- const empty=`<div class="blank"><h2>${count.total?'没有匹配的商品':'暂无可准入商品'}</h2><p>${count.total?'请调整筛选条件或清空搜索。':selected?'使用上方同步按钮读取所选连接的商品。':sources.length?'请选择连接，随后同步或筛选商品。':'先在插件对接中配置领星 MCP 或验证亚马逊 SP-API。'}</p>${count.total?'<a class="quiet link" style="margin-top:12px" href="'+e(href({find:'',status:'',store:'',page:1}))+'">清空筛选</a>':''}</div>`
- const pager=(n,label,disabled)=>disabled?'<span class="disabled">'+label+'</span>':`<a class="quiet" href="${e(href({page:n}))}">${label}</a>`
+ const empty=`<div class="blank"><h2>${count.total?'没有匹配的商品':'暂无可准入商品'}</h2><p>${count.total?'请调整筛选条件或清空搜索。':selected?'使用上方同步按钮读取所选连接的商品。':sources.length?'请选择连接，随后同步或筛选商品。':'先在插件对接中配置领星 MCP 或验证亚马逊 SP-API。'}</p>${count.total?'<a class="quiet link" style="margin-top:12px" href="'+e(href(reset))+'">清空筛选</a>':''}</div>`
+ const pageLink=(target,label,disabled)=>disabled?'<span class="disabled">'+label+'</span>':`<a class="quiet" href="${e(target)}">${label}</a>`
+ const pagination=(kind,n,max,length,label,changes,anchor,rootLevel=false)=>{
+  if(max===1)return ''
+  return `<div class="${rootLevel?'pagination':'branch-pagination'}"><span class="info">${label} · 第 ${n} / ${max} 页 · ${(n-1)*limit+1}–${Math.min(n*limit,length)} / ${length} 项</span><nav aria-label="${label}分页">${pageLink(href({...changes,[kind]:n-1})+anchor,'上一页',n<=1)}${pageLink(href({...changes,[kind]:n+1})+anchor,'下一页',n>=max)}</nav></div>`
+ }
+ const parentTitle=p=>p.group_key.startsWith('parent:')?p.group_key.slice(7):p.group_key==='standalone'?'独立商品':'父子关系待核实'
+ const treeMeta=(total,enabled,parents)=>`<span class="tree-meta">${parents===undefined?'':`<span>${Number(parents)||0} 个父体</span>`}<span>${Number(total)||0} 个商品</span><span class="admitted">已准入 ${Number(enabled)||0}</span></span>`
+ const groupRow=(p,i,shopAnchor)=>{
+  const active=p===openedParent,anchor=shopAnchor+'-parent-'+i
+  const target=href({open_parent:active?'':p.group_key,child_page:1})+'#'+anchor
+  return `<div class="parent-node" id="${anchor}"><a class="tree-toggle" aria-expanded="${active}" href="${e(target)}"><span aria-hidden="true" class="tree-triangle"></span><span class="tree-title">${e(parentTitle(p))}${p.group_key.startsWith('parent:')?'<span class="tree-subtitle">父 ASIN</span>':''}</span>${treeMeta(p.total,p.enabled)}</a>${active?`<div class="child-list">${childList.map(row).join('')||'<p class="tree-empty">暂无匹配的商品</p>'}${pagination('child_page',childPage,childPages,childTotal,'商品',{},'#'+anchor)}</div>`:''}</div>`
+ }
+ const storeRow=(s,i)=>{
+  const active=s===opened,anchor='shop-'+i
+  const target=href({open_connection:active?'':s.connection_id,open_store:active?'':s.store_id,open_parent:'',parent_page:1,child_page:1})+'#'+anchor
+  return `<div class="shop-node" id="${anchor}"><a class="tree-toggle" aria-expanded="${active}" href="${e(target)}"><span aria-hidden="true" class="tree-triangle"></span><span class="tree-title">${e(s.store_name||'未命名店铺')}<span class="tree-subtitle">${e(s.source_type==='amazon_api'?'亚马逊 API · '+s.remark_name:'领星 MCP · '+s.remark_name)}</span></span>${treeMeta(s.total,s.enabled,s.parents)}</a>${active?`<div class="shop-children">${parentList.length?parentList.map((p,i)=>groupRow(p,i,anchor)).join(''):'<p class="tree-empty">该店铺暂无可显示商品，请先同步。</p>'}${pagination('parent_page',parentPage,parentPages,parentTotal,'父体及商品分组',{open_parent:'',child_page:1},'#'+anchor)}</div>`:''}</div>`
+ }
  return pageHeadHtml+`<section class="source-panel"><h2>选择同步连接</h2><p>先选连接，再同步该连接的店铺与商品。新增商品默认关闭准入。</p>${picker}${sync}</section><div class="metrics">${stat('已识别商品',count.total)}${stat('已准入',count.enabled,'green')}${stat('未准入',count.total-count.enabled)}</div>
- <section class="catalog" aria-label="商品准入列表">${filtersHtml}<div class="listing-summary"><span class="info">共 ${total} 个符合条件的 ASIN</span><a href="${e(href({find:'',status:'',store:'',page:1}))}">重置筛选</a></div>
- ${list.length?'<div class="product-grid table-head" aria-hidden="true"><div>商品 / ASIN</div><div>店铺 / 数据源</div><div>父 ASIN / SKU</div><div style="text-align:right">准入开关</div></div>'+list.map(row).join(''):empty}
- <div class="pagination"><span class="info">第 ${page} / ${pages} 页 · ${total?((page-1)*Number(f.limit)+1)+'–'+Math.min(page*Number(f.limit),total):'0'} / ${total} 条</span><nav aria-label="分页">${pager(page-1,'上一页',page<=1)}${pager(page+1,'下一页',page>=pages)}</nav></div></section>
+ <section class="catalog" id="catalog" aria-label="商品准入列表">${filtersHtml}<div class="listing-summary"><span class="info">共 ${storeList.length} 家店铺 · ${total} 个符合条件的商品</span><a href="${e(href(reset))}">重置筛选</a></div>
+ ${visibleStores.length?`<div class="shop-tree">${visibleStores.map(storeRow).join('')}</div>`:empty}
+ ${pagination('page',page,pages,storeList.length,'店铺',{open_connection:'',open_store:'',open_parent:'',parent_page:1,child_page:1},'#catalog',true)}</section>
  <p class="note">绿色表示已准入，灰色表示未准入。关闭准入不会删除历史数据；重新开启将建立新的准入版本。</p></div>`
 }
 export async function manage(request,db,owner,master,redirect,reply,service){

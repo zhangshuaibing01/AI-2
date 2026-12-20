@@ -35,15 +35,27 @@ test('clean database / login / manual discovery / admission / manual lists',asyn
  assert.equal(r.ok,true,r.error)
  const a=db.prepare('SELECT * FROM ic_product_admissions').get()
  assert.equal(a.ops_enabled,0)
- const available=await (await req('/workspace?tab=7&find=test-sku')).text()
+ const storeBranch='open_connection='+encodeURIComponent(a.connection_id)+'&open_store='+encodeURIComponent(a.store_id)
+ const parentBranch=storeBranch+'&open_parent=parent%3AB012345679'
+ const catalog='/workspace?tab=7'
+ const available=await (await req(catalog+'&find=test-sku')).text()
  assert.match(available,/<h1>商品准入<\/h1>/)
- assert.match(available,/B012345678/)
- assert.match(available,/B012345679/)
- assert.match(available,/aria-checked="false"/)
- assert.doesNotMatch(available,/class="tile"/)
- assert.match((await req('/manage',{op:'on',id:a.id,find:'test-sku',limit:'50'})).headers.get('location'),/^\/workspace\?tab=7&find=test-sku.*limit=50/)
- assert.match(await (await req('/workspace?tab=7&status=on')).text(),/aria-checked="true"/)
- assert.doesNotMatch(await (await req('/workspace?tab=7&status=off')).text(),/aria-checked="true"/)
+ assert.match(available,/class="shop-node"/)
+ assert.match(available,/aria-expanded="false"/)
+ assert.doesNotMatch(available,/B012345678|B012345679|role="switch"|class="parent-node"/)
+ const shopOpen=await (await req(catalog+'&'+storeBranch+'&find=test-sku')).text()
+ assert.match(shopOpen,/B012345679/)
+ assert.doesNotMatch(shopOpen,/B012345678|role="switch"/)
+ const parentOpen=await (await req(catalog+'&'+parentBranch+'&find=test-sku')).text()
+ assert.match(parentOpen,/B012345678/)
+ assert.match(parentOpen,/aria-checked="false"/)
+ assert.doesNotMatch(parentOpen,/class="tile"/)
+ const openedUrl=(await req('/manage',{op:'on',id:a.id,find:'test-sku',limit:'50',open_connection:a.connection_id,open_store:a.store_id,open_parent:'parent:B012345679'})).headers.get('location')
+ assert.match(openedUrl,/^\/workspace\?tab=7&find=test-sku.*limit=50/)
+ assert.match(openedUrl,/open_parent=parent%3AB012345679/)
+ assert.match(await (await req(openedUrl)).text(),/aria-checked="true"/)
+ assert.match(await (await req(catalog+'&'+parentBranch+'&status=on')).text(),/aria-checked="true"/)
+ assert.doesNotMatch(await (await req(catalog+'&'+parentBranch+'&status=off')).text(),/aria-checked="true"/)
  assert.match(await (await req('/workspace?tab=7&find=unmatched')).text(),/没有匹配的商品/)
  assert.match(await (await req('/workspace?tab=6&product=stale')).text(),/<h1>插件对接<\/h1>/)
  assert.match(await (await req('/workspace?tab=7&product=stale')).text(),/<h1>商品准入<\/h1>/)
@@ -67,7 +79,7 @@ test('clean database / login / manual discovery / admission / manual lists',asyn
  assert.match(await (await req('/workspace?tab=5')).text(),/test task/)
  const historyBefore=db.prepare('SELECT count(*) n FROM mcp_permanent_history').get().n
  assert.match((await req('/manage',{op:'off',id:a.id})).headers.get('location'),/^\/workspace\?tab=7/)
- assert.match(await (await req('/workspace?tab=7')).text(),/aria-checked="false"/)
+ assert.match(await (await req(catalog+'&'+parentBranch)).text(),/aria-checked="false"/)
  assert.equal(db.prepare('SELECT count(*) n FROM mcp_permanent_history').get().n,historyBefore)
  assert.equal((await call('operating_context')).ok,false)
  // Paginate a real local SQLite catalog; no actual business records or remote API calls.
@@ -76,10 +88,30 @@ test('clean database / login / manual discovery / admission / manual lists',asyn
   db.prepare("INSERT INTO ic_discovered_products(id,owner_id,connection_id,product_identity_id,customer_id,store_id,store_key,store_name,asin,parent_asin,product_name,identity_type,identity_verified) VALUES(?,1,?,?,?,?,?,?,?,?,?,'child',1)").run(id,a.connection_id,id,a.customer_id,a.store_id,a.store_id,a.store_name,asin,'B012345679','fixture product '+i)
   db.prepare("INSERT INTO ic_product_admissions(id,owner_id,product_identity_id,discovery_product_id,connection_id,customer_id,store_id,store_name,asin,identity_verified) VALUES(?,1,?,?,?,?,?,?,?,1)").run(id,id,id,a.connection_id,a.customer_id,a.store_id,a.store_name,asin)
  }
- for(const [query,n] of [['limit=20&page=1',20],['limit=20&page=2',5],['limit=50',25],['limit=100',25]]){
-  const html=await (await req('/workspace?tab=7&'+query)).text()
+ for(const [query,n] of [['limit=20&child_page=1',20],['limit=20&child_page=2',5],['limit=50',25],['limit=100',25]]){
+  const html=await (await req(catalog+'&'+parentBranch+'&'+query)).text()
   assert.equal((html.match(/role="switch"/g)||[]).length,n,query)
  }
- assert.match(await (await req('/workspace?tab=7&limit=20&page=999')).text(),/第 2 \/ 2 页/)
+ assert.match(await (await req(catalog+'&'+parentBranch+'&limit=20&child_page=999')).text(),/第 2 \/ 2 页/)
+ // A second shop with the same parent ASIN must remain a different branch.
+ db.prepare("INSERT INTO ic_stores(id,owner_id,connection_id,customer_id,store_key,name,marketplace_id) VALUES('store2',1,?,?,?,'Second shop','ATVPDKIKX0DER')").run(a.connection_id,a.customer_id,'other-store')
+ db.prepare("INSERT INTO ic_discovered_products(id,owner_id,connection_id,product_identity_id,customer_id,store_id,store_key,store_name,asin,parent_asin,product_name,identity_type,identity_verified) VALUES('other',1,?,'other',?,'other-store','other-store','Second shop','X000000001','B012345679','other product','child',1)").run(a.connection_id,a.customer_id)
+ db.prepare("INSERT INTO ic_product_admissions(id,owner_id,product_identity_id,discovery_product_id,connection_id,customer_id,store_id,store_name,asin,identity_verified) VALUES('other',1,'other','other',?,?,'other-store','Second shop','X000000001',1)").run(a.connection_id,a.customer_id)
+ const twoStores=await (await req(catalog)).text()
+ assert.equal((twoStores.match(/class="shop-node"/g)||[]).length,2)
+ assert.doesNotMatch(twoStores,/B012345679|X000000001/)
+ assert.doesNotMatch(await (await req(catalog+'&'+parentBranch+'&limit=100')).text(),/X000000001/)
+ assert.match(await (await req(catalog+'&open_connection='+encodeURIComponent(a.connection_id)+'&open_store=other-store&open_parent=parent%3AB012345679')).text(),/X000000001/)
+ // Parent groups, not ASIN rows, paginate inside the open shop.
+ for(let i=0;i<21;i++){
+  const asin='Y'+String(i).padStart(9,'0'),parent='P'+String(i).padStart(9,'0'),id='family-'+i
+  db.prepare("INSERT INTO ic_discovered_products(id,owner_id,connection_id,product_identity_id,customer_id,store_id,store_key,store_name,asin,parent_asin,product_name,identity_type,identity_verified) VALUES(?,1,?,?,?,?,?,?,?,?,?,'child',1)").run(id,a.connection_id,id,a.customer_id,a.store_id,a.store_id,a.store_name,asin,parent,'family fixture')
+  db.prepare("INSERT INTO ic_product_admissions(id,owner_id,product_identity_id,discovery_product_id,connection_id,customer_id,store_id,store_name,asin,identity_verified) VALUES(?,1,?,?,?,?,?,?,?,1)").run(id,id,id,a.connection_id,a.customer_id,a.store_id,a.store_name,asin)
+ }
+ const parents1=await (await req(catalog+'&'+storeBranch+'&limit=20')).text(),parents2=await (await req(catalog+'&'+storeBranch+'&limit=20&parent_page=2')).text()
+ assert.equal((parents1.match(/class="parent-node"/g)||[]).length,20)
+ assert.equal((parents2.match(/class="parent-node"/g)||[]).length,2)
+ assert.doesNotMatch(parents1,/role="switch"/)
+ assert.doesNotMatch(parents2,/role="switch"/)
  db.close()
 })

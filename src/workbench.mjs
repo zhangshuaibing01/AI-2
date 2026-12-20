@@ -43,13 +43,12 @@ const css=`${theme}
 `
 const html=(title,content)=>`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · AI-2 智能运营管理平台</title><style>${css}</style><body>${content}</body></html>`
 export async function desk({request,url,db,owner,reply,redirect,scopeSql,settings,admissions}){
- const q=url.searchParams,post=request.method==='POST'
+ const q=url.searchParams,post=request.method==='POST',requested=Number(q.get('tab'))||0
  if(post&&(request.headers.get('Origin')!==url.origin||!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')))return reply('请求来源无效',403)
  const products=await rows(db,`SELECT DISTINCT a.id,a.generation,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
- (SELECT max(created_at) FROM chatgpt_analysis_reports r WHERE r.admission_id=a.id AND r.generation=a.generation AND r.sku=k.sku AND r.owner_id=a.owner_id) recent`+scopeSql.replace(' WHERE a.ops_enabled',' JOIN ic_product_skus k ON k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND k.asin=d.asin WHERE a.ops_enabled')+' AND a.owner_id=? ORDER BY recent DESC,a.asin,k.sku',owner)
+ (SELECT max(created_at) FROM chatgpt_analysis_reports r WHERE r.admission_id=a.id AND r.generation=a.generation AND r.sku=k.sku AND r.owner_id=a.owner_id) recent`+scopeSql.replace(' WHERE a.ops_enabled',' JOIN ic_product_skus k ON k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND k.asin=d.asin WHERE a.ops_enabled')+' AND a.owner_id=? ORDER BY recent DESC,a.asin,k.sku'+([6,7].includes(requested)?' LIMIT 1':''),owner)
  const id=p=>JSON.stringify([p.id,p.generation,p.sku])
  // P01/P02 are account-level pages; keep all existing operational tab IDs stable.
- const requested=Number(q.get('tab'))||0
  if(!post&&requested===6&&q.get('view')==='products'){
   const next=new URLSearchParams(q);next.set('tab','7');next.delete('view');next.delete('product');return redirect('/workspace?'+next)
  }

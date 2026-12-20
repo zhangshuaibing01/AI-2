@@ -11,15 +11,27 @@ try {
  const response=await worker.fetch(new Request('https://example.invalid/login'),{})
  const src=(await response.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
  const sizes=[[320,568],[390,844],[768,1024],[1024,768],[1440,900]]
+ const store={connection_id:'amazon-test',store_id:'store',store_name:'美国站测试店铺',remark_name:'SP-API',source_type:'amazon_api',total:1,enabled:1,parents:1}
  const DB={prepare:sql=>({bind:()=>({
   first:()=>({admin_id:1,verified_at:1700000000,total:1,enabled:1}),
-  all:()=>({results:sql.startsWith('SELECT DISTINCT a.id')?[{id:'test',generation:1,sku:'SAMPLE',asin:'B012345678'}]:sql.includes('SELECT a.id,a.asin')?[{id:'test',asin:'B012345678',store_name:'美国站测试店铺',identity_verified:1,identity_type:'child',product_name:'测试商品标题 · 用于多尺寸布局检查',ops_enabled:1,remark_name:'领星测试连接',parent_asin:'B012345679',sku_count:2,external_accessible:1,config_status:'enabled',auth_status:'valid',store_auth:'valid'}]:sql.includes('SELECT c.id,c.remark_name')?[{id:'test',remark_name:'领星测试连接',source_type:'lingxing_mcp',auth_status:'valid',conn_status:'connected'},{id:'amazon-test',remark_name:'SP-API',source_type:'amazon_api',auth_status:'valid',conn_status:'connected'}]:sql.includes('SELECT DISTINCT s.store_key')?[{store_id:'store',store_name:'Test US'}]:[]})
+  all:()=>({results:sql.startsWith('SELECT DISTINCT a.id')?[{id:'test',generation:1,sku:'SAMPLE',asin:'B012345678'}]:sql.includes('SELECT a.id,a.asin')?[{id:'test',asin:'B012345678',store_name:store.store_name,identity_verified:1,identity_type:'child',product_name:'测试商品标题 · 用于多尺寸布局检查',ops_enabled:1,remark_name:'SP-API',parent_asin:'B012345679',sku_count:2,external_accessible:1,config_status:'enabled',auth_status:'valid',store_auth:'valid'}]:sql.includes('SELECT c.id,c.remark_name')?[{id:'test',remark_name:'领星测试连接',source_type:'lingxing_mcp',auth_status:'valid',conn_status:'connected'},{id:'amazon-test',remark_name:'SP-API',source_type:'amazon_api',auth_status:'valid',conn_status:'connected'}]:sql.includes('SELECT DISTINCT s.connection_id')?[store]:sql.includes('SELECT a.connection_id,a.store_id,max(a.store_name)')?[store]:sql.includes('group_key,count(*)')?[{group_key:'parent:B012345679',total:1,enabled:1}]:[]})
  })})}
  const system=await worker.fetch(new Request('https://example.invalid/workspace?tab=6',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
  const admin=(await system.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
- const admissionResponse=await worker.fetch(new Request('https://example.invalid/workspace?tab=7&source=amazon-test',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
- assert.equal(admissionResponse.status,200)
- const admission=(await admissionResponse.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
+ const getAdmission=async query=>{
+  const r=await worker.fetch(new Request('https://example.invalid/workspace?tab=7&source=amazon-test'+query,{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
+  assert.equal(r.status,200)
+  return r.text()
+ }
+ const initial=await getAdmission('')
+ assert.match(initial,/class="shop-node"/)
+ assert.doesNotMatch(initial,/B012345678|B012345679|role="switch"|class="parent-node"/)
+ const shop=await getAdmission('&open_connection=amazon-test&open_store=store')
+ assert.match(shop,/B012345679/)
+ assert.doesNotMatch(shop,/B012345678|role="switch"/)
+ const expanded=await getAdmission('&open_connection=amazon-test&open_store=store&open_parent=parent%3AB012345679')
+ assert.match(expanded,/B012345678/)
+ const admission=expanded.replaceAll('&','&amp;').replaceAll('"','&quot;')
  const page=join(directory,'check.html')
  writeFileSync(page,`<!doctype html><meta charset=utf-8><title>checking</title>
  ${sizes.map(([w,h])=>`<iframe width="${w}" height="${h}" srcdoc="${src}"></iframe>`).join('')}
@@ -31,6 +43,7 @@ try {
   const d=frame.contentDocument, w=+frame.width, h=+frame.height
   if(frame.hasAttribute('data-admission')){
    const sw=d.querySelector('[role=switch]'),search=d.querySelector('input[type=search]')
+   if(d.querySelectorAll('.tree-toggle[aria-expanded=true]').length!==2||!d.querySelector('.tree-child'))errors.push(w+' missing tree branches')
    if(!sw||!search||!d.querySelector('[name=seller]')||!d.querySelector('.source-picker select')||d.querySelector('[data-page=P02] h1')?.textContent!=='商品准入')errors.push(w+' missing admission')
    if(d.documentElement.scrollWidth>w)errors.push(w+' admission overflow')
    const panel=d.querySelector('.catalog').getBoundingClientRect()
@@ -42,6 +55,7 @@ try {
     const r=el.getBoundingClientRect()
     if(r.right>panel.right+1||r.left<panel.left-1)errors.push(w+' admission control clipped')
    }
+   if([...d.querySelectorAll('.tree-toggle')].some(a=>a.getBoundingClientRect().height<44))errors.push(w+' tree control too small')
    if(sw?.getBoundingClientRect().height<44||search?.getBoundingClientRect().height<44||d.querySelector('[name=seller]')?.getBoundingClientRect().height<44)errors.push(w+' admission controls too small')
    continue
   }
