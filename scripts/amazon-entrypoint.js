@@ -11,7 +11,7 @@ export class Ai2Amazon extends WorkerEntrypoint {
         if(!token.ok)return 'lwa';
         const r=await fetch(ads?'https://advertising-api.amazon.com/v2/profiles':'https://sellingpartnerapi-na.amazon.com/sellers/v1/marketplaceParticipations',{
           headers:ads?{Authorization:'Bearer '+token.accessToken,'Amazon-Advertising-API-ClientId':id}:{'x-amz-access-token':token.accessToken},
-          redirect:'error',signal:AbortSignal.timeout(12000)
+          redirect:'manual',signal:AbortSignal.timeout(12000)
         });
         if(!r.ok)return r.status===429?'limited':r.status===401||r.status===403?'denied':'error';
         const data=await r.json();
