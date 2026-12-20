@@ -128,21 +128,31 @@ async function amazonRefresh(db,env,deps,a,scope,b){
  if(!env.AMAZON||conn.auth_type!=="service_binding"||conn.address!=="amazon-api-integration"||conn.config_status!=="enabled"||conn.auth_status!=="valid")return {note:"SP-API授权或私有服务不可用",evidence:[]};
  const seller=String(a.store_id).match(/^amazon:([A-Z0-9]{5,40}):US$/)?.[1];
  if(!seller||a.customer_id!=="amazon:"+seller||a.marketplace_id!=="ATVPDKIKX0DER")return {note:"Amazon店铺身份未核实",evidence:[]};
- const kind=b.operation==="daily_sales"?"sales":b.operation==="profile"?"listing":b.operation==="conversion"?"traffic":b.operation==="ad_campaigns"?"ads":"inventory",grain=b.targets?.[0]==="monthly"?"Month":"Day";
- const report=["traffic","ads"].includes(kind);
- const r=await env.AMAZON.fetch(report?"https://amazon.internal/operating-report-us":"https://amazon.internal/operating-us",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({sellerId:seller,asin:a.asin,sku:scope.sku,kind,grain,start:b.start,end:b.end,...(b.amazonReportId?{reportId:b.amazonReportId}:{})})});
+ const kind=b.operation==="daily_sales"?"sales":b.operation==="profile"?(b.targets?.[0]==="fees"?"fees":"listing"):b.operation==="conversion"?"traffic":b.operation==="ad_campaigns"?(b.targets?.[0]==="states"?"states":"ads"):"inventory",grain=b.targets?.[0]==="monthly"?"Month":"Day";
+ const report=["traffic","ads","states"].includes(kind);
+ let extras={};
+ if(kind==="states"){
+  const id=Number(b.targets?.[1]);
+  if(!Number.isSafeInteger(id)||id<1)return {note:"须提供本SKU的广告证据编号",evidence:[]};
+  const h=await get(db,"SELECT scope_json,dataset FROM mcp_permanent_history WHERE owner_id=? AND id=?",OWNER,id);
+  if(!h||h.dataset!=="amazon_sp_advertised_product"||!historyMatches(h,a,scope))return {note:"广告证据不属于当前SKU",evidence:[]};
+  const ids=await all(db,"SELECT DISTINCT json_extract(value,'$.campaignId') campaignId,json_extract(value,'$.adGroupId') adGroupId FROM mcp_permanent_history h,json_each(h.payload_json,'$.rows') WHERE h.owner_id=? AND h.id=? LIMIT 101",OWNER,id);
+  if(!ids.length||ids.length>100)return {note:"广告对象超出单次范围，待分页核验",evidence:[]};
+  extras={campaignIds:[...new Set(ids.map(x=>x.campaignId))],adGroupIds:[...new Set(ids.map(x=>x.adGroupId))]};
+ }
+ const r=await env.AMAZON.fetch(report?"https://amazon.internal/operating-report-us":"https://amazon.internal/operating-us",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({sellerId:seller,asin:a.asin,sku:scope.sku,kind,grain,start:b.start,end:b.end,...extras,...(b.amazonReportId?{reportId:b.amazonReportId}:{})})});
  const data=await r.json();
  if(!r.ok||!data.ok)return {note:"SP-API "+kind+" 读取失败："+String(data.reason||r.status).slice(0,100),evidence:[]};
  if(data.asin!==a.asin||data.sku!==scope.sku||data.marketplaceId!=="ATVPDKIKX0DER"||!same(a,await deps.selectedAdmission(db,OWNER,scope)))throw Error("amazon_scope");
  if(data.pending&&report&&typeof data.reportId==="string"&&/^[A-Za-z0-9_-]{1,100}$/.test(data.reportId))return {note:"Amazon 异步报表已受理，用同一 request_id 查询 refresh_status；无需重新生成报表。",evidence:[],pending:{id:data.reportId,nextPoll:Math.floor(Date.now()/1000)+30}};
- const dataset={sales:"amazon_order_metrics",listing:"amazon_listing",inventory:"amazon_inventory",traffic:"amazon_sales_traffic",ads:"amazon_sp_advertised_product"}[kind];
+ const dataset={sales:"amazon_order_metrics",listing:"amazon_listing",inventory:"amazon_inventory",traffic:"amazon_sales_traffic",ads:"amazon_sp_advertised_product",fees:"amazon_fee_estimate",states:"amazon_sp_ad_states"}[kind];
  if(data.dataset!==dataset)throw Error("amazon_dataset");
- const now=Math.floor(Date.now()/1000),period_start=kind==="sales"||report?b.start:"",period_end=kind==="sales"||report?b.end:"";
+ const now=Math.floor(Date.now()/1000),period_start=["sales","traffic","ads"].includes(kind)?b.start:"",period_end=["sales","traffic","ads"].includes(kind)?b.end:"";
  const identity={customer_id:a.customer_id,store_id:a.store_id,connection_id:a.connection_id,admission_id:a.id,generation:a.generation,asin:a.asin,sku:scope.sku,marketplace_id:a.marketplace_id};
  // Existing source CHECK allows mixed only for other providers; dataset and
  // payload explicitly identify SP-API. No destructive schema migration.
  const rec=await write(db,"INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,period_start,period_end,scope_json,payload_json) VALUES(?,'mixed',?,?,?,?,?,?,?)",OWNER,dataset,b.request_id,now,period_start,period_end,JSON.stringify(identity),JSON.stringify(data));
- return {note:(kind==="ads"?"Amazon Ads API ":"SP-API ")+kind+" 实时取数成功",complete:data.complete===true,evidence:[{id:Number(rec.meta.last_row_id??rec.meta.lastInsertRowid),source:"mixed",dataset,acquired_at:now,period_start,period_end}],data};
+ return {note:(["ads","states"].includes(kind)?"Amazon Ads API ":"SP-API ")+kind+" 实时取数成功",complete:data.complete===true,evidence:[{id:Number(rec.meta.last_row_id??rec.meta.lastInsertRowid),source:"mixed",dataset,acquired_at:now,period_start,period_end}],data};
 }
 async function perform(db,master,deps,a,scope,b){
  const window={start:b.start,end:b.end},args={admission:a.id,sku:scope.sku,...window};
@@ -220,7 +230,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
  if(b.action==="operating_context"){
   const conn=await get(db,"SELECT source_type,subtype FROM ic_connections WHERE owner_id=? AND id=?",OWNER,a.connection_id);
   const amazon=conn?.source_type==="amazon_api"&&conn.subtype==="sp_api";
-  return reply({ok:true,asin:a.asin,parent:a.parent_asin,sku:scope.sku,...await context(db,OWNER,a,scope.sku),primary_source:conn?.source_type||null,diagnosis_template:diagnosisInstructions+(amazon?'\n亚马逊API商品：优先以本店SP-API daily_sales 获取SKU逐日订单、件数、销售额、客单价；同操作 targets:["monthly"] 请求最近12完整月的真实月度销量及销售额（可至730天）。用 profile 获取Listing及报价、inventory获取FBA数量。销售统计使用美国太平洋时间和USD，不能把SKU销量当父体销量；对同店同父体已准入兄弟SKU分别读取后计算贡献；其Amazon销量证据可注明兄弟归属后关联到父体分析，禁止混为目标SKU销量或跨店引用。SIF仍用于竞品、搜索及流量分。conversion 请求亚马逊 SKU 级销售流量报表（会话、浏览量、购物车、件数转化），ad_campaigns 请求 SP 商品广告日明细。每次最多31天，报表异步生成时通过相同 request_id 调用 refresh_status，至少间隔30秒，禁止重复创建；近7日广告有归因回补。实际采购费用、广告状态/搜索词、SB/SD若缺少，明确缺口；不能拿SIF流量分代替会话。':''),
+  return reply({ok:true,asin:a.asin,parent:a.parent_asin,sku:scope.sku,...await context(db,OWNER,a,scope.sku),primary_source:conn?.source_type||null,diagnosis_template:diagnosisInstructions+(amazon?'\n亚马逊API商品：优先以本店SP-API daily_sales 获取SKU逐日订单、件数、销售额、客单价；同操作 targets:["monthly"] 请求最近12完整月的真实月度销量及销售额（可至730天）。用 profile 获取Listing及报价，profile 的 targets:["fees"] 获取SKU当前平台费估算，inventory获取FBA数量。销售统计使用美国太平洋时间和USD，不能把SKU销量当父体销量；对同店同父体已准入兄弟SKU分别读取后计算贡献；其Amazon销量证据可注明兄弟归属后关联到父体分析，禁止混为目标SKU销量或跨店引用。SIF仍用于竞品、搜索及流量分。conversion 请求亚马逊 SKU 级销售流量报表（会话、浏览量、购物车、件数转化），ad_campaigns 请求 SP 商品广告日明细。每次最多31天，报表异步生成时通过相同 request_id 调用 refresh_status，至少间隔30秒，禁止重复创建；近7日广告有归因回补。ad_campaigns 的 targets:["states","本SKU广告报表证据ID"] 读取广告活动和组的当前状态/预算。实际采购费用、搜索词、SB/SD若缺少，明确缺口；不能拿SIF流量分代替会话。':''),
   last_complete_business_day:deps.perfWindows?.()[0]?.end||null});
  }
  if(b.action==="sif_live")return liveSif(db,env,deps,a,scope,b);
@@ -255,8 +265,8 @@ export async function handleChatgptBridge(request,env,ctx,deps){
    return reply({ok:true,...meta,complete:parent?.complete===1,window:parse(parent?.window,null),active_campaign_count:count?.n,campaigns:rows.slice(0,limit).map(x=>({...parse(x.item),group_count:x.group_count})),next_offset:rows.length>limit?offset+limit:null,note:"按广告花费降序，仅启用中活动；指定campaign_id可分页读取广告组。共享活动不能归因给单SKU。"});
   }
   if(["live_sif_demand","amazon_sp_advertised_product"].includes(r.dataset)&&payload_json===null){
-   const offset=b.offset??0,limit=b.limit??3;
-   if(!Number.isInteger(offset)||offset<0||!Number.isInteger(limit)||limit<1||limit>3)return reply({ok:false,error:"长证据请按每页1–3行读取"},400);
+   const offset=b.offset??0,limit=b.limit??(r.dataset==="amazon_sp_advertised_product"?20:3);
+   if(!Number.isInteger(offset)||offset<0||!Number.isInteger(limit)||limit<1||limit>(r.dataset==="amazon_sp_advertised_product"?20:3))return reply({ok:false,error:"长证据请按每页1–3行读取"},400);
    const entries=await all(db,"SELECT value FROM mcp_permanent_history h,json_each(h.payload_json,'$.rows') WHERE h.owner_id=? AND h.id=? ORDER BY key LIMIT ? OFFSET ?",OWNER,r.id,limit+1,offset);
    return reply({ok:true,...meta,rows:entries.slice(0,limit).map(x=>parse(x.value)),next_offset:entries.length>limit?offset+limit:null,note:"长证据分页，实际业务日期以每条记录为准。"});
   }

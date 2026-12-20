@@ -166,3 +166,15 @@ test('private SP-API async report creates once and filters SKU sales/traffic ins
  const initial=await (await e.fetch(req(''))).json();assert.equal(initial.pending,true)
  const res=await (await e.fetch(req(initial.reportId))).json();assert.equal(res.ok,true);assert.equal(res.traffic.sessions,100);assert.equal(res.sales.units,20);assert.equal(create,1)
 })
+
+test('Amazon SKU fee estimate uses verified listing price and matched result identifier',async()=>{
+ const code=readFileSync('scripts/amazon-entrypoint.js','utf8').replace(/^import .*$/m,'').replace(/^export default .*$/m,'').replace('export class','return class')
+ const Entry=Function('WorkerEntrypoint','fetch',code)(class{env={AMAZON_SP_API_CLIENT_ID:'id',AMAZON_SP_API_CLIENT_SECRET:'secret',AMAZON_LWA_REFRESH_TOKEN:'refresh'}},async(url,opt)=>{
+  if(String(url).endsWith('/token'))return Response.json({access_token:'token'})
+  if(String(url).includes('/listings/2021'))return Response.json({sku:'child',summaries:[{marketplaceId:market,asin:'B012345678'}],offers:[{marketplaceId:market,offerType:'B2C',price:{currencyCode:'USD',amount:49.99}}],fulfillmentAvailability:[{fulfillmentChannelCode:'AMAZON_NA'}]})
+  const req=JSON.parse(opt.body).FeesEstimateRequest;assert.equal(req.IsAmazonFulfilled,true);assert.equal(req.PriceToEstimateFees.ListingPrice.Amount,49.99);
+  return Response.json({payload:{FeesEstimateResult:{Status:'Success',FeesEstimateIdentifier:{MarketplaceId:market,IdValue:'child',SellerId:seller,SellerInputIdentifier:req.Identifier},FeesEstimate:{TotalFeesEstimate:{CurrencyCode:'USD',Amount:14.5},FeeDetailList:[{FeeType:'ReferralFee',FinalFee:{CurrencyCode:'USD',Amount:7.5}}]}}}})
+ })
+ const res=await (await new Entry().fetch(new Request('https://internal/operating-us',{method:'POST',body:JSON.stringify({sellerId:seller,sku:'child',asin:'B012345678',kind:'fees'})}))).json();
+ assert.equal(res.ok,true);assert.equal(res.dataset,'amazon_fee_estimate');assert.equal(res.totalFee,14.5)
+})

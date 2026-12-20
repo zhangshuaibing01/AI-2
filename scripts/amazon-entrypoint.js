@@ -54,7 +54,7 @@ export class Ai2Amazon extends WorkerEntrypoint {
       const market='ATVPDKIKX0DER',base='https://sellingpartnerapi-na.amazon.com';
       const validDate=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(Date.parse(d)).toISOString().slice(0,10)===d;
       const days=validDate(start)&&validDate(end)?(Date.parse(end)-Date.parse(start))/86400000+1:0;
-      if(!/^[A-Z0-9]{5,40}$/.test(sellerId||'')||!sku||typeof sku!=='string'||sku.length>300||!/^[A-Z0-9]{10}$/.test(asin||'')||!['sales','inventory','listing'].includes(kind)||kind==='sales'&&(!['Day','Month'].includes(grain)||days<1||days>730||grain==='Day'&&days>180))return fail('invalid',400);
+      if(!/^[A-Z0-9]{5,40}$/.test(sellerId||'')||!sku||typeof sku!=='string'||sku.length>300||!/^[A-Z0-9]{10}$/.test(asin||'')||!['sales','inventory','listing','fees'].includes(kind)||kind==='sales'&&(!['Day','Month'].includes(grain)||days<1||days>730||grain==='Day'&&days>180))return fail('invalid',400);
       const e=this.env,t=await exchangeLwaToken(e.AMAZON_SP_API_CLIENT_ID,e.AMAZON_SP_API_CLIENT_SECRET,e.AMAZON_LWA_REFRESH_TOKEN,10000);
       if(!t.ok)return fail('lwa',403);
       const get=(path,q)=>fetch(base+path+(q?'?'+q:''),{headers:{'x-amz-access-token':t.accessToken},redirect:'manual',signal:AbortSignal.timeout(15000)});
@@ -70,6 +70,18 @@ export class Ai2Amazon extends WorkerEntrypoint {
       if(kind==='listing'){
         const offers=(ld.offers||[]).filter(x=>x.marketplaceId===market).map(x=>({type:x.offerType||'',price:money(x.price),currency:x.price?.currencyCode||''}));
         return Response.json({ok:true,...identity,dataset:'amazon_listing',title:summary.itemName||'',status:summary.status||[],createdDate:summary.createdDate||null,lastUpdatedDate:summary.lastUpdatedDate||null,offers,fulfillmentAvailability:(ld.fulfillmentAvailability||[]).map(x=>({channel:x.fulfillmentChannelCode,quantity:integer(x.quantity)}))});
+      }
+      if(kind==='fees'){
+        const offer=ld.offers?.find(x=>x.marketplaceId===market&&x.offerType==='B2C'&&money(x.price)>0);
+        const price=money(offer?.price);
+        if(price===null||!ld.fulfillmentAvailability?.some(x=>x.fulfillmentChannelCode==='AMAZON_NA'))return fail('price_or_fba_unknown');
+        const identifier=crypto.randomUUID();
+        const r=await fetch(base+'/products/fees/v0/listings/'+encodeURIComponent(sku)+'/feesEstimate',{method:'POST',headers:{'x-amz-access-token':t.accessToken,'content-type':'application/json'},body:JSON.stringify({FeesEstimateRequest:{MarketplaceId:market,IsAmazonFulfilled:true,Identifier:identifier,PriceToEstimateFees:{ListingPrice:{CurrencyCode:'USD',Amount:price},Shipping:{CurrencyCode:'USD',Amount:0}}}}),redirect:'manual',signal:AbortSignal.timeout(15000)});
+        if(!r.ok)return fail('fees_'+status(r),r.status);
+        const d=(await r.json()).payload?.FeesEstimateResult,ident=d?.FeesEstimateIdentifier,estimate=d?.FeesEstimate;
+        const amount=x=>x?.CurrencyCode==='USD'&&x.Amount!==null&&x.Amount!==''&&Number.isFinite(Number(x.Amount))?Number(x.Amount):null;
+        if(d?.Status!=='Success'||ident?.MarketplaceId!==market||ident?.IdValue!==sku||ident?.SellerId!==sellerId||ident?.SellerInputIdentifier!==identifier||amount(estimate?.TotalFeesEstimate)===null)return fail('fees_estimate_scope');
+        return Response.json({ok:true,...identity,dataset:'amazon_fee_estimate',price,currency:'USD',estimatedAt:estimate.TimeOfFeesEstimation,totalFee:amount(estimate.TotalFeesEstimate),fees:(estimate.FeeDetailList||[]).map(x=>({type:x.FeeType,fee:amount(x.FinalFee??x.FeeAmount)})),note:'按当前报价及FBA方式估算的平台费用，非实际结算，未含采购、头程、广告及其他费用。'});
       }
       if(kind==='inventory'){
         const r=await get('/fba/inventory/v1/summaries',new URLSearchParams({details:'true',granularityType:'Marketplace',granularityId:market,marketplaceIds:market,sellerSkus:sku}));
@@ -112,11 +124,11 @@ export class Ai2Amazon extends WorkerEntrypoint {
   async operatingReport(request){
     const fail=(reason,status=502)=>Response.json({ok:false,reason},{status});
     try{
-      const {sellerId,sku,asin,kind,start,end,reportId=''}=await request.json();
+      const {sellerId,sku,asin,kind,start,end,reportId='',campaignIds=[],adGroupIds=[]}=await request.json();
       const market='ATVPDKIKX0DER',sp='https://sellingpartnerapi-na.amazon.com',ads='https://advertising-api.amazon.com';
       const valid=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(Date.parse(d)).toISOString().slice(0,10)===d;
       const days=valid(start)&&valid(end)?(Date.parse(end)-Date.parse(start))/86400000+1:0;
-      if(!/^[A-Z0-9]{5,40}$/.test(sellerId||'')||typeof sku!=='string'||!sku||sku.length>300||!/^[A-Z0-9]{10}$/.test(asin||'')||!['traffic','ads'].includes(kind)||days<1||days>31||typeof reportId!=='string'||reportId&&!/^[A-Za-z0-9_-]{1,100}$/.test(reportId))return fail('invalid',400);
+      if(!/^[A-Z0-9]{5,40}$/.test(sellerId||'')||typeof sku!=='string'||!sku||sku.length>300||!/^[A-Z0-9]{10}$/.test(asin||'')||!['traffic','ads','states'].includes(kind)||days<1||days>31||typeof reportId!=='string'||reportId&&!/^[A-Za-z0-9_-]{1,100}$/.test(reportId))return fail('invalid',400);
       const e=this.env,t=await exchangeLwaToken(e.AMAZON_SP_API_CLIENT_ID,e.AMAZON_SP_API_CLIENT_SECRET,e.AMAZON_LWA_REFRESH_TOKEN,10000);
       if(!t.ok)return fail('sp_lwa',403);
       const spHeaders={'x-amz-access-token':t.accessToken,'content-type':'application/json'};
@@ -167,6 +179,18 @@ export class Ai2Amazon extends WorkerEntrypoint {
       const profiles=await pr.json(),matched=Array.isArray(profiles)?profiles.filter(p=>p.countryCode==='US'&&p.currencyCode==='USD'&&p.accountInfo?.type==='seller'&&p.accountInfo?.id===sellerId&&(typeof p.profileId==='string'&&/^\d+$/.test(p.profileId)||Number.isSafeInteger(p.profileId))):[];
       if(matched.length!==1)return fail('ads_profile_not_unique',403);
       headers['Amazon-Advertising-API-Scope']=String(matched[0].profileId);
+      if(kind==='states'){
+        const validIds=ids=>Array.isArray(ids)&&ids.length>0&&ids.length<=100&&new Set(ids).size===ids.length&&ids.every(x=>typeof x==='string'&&/^\d{1,25}$/.test(x));
+        if(!validIds(campaignIds)||!validIds(adGroupIds))return fail('invalid_ids',400);
+        async function list(path,type,filter,ids,key,idKey){
+          const hdr={...headers,'content-type':type,Accept:type},r=await call(ads+path,hdr,'POST',{[filter]:{include:ids},stateFilter:{include:['ENABLED','PAUSED','ARCHIVED']},maxResults:100});
+          if(!r.ok)throw Error('state_'+err(r));
+          const d=await r.json(),list=d[key];if(!Array.isArray(list)||list.some(x=>!ids.includes(String(x[idKey]))))throw Error('state_scope');
+          return {complete:!d.nextToken&&list.length===ids.length,rows:list};
+        }
+        const [c,g]=await Promise.all([list('/sp/campaigns/list','application/vnd.spCampaign.v3+json','campaignIdFilter',campaignIds,'campaigns','campaignId'),list('/sp/adGroups/list','application/vnd.spAdGroup.v3+json','adGroupIdFilter',adGroupIds,'adGroups','adGroupId')]);
+        return Response.json({ok:true,...scope,source:'amazon_ads_api',dataset:'amazon_sp_ad_states',complete:c.complete&&g.complete,campaigns:c.rows.map(x=>({id:String(x.campaignId),name:x.name,state:x.state,budget:n(x.budget?.budget),effectiveBudget:n(x.budget?.effectiveBudget),budgetType:x.budget?.budgetType})),groups:g.rows.map(x=>({id:String(x.adGroupId),campaignId:String(x.campaignId),state:x.state,defaultBid:n(x.defaultBid)})),note:'状态及预算是当前快照，历史归因来自同SKU广告报表。'});
+      }
       const url=ads+'/reporting/reports';
       if(!reportId){
         const r=await call(url,{...headers,'Content-Type':'application/vnd.createasyncreportrequest.v3+json'},'POST',{name:'AI-2 SKU operating diagnosis',startDate:start,endDate:end,configuration:{adProduct:'SPONSORED_PRODUCTS',groupBy:['advertiser'],columns:['date','campaignId','campaignName','adGroupId','adGroupName','advertisedAsin','advertisedSku','impressions','clicks','cost','purchases7d','sales7d','attributedSalesSameSku7d','unitsSoldSameSku7d'],reportTypeId:'spAdvertisedProduct',timeUnit:'DAILY',format:'GZIP_JSON'}});
