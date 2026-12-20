@@ -111,6 +111,13 @@ test('P03 admitted product archive shares lists by parent, isolates stores and p
  const p04=(query='',body)=>{const url=new URL(origin+'/workspace?tab=9'+query);return desk({request:new Request(url,body?{method:'POST',headers:{origin},body:new URLSearchParams(body)}:{}),url,db,owner:1,reply:(s,n=200)=>({body:s,status:n}),redirect:location=>({status:303,location}),scopeSql})}
  const pending=(await p04('&item=a')).body
  assert.match(pending,/等待分析结果/)
+ assert.match(pending,/class="pick-sku"[^>]*aria-current="true"/)
+ assert.doesNotMatch(pending,/选择已准入商品|本报告尚未提供月度销量序列/)
+ const search=(await p04('&item=a&find=sku-b')).body
+ assert.match(search,/class="pick" id="switch" open/)
+ assert.match(search,/SKU　sku-b/)
+ assert.doesNotMatch(search,/SKU　sku-c|sku-off/)
+ assert.match((await p04('&item=a&find=unmatched')).body,/没有匹配的已准入商品/)
  assert.doesNotMatch(pending,/历史分析独有内容|其他店铺的秘密报告/)
  report.run('r-current','request-current','a',1,'s1','B000000002','sku-a',JSON.stringify({stage:'测试成长期',state:'本期真实经营结论 <script>alert(1)</script>',next:'测试策略',gaps:'测试证据缺口',monthly:[{month:'2025-01',sales:33},{month:'2025-02',sales:0},{month:'2025-03',sales:null}],sections:[{title:'08 销量及异常归因',body:'销量分析测试结论\n\n| 日期 | 件数 |\n| --- | --- |\n| 2025-02-01 | 33 |'},{title:'13 利润及投入回收',body:'利润测试结果'},{title:'逐日异常表',body:'自定义补充分析'}]}))
  const shown=(await p04('&item=a&sku=sku-a')).body

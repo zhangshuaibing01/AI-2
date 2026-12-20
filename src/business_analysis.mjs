@@ -66,6 +66,25 @@ const css=`<style>
 @media(max-width:1080px){.ba .ba-context{grid-template-columns:minmax(0,1fr);gap:16px}.ba .ba-product{border-right:0;border-bottom:1px solid #e4ebee;padding:0 0 16px}.ba .ba-chart-grid{grid-template-columns:repeat(6,minmax(0,1fr));row-gap:15px}}
 @media(max-width:740px){.ba{gap:14px}.ba section{padding:16px}.ba .ba-analysis-grid,.ba .ba-summary-grid{grid-template-columns:minmax(0,1fr)}.ba .ba-group{padding:0}.ba h1{font-size:25px}.ba .ba-track{height:86px}.ba .ba-select{grid-template-columns:minmax(0,1fr) auto}.ba .ba-detail{padding-left:18px}.ba .ba-chart-grid{gap:4px}}
 @media(max-width:380px){.ba .ba-select{grid-template-columns:minmax(0,1fr)}.ba .ba-select button{width:100%}.ba .ba-chart-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.ba .ba-dimension>summary{padding:12px}.ba .ba-row-status{font-size:12px}}
+.ba{gap:16px}.ba .product-panel{padding:20px 24px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 18px;align-items:center;border-top:3px solid #16867a}
+.ba .product-label{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.ba .ba-asin{margin:0;letter-spacing:.35px}
+.ba .product-panel .ba-product-title,.ba .product-panel dl,.ba .report-strip{grid-column:1/-1}
+.ba .product-panel dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:5px 0 0;border-top:1px solid #e0eaee;padding-top:14px}
+.ba .product-panel dt{font-size:13px;color:#536a78}.ba .product-panel dd{margin:3px 0 0;font-weight:600;font-size:16px}
+.ba .report-strip{display:flex;gap:12px 24px;flex-wrap:wrap;align-items:center;border-top:1px solid #e0eaee;padding-top:12px;margin-top:6px}.ba .report-strip form{margin:0;flex:1 1 330px;min-width:0}
+.ba .pick{display:contents}.ba .pick>summary{grid-column:2;grid-row:1;display:flex;align-items:center;gap:12px;background:#08766e;color:white;padding:10px 17px;border-radius:8px;min-height:44px;font-weight:600;list-style:none}
+.ba .pick>summary::-webkit-details-marker{display:none}.ba .pick>summary:after{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}.ba .pick[open]>summary:after{transform:translateY(2px) rotate(225deg)}
+.ba .pick>summary:hover{background:#065d58}.ba .pick-body{grid-column:1/-1;min-width:0;border-radius:10px;padding:14px;background:#f2f7f8}.ba .pick:not([open])>.pick-body{display:none}
+.ba .pick form{display:flex;gap:10px;align-items:center;margin:0 0 12px;flex-wrap:wrap}.ba .pick input[type=search]{min-width:0;flex:1 1 140px;font-size:16px;height:44px}
+.ba .pick-list{max-height:45vh;overflow:auto;overscroll-behavior:contain}.ba .pick-list details{padding:0}.ba .pick-list summary,.ba .pick-sku{padding:10px 12px;min-height:44px;color:#244957;overflow-wrap:anywhere}
+.ba .pick-store>summary{font-weight:650}.ba .pick-family,.ba .pick-child{margin-left:14px}.ba .pick-child strong{font-size:15px}.ba .pick-child small{margin-left:10px}
+.ba .pick-sku{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:3px 0 3px 15px;background:white;border-radius:6px}.ba .pick-sku small{flex:none}.ba .pick-sku:hover,.ba .pick-sku[aria-current]{background:#d8eee9;color:#065d58}.ba .pick-sku[aria-current] small{color:#065d58;font-weight:650}
+.ba .pending-report{display:grid;gap:18px}.ba .pending-report h2{margin-bottom:5px}.ba .outline{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.ba .outline>div{padding:16px;background:#f5f8fa;border-radius:10px}.ba .outline h3{color:#12665e;margin-bottom:8px}.ba .outline p{font-size:15px;line-height:1.85;color:#385363}
+.ba .ba-group-title{background:#edf5f5}.ba .ba-group-title h2{color:#155656}.ba .ba-summary{border-top:1px solid #dce6eb}.ba .ba-analysis-grid{align-items:stretch}
+@media(max-width:1100px){.ba .outline{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:640px){.ba .product-panel{padding:15px;gap:12px 6px}.ba .product-panel dl,.ba .outline{grid-template-columns:minmax(0,1fr)}.ba .product-panel dl>div{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:baseline}.ba .product-panel dd{margin:0;font-size:15px}.ba .product-panel dl{gap:8px}.ba .pick>summary{padding:10px;gap:8px}.ba .ba-asin{font-size:18px}.ba .pick-body{padding:8px}.ba .pick-family,.ba .pick-child,.ba .pick-sku{margin-left:4px}.ba .product-label{gap:5px}.ba .pick-list summary,.ba .pick-sku{padding:10px 6px}}
+.ba .product-panel{position:relative;grid-template-columns:minmax(0,1fr)}.ba .product-label{padding-right:135px;min-height:44px}.ba .pick{display:block;grid-column:1/-1;min-width:0;margin:0;border:0;padding:0}.ba .pick:not([open]){height:0;margin-top:-10px}.ba .pick>summary{position:absolute;right:24px;top:20px}.ba .pick-body{margin-top:3px}
+@media(max-width:640px){.ba .pick>summary{right:15px;top:15px}.ba .product-label{padding-right:105px}.ba .pick:not([open]){margin-top:-12px}}
 </style>`
 // Render only a small escaped subset of Markdown. Older reports retain their full text.
 const tableCells=s=>s.trim().replace(/^\||\|$/g,'').split('|').map(x=>x.trim())
@@ -109,13 +128,43 @@ function chart(report){
 }
 const sourceTitle={lingxing:'领星 MCP',sif:'SIF MCP',mixed:'多来源'}
 const datasets={daily_sales:'每日销量',conversion:'转化数据',conversion_prior:'基期转化数据',ad_campaigns:'广告活动',keyword_ad_report:'广告搜索词',listing:'商品资料与库存',fees:'费用',period_traffic:'流量结构',competitor_profile:'竞品资料',keyword_economics:'关键词推广指标',keyword_history:'关键词历史',keyword_month_history:'关键词月度趋势',keyword_tool:'关键词工具结果',keyword_ranks:'关键词排名',live_sif_demand:'关键词需求',live_sif_profiles:'竞品资料',live_sif_ranks:'关键词排名',live_sif_trend:'流量趋势'}
+function switcher(products,a,q,selected){
+ const query=(q.get('find')||'').trim().slice(0,160), stores=new Map()
+ for(const p of products){
+  if(query&&![p.asin,p.sku,p.parent_asin,p.product_name,p.store_name,p.connection_name].some(x=>String(x||'').toLowerCase().includes(query.toLowerCase())))continue
+  const key=JSON.stringify([p.connection_name,p.customer_id,p.store_id,p.marketplace_id])
+  if(!stores.has(key))stores.set(key,{p,families:new Map()})
+  const families=stores.get(key).families,parent=p.parent_asin||p.asin
+  if(!families.has(parent))families.set(parent,new Map())
+  const family=families.get(parent)
+  if(!family.has(p.id))family.set(p.id,[])
+  family.get(p.id).push(p)
+ }
+ const link=p=>'/workspace?tab=9&amp;product='+encodeURIComponent(id(p))
+ const sku=p=>'<a class="pick-sku" href="'+link(p)+'" '+(a===p?'aria-current="true"':'')+'><span>SKU　'+e(p.sku)+'</span><small>'+(a===p?'当前选择':p.recent?'有报告':'待分析')+'</small></a>'
+ const children=rows=>{
+  const p=rows[0],label='<span><strong>'+e(p.asin)+'</strong>　'+e(p.product_name)+'</span>'
+  return '<details class="pick-child" '+(query||p.id===a.id?'open':'')+'><summary>'+label+'<small>'+rows.length+' SKU</small></summary>'+rows.map(sku).join('')+'</details>'
+ }
+ const list=[...stores.values()].map(({p,families})=>{
+  const current=[...families.values()].some(f=>f.has(a.id))
+  return '<details class="pick-store" '+(query||current?'open':'')+'><summary>'+e(p.store_name)+' · '+e(p.connection_name)+'</summary>'+[...families].map(([parent,f])=>{
+   const rows=[...f.values()]
+   if(rows[0][0].parent_asin===parent&&parent!==rows[0][0].asin)return '<details class="pick-family" '+(query||f.has(a.id)?'open':'')+'><summary>父 ASIN　'+e(parent)+'</summary>'+rows.map(children).join('')+'</details>'
+   return rows.map(children).join('')
+  }).join('')+'</details>'
+ }).join('')
+ return `<details class="pick" id="switch" ${q.has('find')?'open':''}><summary>切换商品</summary>
+ <div class="pick-body"><form method="get" action="/workspace#switch"><input type="hidden" name="tab" value="9"><input type="hidden" name="product" value="${e(id(a))}">${selected?'<input type="hidden" name="version" value="'+e(selected.id)+'">':''}<input type="search" name="find" value="${e(query)}" maxlength="160" placeholder="店铺、ASIN、SKU 或标题" aria-label="搜索已准入商品"><button>搜索</button>${query?'<a href="'+link(a)+(selected?'&amp;version='+encodeURIComponent(selected.id):'')+'&amp;find=#switch">清除</a>':''}</form>
+ <div class="pick-list">${list||'<p role="status">没有匹配的已准入商品，请更换搜索词。</p>'}</div></div></details>`
+}
 export async function businessAnalysis({request,url,db,owner,reply,scopeSql,render}){
  if(request.method!=='GET')return reply('商品经营分析仅用于阅读已归档的分析结果。',405)
  const q=url.searchParams
  const products=await icAll(db,`SELECT DISTINCT a.id,a.generation,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
  (SELECT max(created_at) FROM chatgpt_analysis_reports r WHERE r.admission_id=a.id AND r.generation=a.generation AND r.sku=k.sku AND r.owner_id=a.owner_id) recent`+scopeSql.replace(' WHERE a.ops_enabled',' JOIN ic_product_skus k ON k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND k.asin=d.asin WHERE a.ops_enabled')+' AND a.owner_id=? ORDER BY recent DESC,a.store_name,a.asin,k.sku',owner)
  const a=q.has('product')?products.find(p=>id(p)===q.get('product')):q.has('item')?products.find(p=>p.id===q.get('item')&&(!q.has('sku')||p.sku===q.get('sku'))):products[0]
- const base=`<div class="ba" data-page="P04">${css}<header><div><h1>商品经营分析</h1><p class="ba-subtitle">ChatGPT 已归档的经营分析结果</p></div><a class="ba-link" href="/workspace?tab=8${a?'&amp;item='+encodeURIComponent(a.id):''}">商品档案</a></header>`
+ const base=`<div class="ba" data-page="P04">${css}<header><div><h1>商品经营分析</h1></div><a class="ba-link" href="/workspace?tab=8${a?'&amp;item='+encodeURIComponent(a.id):''}">商品档案</a></header>`
  if(!a)return render(base+'<section class="ba-no-report"><h3>'+ (products.length?'该商品不可用':'暂无已准入商品')+'</h3><p>'+(products.length?'请选择当前有效准入的商品。':'商品准入后，经营分析结果将在此展示。')+'</p><a class="ba-link" href="'+(products.length?'/workspace?tab=9':'/workspace?tab=7')+'">'+(products.length?'重新选择商品':'前往商品准入')+'</a></section></div>')
  const args=[owner,a.id,a.generation,a.sku],where='owner_id=? AND admission_id=? AND generation=? AND sku=?'
  const versions=await icAll(db,'SELECT id,created_at,period_start,period_end FROM chatgpt_analysis_reports WHERE '+where+' ORDER BY created_at DESC,id DESC',...args)
@@ -123,14 +172,17 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  if(q.has('version')&&!selected)return render(base+'<section class="ba-no-report"><h3>报告不可用</h3><p>该报告不属于当前商品、SKU 或准入版本。</p><a class="ba-link" href="/workspace?tab=9&amp;product='+encodeURIComponent(id(a))+'">查看当前报告</a></section></div>')
  const raw=selected?await icOne(db,'SELECT report_json,evidence_json FROM chatgpt_analysis_reports WHERE '+where+' AND id=?',...args,selected.id):null
  const report=icParse(raw?.report_json,{})||{},ids=icParse(raw?.evidence_json,[]),evidenceIds=Array.isArray(ids)?ids.filter(n=>Number.isSafeInteger(n)&&n>0):[]
- const byStore=new Map();for(const p of products){const key=p.store_name+' · '+p.connection_name;if(!byStore.has(key))byStore.set(key,[]);byStore.get(key).push(p)}
- const picker='<form class="ba-select" method="get" action="/workspace"><input type="hidden" name="tab" value="9"><div><label for="ba-product">选择已准入商品 / SKU</label><select id="ba-product" name="product">'+[...byStore].map(([label,rows])=>'<optgroup label="'+e(label)+'">'+rows.map(p=>'<option value="'+e(id(p))+'" '+(p===a?'selected':'')+'>'+e(p.asin+' · '+p.sku+(p.recent?' · 有报告':''))+'</option>').join('')+'</optgroup>').join('')+'</select></div><button>切换商品</button></form>'
  const versionPicker=versions.length>1?'<form class="ba-select ba-report-form" method="get" action="/workspace"><input type="hidden" name="tab" value="9"><input type="hidden" name="product" value="'+e(id(a))+'"><div><label for="ba-version">历史报告</label><select id="ba-version" name="version">'+versions.map(v=>'<option value="'+e(v.id)+'" '+(v===selected?'selected':'')+'>'+e(stamp(v.created_at)+' · '+v.period_start+' — '+v.period_end)+'</option>').join('')+'</select></div><button>查看</button></form>':''
- const context='<section class="ba-context" data-block="W01"><div class="ba-product"><div class="ba-asin">'+e(a.asin)+'</div><div class="ba-product-title">'+e(a.product_name||'商品标题未同步')+'</div><div class="ba-identity"><span>'+e(a.store_name)+'</span><span>SKU '+e(a.sku)+'</span><span>父 ASIN '+e(a.parent_asin||'独立商品')+'</span></div>'+picker+'</div><div><div class="ba-version-title"><h2>分析报告</h2><span class="ba-status '+(raw?'':'pending')+'">'+(raw?'已归档 · 待复核':'待分析')+'</span></div>'+(raw?'<p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档时间 '+e(stamp(selected.created_at))+' 北京时间</p><p class="ba-quiet">共 '+versions.length+' 份报告 · 当前 SKU</p>':'<p>当前 SKU 尚无已归档分析结果。</p><p class="ba-quiet">ChatGPT 回传报告后自动显示。</p>')+versionPicker+'</div></section>'
+ const context=`<section class="product-panel" data-block="W01"><div class="product-label"><h2 class="ba-asin">${e(a.asin)}</h2><span class="ba-status ${raw?'':'pending'}">${raw?'已归档 · 待复核':'待分析'}</span></div>
+ ${switcher(products,a,q,selected)}
+ <div class="ba-product-title">${e(a.product_name||'商品标题未同步')}</div>
+ <dl><div><dt>店铺</dt><dd>${e(a.store_name)}</dd></div><div><dt>父 ASIN</dt><dd>${e(a.parent_asin&&a.parent_asin!==a.asin?a.parent_asin:'独立商品')}</dd></div><div><dt>当前 SKU</dt><dd>${e(a.sku)}</dd></div></dl>
+ ${raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
+ if(!raw)return render(base+context+'<section class="pending-report" data-block="W02"><div><h2>等待分析结果</h2><p>当前 SKU 暂无报告。报告归档后，这里会展示经营结论、销量趋势和以下六类分析。</p></div><div class="outline">'+groups.map(([title,items])=>'<div><h3>'+e(title)+'</h3><p>'+items.map(x=>e(x[1])).join('<br>')+'</p></div>').join('')+'</div></section></div>')
  const map=new Map(dimensions.map(d=>[d[0],[]])),other=[]
  for(const s of Array.isArray(report.sections)?report.sections:[]){if(!s||typeof s.title!=='string'||typeof s.body!=='string'||!s.body.trim())continue;const k=findDimension(s.title);if(k)map.get(k).push(s);else other.push(s)}
  const covered=[...map.values()].filter(x=>x.length).length
- const summary='<section class="ba-summary" data-block="W02"><div class="ba-head"><h2>经营概览</h2>'+(raw?'<span class="ba-quiet">ChatGPT 分析结论</span>':'')+'</div>'+(raw?'<div class="ba-summary-main">'+concise(report.state)+'</div><div class="ba-summary-grid"><div class="ba-summary-card"><h3>生命周期及季节阶段</h3>'+concise(report.stage)+'</div><div class="ba-summary-card"><h3>下一阶段经营策略</h3>'+concise(report.next)+'</div></div>':'<div class="ba-no-report"><h3>等待分析结果</h3><p>页面不会自行推断或调用数据源。已完成的分析将同步显示在这里，并归档至商品档案。</p></div>')+'</section>'
+ const summary='<section class="ba-summary" data-block="W02"><div class="ba-head"><h2>经营概览</h2>'+(raw?'<span class="ba-quiet">ChatGPT 分析结论</span>':'')+'</div>'+(raw?'<div class="ba-summary-main"><h3>经营状态与成因</h3>'+concise(report.state)+'</div><div class="ba-summary-grid"><div class="ba-summary-card"><h3>生命周期及季节阶段</h3>'+concise(report.stage)+'</div><div class="ba-summary-card"><h3>下一阶段经营策略</h3>'+concise(report.next)+'</div></div>':'<div class="ba-no-report"><h3>等待分析结果</h3><p>页面不会自行推断或调用数据源。已完成的分析将同步显示在这里，并归档至商品档案。</p></div>')+'</section>'
  const trend='<section data-block="W03"><div class="ba-head"><h2>全年销量趋势</h2>'+(raw?'<span class="ba-quiet">报告已提供的月度数据</span>':'')+'</div>'+chart(report)+'</section>'
  const detailBody=arr=>arr.map(s=>'<div>'+ (arr.length>1?'<h3>'+e(s.title)+'</h3>':'')+prose(s.body)+'</div>').join('')
  const dimensionsBlock='<div data-block="W04"><div class="ba-head"><div><h2>分维度经营分析</h2><p class="ba-subtitle">六类十五项 · '+(raw?'报告已覆盖 '+covered+' / 15 项':'等待分析结果')+'</p></div></div><div class="ba-analysis-grid">'+groups.map(([group,ds])=>'<section class="ba-group"><div class="ba-group-title"><h2>'+e(group)+'</h2><span class="ba-count">'+ds.filter(d=>map.get(d[0]).length).length+' / '+ds.length+' 项</span></div>'+ds.map(([i,title])=>{const arr=map.get(i);return '<details class="ba-dimension"><summary><span class="ba-row-title">'+e(title)+(arr.length?'<span class="ba-preview">'+e(preview(arr[0].body))+'</span>':'')+'</span><span class="ba-row-status '+(arr.length?'':'empty')+'">'+(arr.length?'查看详情':raw?'未提供':'待分析')+'</span></summary><div class="ba-detail">'+(arr.length?detailBody(arr):'<p class="ba-quiet">没有已归档的本项分析内容。</p>')+'</div></details>'}).join('')+'</section>').join('')+'</div></div>'
