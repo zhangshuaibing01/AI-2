@@ -23,9 +23,9 @@ export async function verifyAccess(token,fetcher=fetch,now=Math.floor(Date.now()
     if(!Number.isFinite(claims.iat)||claims.iat>now+30)return fail("issued_at");
     if(claims.nbf!==undefined&&(!Number.isFinite(claims.nbf)||claims.nbf>now+30))return fail("not_before");
     phase="certs";
-    const resp=await fetcher(ISS+"/cdn-cgi/access/certs",{redirect:"error",signal:AbortSignal.timeout(5000)});
+    const resp=await fetcher(ISS+"/cdn-cgi/access/certs",{redirect:"manual",signal:AbortSignal.timeout(5000)});
     if(!resp.ok)return fail("certs_http");
-    const {keys}=await resp.json();
+    phase="certs_json";const {keys}=await resp.json();
     const jwk=keys?.find(k=>k.kid===head.kid&&k.kty==="RSA"&&(!k.alg||k.alg==="RS256"));
     if(!jwk)return fail("key_id");phase="signature";
     const key=await crypto.subtle.importKey("jwk",jwk,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);

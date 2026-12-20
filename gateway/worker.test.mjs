@@ -18,10 +18,15 @@ test("unknown tools are denied",async()=>{
 test("JWT verifies key signature and rejects other audiences and expired tokens",async()=>{
  const key=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"},true,["sign","verify"]);
  const jwk=await crypto.subtle.exportKey("jwk",key.publicKey);jwk.kid="test";
- const fetcher=async()=>new Response(JSON.stringify({keys:[jwk]}));
+ const fetcher=async(url,options)=>{
+  assert.equal(options.redirect,'manual')
+  assert.equal(url,'https://still-dew-e77d.cloudflareaccess.com/cdn-cgi/access/certs')
+  return new Response(JSON.stringify({keys:[jwk]}))
+ };
  const enc=x=>Buffer.from(JSON.stringify(x)).toString("base64url");
  const mk=async(overrides={})=>{const text=enc({alg:"RS256",kid:"test"})+"."+enc({iss:"https://still-dew-e77d.cloudflareaccess.com",aud:["61138aca671bdb4ce55bd3534c324d95f636a4f36e212985ae757e0d2c4ef091"],email:"zhangshuaibing01@gmail.com",sub:"test",iat:100,exp:200,...overrides});return text+"."+Buffer.from(await crypto.subtle.sign("RSASSA-PKCS1-v1_5",key.privateKey,new TextEncoder().encode(text))).toString("base64url")};
  assert.equal(await verifyAccess(await mk(),fetcher,150),true);
+ assert.equal(await verifyAccess(await mk(),async()=>new Response(null,{status:302}),150),false)
  const aud=JSON.parse(Buffer.from((await mk()).split('.')[1],'base64url')).aud[0]
  assert.equal(await verifyAccess(await mk({aud}),fetcher,150),true)
  assert.equal(await verifyAccess(await mk({aud:'wrong'}),fetcher,150),false)
