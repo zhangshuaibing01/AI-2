@@ -111,6 +111,13 @@ test('P03 admitted product archive shares lists by parent, isolates stores and p
  const p04=(query='',body)=>{const url=new URL(origin+'/workspace?tab=9'+query);return desk({request:new Request(url,body?{method:'POST',headers:{origin},body:new URLSearchParams(body)}:{}),url,db,owner:1,reply:(s,n=200)=>({body:s,status:n}),redirect:location=>({status:303,location}),scopeSql})}
  const pending=(await p04('&item=a')).body
  assert.match(pending,/等待分析结果/)
+ const jump=html=>new URL(html.match(/class="launch-gpt" href="([^"]+)"/)[1])
+ assert.equal(jump(pending).origin,'https://chatgpt.com')
+ const prompt=jump(pending).searchParams.get('q')
+ assert.match(prompt,/"admission_id":"a".*"sku":"sku-a"/)
+ assert.match(prompt,/ai2_save_analysis.*ai2_analysis_history/)
+ assert.doesNotMatch(prompt,/sku-b|sku-off/)
+ assert.match(jump((await p04('&item=b')).body).searchParams.get('q'),/"sku":"sku-b"/)
  assert.match(pending,/class="pick-sku"[^>]*aria-current="true"/)
  assert.doesNotMatch(pending,/选择已准入商品|本报告尚未提供月度销量序列/)
  const search=(await p04('&item=a&find=sku-b')).body

@@ -48,7 +48,14 @@ const baseNav=tab=>'<aside><strong>'+symbol+'AI-2　<small style="color:#8ccdc6"
 export async function desk({request,url,db,owner,reply,redirect,scopeSql,settings,admissions,master,service}){
  const q=url.searchParams,post=request.method==='POST',requested=Number(q.get('tab'))||0
  if(post&&(request.headers.get('Origin')!==url.origin||!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')))return reply('请求来源无效',403)
- if(requested===9)return businessAnalysis({request,url,db,owner,reply,scopeSql,render:body=>reply(html(tabs[9],baseNav(9)+'<main>'+body+'</main>'))})
+ if(requested===9){
+  const nonce=crypto.randomUUID()
+  return businessAnalysis({request,url,db,owner,reply,scopeSql,nonce,render:body=>{
+   const response=reply(html(tabs[9],baseNav(9)+'<main>'+body+'</main>'))
+   if(response instanceof Response)response.headers.set('Content-Security-Policy',response.headers.get('Content-Security-Policy')+"; script-src 'nonce-"+nonce+"'; connect-src 'self'")
+   return response
+  }})
+ }
  if(requested===8)return archivePage({request,url,db,owner,reply,redirect,scopeSql,master,service,render:body=>reply(html(tabs[8],baseNav(8)+'<main>'+body+'</main>'))})
  const products=await rows(db,`SELECT DISTINCT a.id,a.generation,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
  (SELECT max(created_at) FROM chatgpt_analysis_reports r WHERE r.admission_id=a.id AND r.generation=a.generation AND r.sku=k.sku AND r.owner_id=a.owner_id) recent`+scopeSql.replace(' WHERE a.ops_enabled',' JOIN ic_product_skus k ON k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND k.asin=d.asin WHERE a.ops_enabled')+' AND a.owner_id=? ORDER BY recent DESC,a.asin,k.sku'+([6,7].includes(requested)?' LIMIT 1':''),owner)

@@ -8,3 +8,27 @@ const row=(s,dataset="daily_sales")=>({dataset,scope_json:JSON.stringify({custom
 test("scope denies revoked generation, different SKU and unrelated parent data",()=>{assert.equal(historyMatches(row({admission_id:"a",generation:2}),a,scope),true);assert.equal(historyMatches(row({admission_id:"a",generation:1}),a,scope),false);assert.equal(historyMatches(row({admission_id:"a",generation:2,sku:"other"}),a,scope),false);assert.equal(historyMatches(row({self_asin:a.parent_asin},"competitor_profile"),a,scope),true);assert.equal(historyMatches(row({asin:a.parent_asin}),a,scope),false);});
 test("internal endpoint rejects unauthenticated access before DB",async()=>{const r=await handleChatgptBridge(new Request(endpoint,{method:"POST",body:"{}"}),{},null,{});assert.equal(r.status,401)});
 test("internal endpoint rejects invalid secret before DB",async()=>{const r=await handleChatgptBridge(new Request(endpoint,{method:"POST",headers:{"X-AI2-Gateway-Secret":"wrong"},body:"{}"}),{MCP_GATEWAY_SECRET:"a".repeat(64)},null,{});assert.equal(r.status,401)});
+
+import {DatabaseSync} from 'node:sqlite'
+import {readFileSync} from 'node:fs'
+import {desk} from '../src/workbench.mjs'
+test('ChatGPT saves a scoped report, verifies its receipt and opens the matching P04 SKU',async()=>{
+ const d=new DatabaseSync(':memory:')
+ const schema=readFileSync('schema.sql','utf8')
+ d.exec(schema.match(/CREATE TABLE chatgpt_analysis_reports[^;]+;/)[0]+schema.match(/CREATE TABLE mcp_permanent_history[^;]+;/)[0])
+ d.exec("CREATE TABLE ic_product_admissions(id,owner_id,generation,external_accessible,identity_verified,ops_enabled);INSERT INTO ic_product_admissions VALUES('a',1,2,1,1,1)")
+ d.prepare("INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,scope_json,payload_json) VALUES(1,'lingxing','daily_sales','key',1,?,'{}')").run(row({admission_id:'a',generation:2,sku:'sku'}).scope_json)
+ const db={prepare(sql){return {bind(...args){return {first:()=>d.prepare(sql).get(...args),run:()=>({meta:d.prepare(sql).run(...args)}),all:()=>({results:sql.startsWith('SELECT DISTINCT a.id')?[{...a,sku:'sku'}]:d.prepare(sql).all(...args)})}}}}}
+ const secret=crypto.randomUUID(),payload={request_id:'fixture_readback',admission_id:'a',sku:'sku'}
+ const call=async(action,extra)=>{const r=await handleChatgptBridge(new Request(endpoint,{method:'POST',headers:{'X-AI2-Gateway-Secret':secret},body:JSON.stringify({...payload,action,...extra})}),{DB:db,MCP_GATEWAY_SECRET:secret},{},{selectedAdmission:async()=>a});return r.json()}
+ const saved=await call('save_analysis',{start:'2026-01-01',end:'2026-01-07',evidence_ids:[1],report:{stage:'fixture stage',state:'fixture conclusion',next:'fixture plan'}})
+ assert.equal(saved.ok,true)
+ const history=await call('analysis_history')
+ assert.equal(history.reports[0].id,saved.id)
+ const url=new URL(saved.url)
+ assert.equal(url.searchParams.get('tab'),'9')
+ const body=await desk({request:new Request(url),url,db,owner:1,scopeSql:'',reply:s=>s})
+ assert.match(body,/fixture conclusion/)
+ assert.match(body,/data-page="P04"/)
+ d.close()
+})
