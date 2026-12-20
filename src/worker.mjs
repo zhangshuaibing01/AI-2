@@ -1,4 +1,5 @@
-import {landing,desk} from "./workbench.mjs";
+import {login} from "./login.mjs";
+import {desk} from "./workbench.mjs";
 import {scopeSql} from "./p02_diagnosis.mjs";
 import {handleChatgptBridge} from "./chatgpt_bridge.mjs";
 import {loadPeriodTraffic,refreshPeriodTraffic} from "./p02_period_traffic.mjs";
@@ -31,14 +32,15 @@ export default {
       if(new URL(request.url).pathname==="/api/internal/chatgpt-mcp")return await handleChatgptBridge(request,env,ctx,{selectedAdmission,dailyDates,perfWindows,loadP02DailySales,refreshP02DailySales,refreshP02Conversion,refreshAdCampaigns,refreshMcpProfile,refreshPeriodTraffic,loadPeriodTraffic,parentMarketScope,refreshCompetitors,parentKeywordScope,loadParentKeywords,handleParentKeywordAction,refreshKeywordRanks});
  const db=env.DB,url=new URL(request.url),path=url.pathname,get=['GET','HEAD'].includes(request.method)
  const stmt=(sql,...args)=>db.prepare(sql).bind(...args)
- if(get&&path==='/')return reply(landing)
- if(!['/login','/logout','/workspace','/api/session','/manage'].includes(path))return reply("页面不存在",404)
+
+ if(!['/','/login','/logout','/workspace','/api/session','/manage'].includes(path))return reply("页面不存在",404)
  if(!get&&(request.method!=="POST"||request.headers.get("Origin")!==url.origin))return reply("请求无效",403)
- if(get&&path==='/login')return reply(landing.slice(0,landing.indexOf('<main'))+'<main style="max-width:530px;margin:12vh auto"><section><h1>AI-2 · 运营工作台</h1><form method="post"><label>管理员密码<br><input type="password" required name="password" maxlength="200" autocomplete="current-password"></label> <button>登录</button></form></section></main></body></html>')
   const match = (request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-ai2_session=([a-f0-9]{64})(?:;|$)/);
   const tokenHash = match && await digest(match[1]);
 
  const session=tokenHash&&await stmt("SELECT admin_id FROM sessions WHERE token_hash=? AND expires>unixepoch()",tokenHash).first()
+ if(get&&(path==='/'||path==='/login'))return session?redirect('/workspace'):login(reply)
+ if(path==='/')return reply("请求无效",405)
  if(path==="/api/session")return reply(JSON.stringify({authenticated:!!session}),session?200:401,{"Content-Type":"application/json"})
  if(!session&&path!=='/login')return redirect('/login')
  if(path==='/manage'&&!get)return await manage(request,db,session.admin_id,env.CONNECTION_MASTER_KEY,redirect,reply)
@@ -51,17 +53,17 @@ export default {
   const ip = await digest(request.headers.get("CF-Connecting-IP")||"local");
   await db.batch([stmt("DELETE FROM login_limits WHERE until_time<=unixepoch()"),stmt("DELETE FROM sessions WHERE expires<=unixepoch()")]);
   const limit = await stmt("INSERT INTO login_limits VALUES(?,1,unixepoch()+900) ON CONFLICT(ip_hash) DO UPDATE SET attempts=attempts+1 RETURNING attempts",ip).first();
-  if (limit.attempts>12) return reply("尝试次数过多，请在 15 分钟后重试。",429);
+  if (limit.attempts>12) return login(reply,429);
   if (!(request.headers.get("content-type")||"").startsWith("application/x-www-form-urlencoded")) return reply("表单格式无效",415);
   const form = new URLSearchParams(await request.text());
   const password = form.get("password")||"";
-  if (password.length<12 || password.length>200) return reply("请输入 12 至 200 个字符的密码。",400);
+  if (password.length<12 || password.length>200) return login(reply,400);
 
  const admin=await stmt("SELECT salt,verifier FROM admin WHERE id=1").first()
- if(!admin?.verifier || await passwordHash(password,admin.salt)!==admin.verifier)return reply("登录失败，请检查密码。",401)
+ if(!admin?.verifier || await passwordHash(password,admin.salt)!==admin.verifier)return login(reply,401)
  const token=random()
  await stmt("INSERT INTO sessions VALUES(?,1,unixepoch()+28800)",await digest(token)).run()
  return redirect("/workspace",{"Set-Cookie":cookie(token,28800)})
- }catch{return reply("服务暂时不可用，请稍后重试。",503)}
+ }catch{if(new URL(request.url).pathname==="/login")return login(reply,503);return reply("服务暂时不可用，请稍后重试。",503)}
  }
 }
