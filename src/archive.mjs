@@ -62,7 +62,7 @@ const layout=`<style>
 .archive .sync-status{padding:10px 12px;border-radius:8px;background:#eef6f5;color:#176b64;font-size:14px;margin:0 0 16px}
 .archive .sync-status.failed{background:#fff1eb;color:#8b3021}.archive .sync-status.partial{background:#fff5de;color:#855621}
 .archive .list-card{padding:0;overflow:hidden}
-.archive .list-fold{border:0;margin:0;padding:0}
+.archive .list-fold{border:0;margin:0;padding:0}.archive .list-fold:not([open])>.fold-body{display:none}
 .archive .list-fold>summary{display:flex;align-items:center;gap:12px;list-style:none;padding:16px 20px;min-height:66px;color:#173c51}
 .archive .list-fold>summary::-webkit-details-marker{display:none}
 .archive .list-fold>summary::before{content:"";border-top:6px solid transparent;border-bottom:6px solid transparent;border-left:8px solid #527883;flex:none}
