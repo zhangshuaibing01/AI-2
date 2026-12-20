@@ -111,6 +111,10 @@ test('P03 admitted product archive shares lists by parent, isolates stores and p
  const p04=(query='',body)=>{const url=new URL(origin+'/workspace?tab=9'+query);return desk({request:new Request(url,body?{method:'POST',headers:{origin},body:new URLSearchParams(body)}:{}),url,db,owner:1,reply:(s,n=200)=>({body:s,status:n}),redirect:location=>({status:303,location}),scopeSql})}
  const pending=(await p04('&item=a')).body
  assert.match(pending,/等待分析结果/)
+ assert.match(pending,/尚未收到读取准入商品的请求/)
+ assert.match(pending,/mcp-ai2.sorilo-uk.com\/mcp/)
+ d.exec("INSERT INTO chatgpt_mcp_audit(owner_id,method,tool_name,success) VALUES(1,'tools/call','ai2_list_products',1)")
+ assert.match((await p04('&item=a')).body,/上次成功读取准入商品/)
  const jump=html=>new URL(html.match(/class="launch-gpt" href="([^"]+)"/)[1])
  assert.equal(jump(pending).origin,'https://chatgpt.com')
  const prompt=jump(pending).searchParams.get('q')

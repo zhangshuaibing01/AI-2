@@ -15,6 +15,7 @@ import {desk} from '../src/workbench.mjs'
 test('ChatGPT saves a scoped report, verifies its receipt and opens the matching P04 SKU',async()=>{
  const d=new DatabaseSync(':memory:')
  const schema=readFileSync('schema.sql','utf8')
+ d.exec(schema.match(/CREATE TABLE chatgpt_mcp_audit[^;]+;/)[0])
  d.exec(schema.match(/CREATE TABLE chatgpt_analysis_reports[^;]+;/)[0]+schema.match(/CREATE TABLE mcp_permanent_history[^;]+;/)[0])
  d.exec("CREATE TABLE ic_product_admissions(id,owner_id,generation,external_accessible,identity_verified,ops_enabled);INSERT INTO ic_product_admissions VALUES('a',1,2,1,1,1)")
  d.prepare("INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,scope_json,payload_json) VALUES(1,'lingxing','daily_sales','key',1,?,'{}')").run(row({admission_id:'a',generation:2,sku:'sku'}).scope_json)

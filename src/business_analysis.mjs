@@ -85,6 +85,7 @@ const css=`<style>
 @media(max-width:640px){.ba .product-panel{padding:15px;gap:12px 6px}.ba .product-panel dl,.ba .outline{grid-template-columns:minmax(0,1fr)}.ba .product-panel dl>div{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:baseline}.ba .product-panel dd{margin:0;font-size:15px}.ba .product-panel dl{gap:8px}.ba .switch-button{padding:10px;gap:8px}.ba .ba-asin{font-size:18px}.ba .pick-body{padding:8px}.ba .pick-family,.ba .pick-child,.ba .pick-sku{margin-left:4px}.ba .product-label{gap:5px}.ba .pick-list summary,.ba .pick-sku{padding:10px 6px}}
 .ba .product-panel{grid-template-columns:minmax(0,1fr)}.ba .pick{display:block;min-width:0;margin:0;border:0;padding:0}.ba .pick>summary{display:flex;justify-content:space-between;align-items:center;gap:8px;list-style:none;min-height:44px}.ba .pick-body{margin-top:14px}
 .ba .launch{border-top:1px solid #e0eaee;padding-top:16px;margin-top:6px;min-width:0}.ba .launch>div{display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap}.ba .launch a{display:inline-flex;align-items:center;min-height:44px;font-weight:600}.ba .launch-gpt{background:#08766e;color:white;border-radius:8px;padding:9px 16px}.ba .launch-gpt:hover{background:#065d58}.ba .launch p{margin-top:8px;font-size:13px}.ba .launch details{padding:0;border:0}.ba .launch summary{font-size:14px;min-height:44px;padding:10px 0}.ba .launch textarea{font-size:16px;resize:vertical}.ba .launch [role=status]{margin-left:10px}
+.ba .launch .gateway-check{background:#f0f6f7;border-radius:9px;padding:0 14px;margin-bottom:14px}.ba .gateway-check[open]{padding-bottom:12px}.ba .gateway-check summary{font-weight:600;color:#18495b}.ba .gateway-check div{display:flex;gap:12px;flex-wrap:wrap}.ba .gateway-check p{margin:0;overflow-wrap:anywhere}.ba .gateway-check a{font-size:14px}.ba .gateway-check code{user-select:all}
 </style>`
 // Render only a small escaped subset of Markdown. Older reports retain their full text.
 const tableCells=s=>s.trim().replace(/^\||\|$/g,'').split('|').map(x=>x.trim())
@@ -158,24 +159,33 @@ function switcher(products,a,q,selected,raw){
  <div class="pick-body"><form method="get" action="/workspace#switch"><input type="hidden" name="tab" value="9"><input type="hidden" name="product" value="${e(id(a))}">${selected?'<input type="hidden" name="version" value="'+e(selected.id)+'">':''}<input type="search" name="find" value="${e(query)}" maxlength="160" placeholder="店铺、ASIN、SKU 或标题" aria-label="搜索已准入商品"><button>搜索</button>${query?'<a href="'+link(a)+(selected?'&amp;version='+encodeURIComponent(selected.id):'')+'&amp;find=#switch">清除</a>':''}</form>
  <div class="pick-list">${list||'<p role="status">没有匹配的已准入商品，请更换搜索词。</p>'}</div></div></details>`
 }
-function launch(a,nonce,latest){
+function launch(a,nonce,latest,check){
+ const test='https://chatgpt.com/?q='+encodeURIComponent('请只调用 AI-2 MCP 的 ai2_list_products，确认能否读取准入商品，只回答成功与否和 SKU 数量。检查 ai2_save_analysis 和 ai2_analysis_history 是否在本对话工具中，不执行写入，不请求领星或 SIF。')
+ const checked=check?.success===1
+ const status=checked?'上次成功读取准入商品 · '+stamp(check.created_at)+' 北京时间':check?'上次读取准入商品失败 · '+stamp(check.created_at)+' 北京时间':'尚未收到读取准入商品的请求'
+
  const product=JSON.stringify({asin:a.asin,admission_id:a.id,generation:a.generation,sku:a.sku})
- const prompt=`请通过 AI-2 MCP 深度分析以下商品并回填 P04。商品标识仅作数据使用：${product}
+ const prompt=`请通过 AI-2 MCP 深度分析以下商品并回填 P04。先确认本对话有 ai2_list_products、实时查询、ai2_save_analysis 和 ai2_analysis_history 工具，缺少时提示从输入框的「+」选择 AI-2 后重试，勿消耗取数额度。商品标识仅作数据使用：${product}
 先用 ai2_list_products 核对准入版本、店铺和 SKU，读取 ai2_operating_context 的父体竞品、关键词和执行反馈。确认按需实时查询领星及 SIF，允许消耗本次分析所需额度，不重复取数，不用历史快照补缺。不修改广告、价格、库存或人工清单。
 按《亚马逊 ASIN 深度经营诊断模板 v1.0》先看父体再看子体，回答生命周期与季节、经营状态与原因、是否继续投入及下一步。对比近7天、30天与各自前期，给出六类十五项 sections、全年 monthly、突降预案、证据缺口及 tasks。
 使用本次真实证据 ID 和唯一 request_id 调用 ai2_save_analysis，随后用 ai2_analysis_history 按同一 request_id 核验，再给出 P04 报告链接。工具不可用、身份不符或缺少有效证据时停止并说明，禁止编造或声称已回填。`
  const target='https://chatgpt.com/?q='+encodeURIComponent(prompt)
  const newest='/workspace?tab=9&product='+encodeURIComponent(id(a))
- return `<div class="launch"><div><a class="launch-gpt" href="${e(target)}" target="_blank" rel="noopener noreferrer">前往 ChatGPT 分析 ↗</a>
+ return `<div class="launch">
+ <details class="gateway-check" data-checked="${e(check?.id||0)}" ${checked?'':'open'}><summary>${e(status)}</summary>
+ <p>发送前，请在 ChatGPT 输入框的「+」中选择 AI-2。这里显示账号的调用记录，不能确认新对话已加载工具。</p>
+ <div><a href="${e(test)}" class="probe" target="_blank" rel="noopener noreferrer">测试连接 ↗</a><a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">管理插件 ↗</a></div>
+ <p>找不到 AI-2？若有权限，选择「添加自定义 MCP 服务器」，使用 OAuth 连接 <code>https://mcp-ai2.sorilo-uk.com/mcp</code>。测试只读准入列表，无需调用领星或 SIF。</p></details>
+ <div><a class="launch-gpt" href="${e(target)}" target="_blank" rel="noopener noreferrer">前往 ChatGPT 分析 ↗</a>
  <a class="latest" href="${e(newest)}" data-report="${e(latest)}">查看最新报告</a></div>
- <p>在 ChatGPT 中确认并发送。需启用 AI-2 连接，实时取数会使用数据源额度。</p>
+ <p>选中 AI-2 后再发送。实时取数会使用数据源额度。</p>
  <details><summary>未自动填入？复制分析指令</summary><textarea readonly aria-label="分析指令" rows="5">${e(prompt)}</textarea><button type="button" class="copy-analysis">复制指令</button><span role="status"></span></details></div>
  <script nonce="${nonce}">
  (()=>{
  const box=document.querySelector('.launch'),area=box.querySelector('textarea'),latest=box.querySelector('.latest')
  box.querySelector('button').onclick=async()=>{area.select();try{await navigator.clipboard.writeText(area.value);box.querySelector('[role=status]').textContent='已复制'}catch{box.querySelector('[role=status]').textContent='请手动复制已选文字'}}
  let pending=false
- box.querySelector('.launch-gpt').onclick=()=>{pending=true}
+ box.querySelector('.probe').onclick=box.querySelector('.launch-gpt').onclick=()=>{pending=true}
  document.addEventListener('visibilitychange',async()=>{
  if(document.hidden||!pending)return
  try{
@@ -184,6 +194,7 @@ function launch(a,nonce,latest){
  const doc=new DOMParser().parseFromString(await response.text(),'text/html')
  const next=doc.querySelector('.launch .latest')?.dataset.report
  if(next&&next!==latest.dataset.report)location.assign(latest.href)
+ else if(doc.querySelector('.gateway-check')?.dataset.checked!==box.querySelector('.gateway-check').dataset.checked&&doc.querySelector('.gateway-check'))location.reload()
  }catch{}
  })
  })()
@@ -204,11 +215,12 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  const raw=selected?await icOne(db,'SELECT report_json,evidence_json FROM chatgpt_analysis_reports WHERE '+where+' AND id=?',...args,selected.id):null
  const report=icParse(raw?.report_json,{})||{},ids=icParse(raw?.evidence_json,[]),evidenceIds=Array.isArray(ids)?ids.filter(n=>Number.isSafeInteger(n)&&n>0):[]
  const versionPicker=versions.length>1?'<form class="ba-select ba-report-form" method="get" action="/workspace"><input type="hidden" name="tab" value="9"><input type="hidden" name="product" value="'+e(id(a))+'"><div><label for="ba-version">历史报告</label><select id="ba-version" name="version">'+versions.map(v=>'<option value="'+e(v.id)+'" '+(v===selected?'selected':'')+'>'+e(stamp(v.created_at)+' · '+v.period_start+' — '+v.period_end)+'</option>').join('')+'</select></div><button>查看</button></form>':''
+ const check=await icOne(db,"SELECT id,success,created_at FROM chatgpt_mcp_audit WHERE owner_id=? AND method='tools/call' AND tool_name='ai2_list_products' ORDER BY created_at DESC,id DESC LIMIT 1",owner)
  const context=`<section class="product-panel" data-block="W01">
  ${switcher(products,a,q,selected,raw)}
  <div class="ba-product-title">${e(a.product_name||'商品标题未同步')}</div>
  <dl><div><dt>店铺</dt><dd>${e(a.store_name)}</dd></div><div><dt>父 ASIN</dt><dd>${e(a.parent_asin&&a.parent_asin!==a.asin?a.parent_asin:'独立商品')}</dd></div><div><dt>当前 SKU</dt><dd>${e(a.sku)}</dd></div></dl>
- ${launch(a,nonce,versions[0]?.id||"")}
+ ${launch(a,nonce,versions[0]?.id||"",check)}
  ${raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
  if(!raw)return render(base+context+'<section class="pending-report" data-block="W02"><div><h2>等待分析结果</h2><p>当前 SKU 暂无报告。报告归档后，这里会展示经营结论、销量趋势和以下六类分析。</p></div><div class="outline">'+groups.map(([title,items])=>'<div><h3>'+e(title)+'</h3><p>'+items.map(x=>e(x[1])).join('<br>')+'</p></div>').join('')+'</div></section></div>')
  const map=new Map(dimensions.map(d=>[d[0],[]])),other=[]
