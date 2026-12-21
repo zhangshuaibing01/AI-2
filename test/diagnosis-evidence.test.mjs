@@ -49,3 +49,11 @@ test('MSKU observations survive missing fee columns but never mismatches',()=>{
  assert.equal(extractSkuFees(row,scope,window),null)
  for(const bad of [{sid:'2'},{seller_sku:'other'},{date_start:window.end},{currency:'EUR'}])assert.equal(skuObservation({...row,...bad},scope,window),null)
 })
+import {skuWindows} from '../src/chatgpt_bridge.mjs'
+test('MSKU windows are bounded calendar months or exact periods',()=>{
+ const w={start:'2024-01-01',end:'2024-03-31',targets:['msku_months']}
+ assert.equal(skuWindows(w)[1].end,'2024-02-29')
+ assert.equal(skuWindows({...w,end:'2024-04-30'}).length,0)
+ assert.equal(skuWindows({...w,end:'2024-03-30'}).length,0)
+ assert.deepEqual(skuWindows({...window,targets:['msku_compare']})[1],{start:'2025-12-30',end:'2025-12-31'})
+})

@@ -5,6 +5,7 @@ import {sifTransportConfig} from "./sif_mcp.mjs";
 import {normalizeSifProfiles} from "./p04_competitors.mjs";
 import {normalizeSifKeywordRanks} from "./p02_keyword_ranks.mjs";
 import {normalizeKeywordHistory} from "./p05_parent_keywords.mjs";
+import {profileConnection,skuFeeRequest,skuObservation,feeIssue} from "./profile_mcp.mjs";
 import {datedTraffic} from "./p02_period_traffic.mjs";
 const liveTools={profiles:"market_get_asin_profile",ranks:"market_get_asin_keyword_signals",demand:"market_get_keyword_history",trend:"ops_get_asin_traffic_trend"};
 async function liveSif(db,env,deps,a,scope,b){
@@ -154,6 +155,54 @@ async function amazonRefresh(db,env,deps,a,scope,b){
  const rec=await write(db,"INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,period_start,period_end,scope_json,payload_json) VALUES(?,'mixed',?,?,?,?,?,?,?)",OWNER,dataset,b.request_id,now,period_start,period_end,JSON.stringify(identity),JSON.stringify(data));
  return {note:(["ads","states"].includes(kind)?"Amazon Ads API ":"SP-API ")+kind+" 实时取数成功",complete:data.complete===true,evidence:[{id:Number(rec.meta.last_row_id??rec.meta.lastInsertRowid),source:"mixed",dataset,acquired_at:now,period_start,period_end}],data};
 }
+// Optional explicit MSKU windows. No ASIN fallback or overwrite of listing snapshots.
+export function skuWindows({start,end,targets}){
+ if(!date(start)||!date(end)||start>end||!Array.isArray(targets)||targets.length!==1)return [];
+ const iso=t=>new Date(t).toISOString().slice(0,10);
+ if(targets[0]==="msku")return [{start,end}];
+ if(targets[0]==="msku_compare"){
+  const n=Date.parse(end)-Date.parse(start)+86400000;
+  return [{start,end},{start:iso(Date.parse(start)-n),end:iso(Date.parse(start)-86400000)}];
+ }
+ if(targets[0]!=="msku_months"||!start.endsWith("-01"))return [];
+ const out=[];
+ for(let first=start;first<=end;){
+  if(out.length>=3)return [];
+  const next=Date.UTC(Number(first.slice(0,4)),Number(first.slice(5,7)),1);
+  const last=iso(next-86400000);
+  if(last>end||last<first)return [];
+  out.push({start:first,end:last});first=iso(next);
+ }
+ return out;
+}
+async function skuRefresh(db,master,deps,a,scope,b){
+ const windows=skuWindows(b);
+ if(!windows.length)throw Error("window");
+ const c=await profileConnection(db,OWNER,scope);
+ if(!c||c.id!==a.connection_id||c.admission_id!==a.id||c.admission_generation!==a.generation)throw Error("scope");
+ const cred=await icConnectionCreds(db,OWNER,master,c),url=new URL(cred.address);
+ if(url.protocol!=="https:"||!/(^|\.)lingxing\.com$/.test(url.hostname))throw Error("source");
+ const mcp=await icMcpOpen(cred.address,cred.key,20000,cred.header_name),toolId="query_product_performance_asin_lists";
+ const rows=[],missing=[];
+ try{
+  const schema=await mcp.call("search",{toolId});
+  for(const w of windows){
+   const params=skuFeeRequest(schema,scope,w);
+   if(!params||params.summary_field!=="msku"||params.search_field!=="msku"||!same(a,await deps.selectedAdmission(db,OWNER,scope)))throw Error("scope");
+   try{
+    const raw=await mcp.call("action",{toolId,params}),item=skuObservation(raw,scope,w);
+    if(item&&(Object.keys(item.counts).length||Object.keys(item.rawAmounts).length))rows.push(item);
+    else missing.push({window:w,reason:feeIssue(raw,scope,w)||"no_metrics"});
+   }catch{missing.push({window:w,reason:"upstream_error"})}
+  }
+ }finally{try{await mcp.close?.()}catch{}}
+ if(!rows.length)return {evidence:[],note:JSON.stringify(missing)};
+ if(!same(a,await deps.selectedAdmission(db,OWNER,scope)))throw Error("scope");
+ const identity={customer_id:a.customer_id,store_id:a.store_id,connection_id:a.connection_id,admission_id:a.id,generation:a.generation,asin:a.asin,sku:scope.sku};
+ const first=windows.at(-1).start<b.start?windows.at(-1).start:b.start;
+ const rec=await write(db,"INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,period_start,period_end,scope_json,payload_json) VALUES(?,'lingxing','msku_periods',?,unixepoch(),?,?,?,?)",OWNER,b.request_id,first,b.end,JSON.stringify(identity),JSON.stringify({rows,missing}));
+ return {evidence:[{id:rec.meta.last_row_id,source:"lingxing",dataset:"msku_periods",period_start:first,period_end:b.end}],complete:!missing.length&&rows.every(x=>x.counts.volume!=null),note:"MSKU窗口 "+rows.length+"/"+windows.length+"，费用与会话须独立核验。"};
+}
 async function perform(db,master,deps,a,scope,b){
  const window={start:b.start,end:b.end},args={admission:a.id,sku:scope.sku,...window};
  const product={parentAsin:a.parent_asin||"",asin:a.asin,sku:scope.sku};
@@ -230,7 +279,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
  if(b.action==="operating_context"){
   const conn=await get(db,"SELECT source_type,subtype FROM ic_connections WHERE owner_id=? AND id=?",OWNER,a.connection_id);
   const amazon=conn?.source_type==="amazon_api"&&conn.subtype==="sp_api";
-  return reply({ok:true,asin:a.asin,parent:a.parent_asin,sku:scope.sku,...await context(db,OWNER,a,scope.sku),primary_source:conn?.source_type||null,diagnosis_template:diagnosisInstructions+(amazon?'\n亚马逊API商品：优先以本店SP-API daily_sales 获取SKU逐日订单、件数、销售额、客单价；同操作 targets:["monthly"] 请求最近12完整月的真实月度销量及销售额（可至730天）。用 profile 获取Listing及报价，profile 的 targets:["fees"] 获取SKU当前平台费估算，inventory获取FBA数量。销售统计使用美国太平洋时间和USD，不能把SKU销量当父体销量；对同店同父体已准入兄弟SKU分别读取后计算贡献；其Amazon销量证据可注明兄弟归属后关联到父体分析，禁止混为目标SKU销量或跨店引用。SIF仍用于竞品、搜索及流量分。conversion 请求亚马逊 SKU 级销售流量报表（会话、浏览量、购物车、件数转化），ad_campaigns 请求 SP 商品广告日明细。每次最多31天，报表异步生成时通过相同 request_id 调用 refresh_status，至少间隔30秒，禁止重复创建；近7日广告有归因回补。ad_campaigns 的 targets:["states","本SKU广告报表证据ID"] 读取广告活动和组的当前状态/预算。实际采购费用、搜索词、SB/SD若缺少，明确缺口；不能拿SIF流量分代替会话。':''),
+  return reply({ok:true,asin:a.asin,parent:a.parent_asin,sku:scope.sku,...await context(db,OWNER,a,scope.sku),primary_source:conn?.source_type||null,diagnosis_template:diagnosisInstructions+(conn?.source_type==="lingxing_mcp"?'\n领星 conversion 默认按店铺/ASIN，不能充当SKU；targets=["msku"]查单窗口，["msku_compare"]同时查等长前期，["msku_months"]按整月查1至3个月。仅按实际返回统计。SKU有订单而会话为零时转化未知。原始金额不等同已核实结算。':'')+(amazon?'\n亚马逊API商品：优先以本店SP-API daily_sales 获取SKU逐日订单、件数、销售额、客单价；同操作 targets:["monthly"] 请求最近12完整月的真实月度销量及销售额（可至730天）。用 profile 获取Listing及报价，profile 的 targets:["fees"] 获取SKU当前平台费估算，inventory获取FBA数量。销售统计使用美国太平洋时间和USD，不能把SKU销量当父体销量；对同店同父体已准入兄弟SKU分别读取后计算贡献；其Amazon销量证据可注明兄弟归属后关联到父体分析，禁止混为目标SKU销量或跨店引用。SIF仍用于竞品、搜索及流量分。conversion 请求亚马逊 SKU 级销售流量报表（会话、浏览量、购物车、件数转化），ad_campaigns 请求 SP 商品广告日明细。每次最多31天，报表异步生成时通过相同 request_id 调用 refresh_status，至少间隔30秒，禁止重复创建；近7日广告有归因回补。ad_campaigns 的 targets:["states","本SKU广告报表证据ID"] 读取广告活动和组的当前状态/预算。实际采购费用、搜索词、SB/SD若缺少，明确缺口；不能拿SIF流量分代替会话。':''),
   last_complete_business_day:deps.perfWindows?.()[0]?.end||null});
  }
  if(b.action==="sif_live")return liveSif(db,env,deps,a,scope,b);
@@ -318,22 +367,23 @@ export async function handleChatgptBridge(request,env,ctx,deps){
  const work=(async()=>{
   let state="failed",result={note:"更新失败，原有数据保留"};
   try{
-   const amazon=await amazonRefresh(db,env,deps,a,scope,b);
-   if(!amazon&&b.operation==="daily_sales"&&b.targets?.[0]==="monthly")throw Error("monthly_amazon_only");
-   const received=amazon||await perform(db,env.CONNECTION_MASTER_KEY,deps,a,scope,b);
+   const skuMode=b.operation==="conversion"&&Array.isArray(b.targets)&&b.targets[0]?.startsWith("msku");
+   const direct=skuMode?await skuRefresh(db,env.CONNECTION_MASTER_KEY,deps,a,scope,b):await amazonRefresh(db,env,deps,a,scope,b);
+   if(!direct&&b.operation==="daily_sales"&&b.targets?.[0]==="monthly")throw Error("monthly_amazon_only");
+   const received=direct||await perform(db,env.CONNECTION_MASTER_KEY,deps,a,scope,b);
    const current=await admission(db,deps,a.id,scope.sku);
    if(!current||current.a.generation!==a.generation)throw Error("authorization");
-   const records=amazon?amazon.evidence:await evidence(db,a,scope,baseline,b.operation);
+   const records=direct?direct.evidence:await evidence(db,a,scope,baseline,b.operation);
    // Return persisted evidence IDs instead of unbounded adapter/raw data.
    const note=typeof received?.note==="string"?received.note:received?.data?.note||received?.data?.message||received?.data?.data?.note||received?.data?.params?.pk_notice||"更新调用已结束";
    // Refresh coverage is independent from diagnosis quality. Count only new evidence.
-   const covered=amazon?amazon.complete:
+   const covered=direct?direct.complete:
      b.operation==="conversion"?["conversion","conversion_prior"].every(d=>records.some(x=>x.dataset===d)):
      b.operation==="daily_sales"?deps.dailyDates({start:b.start,end:b.end}).every(day=>records.some(r=>r.period_start===day&&r.period_end===day)):
      b.operation==="profile"?received.data?.status==="success"&&["listing","fees"].every(d=>records.some(r=>r.dataset===d)):
      b.operation==="inventory"?records.some(r=>r.dataset==="listing"):false;
-   state=amazon?.pending?"running":records.length?(covered?"complete":"partial"):"failed";
-   result={note:String(note).slice(0,1200),evidence:records,...(amazon?.pending?{amazonPending:amazon.pending}:{}),verification:"只以永久历史证据为准；部分字段仍可能缺失。"};
+   state=direct?.pending?"running":records.length?(covered?"complete":"partial"):"failed";
+   result={note:String(note).slice(0,1200),evidence:records,...(direct?.pending?{amazonPending:direct.pending}:{}),verification:"只以永久历史证据为准；部分字段仍可能缺失。"};
   }catch{result={note:"刷新失败或范围不匹配，保留原有数据"}}
   await write(db,"UPDATE chatgpt_mcp_requests SET state=?,completed_at=unixepoch(),result_json=? WHERE owner_id=? AND request_id=? AND state='running'",state,JSON.stringify(result),OWNER,b.request_id);
   return {ok:state!=="failed",request_id:b.request_id,state,result};

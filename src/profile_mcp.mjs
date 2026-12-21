@@ -58,10 +58,10 @@ export function feeIssue(payload,scope,window){
 export function skuObservation(payload,scope,window){
  if(skuIssue(payload,scope,window))return null;
  const r=rowsFrom(payload).rows[0],counts={},rawAmounts={};
- for(const key of ['volume','order_items','sessions_total','clicks','ad_order_quantity','impressions']){
+ for(const key of ['volume','order_items','sessions_total','fba_refunds_quantity','fbm_refunds_quantity','clicks','ad_order_quantity','impressions']){
   const n=integer(r[key]);if(n!==null)counts[key]=n;
  }
- for(const key of ['amount','spend','ad_sales_amount','gross_profit','order_profit','net_profit','settlement_profit','purchase_costs','logistics_costs','fulfillment_fee','selling_fee','storage_fee','refund_amount','fba_fee','commission','purchase_cost','logistics_cost']){
+ for(const key of ['amount','spend','ad_sales_amount','gross_profit','order_profit','net_profit','settlement_profit','purchase_costs','logistics_costs','fulfillment_fee','selling_fee','storage_fee','refund_amount','predict_gross_profit','shared_cost_of_advertising','ads_sp_cost','ads_sd_cost','shared_ads_sspaot_cost','shared_ads_sbv_cost','shared_ads_al_cost','shared_ads_sb_cost','shared_ads_sar_cost','shared_ads_cc_cost','fba_fee','commission','purchase_cost','logistics_cost']){
   const n=num(r[key]);if(n!==null)rawAmounts[key]=n;
  }
  const availableFields=Object.keys(r).filter(k=>/^[a-z_]{2,50}$/.test(k)&&/(?:profit|cost|fee|commission|refund)/.test(k)&&!/(?:key|secret|token|pass)/.test(k)).slice(0,40);
