@@ -39,3 +39,13 @@ test('rank dates are channel specific; conflicting days stay unknown',()=>{
  assert.equal(x.naturalDate,window.start)
  assert.equal(x.spDate,'')
 })
+import {skuObservation} from '../src/profile_mcp.mjs'
+test('MSKU observations survive missing fee columns but never mismatches',()=>{
+ const row={...item,gross_profit:-5,commission:null,unrelated:'hidden'}
+ const x=skuObservation(row,scope,window)
+ assert.equal(x.counts.volume,4)
+ assert.equal(x.amountsVerified,false)
+ assert.deepEqual(x.rawAmounts,{gross_profit:-5})
+ assert.equal(extractSkuFees(row,scope,window),null)
+ for(const bad of [{sid:'2'},{seller_sku:'other'},{date_start:window.end},{currency:'EUR'}])assert.equal(skuObservation({...row,...bad},scope,window),null)
+})

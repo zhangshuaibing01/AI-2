@@ -34,7 +34,7 @@ export function skuFeeRequest(detail,scope,window){
  if((d.inputSchema.required||[]).some(k=>!Object.hasOwn(args,k)))return null;
  return args;
 }
-export function feeIssue(payload,scope,window){
+function skuIssue(payload,scope,window){
  const {rows,total}=rowsFrom(payload);
  if(rows.length!==1||total!==null&&total!==1)return '返回行数不唯一或未命中（'+rows.length+'）';
  const r=rows[0];
@@ -43,8 +43,29 @@ export function feeIssue(payload,scope,window){
  if(scalar(r.asin??r.ASIN).toUpperCase()!==scope.asin.toUpperCase())return 'ASIN缺失或冲突';
  if(normCurrency(r.currency_code??r.currency)!=='USD'||[r.currency,r.currency_code].some(x=>x!=null&&x!==''&&normCurrency(x)!=='USD'))return 'USD币种缺失或冲突';
  if(r.marketplace_id&&scalar(r.marketplace_id)!==scope.marketplaceId||r.mid!=null&&scalar(r.mid)!=='1'||r.start_date&&validDate(r.start_date)!==window.start||r.end_date&&validDate(r.end_date)!==window.end||r.date||r.day)return '站点或日期不匹配';
- if(!Object.keys(feeLabels).some(k=>num(r[k])!==null))return '身份匹配但未返回四项可识别费用';
+ if([r.sid,r.store_id,r.storeId,r.shop_id,r.sids].some(v=>v!=null&&v!==''&&String(v)!==scope.storeId)||[r.msku,r.seller_sku].some(v=>v!=null&&v!==''&&String(v)!==scope.sku)||[r.asin,r.ASIN].some(v=>v!=null&&v!==''&&String(v).toUpperCase()!==scope.asin.toUpperCase()))return '身份字段冲突';
+ if(['day','date','stat_date','date_view','report_date'].some(k=>r[k]!=null&&r[k]!=='')||['startDate','date_start'].some(k=>r[k]&&validDate(r[k])!==window.start)||['endDate','date_end'].some(k=>r[k]&&validDate(r[k])!==window.end))return '日期不匹配';
  return '';
+}
+export function feeIssue(payload,scope,window){
+ const issue=skuIssue(payload,scope,window);
+ if(issue)return issue;
+ const r=rowsFrom(payload).rows[0];
+ return Object.keys(feeLabels).some(k=>num(r[k])!==null)?'':'身份匹配但未返回四项可识别费用';
+}
+// Use the same scoped MSKU response even if fee columns are absent.
+// Unmapped monetary fields are source observations, never verified unit costs.
+export function skuObservation(payload,scope,window){
+ if(skuIssue(payload,scope,window))return null;
+ const r=rowsFrom(payload).rows[0],counts={},rawAmounts={};
+ for(const key of ['volume','order_items','sessions_total','clicks','ad_order_quantity','impressions']){
+  const n=integer(r[key]);if(n!==null)counts[key]=n;
+ }
+ for(const key of ['amount','spend','ad_sales_amount','gross_profit','order_profit','net_profit','settlement_profit','purchase_costs','logistics_costs','fulfillment_fee','selling_fee','storage_fee','refund_amount','fba_fee','commission','purchase_cost','logistics_cost']){
+  const n=num(r[key]);if(n!==null)rawAmounts[key]=n;
+ }
+ const availableFields=Object.keys(r).filter(k=>/^[a-z_]{2,50}$/.test(k)&&/(?:profit|cost|fee|commission|refund)/.test(k)&&!/(?:key|secret|token|pass)/.test(k)).slice(0,40);
+ return {source:PERFORMANCE,grain:'store/msku/period',window,currency:'USD',counts,rawAmounts,availableFields,amountsVerified:false};
 }
 export function extractSkuFees(payload,scope,window){
  if(feeIssue(payload,scope,window))return null;
@@ -102,7 +123,9 @@ export async function refreshMcpProfile({db,owner,master,scope,open=icMcpOpen,cr
   if(listing!==null&&!listingOnly){try{
    const window=feeWindow(now);const detail=await mcp.call('search',{toolId:PERFORMANCE});const params=skuFeeRequest(detail,scope,window);
    if(!params)note.push('领星费用查询的只读 SKU 参数尚未核实');
-   else{const raw=await mcp.call('action',{toolId:PERFORMANCE,params});fees=extractSkuFees(raw,scope,window);if(fees){feeStatus=Object.keys(fees.amounts).length===Object.keys(feeLabels).length?'success':'partial';if(feeStatus==='partial')note.push('部分费用字段未返回');}else note.push('费用接口：'+feeIssue(raw,scope,window));}
+   else{const raw=await mcp.call('action',{toolId:PERFORMANCE,params});const observed=skuObservation(raw,scope,window);
+    if(observed)listing.skuPeriod=observed;
+    fees=extractSkuFees(raw,scope,window);if(fees){feeStatus=Object.keys(fees.amounts).length===Object.keys(feeLabels).length?'success':'partial';if(feeStatus==='partial')note.push('部分费用字段未返回');}else note.push('费用接口：'+feeIssue(raw,scope,window));}
   }catch{note.push('费用查询失败，保留此前成功资料');}}
  }catch{note.push('领星 MCP 连接暂不可用，保留此前成功资料');}
  // A revoke/scope change during external reads must not write the snapshot.
