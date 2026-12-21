@@ -34,10 +34,21 @@ export function skuFeeRequest(detail,scope,window){
  if((d.inputSchema.required||[]).some(k=>!Object.hasOwn(args,k)))return null;
  return args;
 }
+export function feeIssue(payload,scope,window){
+ const {rows,total}=rowsFrom(payload);
+ if(rows.length!==1||total!==null&&total!==1)return '返回行数不唯一或未命中（'+rows.length+'）';
+ const r=rows[0];
+ if(!r||sid(r)!==scope.storeId)return '店铺标识缺失或冲突';
+ if(sku(r)!==scope.sku)return 'MSKU缺失或冲突';
+ if(scalar(r.asin??r.ASIN).toUpperCase()!==scope.asin.toUpperCase())return 'ASIN缺失或冲突';
+ if(normCurrency(r.currency_code??r.currency)!=='USD'||[r.currency,r.currency_code].some(x=>x!=null&&x!==''&&normCurrency(x)!=='USD'))return 'USD币种缺失或冲突';
+ if(r.marketplace_id&&scalar(r.marketplace_id)!==scope.marketplaceId||r.mid!=null&&scalar(r.mid)!=='1'||r.start_date&&validDate(r.start_date)!==window.start||r.end_date&&validDate(r.end_date)!==window.end||r.date||r.day)return '站点或日期不匹配';
+ if(!Object.keys(feeLabels).some(k=>num(r[k])!==null))return '身份匹配但未返回四项可识别费用';
+ return '';
+}
 export function extractSkuFees(payload,scope,window){
- const {rows,total}=rowsFrom(payload);if(rows.length!==1||total!==null&&total!==1)return null;
- const r=rows[0];if(!r||typeof r!=='object'||sid(r)!==scope.storeId||sku(r)!==scope.sku||scalar(r.asin??r.ASIN).toUpperCase()!==scope.asin.toUpperCase()||normCurrency(r.currency_code??r.currency)!=='USD')return null;
- if(r.marketplace_id&&scalar(r.marketplace_id)!==scope.marketplaceId||r.mid!=null&&scalar(r.mid)!=='1'||r.start_date&&validDate(r.start_date)!==window.start||r.end_date&&validDate(r.end_date)!==window.end||r.date||r.day)return null;
+ if(feeIssue(payload,scope,window))return null;
+ const r=rowsFrom(payload).rows[0];
  const amounts={};for(const k of Object.keys(feeLabels)){const n=num(r[k]);if(n!==null)amounts[k]=n;}
  if(!Object.keys(amounts).length)return null;
  return {source:PERFORMANCE,window,currency:'USD',amounts,units:nonnegative(r.volume),revenue:num(r.amount)};
@@ -91,7 +102,7 @@ export async function refreshMcpProfile({db,owner,master,scope,open=icMcpOpen,cr
   if(listing!==null&&!listingOnly){try{
    const window=feeWindow(now);const detail=await mcp.call('search',{toolId:PERFORMANCE});const params=skuFeeRequest(detail,scope,window);
    if(!params)note.push('领星费用查询的只读 SKU 参数尚未核实');
-   else{fees=extractSkuFees(await mcp.call('action',{toolId:PERFORMANCE,params}),scope,window);if(fees){feeStatus=Object.keys(fees.amounts).length===Object.keys(feeLabels).length?'success':'partial';if(feeStatus==='partial')note.push('部分费用字段未返回');}else note.push('费用接口未返回唯一匹配 SKU、USD 或费用字段');}
+   else{const raw=await mcp.call('action',{toolId:PERFORMANCE,params});fees=extractSkuFees(raw,scope,window);if(fees){feeStatus=Object.keys(fees.amounts).length===Object.keys(feeLabels).length?'success':'partial';if(feeStatus==='partial')note.push('部分费用字段未返回');}else note.push('费用接口：'+feeIssue(raw,scope,window));}
   }catch{note.push('费用查询失败，保留此前成功资料');}}
  }catch{note.push('领星 MCP 连接暂不可用，保留此前成功资料');}
  // A revoke/scope change during external reads must not write the snapshot.

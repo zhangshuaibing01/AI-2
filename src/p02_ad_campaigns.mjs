@@ -91,11 +91,16 @@ function record(r,kind){
  const over=pick(r,["over_budget","is_over_budget","isOverBudget","overBudget","budget_exhausted","budgetExhausted"]);
  return {id:i,name:name||i,state:status(r),type:nm(pick(r,["ads_type","adsType","ad_type","adType","campaign_type","campaignType"])),...metrics(r),budget,budgetType:nm(pick(r,["budget_type","budgetType"])).toLowerCase(),overBudget:[true,1,"1","true"].includes(over)||(number(r,["avg_over_budget_time"])??0)>0,bid:number(r,["default_bid","defaultBid","bid","ad_group_bid"])};
 }
-export function membership(groups,products,selected,complete){
+export function skuCoverage(rows,selected,sku,complete){
+ if(!complete||!rows.length||!sku||rows.some(p=>!asin(p)||typeof p.sku!=="string"||!p.sku.trim()||p.msku&&p.msku!==p.sku))return "unknown";
+ const hits=rows.filter(p=>asin(p)===selected&&p.sku===sku).length;
+ return !hits?"other":hits===rows.length?"exclusive":"shared";
+}
+export function membership(groups,products,selected,complete,sku){
  const any=products.filter(p=>asin(p)===selected),allKnown=complete&&products.length>0&&products.every(p=>!!asin(p)&&!!gid(p));
  return {exclusive:allKnown&&products.every(p=>asin(p)===selected),groups:groups.map(g=>{
   const members=products.filter(p=>gid(p)===g.id),belongs=members.some(p=>asin(p)===selected);
-  return {...g,belongs,exclusive:allKnown&&members.length>0&&members.every(p=>asin(p)===selected),shared:members.some(p=>!!asin(p)&&asin(p)!==selected)};
+  return {...g,belongs,...(sku?{skuCoverage:skuCoverage(members,selected,sku,allKnown)}:{}),exclusive:allKnown&&members.length>0&&members.every(p=>asin(p)===selected),shared:members.some(p=>!!asin(p)&&asin(p)!==selected)};
  }).filter(g=>g.belongs),matched:any.length>0,verified:allKnown};
 }
 export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},master,{open=icMcpOpen,now=new Date(),detailLimit=6,freshOnly=false}={}){
@@ -179,7 +184,8 @@ export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},mast
     const g=gr.rows.map(x=>record(x,"group")).filter(Boolean);if(g.length!==gr.rows.length||new Set(g.map(x=>x.id)).size!==g.length)throw Error("group_identity");
     const products=pr.rows.map(p=>!asin(p)&&ownSkus.has(p.sku)?{...p,asin:a.asin}:p);
     diagnostics.product.membership={count:products.length,withAsin:products.filter(x=>!!asin(x)).length,withGroup:products.filter(x=>!!gid(x)).length,matched:products.filter(x=>asin(x)===a.asin).length,keys:Object.keys(pr.rows[0]||{}).filter(k=>/asin|sku|ad_group|ad_id|state/i.test(k))};
-    const m=membership(g,products,a.asin,pr.complete);
+    const m=membership(g,products,a.asin,pr.complete,sku);
+    c.skuCoverage=skuCoverage(products,a.asin,sku,pr.complete);
     c.groups=m.groups;c.exclusive=m.exclusive;c.detailComplete=gr.complete&&pr.complete&&m.verified&&m.matched;
     c.detailNote=c.detailComplete?"":"商品归属或广告组报告不完整，暂不做整组调整。";
    }catch(err){c.detailNote="广告组 / 商品报告未取得或参数未通过核验。";diagnostics.group.detailFailure=String(err?.message||"").slice(0,80)}

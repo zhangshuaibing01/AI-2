@@ -20,7 +20,7 @@ export function datedTraffic(payload,asin,window){
  const channels=[["spScore","SP(常规)"],["recSpScore","SP(推荐)"],["sbScore","SB(常规)"],["sbvScore","SB(视频)"]];
  const coverage=channels.map(([k])=>sum(k)),channelsAligned=coverage.every(Number.isFinite)&&Number.isFinite(ad)&&Math.abs(coverage.reduce((a,b)=>a+b,0)-ad)<=Math.max(.01,ad*.005);
  if(!valid&&keys.every(k=>series[k].every(v=>v===null)))return null;
- return {source:TREND,asin,period:window.start+" 至 "+window.end,mode:"dated",window,total,valid,totalDays:dates.length,overview:[row("nf","自然流量",organic,comparable?total:null),row("ad","广告流量",ad,comparable?total:null)].filter(Boolean),ad:channels.map(([k,n],i)=>row(k,n,coverage[i],channelsAligned?ad:null)).filter(Boolean),recommend:[],note:"逐日流量分合计；仅完整覆盖的渠道计算，非SIF概览得分。推荐来源细分仅支持近7/30天概览。"};
+ return {source:TREND,asin,daily:dates.map((date,i)=>({date,...Object.fromEntries(keys.map(k=>[k,series[k][i]]))})),period:window.start+" 至 "+window.end,mode:"dated",window,total,valid,totalDays:dates.length,overview:[row("nf","自然流量",organic,comparable?total:null),row("ad","广告流量",ad,comparable?total:null)].filter(Boolean),ad:channels.map(([k,n],i)=>row(k,n,coverage[i],channelsAligned?ad:null)).filter(Boolean),recommend:[],note:"逐日流量分合计；仅完整覆盖的渠道计算，非SIF概览得分。推荐来源细分仅支持近7/30天概览。"};
 }
 export async function loadPeriodTraffic(db,owner,scope,window){
  const a=await selectedAdmission(db,owner,scope);if(!a)return {};

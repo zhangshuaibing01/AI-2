@@ -33,7 +33,7 @@ async function liveSif(db,env,deps,a,scope,b){
  phase="upstream";let rows=[],period_start="",period_end="";
  if(kind==="profiles"){
  const raw=await client.call(tool,{asins:targets,country:"US",returnFields:["country","list"]});
- rows=[...normalizeSifProfiles(raw,targets)].map(([asin,v])=>({asin,brand:v.brand,price:v.price,rating:v.rating,reviews:v.reviews,salesTier:v.salesTier,title:v.title?.slice(0,160)}));
+ rows=[...normalizeSifProfiles(raw,targets)].map(([asin,v])=>({asin,brand:v.brand,price:v.price,rating:v.rating,reviews:v.reviews,salesTier:v.salesTier,title:v.title?.slice(0,240),variationCount:v.variationCount,parentAsin:v.sifParentAsin||null,bsr:v.rank}));
  }else if(kind==="demand"){
  const raw=await client.call(tool,{keywords:targets,country:"US",granularity:"week",start_date:expectedMonths(end)[0]+"-01",end_date:end,returnFields:["country","granularity","keywords"]});
  rows=[...normalizeKeywordHistory(raw,targets)].map(([keyword,points])=>({keyword,points:points.filter(p=>p.date>=expectedMonths(end)[0]+"-01"&&p.date<=end)}));
@@ -55,7 +55,7 @@ async function liveSif(db,env,deps,a,scope,b){
  const identity={customer_id:a.customer_id,store_id:a.store_id,connection_id:a.connection_id,admission_id:a.id,generation:a.generation,asin:a.asin,sku:scope.sku};
  phase="archive";const rec=await write(db,"INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,period_start,period_end,scope_json,payload_json) VALUES(?,'sif',?,?,?,?,?,?,?)",OWNER,"live_sif_"+kind,b.request_id,now,period_start,period_end,JSON.stringify(identity),JSON.stringify(data));
  const result={...data,evidence_id:rec.meta.last_row_id};
- await write(db,"UPDATE chatgpt_mcp_requests SET state=?,completed_at=unixepoch(),result_json=? WHERE owner_id=? AND request_id=?",(kind!=="trend"&&rows.length===targets.length)?"complete":"partial",JSON.stringify({evidence:[{id:result.evidence_id}]}),OWNER,b.request_id);
+ await write(db,"UPDATE chatgpt_mcp_requests SET state=?,completed_at=unixepoch(),result_json=? WHERE owner_id=? AND request_id=?",(kind==="trend"?rows[0]?.valid===14:rows.length===targets.length)?"complete":"partial",JSON.stringify({evidence:[{id:result.evidence_id}]}),OWNER,b.request_id);
  return reply({ok:true,...result});
  }catch{await write(db,"UPDATE chatgpt_mcp_requests SET state='failed',completed_at=unixepoch(),result_json=? WHERE owner_id=? AND request_id=?",JSON.stringify({phase}),OWNER,b.request_id);return reply({ok:false,phase,history_fallback:false},502)}
  finally{try{await client?.close?.()}catch{}}
@@ -260,7 +260,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
     const groups=await all(db,"SELECT g.value item"+groupBase+" LIMIT ? OFFSET ?",OWNER,r.id,campaign,limit+1,offset);
     return reply({ok:true,...meta,complete:parent?.complete===1,window:parse(parent?.window,null),campaign:parse(row.campaign),groups:groups.slice(0,limit).map(g=>parse(g.item)),next_offset:groups.length>limit?offset+limit:null,note:"只展示启用中的活动及广告组；共享广告活动或明细不完整时不能将总指标归于该SKU。"});
    }
-   const rows=await all(db,"SELECT json_remove(c.value,'$.groups') item,json_array_length(c.value,'$.groups') group_count"+base+" ORDER BY COALESCE(json_extract(c.value,'$.spend'),0) DESC,c.key LIMIT ? OFFSET ?",OWNER,r.id,limit+1,offset);
+   const rows=await all(db,"SELECT json_remove(c.value,'$.groups') item,(SELECT count(*) FROM json_each(c.value,'$.groups') gg WHERE json_extract(gg.value,'$.state')='enabled') group_count"+base+" ORDER BY COALESCE(json_extract(c.value,'$.spend'),0) DESC,c.key LIMIT ? OFFSET ?",OWNER,r.id,limit+1,offset);
    const count=await get(db,"SELECT count(*) n"+base,OWNER,r.id);
    return reply({ok:true,...meta,complete:parent?.complete===1,window:parse(parent?.window,null),active_campaign_count:count?.n,campaigns:rows.slice(0,limit).map(x=>({...parse(x.item),group_count:x.group_count})),next_offset:rows.length>limit?offset+limit:null,note:"按广告花费降序，仅启用中活动；指定campaign_id可分页读取广告组。共享活动不能归因给单SKU。"});
   }
@@ -280,7 +280,8 @@ export async function handleChatgptBridge(request,env,ctx,deps){
  }
  if(b.action==="save_analysis"){
   if(!requestId(b.request_id)||!date(b.start)||!date(b.end)||b.start>b.end||!Array.isArray(b.evidence_ids)||!b.evidence_ids.length||b.evidence_ids.length>60||b.evidence_ids.some(x=>!Number.isSafeInteger(x)||x<1)||new Set(b.evidence_ids).size!==b.evidence_ids.length)return reply({ok:false,error:"分析范围或证据ID无效"},400);
-  const report=cleanReport(b.report);if(!report)return reply({ok:false,error:"请提交三问结论"},400);
+  const report=cleanReport(b.report);
+  report?.sections?.slice(0,15).forEach((s,i)=>{const prefix=String(i+1).padStart(2,"0")+" ";if(s.title.startsWith(prefix))s.title=s.title.slice(prefix.length)});if(!report)return reply({ok:false,error:"请提交三问结论"},400);
   const rows=await all(db,"SELECT id,source,dataset,scope_json,period_start,period_end FROM mcp_permanent_history WHERE owner_id=? AND id IN (SELECT value FROM json_each(?))",OWNER,JSON.stringify(b.evidence_ids));
   if(rows.length!==b.evidence_ids.length)return reply({ok:false,error:"证据不存在"},403);
   // The parent diagnosis may reference independently read, still-authorized
@@ -325,7 +326,13 @@ export async function handleChatgptBridge(request,env,ctx,deps){
    const records=amazon?amazon.evidence:await evidence(db,a,scope,baseline,b.operation);
    // Return persisted evidence IDs instead of unbounded adapter/raw data.
    const note=typeof received?.note==="string"?received.note:received?.data?.note||received?.data?.message||received?.data?.data?.note||received?.data?.params?.pk_notice||"更新调用已结束";
-   state=amazon?.pending?"running":records.length?(amazon?.complete||b.operation==="daily_sales"&&received.data?.valid===received.data?.total&&received.data?.total>0?"complete":"partial"):"failed";
+   // Refresh coverage is independent from diagnosis quality. Count only new evidence.
+   const covered=amazon?amazon.complete:
+     b.operation==="conversion"?["conversion","conversion_prior"].every(d=>records.some(x=>x.dataset===d)):
+     b.operation==="daily_sales"?deps.dailyDates({start:b.start,end:b.end}).every(day=>records.some(r=>r.period_start===day&&r.period_end===day)):
+     b.operation==="profile"?received.data?.status==="success"&&["listing","fees"].every(d=>records.some(r=>r.dataset===d)):
+     b.operation==="inventory"?records.some(r=>r.dataset==="listing"):false;
+   state=amazon?.pending?"running":records.length?(covered?"complete":"partial"):"failed";
    result={note:String(note).slice(0,1200),evidence:records,...(amazon?.pending?{amazonPending:amazon.pending}:{}),verification:"只以永久历史证据为准；部分字段仍可能缺失。"};
   }catch{result={note:"刷新失败或范围不匹配，保留原有数据"}}
   await write(db,"UPDATE chatgpt_mcp_requests SET state=?,completed_at=unixepoch(),result_json=? WHERE owner_id=? AND request_id=? AND state='running'",state,JSON.stringify(result),OWNER,b.request_id);

@@ -75,7 +75,7 @@ function sourceRank(v){
 function captureDate(row,prefix){
  const dates=new Set();
  for(const [k,v] of Object.entries(row)){
-  if(k!==prefix&&!k.startsWith(prefix+"_"))continue;
+  if(k!==prefix&&!k.startsWith(prefix+"_")&&k!==prefix.replace(/_time$/,"_date"))continue;
   if(typeof v==="string"&&/^\d{4}-\d{2}-\d{2}(?:$|[ T])/.test(v)&&isDateStr(v.slice(0,10)))dates.add(v.slice(0,10));
  }
  return dates.size===1?[...dates][0]:"";

@@ -283,7 +283,14 @@ export function extractP02Conversion(payload,store,asin,window){
  const advertising={currency,spend:decimal("spend"),sales:decimal("ad_sales_amount"),totalSales:decimal("amount")};
  if(Object.values(out).every(v=>v===null)&&[advertising.spend,advertising.sales,advertising.totalSales].every(v=>v===null))return null;
  const ratio=(n,d)=>n!==null&&d>0?n/d:null;
- return {...out,cvr:ratio(out.orders,out.sessions),unitCvr:ratio(out.units,out.sessions),adCvr:ratio(out.adOrders,out.clicks),ctr:ratio(out.clicks,out.impressions),advertising};
+ const flags=out.orders>0&&out.sessions===0?["orders_without_sessions"]:[];
+ // Preserve raw monetary fields independently of verified mappings. Never infer profit type.
+ const rawAmounts={};
+ if(currency==="USD")for(const field of ["purchase_costs","logistics_costs","fulfillment_fee","selling_fee","storage_fee","refund_amount","order_profit","order_gross_profit","gross_profit","net_profit","profit","settlement_profit"]){
+  const v=r[field];
+  if((typeof v==="number"||typeof v==="string"&&/^-?\d+(?:\.\d+)?$/.test(v.trim()))&&Number.isFinite(Number(v)))rawAmounts[field]=Number(v);
+ }
+ return {...out,...(flags.length?{flags}:{}),...(Object.keys(rawAmounts).length?{rawAmounts,rawBasis:"USD, store/asin, unverified"}:{}),cvr:ratio(out.orders,out.sessions),unitCvr:ratio(out.units,out.sessions),adCvr:ratio(out.adOrders,out.clicks),ctr:ratio(out.clicks,out.impressions),advertising};
 }
 const conversionDates=window=>dailyDates(window).length>0;
 const conversionPrior=window=>{const n=dailyDates(window).length;return {start:dateShift(window.start,-n),end:dateShift(window.start,-1)}};
@@ -345,12 +352,14 @@ export async function refreshP02Conversion(db,owner,{admission,sku,start,end,inc
    if(!await authorized())break;
    const args=buildScopedParams(schema,a.store_id,a.asin,w);
    if(!dailyRequestScope(args,a,w)||args.date_view_order_type!==0)throw Error("统计范围无法核实");
-   if(schema.properties?.query_order_profit)args.query_order_profit=kind!=="market"&&verified.some(x=>["profit.gross_profit","profit.net_profit"].includes(x.metric_id)&&["gross_profit","net_profit"].includes(x.field_path));
+   if(schema.properties?.query_order_profit?.type==="boolean" && Object.hasOwn(args,"query_order_profit"))args.query_order_profit=kind!=="market";
    if(kind==="market")marketAttempted=true;
    try{
     const payload=await client.call("action",{toolId:TOOL,params:args});
     const value=extractP02Conversion(payload,a.store_id,a.asin,w);
     if(!value||!await authorized())continue;
+    value.scopeGrain="store/asin/period";
+    value.orderProfitRequested=args.query_order_profit===true;
     value.operating=periodOperatingValues(payload,a.store_id,a.asin,w,value,verified,salesContract);
     if(kind==="market"){
      // Same week's independently queried own ASIN counts, never competitor data.
@@ -363,7 +372,7 @@ export async function refreshP02Conversion(db,owner,{admission,sku,start,end,inc
     }
     const fields=kind==="current"?"current_json=?,fetched_at=unixepoch()":"prior_json=?,prior_fetched_at=unixepoch()";
     const update=await run(db,"UPDATE p02_conversion_snapshots SET "+fields+where+" AND lease_until>unixepoch() AND EXISTS(SELECT 1 FROM ic_product_admissions a WHERE a.owner_id=p02_conversion_snapshots.owner_id AND a.id=p02_conversion_snapshots.admission_id AND a.generation=p02_conversion_snapshots.generation AND a.ops_enabled=1 AND a.external_accessible=1)",JSON.stringify(value),...key,token);
-    saved+=Number(update.meta?.changes||0);
+    if(update.meta?.changes>0)saved++;
    }catch{}
   }
   note=saved===2?"已更新本期与前期经营及广告数据；缺失字段不补零。":saved?"部分周期已更新，未取得的周期保留上次有效数据，可重试。":"领星未返回可核实的经营及广告数据，已保留上次有效资料，请重试。";
