@@ -14,7 +14,7 @@ import {readFileSync} from 'node:fs'
 import {dispatchTool} from '../gateway/worker.mjs'
 import {desk} from '../src/workbench.mjs'
 import {diagnosisTitles,expectedMonths,diagnosisQuality} from '../src/diagnosis_contract.mjs'
-const fixtureReport=(end,base)=>({...base,gaps:'费用和市场证据待补齐',sections:diagnosisTitles.map(title=>({title,body:'状态：部分\n业务问题：测试\n数据与对照：证据不足\n判断与反证：还需核实\n经营影响：暂不扩大\n动作与复核：继续核验\n来源与缺口：测试证据'})),monthly:expectedMonths(end).map(month=>({month,sales:null})),tasks:[{title:'验证数据',priority:'P0',due:end,reason:'需要数据',criteria:'核对原始证据'}]})
+const fixtureReport=(end,base)=>({...base,gaps:'费用和市场证据待补齐',sections:diagnosisTitles.map(title=>({title,body:'状态：部分\n业务问题：测试\n数据与对照：证据不足\n判断与反证：还需核实\n经营影响：暂不扩大\n动作与复核：继续核验\n来源与缺口：测试证据'})).concat({title:'附表·阶段运营目标',body:'测试目标｜样本少｜确认口径｜2027-01-02｜范围不符则停止｜1'}),monthly:expectedMonths(end).map(month=>({month,sales:null})),tasks:[{title:'验证数据',priority:'P0',due:end,reason:'需要数据',criteria:'核对原始证据'}]})
 test('ChatGPT saves a scoped report, verifies its receipt and opens the matching P04 SKU',async()=>{
  const d=new DatabaseSync(':memory:')
  const schema=readFileSync('schema.sql','utf8')
@@ -32,7 +32,7 @@ test('ChatGPT saves a scoped report, verifies its receipt and opens the matching
  const saved=await call('save_analysis',{start:'2026-01-01',end:'2026-01-07',evidence_ids:[1],report})
  assert.equal(saved.ok,true);assert.equal(saved.quality.state,'partial');assert.equal(saved.quality.counts.partial,15)
  const history=await call('analysis_history')
- assert.equal(history.reports[0].id,saved.id)
+ assert.equal(history.reports[0].id,saved.id);assert.equal(saved.goals_url,history.reports[0].goals_url);assert.match(saved.goals_url,/tab=10/)
  const url=new URL(saved.url)
  assert.equal(url.searchParams.get('tab'),'9')
  assert.equal(url.searchParams.get('version'),saved.id)
@@ -41,7 +41,7 @@ test('ChatGPT saves a scoped report, verifies its receipt and opens the matching
  assert.notEqual(newer.id,saved.id)
  d.prepare('UPDATE chatgpt_analysis_reports SET created_at=created_at+1 WHERE id=?').run(newer.id)
  const body=await desk({request:new Request(url),url,db,owner:1,scopeSql:'',reply:s=>s})
- assert.match(body,/fixture conclusion/);assert.match(body,/部分分析 · 待补齐/);assert.equal(history.reports[0].report.sections.length,15)
+ assert.match(body,/当前阶段运营目标/);assert.match(body,/fixture conclusion/);assert.match(body,/部分分析 · 待补齐/);assert.equal(history.reports[0].report.sections.length,16)
  assert.match(body,/data-page="P04"/)
  d.close()
 })

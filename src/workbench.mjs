@@ -1,3 +1,4 @@
+import {parsePlan,planKey} from './stage_plan.mjs'
 import {goalsPage} from './goals.mjs'
 import {theme,symbol} from "./design.mjs"
 import {archivePage} from './archive.mjs'
@@ -32,15 +33,27 @@ export async function context(db,owner,a,sku){
  rows(db,"SELECT DISTINCT asin FROM market_competitors WHERE "+base+"self_asin=? AND self_sku=? AND monitor_status='active' AND source='manual' ORDER BY asin",...args),
  rows(db,"SELECT DISTINCT keyword FROM kw_keywords WHERE "+base+"asin=? AND sku=? AND archived=0 AND source='manual' ORDER BY keyword",...args),
  rows(db,"SELECT * FROM ops_journal WHERE "+where+" ORDER BY id DESC",...key(owner,a,sku)),
- rows(db,"SELECT id,created_at,json_extract(report_json,'$.tasks') tasks FROM chatgpt_analysis_reports WHERE "+where+" AND json_array_length(report_json,'$.tasks')>0 ORDER BY created_at DESC",...key(owner,a,sku))])
+ rows(db,"SELECT id,created_at,json_extract(report_json,'$.tasks') tasks,json_extract(report_json,'$.stage') stage,period_start,period_end,(SELECT json_extract(j.value,'$.body') FROM json_each(report_json,'$.sections') j WHERE json_extract(j.value,'$.title')='附表·阶段运营目标' LIMIT 1) plan FROM chatgpt_analysis_reports WHERE "+where+" AND json_array_length(report_json,'$.tasks')>0 ORDER BY created_at DESC,id DESC",...key(owner,a,sku))])
  const log=j.map(x=>({item:x.item,revision:x.revision,at:x.created_at,...JSON.parse(x.payload)}))
  const latestByItem=new Map()
  for(const x of log)if(!latestByItem.has(x.item))latestByItem.set(x.item,x)
  const latest=item=>latestByItem.get(item)
  const goals=[...latestByItem.values()].filter(x=>x.kind==='goal')
- const tasks=r.flatMap(x=>JSON.parse(x.tasks).map((t,i)=>({item:x.id+'-'+i,report:x.id,at:x.created_at,...t})))
+ const plans=[]
+ const tasks=r.flatMap(x=>{
+  const list=JSON.parse(x.tasks)
+  const targets=parsePlan(x.plan||latest('plan-'+x.id)?.body,list)
+  const assigned=new Map()
+  const entries=targets.map((g,i)=>{
+   const item=planKey(x.id,i),feedback=latest(item)
+   for(const n of g.indices)assigned.set(n,item)
+   return {...g,item,revision:feedback?.revision||0,outcome:feedback?.outcome||'待验证',note:feedback?.note||''}
+  })
+  plans.push({report:x.id,stage:x.stage,start:x.period_start,end:x.period_end,targets:entries})
+  return list.map((t,i)=>({item:x.id+'-'+i,report:x.id,at:x.created_at,...t,...(assigned.has(i)?{stageGoal:assigned.get(i)}:{})}))
+ })
  for(const x of log)if(x.manual&&!tasks.some(t=>t.item===x.item))tasks.push({item:x.item,title:x.title,due:x.due,priority:x.priority,criteria:x.criteria,reason:x.reason,report:x.report})
- return {goals,competitors:c.map(x=>x.asin),keywords:k.map(x=>x.keyword),brief:latest('brief')||{},tasks:tasks.map(t=>({phase:phases[0],revision:0,...t,...latest(t.item)})),log}
+ return {plans,goals,competitors:c.map(x=>x.asin),keywords:k.map(x=>x.keyword),brief:latest('brief')||{},tasks:tasks.map(t=>({phase:phases[0],revision:0,...t,...latest(t.item)})),log}
 }
 const tabs=['运营首页','产品档案','运营信息输入','经营分析','综合诊断','任务与记录','插件对接','商品准入','商品档案','商品经营分析','运营目标与任务']
 const css=`${theme}

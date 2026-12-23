@@ -1,3 +1,4 @@
+import {planInstructions,parsePlan,planBody} from './stage_plan.mjs'
 // Shared V1.0 diagnosis structure for the launch prompt, MCP context, save and P04.
 // Historical reports are never rewritten. A report with honest gaps can still be archived.
 export const diagnosisTitles = [
@@ -11,6 +12,7 @@ A 产品与经营定位(1–2)；B 全年市场与季节(3–5)；C 商品竞争
 取数计划：近7/14/30/90天及各必要基期、去年同段；优先 ai2_live_refresh conversion 获取同口径订单、销量、会话、广告及已核实利润；按具体月份或缺失日拆分查询，调用 daily_sales 定位每日转折；profile 核实费用与库存，ad_campaigns 读取活动及广告组，ai2_evidence_detail 分页读取真实证据。SIF profiles、demand 使用 next_offset 覆盖全部人工清单，ranks 核对自然/SP位置及实际观察日期；按需要读取关键词工具及流量。对无有效领星主数据源的商品，注明来源限制，禁止借用别店数据。不得重复取数或混用旧证据。
 必备六张对照表（放对应章节，较长可在15项之后用独立“附表…”标题分页续写）：全年趋势（本年/去年月销量、可售天数、日销、竞品销量、关键词需求、广告费、订单/结算毛利、异常）；逐日异常（销量、订单、会话、转化、广告、成交价、库存）；竞品（ASIN/品牌/规格/价/销量或档位/评分/评论/行动，统计全量）；人工关键词逐一覆盖（相关性、搜索量及日期、自然/SP排名、实际搜索词表现、行动）；启用广告活动/组/词（指标、SKU归属、操作对象、幅度、观察期、回退条件）；利润库存三情景（下滑/基准/热销，销量、贡献、毛利、到货、期末库存、资金、动作）。缺失写未知，不能填0。
 monthly 覆盖报告结束日前最近12个完整日历月，YYYY-MM 升序，未取到填 null；当月如未结束单独写在第3项。先核对季节性、竞品样本、市场份额口径；没有精确销量不得将购买档位当销量。利润拆解采购、头程、佣金、配送、仓储、退款、广告，核算保本CPA/ACOS、TACOS；不能确认利润时给条件性策略。广告只分析启用对象，共享活动不整笔归属，禁止凭ACOS或排名直接判断盈利。区分流量和转化及每单件数，给归因公式和反证。库存按补货周期、安全库存、到货时间推算三个情景。强季节性须写年度运营日历及进入/退出信号、预算、库存目标和失败预案。突降分别讨论市场、流量、转化、库存、利润及数据异常，明确恢复条件。
+${planInstructions}
 tasks 给出具体对象、优先级、截止日期、依据、验收与停止/回退标准。将证据不足的决策标为条件性，禁止宣称数据完整或已执行实际操作。报告可部分归档，回填成功仅代表保存，不代表经营诊断质量已人工验收。保存后用相同 request_id 回读核对章节、月份、证据及报告版本。`;
 export function expectedMonths(end){
  const d=new Date(end+'T00:00:00Z');
@@ -37,6 +39,7 @@ export function diagnosisQuality(report,end,evidence=[]){
  const actual=(report.monthly||[]).map(x=>x.month);
  if(actual.length!==12||months.some((m,i)=>m!==actual[i]))errors.push('monthly 必须按顺序列出最近12个完整月：'+months.join('、'));
  if(!report.tasks?.length)errors.push('tasks 缺少有截止日期和验收标准的具体任务');
+ if(!parsePlan(planBody(report),report.tasks).length)errors.push('阶段运营目标缺失或格式错误。核对六列、日期及每项任务的唯一归属。');
  const missingMonths=(report.monthly||[]).filter(m=>m.sales===null).length;
  const sources=[...new Set(evidence.map(r=>r.source))];
  const hasOwn=sources.includes('lingxing')||sources.includes('amazon')||sources.includes('sp_api')||evidence.some(r=>r.dataset==='amazon_order_metrics');

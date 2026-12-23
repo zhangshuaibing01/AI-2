@@ -63,6 +63,28 @@ test('P05 links a report task, preserves goal history and separates completion f
  assert.equal(c.goals.length,1);assert.equal(c.tasks[0].goalId,goalId);assert.equal(c.log.length,3)
  assert.equal((await context(db,1,a,'z')).goals.length,0)
  assert.equal((await context(db,1,{...a,generation:2},'s')).tasks.length,0)
+ const planned={stage:'试销验证期',tasks:[t],sections:[{title:planTitle,body:'验证贡献｜销售不稳定｜核对单位贡献｜2026-01-10｜非正暂停｜1'}]}
+ d.prepare("UPDATE chatgpt_analysis_reports SET report_json=? WHERE id='r'").run(JSON.stringify(planned))
+ const plan=(await context(db,1,a,'s')).plans[0]
+ assert.equal(plan.targets[0].outcome,'待验证')
+ const screen=await run(null,'&version=r')
+ assert.match(screen,/试销验证期/);assert.match(screen,/核对单位贡献/);assert.match(screen,/已完成 1 \/ 1/)
+ const review={op:'review',item:plan.targets[0].item,revision:0,outcome:'未达标',note:'仍无费用'}
+ assert.equal(await run(review,'&version=r'),303)
+ assert.equal(await run(review,'&version=r'),409)
+ assert.equal((await context(db,1,a,'s')).plans[0].targets[0].outcome,'未达标')
+ d.prepare("UPDATE chatgpt_analysis_reports SET report_json=? WHERE id='r'").run(JSON.stringify({tasks:[t]}))
+ d.prepare("INSERT INTO ops_journal(owner_id,admission_id,generation,sku,item,revision,payload) VALUES(1,'a',1,'s','plan-r',1,?)").run(JSON.stringify({kind:'stagePlan',body:planned.sections[0].body}))
+ assert.match(await run(),/验证贡献/)
  assert.equal(progress({baseline:0,current:21,target:20}),100)
  d.close()
+})
+
+import {parsePlan,planTitle} from '../src/stage_plan.mjs'
+test('stage targets require unique and exhaustive task coverage within deadline',()=>{
+ const tasks=[{due:'2026-12-26'},{due:'2026-12-28'}]
+ const row='保供｜阶段依据｜验证供给｜2026-12-28｜不加量｜'
+ assert.deepEqual(parsePlan(row+'1,2',tasks)[0].indices,[0,1])
+ for(const s of ['1','1,1','1,2,3','2,0',''])assert.deepEqual(parsePlan(row+s,tasks),[])
+ assert.deepEqual(parsePlan(row.replace('12-28','12-27')+'1,2',tasks),[])
 })

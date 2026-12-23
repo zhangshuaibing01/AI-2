@@ -234,6 +234,7 @@ async function perform(db,master,deps,a,scope,b){
  default:throw Error("unknown");
  }
 }
+const goalsUrl=(a,scope,version)=>"https://ai-2.sorilo-uk.com/workspace?"+new URLSearchParams({tab:10,product:JSON.stringify([a.id,a.generation,scope.sku]),version});
 const reportUrl=(a,scope,version)=>"https://ai-2.sorilo-uk.com/workspace?tab=9&"+new URLSearchParams({item:a.id,sku:scope.sku,...(version?{version}:{})});
 function cleanReport(b){
  if(!b||typeof b!=="object")return null;
@@ -325,7 +326,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
  if(b.action==="analysis_history"){
   if(b.request_id!==undefined&&!requestId(b.request_id))return reply({ok:false,error:"invalid_request_id"},400);
   const rows=await all(db,"SELECT id,request_id,period_start,period_end,created_at,report_json,evidence_json FROM chatgpt_analysis_reports WHERE owner_id=? AND admission_id=? AND generation=? AND sku=? AND (? IS NULL OR request_id=?) ORDER BY created_at DESC,id DESC LIMIT 5",OWNER,a.id,a.generation,scope.sku,b.request_id??null,b.request_id??null);
-  return reply({ok:true,reports:rows.map(({report_json,evidence_json,...r})=>({...r,report:parse(report_json),evidence_ids:parse(evidence_json,[])})),url:reportUrl(a,scope,b.request_id?rows[0]?.id:null)});
+  return reply({ok:true,reports:rows.map(({report_json,evidence_json,...r})=>({...r,goals_url:goalsUrl(a,scope,r.id),report:parse(report_json),evidence_ids:parse(evidence_json,[])})),url:reportUrl(a,scope,b.request_id?rows[0]?.id:null)});
  }
  if(b.action==="save_analysis"){
   if(!requestId(b.request_id)||!date(b.start)||!date(b.end)||b.start>b.end||!Array.isArray(b.evidence_ids)||!b.evidence_ids.length||b.evidence_ids.length>60||b.evidence_ids.some(x=>!Number.isSafeInteger(x)||x<1)||new Set(b.evidence_ids).size!==b.evidence_ids.length)return reply({ok:false,error:"分析范围或证据ID无效"},400);
@@ -353,7 +354,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
  SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM ic_product_admissions WHERE owner_id=? AND id=? AND generation=? AND ops_enabled=1 AND external_accessible=1)`,id,OWNER,b.request_id,a.id,a.generation,a.connection_id,a.customer_id,a.store_id,a.asin,scope.sku,b.start,b.end,reportJson,evidenceJson,OWNER,a.id,a.generation);
   const saved=await get(db,"SELECT * FROM chatgpt_analysis_reports WHERE owner_id=? AND request_id=?",OWNER,b.request_id);
   if(!saved||saved.admission_id!==a.id||saved.generation!==a.generation||saved.sku!==scope.sku||saved.period_start!==b.start||saved.period_end!==b.end||saved.report_json!==reportJson||saved.evidence_json!==evidenceJson)return reply({ok:false,error:"请求重复或授权变化"},409);
-  return reply({ok:true,id:saved.id,request_id:saved.request_id,source:"ChatGPT",status:report.quality.state==="partial"?"部分分析已归档，待补齐":"结构核验通过，已归档待复核",quality:report.quality,evidence_count:b.evidence_ids.length,archived_at:saved.created_at,url:reportUrl(a,scope,saved.id)});
+  return reply({ok:true,id:saved.id,request_id:saved.request_id,source:"ChatGPT",status:report.quality.state==="partial"?"部分分析已归档，待补齐":"结构核验通过，已归档待复核",quality:report.quality,evidence_count:b.evidence_ids.length,archived_at:saved.created_at,goals_url:goalsUrl(a,scope,saved.id),url:reportUrl(a,scope,saved.id)});
  }
  if(b.action!=="refresh"||!ops.has(b.operation)||!requestId(b.request_id)||b.confirm_refresh!==true||(["daily_sales","conversion","ad_campaigns","traffic"].includes(b.operation)&&!periodValid(b,deps)))return reply({ok:false,error:"刷新参数无效；须明确确认实时刷新"},400);
  const argsJson=JSON.stringify({operation:b.operation,sku:scope.sku,start:b.start||"",end:b.end||"",targets:b.targets||[]});

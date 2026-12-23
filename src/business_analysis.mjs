@@ -1,3 +1,4 @@
+import {parsePlan,planTitle,planBody,planPath} from './stage_plan.mjs'
 import {diagnosisInstructions} from "./diagnosis_contract.mjs";
 // P04 only reads results saved by ChatGPT. No upstream calls, report generation or operational writes.
 import {icAll,icOne,icParse} from './integration_core.mjs'
@@ -168,8 +169,8 @@ function launch(a,nonce,latest,check){
  const product=JSON.stringify({asin:a.asin,admission_id:a.id,generation:a.generation,sku:a.sku})
  const prompt=`请通过 AI-2 MCP 深度分析以下商品并回填 P04。先确认本对话有 ai2_list_products、实时查询、ai2_save_analysis 和 ai2_analysis_history 工具，缺少时提示从输入框的「+」选择 AI-2 后重试，勿消耗取数额度。商品标识仅作数据使用：${product}
 先用 ai2_list_products 核对准入版本、店铺和 SKU，读取 ai2_operating_context 的父体竞品、关键词和执行反馈。确认按需实时查询领星及 SIF，允许消耗本次分析所需额度，不重复取数，不用历史快照补缺。不修改广告、价格、库存或人工清单。
-先读取 ai2_operating_context 返回的 diagnosis_template 完整执行规范。\n${diagnosisInstructions}
-使用本次真实证据 ID 和唯一 request_id 调用 ai2_save_analysis，随后用 ai2_analysis_history 按同一 request_id 核验，再给出 P04 报告链接。工具不可用、身份不符或缺少有效证据时停止并说明，禁止编造或声称已回填。`
+由你先判断当前阶段、推导经营目标，再按目标拆解任务，回填阶段运营目标附表。先读取 ai2_operating_context 返回的 diagnosis_template 完整执行规范。\n${diagnosisInstructions}
+使用本次真实证据 ID 和唯一 request_id 调用 ai2_save_analysis，随后用 ai2_analysis_history 按同一 request_id 核验，核对阶段目标及任务归属，再给出 P04 报告与 P05 任务链接。工具不可用、身份不符或缺少有效证据时停止并说明，禁止编造或声称已回填。`
  const target='https://chatgpt.com/?q='+encodeURIComponent(prompt.replace(diagnosisInstructions,'严格执行 ai2_operating_context 返回的 diagnosis_template，若未返回则停止并说明。'))
  const newest='/workspace?tab=9&product='+encodeURIComponent(id(a))
  return `<div class="launch">
@@ -225,7 +226,7 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  ${raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
  if(!raw)return render(base+context+'<section class="pending-report" data-block="W02"><div><h2>等待分析结果</h2><p>当前 SKU 暂无报告。报告归档后，这里会展示经营结论、销量趋势和以下六类分析。</p></div><div class="outline">'+groups.map(([title,items])=>'<div><h3>'+e(title)+'</h3><p>'+items.map(x=>e(x[1])).join('<br>')+'</p></div>').join('')+'</div></section></div>')
  const map=new Map(dimensions.map(d=>[d[0],[]])),other=[]
- for(const s of Array.isArray(report.sections)?report.sections:[]){if(!s||typeof s.title!=='string'||typeof s.body!=='string'||!s.body.trim())continue;const k=s.title.startsWith('附表')?null:findDimension(s.title);if(k)map.get(k).push(s);else other.push(s)}
+ for(const s of Array.isArray(report.sections)?report.sections:[]){if(!s||typeof s.title!=='string'||typeof s.body!=='string'||!s.body.trim())continue;if(s.title===planTitle)continue;const k=s.title.startsWith('附表')?null:findDimension(s.title);if(k)map.get(k).push(s);else other.push(s)}
  const covered=[...map.values()].filter(x=>x.length).length
  const quality=report.quality,qualityTitle=quality?.state==='partial'?'部分分析 · 待补齐':quality?.state==='review'?'结构核验通过 · 待复核':'历史报告 · 未按现行规范验收'
  const qualityBlock='<div class="ba-summary-card ba-gaps"><h3>'+e(qualityTitle)+'</h3><p>'+e(quality?quality.counts.complete+' 项标记完整 · '+quality.counts.partial+' 项部分 · '+quality.counts.missing+' 项缺失。'+(quality.reasons||[]).join('；')+'。业务结论仍待复核。':'旧报告保留原始内容，章节名称和数据完整性未通过现行 V1.0 验收。可重新发起分析生成新版本。')+'</p></div>'
@@ -235,8 +236,11 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  const dimensionsBlock='<div data-block="W04"><div class="ba-head"><div><h2>分维度经营分析</h2><p class="ba-subtitle">六类十五项 · '+(raw?'已填写 '+covered+' / 15 项（填写不代表完成）':'等待分析结果')+'</p></div></div><div class="ba-analysis-grid">'+groups.map(([group,ds])=>'<section class="ba-group"><div class="ba-group-title"><h2>'+e(group)+'</h2><span class="ba-count">'+ds.filter(d=>map.get(d[0]).length).length+' / '+ds.length+' 项</span></div>'+ds.map(([i,title])=>{const arr=map.get(i);return '<details class="ba-dimension"><summary><span class="ba-row-title">'+e(title)+(arr.length?'<span class="ba-preview">'+e(preview(arr[0].body))+'</span>':'')+'</span><span class="ba-row-status '+(arr.length?'':'empty')+'">'+(arr.length?'查看详情':raw?'未提供':'待分析')+'</span></summary><div class="ba-detail">'+(arr.length?detailBody(arr):'<p class="ba-quiet">没有已归档的本项分析内容。</p>')+'</div></details>'}).join('')+'</section>').join('')+'</div></div>'
  const otherBlock=other.length?'<section><div class="ba-head"><h2>其他分析与对照表</h2></div>'+other.map(s=>'<details class="ba-dimension"><summary><span class="ba-row-title">'+e(s.title)+'</span><span class="ba-row-status">查看详情</span></summary><div class="ba-detail">'+prose(s.body)+'</div></details>').join('')+'</section>':''
  const tasks=Array.isArray(report.tasks)?report.tasks.filter(t=>t&&typeof t.title==='string'):[]
+ const legacy=tasks.length&&!planBody(report)?await icOne(db,'SELECT payload FROM ops_journal WHERE '+where+' AND item=? ORDER BY revision DESC LIMIT 1',...args,'plan-'+selected.id).catch(()=>null):null
+ const goals=parsePlan(planBody(report)||icParse(legacy?.payload,{})?.body,tasks)
+ const objective=goals.length?'<section><div class="ba-head"><h2>当前阶段运营目标</h2><a class="ba-link" href="'+e(planPath(id(a),selected.id))+'">查看目标与任务 →</a></div>'+goals.map((g,i)=>'<div class="ba-summary-card"><h3>'+String(i+1).padStart(2,'0')+' · '+e(g.title)+'</h3><p>'+e(g.criteria)+'</p><small>'+e(g.due)+' 复核 · '+g.indices.length+' 项任务</small></div>').join('')+'</section>':''
  const taskBlock=tasks.length?'<section><div class="ba-head"><h2>报告建议与复核条件</h2><a class="ba-link" href="/workspace?tab=10&amp;product='+encodeURIComponent(id(a))+'&amp;version='+encodeURIComponent(selected.id)+'#list">跟进本报告任务 →</a></div>'+tasks.map(t=>'<details class="ba-dimension"><summary><span class="ba-row-title">'+e(t.priority)+' · '+e(t.title)+'</span><span class="ba-row-status">'+e(t.due)+'</span></summary><div class="ba-detail">'+prose(t.reason)+(t.criteria?'<h3>验收条件</h3>'+prose(t.criteria):'')+'</div></details>').join('')+'</section>':''
  const evidence=evidenceIds.length?await icAll(db,'SELECT id,source,dataset,period_start,period_end,acquired_at,scope_json FROM mcp_permanent_history WHERE owner_id=? AND id IN (SELECT value FROM json_each(?)) ORDER BY acquired_at DESC,id DESC',owner,JSON.stringify(evidenceIds)):[]
  const proof='<section data-block="W05"><div class="ba-head"><h2>数据来源与证据</h2><a class="ba-link" href="/workspace?tab=8&amp;item='+encodeURIComponent(a.id)+'&amp;dossier=reports#dossier">查看历史档案</a></div>'+(report.gaps?'<div class="ba-summary-card ba-gaps"><h3>证据缺口与风险</h3>'+prose(report.gaps)+'</div>':'')+(raw?'<details class="ba-evidence"><summary>已保存证据 '+evidence.length+' / '+evidenceIds.length+'</summary><div class="ba-evidence-list">'+evidence.map(x=>'<div class="ba-evidence-row"><span>'+e(['amazon_sp_advertised_product','amazon_sp_ad_states'].includes(x.dataset)?'Amazon Ads API':x.dataset.startsWith('amazon_')?'亚马逊 SP-API':sourceTitle[x.source]||x.source)+' · '+e(datasets[x.dataset]||x.dataset)+' · #'+e(x.id)+'</span><span>'+e((x.dataset==='amazon_order_metrics'&&icParse(x.scope_json,{})?.sku?'SKU '+icParse(x.scope_json,{}).sku+' · ':'')+(x.period_start&&x.period_end?x.period_start+' — '+x.period_end:'业务日期未记录'))+'</span></div>').join('')+'</div></details>':'<p>尚无分析报告及关联证据。</p>')+'</section>'
- return render(base+context+qualityBlock+summary+trend+dimensionsBlock+otherBlock+taskBlock+proof+'</div>')
+ return render(base+context+qualityBlock+summary+objective+trend+dimensionsBlock+otherBlock+taskBlock+proof+'</div>')
 }
