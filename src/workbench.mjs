@@ -1,3 +1,4 @@
+import {goalsPage} from './goals.mjs'
 import {theme,symbol} from "./design.mjs"
 import {archivePage} from './archive.mjs'
 import {businessAnalysis} from './business_analysis.mjs'
@@ -33,18 +34,21 @@ export async function context(db,owner,a,sku){
  rows(db,"SELECT * FROM ops_journal WHERE "+where+" ORDER BY id DESC",...key(owner,a,sku)),
  rows(db,"SELECT id,created_at,json_extract(report_json,'$.tasks') tasks FROM chatgpt_analysis_reports WHERE "+where+" AND json_array_length(report_json,'$.tasks')>0 ORDER BY created_at DESC",...key(owner,a,sku))])
  const log=j.map(x=>({item:x.item,revision:x.revision,at:x.created_at,...JSON.parse(x.payload)}))
- const latest=item=>log.find(x=>x.item===item)
+ const latestByItem=new Map()
+ for(const x of log)if(!latestByItem.has(x.item))latestByItem.set(x.item,x)
+ const latest=item=>latestByItem.get(item)
+ const goals=[...latestByItem.values()].filter(x=>x.kind==='goal')
  const tasks=r.flatMap(x=>JSON.parse(x.tasks).map((t,i)=>({item:x.id+'-'+i,report:x.id,at:x.created_at,...t})))
  for(const x of log)if(x.manual&&!tasks.some(t=>t.item===x.item))tasks.push({item:x.item,title:x.title,due:x.due,priority:x.priority,criteria:x.criteria,reason:x.reason,report:x.report})
- return {competitors:c.map(x=>x.asin),keywords:k.map(x=>x.keyword),brief:latest('brief')||{},tasks:tasks.map(t=>({phase:phases[0],revision:0,...t,...latest(t.item)})),log}
+ return {goals,competitors:c.map(x=>x.asin),keywords:k.map(x=>x.keyword),brief:latest('brief')||{},tasks:tasks.map(t=>({phase:phases[0],revision:0,...t,...latest(t.item)})),log}
 }
-const tabs=['运营首页','产品档案','运营信息输入','经营分析','综合诊断','任务与记录','插件对接','商品准入','商品档案','商品经营分析']
+const tabs=['运营首页','产品档案','运营信息输入','经营分析','综合诊断','任务与记录','插件对接','商品准入','商品档案','商品经营分析','运营目标与任务']
 const css=`${theme}
 *{box-sizing:border-box}body{margin:0;background:#f3f6f9;color:var(--ink);font:15px/1.65 var(--font)}a{text-decoration:none;color:#08776f}main{margin-left:222px;padding:30px clamp(18px,3vw,54px);max-width:1560px}aside{position:fixed;inset:0 auto 0 0;width:222px;padding:26px 17px;background:#102739;color:white;overflow:auto}strong{font-size:19px}aside strong{display:flex;align-items:center;gap:8px;margin:0 8px 36px}aside a{display:block;color:#b9cbd7;padding:12px 16px;border-radius:8px;margin:5px 0}aside a:hover,.active{background:#20505b;color:white}aside .nav-divider{border-top:1px solid #355060;margin:15px 10px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{margin-bottom:20px}h1,h2,h3,p{margin:0 0 10px}h1{font-size:26px}h2{font-size:18px}h3{font-size:15px}small,.muted{color:var(--muted);font-size:13px}section,article{background:white;border:1px solid #dfe7ed;border-radius:13px;padding:22px;margin-bottom:16px;min-width:0;overflow-wrap:anywhere}article{background:linear-gradient(115deg,#11334a,#12645f);color:white;border:0;padding:28px}article small{color:#a9e5da}article p{font-size:16px;max-width:82ch}article a{color:white}b{display:block;font-size:26px;color:#123c53}.grid,.stats{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr))}.stats{grid-template-columns:repeat(4,minmax(0,1fr))}.stats a{background:white;border:1px solid #dfe7ed;padding:16px;border-radius:12px;margin-bottom:16px}button,.btn{display:inline-block;border:0;border-radius:7px;background:var(--accent);color:white;cursor:pointer;padding:9px 16px;font:inherit}button:hover,.btn:hover{background:#115551}form{margin:8px 0}input,select,textarea{max-width:100%;border:1px solid #cedbe3;padding:9px;font:inherit;border-radius:7px;background:white;color:inherit}textarea{width:100%;display:block;margin:6px 0 12px;min-height:95px}select{max-width:min(430px,65vw)}.tag{display:inline-block;margin:3px 4px 3px 0;background:#eaf5f3;color:#176b64;padding:3px 9px;border-radius:6px;font-size:13px}.line,details{padding:13px 0;border-top:1px solid #e6edf2}.body{white-space:pre-wrap;line-height:1.9}summary{cursor:pointer;color:#136961}.bar{display:grid;grid-template-columns:80px 1fr 60px;align-items:center;margin:8px 0}.bar i{background:#2ba795;height:12px;border-radius:3px}.warn{background:#fff5de;color:#855621;padding:12px;border-radius:8px;margin:10px 0}
 @media(max-width:960px){aside{overflow-x:auto;position:static;width:auto;padding:10px;white-space:nowrap}aside strong,aside a{display:inline-flex;vertical-align:middle;margin:0;padding:8px}aside .nav-divider{display:inline-block;border:0;border-left:1px solid #355060;height:28px;vertical-align:middle;margin:0 5px}main{margin:0;padding:16px}.stats{grid-template-columns:1fr 1fr;gap:8px}.grid{display:block}section,article{padding:16px}.stats a{margin-bottom:8px}}
 `
 const html=(title,content)=>`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · AI-2 智能运营管理平台</title><style>${css}</style><body>${content}</body></html>`
-const baseNav=tab=>'<aside><strong>'+symbol+'AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+[6,7,8,9].map(i=>'<a class="'+(tab===i?'active':'')+'" '+(tab===i?'aria-current="page"':'')+' href="/workspace?tab='+i+'">'+tabs[i]+'</a>').join('')+'</aside>'
+const baseNav=tab=>'<aside><strong>'+symbol+'AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+[6,7,8,9,10].map(i=>'<a class="'+(tab===i?'active':'')+'" '+(tab===i?'aria-current="page"':'')+' href="/workspace?tab='+i+'">'+tabs[i]+'</a>').join('')+'</aside>'
 export async function desk({request,url,db,owner,reply,redirect,scopeSql,settings,admissions,master,service}){
  const q=url.searchParams,post=request.method==='POST',requested=Number(q.get('tab'))||0
  if(post&&(request.headers.get('Origin')!==url.origin||!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')))return reply('请求来源无效',403)
@@ -71,6 +75,13 @@ export async function desk({request,url,db,owner,reply,redirect,scopeSql,setting
  const tab=adminTab?requested:a&&requested>=0&&requested<=5?requested:a?0:6
  const link=(t,p=a,v='')=>'/workspace?'+new URLSearchParams({tab:t,...(p&&t<6?{product:id(p)}:{}),...(v&&t<6?{version:v}:{})})
  const nav=baseNav(tab)
+ if(requested===10){
+  const c=a?await context(db,owner,a,a.sku):null
+  const versions=a?await rows(db,'SELECT id,created_at,period_start,period_end FROM chatgpt_analysis_reports WHERE '+where+' ORDER BY created_at DESC,id DESC',...key(owner,a,a.sku)):[]
+  const v=versions.find(x=>x.id===q.get('version'))
+  if(q.get('version')&&!v)return reply('所选报告与当前商品不匹配',404)
+  return goalsPage({request,q,db,owner,products,a,id,c,versions,v,phases,reply,redirect,render:body=>reply(html(tabs[10],baseNav(10)+'<main>'+body+'</main>'))})
+ }
  if(tab===6||tab===7){
   if(post)return reply('请使用页面上的操作按钮。',405)
   const render=tab===6?settings:admissions
@@ -112,7 +123,7 @@ export async function desk({request,url,db,owner,reply,redirect,scopeSql,setting
   }else if(op==='update'){
    const t=c.tasks.find(x=>x.item===get('item'))
    if(!t||!phases.includes(get('phase'))||!get('note'))return reply('请检查任务及反馈',400)
-   item=t.item;rev=t.revision;payload={phase:get('phase'),note:get('note')}
+   item=t.item;rev=t.revision;payload={phase:get('phase'),note:get('note'),goalId:t.goalId||""}
   }else return reply('无效操作',400)
   if(Object.values(payload).some(x=>String(x).length>4000))return reply('单项最多 4000 字',400)
   if(op!=='new'&&String(rev)!==get('revision'))return reply('记录已变化，请刷新后重试',409)

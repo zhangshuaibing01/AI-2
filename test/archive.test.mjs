@@ -34,7 +34,7 @@ test('P03 admitted product archive shares lists by parent, isolates stores and p
  assert.equal((page.match(/<details class="list-fold" /g)||[]).length,2)
  assert.doesNotMatch(page,/<details class="list-fold" open/)
  for(const i of [1,2,3,4,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
- assert.equal((page.match(/<aside>[\s\S]*?<\/aside>/)[0].match(/<a /g)||[]).length,4)
+ assert.equal((page.match(/<aside>[\s\S]*?<\/aside>/)[0].match(/<a /g)||[]).length,5)
  assert.match(page,/商品经营分析/)
  assert.doesNotMatch(page,/B000000009|运营首页|运营信息输入|>经营分析<|综合诊断|任务与记录/)
  assert.match(page,/Test Brand|m.media-amazon.com/)
