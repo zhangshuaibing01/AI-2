@@ -53,7 +53,7 @@ test('P05 links a report task, preserves goal history and separates completion f
  const goalId='goal-'+goal.token
  const edit={op:'measure',item:goalId,revision:1,current:25,note:'manual'}
  assert.equal(await run(edit),303);assert.equal(await run(edit),409)
- const update={op:'feedback',item:'r-0',revision:0,goalId,phase:'已完成',note:'review'}
+ const update={op:'feedback',item:'r-0',revision:0,goalId,phase:'已完成',note:'review',executed:'2025-06-01',before:'3%',after:'4%'}
  assert.equal(await run(update,'&version=missing'),404)
  assert.equal(await run({...update,goalId:'other'}),400)
  assert.equal(await run(update,'&version=r'),303)
@@ -76,6 +76,20 @@ test('P05 links a report task, preserves goal history and separates completion f
  d.prepare("UPDATE chatgpt_analysis_reports SET report_json=? WHERE id='r'").run(JSON.stringify({tasks:[t]}))
  d.prepare("INSERT INTO ops_journal(owner_id,admission_id,generation,sku,item,revision,payload) VALUES(1,'a',1,'s','plan-r',1,?)").run(JSON.stringify({kind:'stagePlan',body:planned.sections[0].body}))
  assert.match(await run(),/验证贡献/)
+ assert.match(await run(),/在 ChatGPT 中复盘/)
+ assert.equal((await context(db,1,a,'s')).pendingReviews.length,2)
+ const revised={...planned,sections:[...planned.sections,{title:'附表·执行复盘',body:'r-0｜1｜有效｜改善 #3｜保持观察\nstage-r-0｜1｜待验证｜缺少费用｜核对'}]}
+ d.prepare("INSERT INTO chatgpt_analysis_reports VALUES('new','a',1,1,'s',?,2,'start','end','[3]')").run(JSON.stringify(revised))
+ const after=await context(db,1,a,'s')
+ assert.equal(after.pendingReviews.length,1)
+ assert.equal(after.tasks.find(t=>t.item==='r-0').review.decision,'有效')
+ assert.match(await run(),/保持观察/)
+ assert.match(await run(null,'&version=r'),/执行前 3%/)
+ assert.equal(await run({...update,revision:1,note:'supplement'},'&version=r'),303)
+ const updated=await context(db,1,a,'s')
+ assert.equal(updated.tasks.find(t=>t.item==='r-0').review,undefined)
+ assert.equal(updated.pendingReviews.length,2)
+ assert.equal(updated.reviewLog.length,2)
  assert.equal(progress({baseline:0,current:21,target:20}),100)
  d.close()
 })

@@ -86,7 +86,8 @@ export async function goalsPage({request,q,db,owner,products,a,id,c,versions,v,p
  const subjects=[...c.tasks,...targets],pending=subjects.filter(t=>t.note&&(!t.review||t.review.decision==='待验证'))
  const returned=(c.reviewLog||[]).filter(r=>r.report===plan?.report)
  const panel=`<section><div class="row"><h2>执行复盘</h2>${pending.length?'<a class="btn" target="_blank" rel="noopener noreferrer" href="'+e(reviewLink)+'">在 ChatGPT 中复盘 ↗</a>':''}</div>
- <small>本商品全部版本 · ${pending.length} 条待复核　${pending.length?'在新对话发送复盘请求，完成后刷新本页。每次优先处理 10 条。':'保存任务反馈或目标验收后，可发起复盘。'}</small>
+ <a href="${e(path({version:"",goal:"",state:"全部",find:""}))}">查看最新结果 →</a>
+ <small>本商品全部版本 · ${pending.length} 条待复核　${pending.length?'在新对话发送复盘请求，完成后点击「查看最新结果」。每次优先处理 10 条。':'保存任务反馈或目标验收后，可发起复盘。'}</small>
  ${pending.length?'<details><summary>待复核记录</summary>'+pending.map(t=>'<p>'+e(t.title)+' · '+e(t.note)+'<br>'+facts(t)+'</p>').join('')+'</details>':''}
  ${returned.map(r=>'<h3>'+e(subjects.find(t=>t.item===r.item)?.title)+' · 第 '+r.revision+' 次反馈</h3>'+reviewCard(r)).join('')}</section>`
  const history=x=>'<details class="history"><summary>变更记录 · '+x.revision+'</summary>'+c.log.filter(r=>r.item===x.item).map(r=>'<p><small>'+stamp(r.at)+' · '+e(r.kind==='goal'?r.current+' '+r.unit+(r.closed?' · 已归档':''):r.outcome||r.phase)+' '+e(goalBy(r.goalId)?.title)+'</small><br>'+facts(r)+'<br>'+e(r.note||r.reason||'创建目标')+'</p>').join('')+'</details>'
