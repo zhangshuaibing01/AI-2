@@ -88,3 +88,13 @@ test('stage targets require unique and exhaustive task coverage within deadline'
  for(const s of ['1','1,1','1,2,3','2,0',''])assert.deepEqual(parsePlan(row+s,tasks),[])
  assert.deepEqual(parsePlan(row.replace('12-28','12-27')+'1,2',tasks),[])
 })
+
+import {checkReviews,reviewTitle} from '../src/stage_plan.mjs'
+test('ChatGPT reviews bind current scoped feedback and report evidence',()=>{
+ const t={item:'a',revision:2,note:'done'}
+ const verify=body=>checkReviews({sections:body?[{title:reviewTitle,body}]:[]},{tasks:[t],plans:[],pendingReviews:[t]},[3])
+ const ok='a｜2｜有效｜对比 #3｜保留'
+ verify(ok)
+ verify('a｜2｜待验证｜缺后期数据｜下周复查')
+ for(const bad of ['',ok.replace('2','1'),ok.replace('a','b'),ok.replace('3','4'),ok+'\n'+ok,ok.replace('#3','')])assert.throws(()=>verify(bad))
+})

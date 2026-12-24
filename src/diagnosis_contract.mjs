@@ -13,6 +13,7 @@ A 产品与经营定位(1–2)；B 全年市场与季节(3–5)；C 商品竞争
 必备六张对照表（放对应章节，较长可在15项之后用独立“附表…”标题分页续写）：全年趋势（本年/去年月销量、可售天数、日销、竞品销量、关键词需求、广告费、订单/结算毛利、异常）；逐日异常（销量、订单、会话、转化、广告、成交价、库存）；竞品（ASIN/品牌/规格/价/销量或档位/评分/评论/行动，统计全量）；人工关键词逐一覆盖（相关性、搜索量及日期、自然/SP排名、实际搜索词表现、行动）；启用广告活动/组/词（指标、SKU归属、操作对象、幅度、观察期、回退条件）；利润库存三情景（下滑/基准/热销，销量、贡献、毛利、到货、期末库存、资金、动作）。缺失写未知，不能填0。
 monthly 覆盖报告结束日前最近12个完整日历月，YYYY-MM 升序，未取到填 null；当月如未结束单独写在第3项。先核对季节性、竞品样本、市场份额口径；没有精确销量不得将购买档位当销量。利润拆解采购、头程、佣金、配送、仓储、退款、广告，核算保本CPA/ACOS、TACOS；不能确认利润时给条件性策略。广告只分析启用对象，共享活动不整笔归属，禁止凭ACOS或排名直接判断盈利。区分流量和转化及每单件数，给归因公式和反证。库存按补货周期、安全库存、到货时间推算三个情景。强季节性须写年度运营日历及进入/退出信号、预算、库存目标和失败预案。突降分别讨论市场、流量、转化、库存、利润及数据异常，明确恢复条件。
 ${planInstructions}
+仅由当前 ChatGPT 分析和复盘，不调用其他模型。逐条复核 operating_context.pendingReviews 的任务反馈与目标验收，按对应 item、revision 查阅 tasks、plans、log 和 reviewLog，用本轮同口径实测数据对照执行时间、前值、后值、同期干扰及原验收标准。追加「附表·执行复盘」，每行五列，不加表头：item｜revision｜有效/部分有效/无效/停止/待验证（选一）｜前后周期、结果与证据#编号｜下一步、复核日与回退条件。仅用本报告证据，未到观察期或无证据写待验证。没有反馈不编造，不追加空复盘。把结论用于调整下一轮目标和任务，未验证的动作不可重复执行。
 tasks 给出具体对象、优先级、截止日期、依据、验收与停止/回退标准。将证据不足的决策标为条件性，禁止宣称数据完整或已执行实际操作。报告可部分归档，回填成功仅代表保存，不代表经营诊断质量已人工验收。保存后用相同 request_id 回读核对章节、月份、证据及报告版本。`;
 export function expectedMonths(end){
  const d=new Date(end+'T00:00:00Z');
@@ -45,7 +46,7 @@ export function diagnosisQuality(report,end,evidence=[]){
  const hasOwn=sources.includes('lingxing')||sources.includes('amazon')||sources.includes('sp_api')||evidence.some(r=>r.dataset==='amazon_order_metrics');
  const datasets=new Set(evidence.map(r=>r.dataset));
  const hasMarket=sources.includes('sif');
- const hasFees=datasets.has('fees')||datasets.has('amazon_fee_estimate'),hasAds=datasets.has('ad_campaigns')||datasets.has('amazon_sp_advertised_product'),hasOwnSales=datasets.has('daily_sales')||datasets.has('conversion')||datasets.has('amazon_order_metrics');
+ const hasFees=datasets.has('fees')||datasets.has('amazon_fee_estimate'),hasAds=datasets.has('ad_campaigns')||datasets.has('amazon_sp_advertised_product'),hasOwnSales=datasets.has('msku_periods')||datasets.has('daily_sales')||datasets.has('conversion')||datasets.has('amazon_order_metrics');
  const reasons=[];
  if(counts.partial||counts.missing)reasons.push('存在部分或缺失的分析维度');
  if(missingMonths)reasons.push('月度销量缺失 '+missingMonths+'/12');

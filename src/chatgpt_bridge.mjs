@@ -1,3 +1,4 @@
+import {checkReviews} from './stage_plan.mjs'
 import {diagnosisInstructions,diagnosisQuality,expectedMonths} from "./diagnosis_contract.mjs";
 import {context,extras} from "./workbench.mjs";
 import {icMcpOpen,icConnectionCreds} from "./integration_core.mjs";
@@ -347,6 +348,8 @@ export async function handleChatgptBridge(request,env,ctx,deps){
   }
   const validation=diagnosisQuality(report,b.end,ownRows);
   if(validation.errors.length)return reply({ok:false,error:"V1.0 报告结构未通过校验，请按原证据修正后重试",details:validation.errors,expected_months:expectedMonths(b.end),template:diagnosisInstructions},422);
+  try{checkReviews(report,await context(db,OWNER,a,scope.sku,true),ownRows.map(x=>x.id))}
+  catch(err){return reply({ok:false,error:err.message},422)}
   report.quality=validation.quality;
   if(!same(a,await deps.selectedAdmission(db,OWNER,scope)))return reply({ok:false,error:"授权变化"},403);
   const id=crypto.randomUUID(),reportJson=JSON.stringify(report),evidenceJson=JSON.stringify(b.evidence_ids);

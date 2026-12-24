@@ -28,3 +28,25 @@ export function planBody(report){
 export const planKey=(id,i)=>'stage-'+id+'-'+i
 export const planPath=(product,report)=>'/workspace?'+new URLSearchParams({tab:10,product,version:report})
 
+
+export const reviewTitle='附表·执行复盘'
+export function reviews(body){
+ if(!body)return []
+ return body.trim().split(/\r?\n/).map(line=>{
+  const [item,v,decision,proof,next,...extra]=line.split('｜').map(x=>x.trim())
+  if(!item||!(/^[1-9]\d*$/.test(v))||!['有效','无效','待验证','停止','部分有效'].includes(decision)||!proof||!next||extra.length)throw Error('执行复盘须按五列填写')
+  return {item,revision:Number(v),decision,proof,next}
+ })
+}
+export function checkReviews(report,c,ids){
+ const seen=new Set()
+ const inputs=[...c.tasks,...c.plans.flatMap(p=>p.targets)]
+ for(const row of reviews(report.sections.find(s=>s.title===reviewTitle)?.body)){
+  const src=inputs.find(t=>t.item===row.item)
+  if(!src?.note||src.revision!==row.revision||seen.has(row.item))throw Error('反馈不存在、重复或已更新，请重新核对 operating_context')
+  const refs=[...row.proof.matchAll(/#(\d+)/g)].map(m=>Number(m[1]))
+  if(refs.some(id=>!ids.includes(id))||(!refs.length&&row.decision!=='待验证'))throw Error('复盘须引用本报告证据 #编号，缺证据仅允许待验证')
+  seen.add(row.item)
+ }
+ for(const t of c.pendingReviews||[])if(!seen.has(t.item))throw Error('尚有反馈需复盘，请核对 pendingReviews')
+}

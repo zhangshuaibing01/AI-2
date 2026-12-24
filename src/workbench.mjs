@@ -1,4 +1,4 @@
-import {parsePlan,planKey} from './stage_plan.mjs'
+import {parsePlan,planKey,reviews} from './stage_plan.mjs'
 import {goalsPage} from './goals.mjs'
 import {theme,symbol} from "./design.mjs"
 import {archivePage} from './archive.mjs'
@@ -26,20 +26,23 @@ export function extras(b){
  }
  return out
 }
-export async function context(db,owner,a,sku){
+export async function context(db,owner,a,sku,feedbackOnly=false){
  const args=[owner,a.customer_id,a.store_id,a.connection_name,a.marketplace_id,a.parent_asin||a.asin,a.parent_asin?'':sku]
  const base='owner_id=? AND customer_id=? AND store_id=? AND connection_name=? AND marketplace_id=? AND '
  const [c,k,j,r]=await Promise.all([
- rows(db,"SELECT DISTINCT asin FROM market_competitors WHERE "+base+"self_asin=? AND self_sku=? AND monitor_status='active' AND source='manual' ORDER BY asin",...args),
- rows(db,"SELECT DISTINCT keyword FROM kw_keywords WHERE "+base+"asin=? AND sku=? AND archived=0 AND source='manual' ORDER BY keyword",...args),
+ feedbackOnly?[]:rows(db,"SELECT DISTINCT asin FROM market_competitors WHERE "+base+"self_asin=? AND self_sku=? AND monitor_status='active' AND source='manual' ORDER BY asin",...args),
+ feedbackOnly?[]:rows(db,"SELECT DISTINCT keyword FROM kw_keywords WHERE "+base+"asin=? AND sku=? AND archived=0 AND source='manual' ORDER BY keyword",...args),
  rows(db,"SELECT * FROM ops_journal WHERE "+where+" ORDER BY id DESC",...key(owner,a,sku)),
- rows(db,"SELECT id,created_at,json_extract(report_json,'$.tasks') tasks,json_extract(report_json,'$.stage') stage,period_start,period_end,(SELECT json_extract(j.value,'$.body') FROM json_each(report_json,'$.sections') j WHERE json_extract(j.value,'$.title')='附表·阶段运营目标' LIMIT 1) plan FROM chatgpt_analysis_reports WHERE "+where+" AND json_array_length(report_json,'$.tasks')>0 ORDER BY created_at DESC,id DESC",...key(owner,a,sku))])
+ rows(db,"SELECT id,created_at,json_extract(report_json,'$.tasks') tasks,json_extract(report_json,'$.stage') stage,period_start,period_end,(SELECT json_extract(j.value,'$.body') FROM json_each(report_json,'$.sections') j WHERE json_extract(j.value,'$.title')='附表·阶段运营目标' LIMIT 1) plan,(SELECT json_extract(j.value,'$.body') FROM json_each(report_json,'$.sections') j WHERE json_extract(j.value,'$.title')='附表·执行复盘' LIMIT 1) review FROM chatgpt_analysis_reports WHERE "+where+" AND json_array_length(report_json,'$.tasks')>0 ORDER BY created_at DESC,id DESC",...key(owner,a,sku))])
  const log=j.map(x=>({item:x.item,revision:x.revision,at:x.created_at,...JSON.parse(x.payload)}))
  const latestByItem=new Map()
  for(const x of log)if(!latestByItem.has(x.item))latestByItem.set(x.item,x)
  const latest=item=>latestByItem.get(item)
  const goals=[...latestByItem.values()].filter(x=>x.kind==='goal')
- const plans=[]
+ const plans=[],reviewLog=[]
+ for(const x of r){
+  try{for(const row of reviews(x.review))reviewLog.push({...row,report:x.id,at:x.created_at})}catch{/* unstructured legacy appendix */}
+ }
  const tasks=r.flatMap(x=>{
   const list=JSON.parse(x.tasks)
   const targets=parsePlan(x.plan||latest('plan-'+x.id)?.body,list)
@@ -53,7 +56,14 @@ export async function context(db,owner,a,sku){
   return list.map((t,i)=>({item:x.id+'-'+i,report:x.id,at:x.created_at,...t,...(assigned.has(i)?{stageGoal:assigned.get(i)}:{})}))
  })
  for(const x of log)if(x.manual&&!tasks.some(t=>t.item===x.item))tasks.push({item:x.item,title:x.title,due:x.due,priority:x.priority,criteria:x.criteria,reason:x.reason,report:x.report})
- return {plans,goals,competitors:c.map(x=>x.asin),keywords:k.map(x=>x.keyword),brief:latest('brief')||{},tasks:tasks.map(t=>({phase:phases[0],revision:0,...t,...latest(t.item)})),log}
+ const feedback=tasks.map(t=>({phase:phases[0],revision:0,...t,...latest(t.item)}))
+ const pendingReviews=[]
+ for(const t of [...feedback,...plans.flatMap(p=>p.targets)]){
+  if(!t.revision||!t.note)continue
+  t.review=reviewLog.find(r=>r.item===t.item&&r.revision===t.revision)
+  if(!t.review||t.review.decision==='待验证')pendingReviews.push({item:t.item,revision:t.revision,title:t.title})
+ }
+ return {plans,goals,reviewLog,pendingReviews:pendingReviews.sort((a,b)=>(reviewLog.find(r=>r.item===a.item&&r.revision===a.revision)?.at||0)-(reviewLog.find(r=>r.item===b.item&&r.revision===b.revision)?.at||0)).slice(0,10),competitors:c.map(x=>x.asin),keywords:k.map(x=>x.keyword),brief:latest('brief')||{},tasks:feedback,log}
 }
 const tabs=['运营首页','产品档案','运营信息输入','经营分析','综合诊断','任务与记录','插件对接','商品准入','商品档案','商品经营分析','运营目标与任务']
 const css=`${theme}
