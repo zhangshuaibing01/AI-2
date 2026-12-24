@@ -57,3 +57,11 @@ test('MSKU windows are bounded calendar months or exact periods',()=>{
  assert.equal(skuWindows({...w,end:'2024-03-30'}).length,0)
  assert.deepEqual(skuWindows({...window,targets:['msku_compare']})[1],{start:'2025-12-30',end:'2025-12-31'})
 })
+
+test('daily SKU windows are bounded and inclusive across month boundaries',()=>{
+ const input={start:'2024-02-27',end:'2024-03-01',targets:['msku_days']}
+ const days=skuWindows(input)
+ assert.deepEqual(days.map(d=>d.start),['2024-02-27','2024-02-28','2024-02-29','2024-03-01'])
+ assert.ok(days.every(d=>d.start===d.end))
+ assert.deepEqual(skuWindows({...input,end:'2024-03-02'}),[])
+})

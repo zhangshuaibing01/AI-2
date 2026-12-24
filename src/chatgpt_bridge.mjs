@@ -165,6 +165,14 @@ export function skuWindows({start,end,targets}){
   const n=Date.parse(end)-Date.parse(start)+86400000;
   return [{start,end},{start:iso(Date.parse(start)-n),end:iso(Date.parse(start)-86400000)}];
  }
+ if(targets[0]==="msku_days"){
+  const n=(Date.parse(end)-Date.parse(start))/86400000+1;
+  if(n>4)return [];
+  return Array.from({length:n},(_,i)=>{
+   const day=iso(Date.parse(start)+i*86400000);
+   return {start:day,end:day}
+  })
+ }
  if(targets[0]!=="msku_months"||!start.endsWith("-01"))return [];
  const out=[];
  for(let first=start;first<=end;){
@@ -281,7 +289,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
  if(b.action==="operating_context"){
   const conn=await get(db,"SELECT source_type,subtype FROM ic_connections WHERE owner_id=? AND id=?",OWNER,a.connection_id);
   const amazon=conn?.source_type==="amazon_api"&&conn.subtype==="sp_api";
-  return reply({ok:true,asin:a.asin,parent:a.parent_asin,sku:scope.sku,...await context(db,OWNER,a,scope.sku),primary_source:conn?.source_type||null,diagnosis_template:diagnosisInstructions+(conn?.source_type==="lingxing_mcp"?'\n领星 conversion 默认按店铺/ASIN，不能充当SKU；targets=["msku"]查单窗口，["msku_compare"]同时查等长前期，["msku_months"]按整月查1至3个月。仅按实际返回统计。SKU有订单而会话为零时转化未知。原始金额不等同已核实结算。':'')+(amazon?'\n亚马逊API商品：优先以本店SP-API daily_sales 获取SKU逐日订单、件数、销售额、客单价；同操作 targets:["monthly"] 请求最近12完整月的真实月度销量及销售额（可至730天）。用 profile 获取Listing及报价，profile 的 targets:["fees"] 获取SKU当前平台费估算，inventory获取FBA数量。销售统计使用美国太平洋时间和USD，不能把SKU销量当父体销量；对同店同父体已准入兄弟SKU分别读取后计算贡献；其Amazon销量证据可注明兄弟归属后关联到父体分析，禁止混为目标SKU销量或跨店引用。SIF仍用于竞品、搜索及流量分。conversion 请求亚马逊 SKU 级销售流量报表（会话、浏览量、购物车、件数转化），ad_campaigns 请求 SP 商品广告日明细。每次最多31天，报表异步生成时通过相同 request_id 调用 refresh_status，至少间隔30秒，禁止重复创建；近7日广告有归因回补。ad_campaigns 的 targets:["states","本SKU广告报表证据ID"] 读取广告活动和组的当前状态/预算。实际采购费用、搜索词、SB/SD若缺少，明确缺口；不能拿SIF流量分代替会话。':''),
+  return reply({ok:true,asin:a.asin,parent:a.parent_asin,sku:scope.sku,...await context(db,OWNER,a,scope.sku),primary_source:conn?.source_type||null,diagnosis_template:diagnosisInstructions+(conn?.source_type==="lingxing_mcp"?'\n领星 conversion 默认按店铺/ASIN，不能充当SKU；targets=["msku"]查单窗口，["msku_compare"]同时查等长前期，["msku_days"]按SKU逐日拆分1至4天，逐段核对日合计与窗口，不用ASIN替代；["msku_months"]按整月查1至3个月。仅按实际返回统计。SKU有订单而会话为零时转化未知。原始金额不等同已核实结算。':'')+(amazon?'\n亚马逊API商品：优先以本店SP-API daily_sales 获取SKU逐日订单、件数、销售额、客单价；同操作 targets:["monthly"] 请求最近12完整月的真实月度销量及销售额（可至730天）。用 profile 获取Listing及报价，profile 的 targets:["fees"] 获取SKU当前平台费估算，inventory获取FBA数量。销售统计使用美国太平洋时间和USD，不能把SKU销量当父体销量；对同店同父体已准入兄弟SKU分别读取后计算贡献；其Amazon销量证据可注明兄弟归属后关联到父体分析，禁止混为目标SKU销量或跨店引用。SIF仍用于竞品、搜索及流量分。conversion 请求亚马逊 SKU 级销售流量报表（会话、浏览量、购物车、件数转化），ad_campaigns 请求 SP 商品广告日明细。每次最多31天，报表异步生成时通过相同 request_id 调用 refresh_status，至少间隔30秒，禁止重复创建；近7日广告有归因回补。ad_campaigns 的 targets:["states","本SKU广告报表证据ID"] 读取广告活动和组的当前状态/预算。实际采购费用、搜索词、SB/SD若缺少，明确缺口；不能拿SIF流量分代替会话。':''),
   last_complete_business_day:deps.perfWindows?.()[0]?.end||null});
  }
  if(b.action==="sif_live")return liveSif(db,env,deps,a,scope,b);
