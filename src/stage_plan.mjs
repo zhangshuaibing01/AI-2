@@ -50,3 +50,14 @@ export function checkReviews(report,c,ids){
  }
  for(const t of c.pendingReviews||[])if(!seen.has(t.item))throw Error('尚有反馈需复盘，请核对 pendingReviews')
 }
+
+// Only expose the local request handle, never the provider's report identifier.
+export async function pendingReports(db,owner,a,sku){
+ const rows=await db.prepare(`SELECT request_id,operation,started_at,
+ json_extract(args_json,'$.start') AS start,json_extract(args_json,'$.end') AS end,
+ json_extract(result_json,'$.amazonPending.nextPoll') AS next_poll
+ FROM chatgpt_mcp_requests WHERE owner_id=? AND admission_id=? AND generation=?
+ AND json_extract(args_json,'$.sku')=? AND state='running'
+ AND json_extract(result_json,'$.amazonPending.id') IS NOT NULL ORDER BY started_at`).bind(owner,a.id,a.generation,sku).all()
+ return rows.results||[]
+}

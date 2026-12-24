@@ -112,3 +112,18 @@ test('ChatGPT reviews bind current scoped feedback and report evidence',()=>{
  verify('a｜2｜待验证｜缺后期数据｜下周复查')
  for(const bad of ['',ok.replace('2','1'),ok.replace('a','b'),ok.replace('3','4'),ok+'\n'+ok,ok.replace('#3','')])assert.throws(()=>verify(bad))
 })
+
+import {pendingReports} from '../src/stage_plan.mjs'
+test('resume Amazon reports only for the exact active SKU scope',async()=>{
+ const d=new DatabaseSync(':memory:')
+ d.exec(readFileSync('schema.sql','utf8').match(/CREATE TABLE chatgpt_mcp_requests[^;]+;/)[0])
+ const db={prepare:q=>({bind:(...args)=>({all:()=>({results:d.prepare(q).all(...args)})})})}
+ d.prepare("INSERT INTO chatgpt_mcp_requests(owner_id,request_id,admission_id,generation,operation,args_json,state,result_json) VALUES(1,'test','a',1,'conversion',?,'running',?)").run(JSON.stringify({sku:'s'}),JSON.stringify({amazonPending:{id:'private',nextPoll:10}}))
+ const read=(sku,generation=1)=>pendingReports(db,1,{id:'a',generation},sku)
+ assert.equal((await read('s'))[0].request_id,'test')
+ assert.ok(!JSON.stringify(await read('s')).includes('private'))
+ assert.equal((await read('s',2)).length,0)
+ assert.equal((await read('z')).length,0)
+ d.exec("UPDATE chatgpt_mcp_requests SET state='complete'")
+ assert.equal((await read('s')).length,0)
+})
