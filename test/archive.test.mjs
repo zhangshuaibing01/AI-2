@@ -54,7 +54,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.doesNotMatch(page,/<section id="(?:competitors|keywords)"/)
  for(const i of [1,2,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
  const nav=page.match(/<aside>[\s\S]*?<\/aside>/)[0]
- assert.equal((nav.match(/<a /g)||[]).length,24)
+ assert.equal((nav.match(/<a /g)||[]).length,25)
  assert.match(nav,/tab=25">年度目标计划<\/a>.*?>运营目标与任务<\/a>/)
  assert.match(nav,/>AI-2流程<\/a>.*?>插件对接<\/a>/)
  assert.match(nav,/>运营日历<\/a>.*?tab=20">巡检<\/a>/)
@@ -63,10 +63,10 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.equal((nav.match(/aria-current="page"/g)||[]).length,1)
  assert.match(page,/产品经营分析/)
  assert.match(nav,/<details class="analysis-menu"><summary>产品经营分析<\/summary>/)
- for(const tab of [9,27,12,28,29]){
+ for(const tab of [9,27,12,28,29,30]){
   const screen=(await run('a',null,'',tab)).body
   const menu=screen.match(/<nav aria-label="产品经营分析".*?<\/nav>/)[0]
-  assert.match(menu,/分析总览.*父子体运营规则.*市场与趋势.*市场竞争.*产品差异化/)
+  assert.match(menu,/分析总览.*父子体运营规则.*市场与趋势.*市场竞争.*产品差异化.*销量表现/)
   assert.ok(menu.includes('aria-current="page" href="/workspace?tab='+tab+'&amp;product='))
   assert.match(screen,/<aside>.*<details class="analysis-menu" open>.*<\/details>.*<\/aside>/)
   assert.doesNotMatch(screen.split("<main>")[1],/analysis-menu|analysis-nav/)
@@ -198,6 +198,9 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.match((await p04('&item=a&find=unmatched')).body,/没有匹配的已准入商品/)
  assert.doesNotMatch(pending,/历史分析独有内容|其他店铺的秘密报告/)
  report.run('r-current','request-current','a',1,'s1','B000000002','sku-a',JSON.stringify({stage:'测试成长期',state:'本期真实经营结论 <script>alert(1)</script>',next:'测试策略',gaps:'测试证据缺口',monthly:[{month:'2025-01',sales:33},{month:'2025-02',sales:0},{month:'2025-03',sales:null}],sections:[{title:'08 销量及异常归因',body:'销量分析测试结论\n\n| 日期 | 件数 |\n| --- | --- |\n| 2025-02-01 | 33 |'},{title:'13 利润及投入回收',body:'利润测试结果'},{title:'逐日异常表',body:'自定义补充分析'}]}))
+ const sales=(await run("a",null,"&version=r-current",30)).body
+ assert.match(sales,/<h1>销量表现<\/h1>.*2025-02 0 件.*2025-03 未提供.*销量分析测试结论/s)
+ assert.doesNotMatch(sales,/利润测试结果|自定义补充分析/)
  const overview=(await p04('&item=a&sku=sku-a')).body
  assert.match(overview,/本期真实经营结论/)
  assert.equal((overview.match(/<th scope="row">/g)||[]).length,17)
@@ -253,6 +256,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  const ids=[metrics(sample,140),metrics({...sample,sku:'other'},9991),metrics({...sample,generation:2},9992),metrics({...sample,store_id:'s2'},9993)]
  metrics(sample,9994)
  d.prepare("UPDATE chatgpt_analysis_reports SET evidence_json=? WHERE id='r-current'").run(JSON.stringify(ids))
+ assert.match((await run("a",null,"&version=r-current",30)).body,/近 7 天 · 领星.*日均 0 件 · 持平/s)
  const traffic=(await run('a',null,'&version=r-current',22)).body
  assert.match(traffic,/测试流量结构结论/)
  assert.match(traffic,/fixture-source/)
@@ -592,4 +596,17 @@ test('difference page prefers the scoped question and does not substitute price'
  const combined={title:'价格与产品差异',body:'combined'}
  assert.equal(differenceAnswer([combined]),'combined')
  assert.equal(differenceAnswer([combined,{title:answerTitle,body:'06｜产品差异化｜kit｜verified'}]),'kit｜verified')
+})
+
+test('sales compare only complete SKU windows and preserve zero baselines',async()=>{
+ const {salesComparisons}=await import('../src/sales.mjs')
+ const a={id:'a',generation:1,sku:'A',asin:'test',store_id:'shop',connection_id:'c',customer_id:'u'}
+ const date=i=>new Date(Date.UTC(2025,0,i)).toISOString().slice(0,10)
+ const record=(sku,skip)=>({scope_json:JSON.stringify({...a,sku,admission_id:a.id}),
+  dataset:'amazon_order_metrics',period_start:date(1),period_end:date(60),
+  payload_json:JSON.stringify({sku,asin:a.asin,granularity:'Day',
+   rows:Array.from({length:60},(_,i)=>({start:date(i+1),endExclusive:date(i+2),units:i<30?0:2})).filter((_,i)=>i!==skip)})})
+ const results=skip=>salesComparisons([record('B'),record('A',skip)],a,date(60))
+ assert.deepEqual(results().map(x=>[x.now,x.prior]),[[14,14],[60,0]])
+ assert.deepEqual(results(56).map(x=>[x.now,x.prior]),[[null,14],[null,0]])
 })
