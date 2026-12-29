@@ -1,3 +1,4 @@
+import {searchSeries} from './search_totals.mjs'
 import {filterApplicable} from './keyword_scope.mjs'
 import {loadParentKeywords} from './p05_parent_keywords.mjs'
 import {familyTable,familyMembers,roleTitle} from './family_roles.mjs'
@@ -151,63 +152,38 @@ const concise=v=>typeof v==='string'&&v.length>350?prose(v.slice(0,320)+'…')+'
 const preview=s=>{const line=String(s??'').split('\n').map(x=>x.trim().replace(/^#+\s*|^[-*•]\s+/g,'')).find(x=>x&&!x.startsWith('|'));return line?(line.length>115?line.slice(0,115)+'…':line):'点击查看分析详情'}
 async function searchTrend(db,owner,a,report,nonce){
  const scope={connectionName:a.connection_name,customerId:a.customer_id,storeId:a.store_id,marketplaceId:a.marketplace_id,asin:a.parent_asin||a.asin,sku:a.parent_asin?'':a.sku}
- const words=await filterApplicable(db,owner,a,await loadParentKeywords(db,owner,scope))
- const series=new Map()
- for(const w of words){
-  const points=icParse(w.history_json,[])
-  const week=Array.isArray(points)?points.filter(p=>/^\d{4}-\d\d-\d\d$/.test(p?.date)&&new Date(p.date).getUTCDay()===0&&Number.isSafeInteger(p.volume)&&p.volume>=0).map(p=>[p.date,p.volume]):[]
-  series.set(w.keyword.trim().toLowerCase(),{name:w.keyword,week,day:[],month:[]})
- }
- for(const s of Array.isArray(report.sections)?report.sections:[]){
-  if(typeof s?.body!=='string'||!s.body.includes('搜索量'))continue
-  const [header,...rows]=s.body.trim().split('\n').map(l=>tableCells(l.replaceAll('｜','|')))
-  const k=header.indexOf('关键词'),v=header.findIndex(h=>/^(日|月|每日|每月)?搜索量$/.test(h))
-  const d=header.findIndex(h=>/^(日期|月份|年月)$/.test(h))
-  if(Math.min(k,v,d)<0||/周搜索|周度|周趋势|广告/.test(s.title))continue
-  for(const row of rows){
-   const item=series.get(row[k]?.toLowerCase()),date=row[d],n=row[v]?.replaceAll(',','')
-   if(!item||!/^\d+$/.test(n)||!Number.isSafeInteger(+n))continue
-   if(/^\d{4}-(0[1-9]|1[012])$/.test(date))item.month.push([date,+n])
-   else if(/^\d{4}-\d\d-\d\d$/.test(date)&&Number.isFinite(Date.parse(date))&&new Date(date).toISOString().startsWith(date)&&!header[v].includes('月'))item.day.push([date,+n])
-  }
- }
- const data=[...series.values()].sort((a,b)=>Number(!!b.week.length)-Number(!!a.week.length))
+ const words=await loadParentKeywords(db,owner,scope)
+ const applicable=await filterApplicable(db,owner,a,words)
+ const data=searchSeries(words,report.sections,new Set(applicable.map(w=>w.id)))
  return `<style>
  #search-line .controls{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
- #search-line select{width:min(320px,100%);min-width:0;height:40px}
+ #search-line select{width:min(320px,100%);min-width:0;height:44px}
  #search-line button{background:#f2f5fa;color:#54647a;border:0;padding:8px 17px;cursor:pointer}
  #search-line button[aria-pressed=true]{background:#4769e0;color:white}
+ #search-line output{display:block;font-size:16px;font-weight:600;color:#164457;font-variant-numeric:tabular-nums;margin:6px 0}
  #search-line canvas{display:block;width:100%;height:208px;touch-action:pan-y}
- </style><div id="search-line"><div class="controls"><select aria-label="搜索关键词">${data.map(w=>'<option>'+e(w.name)+'</option>').join('')||'<option>暂无适用关键词</option>'}</select><div><button type="button">日</button> <button type="button">周</button> <button type="button">月</button></div></div>
+ </style><div id="search-line"><div class="controls"><select aria-label="搜索关键词">${data.map(w=>'<option>'+e(w.name)+'</option>').join('')||'<option>暂无关键词</option>'}</select><div><button type="button">日</button> <button type="button">周</button> <button type="button">月</button></div></div>
  <p class="ba-quiet" id="search-source"></p><output aria-live="polite"></output><canvas tabindex="0" aria-label="搜索量折线图，左右方向键查看数据"></canvas></div>
  <script nonce="${nonce}">(${drawSearch.toString()})(${JSON.stringify(data).replaceAll('<','\\u003c')})</script>`
 }
 function drawSearch(data){
  const root=document.getElementById('search-line'),canvas=root.querySelector('canvas'),ctx=canvas.getContext('2d'),select=root.querySelector('select'),buttons=[...root.querySelectorAll('button')]
- let mode=1,points=[],active=0
+ let mode=1,points=[],active=0,total=0
  function update(){
   buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===mode)))
   const item=data[select.selectedIndex]||{day:[],week:[],month:[]}
   let values=[item.day,item.week,item.month][mode],source=mode===1?'SIF · 关键词库最新周搜索量（周起始日）':'所选报告 · '+(mode?'月':'日')+'搜索量'
-  if(mode===2&&!values.length){
-   source='SIF · 按周起始日归月合计，仅展示周数据齐全的月份'
-   const weeks=new Map(item.week)
-   for(const m of new Set(item.week.map(([d])=>d.slice(0,7)))){
-    let total=0
-    for(let t=new Date(m+'-01');t.toISOString().startsWith(m);t.setUTCDate(t.getUTCDate()+1)){
-     if(t.getUTCDay()===0)total+=weeks.get(t.toISOString().slice(0,10))
-    }
-    if(Number.isFinite(total))values=values.concat([[m,total]])
-   }
-  }
-  root.querySelector('#search-source').textContent=source
-  const map=new Map(values),last=[...map.keys()].sort().pop()
+  total=item.count||0
+  if(mode===2&&item.derived)source='SIF · 按周起始日归月，仅合计周数据齐全的词'
+  const partial=total&&values.some(p=>p[2]<total)
+  root.querySelector('#search-source').textContent=(total?'全部录入词 · ':'')+source+(partial?' · 橙色虚线为部分合计，缺词未计入':'')
+  const map=new Map(values.map(([d,v,n])=>[d,[v,n]])),last=[...map.keys()].sort().pop()
   points=[]
   if(last){
    const date=new Date(last)
    for(let i=0;i<[30,52,12][mode];i++){
     const key=date.toISOString().slice(0,mode===2?7:10)
-    points.unshift([key,map.get(key)])
+    points.unshift([key,...(map.get(key)||[null,0])])
     if(mode===2)date.setUTCMonth(date.getUTCMonth()-1)
     else date.setUTCDate(date.getUTCDate()-(mode?7:1))
    }
@@ -226,10 +202,22 @@ function drawSearch(data){
   const x=i=>points.length===1?w/2:6+i*(w-12)/(points.length-1),y=v=>hi===lo?90:163-148*(v-lo)/(hi-lo)
   ctx.fillStyle='#e9edf4'
   for(const h of [32,88,144])ctx.fillRect(0,h,w,1)
-  ctx.strokeStyle='#6383f8';ctx.lineWidth=2.5;ctx.lineJoin='round';ctx.beginPath()
-  points.forEach(([,v],i)=>{if(v!=null){if(points[i-1]?.[1]==null)ctx.moveTo(x(i),y(v));else ctx.lineTo(x(i),y(v))}})
-  ctx.stroke()
-  points.forEach(([,v],i)=>{if(v!=null&&(active===i||points[i-1]?.[1]==null&&points[i+1]?.[1]==null)){ctx.fillStyle='#5276f1';ctx.beginPath();ctx.arc(x(i),y(v),4,0,Math.PI*2);ctx.fill()}})
+  const partial=i=>total&&points[i][2]<total
+  const color=i=>partial(i)?'#b56312':'#4769e0'
+  ctx.lineWidth=2.5
+  points.forEach(([,v],i)=>{
+   if(v==null||points[i-1]?.[1]==null)return
+   const incomplete=partial(i)||partial(i-1)
+   ctx.strokeStyle=incomplete?'#b56312':color(i)
+   ctx.setLineDash(incomplete?[5,4]:[])
+   ctx.beginPath();ctx.moveTo(x(i-1),y(points[i-1][1]));ctx.lineTo(x(i),y(v));ctx.stroke()
+  })
+  points.forEach(([,v],i)=>{
+   if(v==null)return
+   if(active===i||partial(i)||points.length<=12||points[i-1]?.[1]==null&&points[i+1]?.[1]==null){
+    ctx.fillStyle=color(i);ctx.beginPath();ctx.arc(x(i),y(v),active===i?4:2.5,0,Math.PI*2);ctx.fill()
+   }
+  })
   ctx.fillStyle='#64748b';ctx.font='12px sans-serif'
   const count=Math.min(points.length,Math.max(2,Math.floor(w/100)))
   for(let j=0;j<count;j++){
@@ -237,8 +225,8 @@ function drawSearch(data){
    ctx.textAlign=count===1?'center':j===0?'left':j===count-1?'right':'center'
    ctx.fillText(points[i][0],x(i),196)
   }
-  const [date,v]=points[active]
-  root.querySelector('output').textContent=date+'　'+(v==null?'数据缺失':v.toLocaleString('zh-CN')+' 次')
+  const [date,v,n]=points[active]
+  root.querySelector('output').textContent=date+'　'+(v==null?'数据缺失':(total?(n<total?'部分合计 ':'合计 '):'')+v.toLocaleString('zh-CN')+' 次')+(total?'　覆盖 '+n+'/'+total+' 个词':'')
  }
  buttons.forEach((b,i)=>b.onclick=()=>{mode=i;update()})
  select.onchange=update
