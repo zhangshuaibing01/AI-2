@@ -20,6 +20,7 @@ const fmt=x=>Number(x).toLocaleString('zh-CN')
 const id=p=>JSON.stringify([p.id,p.generation,p.sku])
 // Independent top-level routes share one immutable, SKU-scoped report.
 export const reportPages={
+ 32:{title:'流量结构',ids:[9]},
  34:{title:'关键词表现',ids:[]},
  29:{title:'产品差异化',ids:[6]},
  30:{title:'销量表现',ids:[8]},
@@ -417,11 +418,12 @@ export async function businessAnalysis({request,url,db,owner,reply,master,scopeS
  if(!raw&&tab===9)return show(context+'<p class="ba-quiet">等待分析结果 · 点击问题查看各项说明</p>'+table())
  if(!raw&&tab===30)return show(context+'<section class="ba-no-report"><h2>暂无销量表现报告</h2><p>发起经营分析后，可查看当前 SKU 的销量对比、月度趋势和异常原因。</p></section>')
  if(!raw&&tab===31)return show(context+'<section class="ba-no-report"><h2>暂无转化能力报告</h2><p>发起经营分析后，可在这里查看会话、订单和销量，以及转化率与前期的差距。</p></section>')
+ if(!raw&&tab===32)return show(context+'<section class="ba-no-report"><h2>暂无流量结构数据</h2><p>发起经营分析并获取 SIF 流量数据后，可查看渠道占比和趋势。</p></section>')
  if(!raw&&tab===22)return show(context+'<section class="ba-no-report"><h2>暂无流量分析报告</h2><p>发起经营分析后，可在这里查看会话变化、自然与广告流量构成及逐日趋势。</p></section>')
  if(!raw&&(tab===14||tab===21))return show(context+'<section class="ba-no-report"><h2>暂无'+page.title+'报告</h2><p>'+(tab===14?'可先在关键词库维护该商品的关键词，再发起分析。':'发起经营分析后，可查看当前 SKU 的投放建议，并按活动、广告组或搜索词查找报告明细。')+'</p></section>')
  if(!raw)return show(context+'<section class="pending-report" data-block="W02"><div><h2>等待分析结果</h2><p>当前 SKU 暂无报告。完成一次 ChatGPT 分析后，各页面会显示同一份报告。</p></div><div class="outline">'+groups.map(([title,items])=>'<div><h3>'+e(title)+'</h3><p>'+items.map(x=>e(x[1])).join('<br>')+'</p></div>').join('')+'</div></section>')
  const map=new Map(dimensions.map(d=>[d[0],[]])),other=[]
- for(const s of Array.isArray(report.sections)?report.sections:[]){if(!s||typeof s.title!=='string'||typeof s.body!=='string'||!s.body.trim())continue;if(s.title===planTitle||s.title===roleTitle||(!full&&s.title===answerTitle))continue;const k=s.title.startsWith('附表')?null:findDimension(s.title);if(k)map.get(k).push(s);else if(full||appendixTab(s.title)===tab)other.push(s)}
+ for(const s of Array.isArray(report.sections)?report.sections:[]){if(!s||typeof s.title!=='string'||typeof s.body!=='string'||!s.body.trim())continue;if(s.title===planTitle||s.title===roleTitle||(!full&&s.title===answerTitle))continue;const k=s.title.startsWith('附表')?null:findDimension(s.title);if(k)map.get(k).push(s);else if(full||appendixTab(s.title)===(tab===32?22:tab))other.push(s)}
  const covered=[...map.values()].filter(x=>x.length).length
  const quality=report.quality,qualityTitle=quality?.state==='partial'?'部分分析 · 待补齐':quality?.state==='review'?'结构核验通过 · 待复核':'历史报告 · 未按现行规范验收'
  const qualityBlock='<div class="ba-summary-card ba-gaps"><h3>'+e(qualityTitle)+'</h3><p>'+e(quality?quality.counts.complete+' 项标记完整 · '+quality.counts.partial+' 项部分 · '+quality.counts.missing+' 项缺失。'+(quality.reasons||[]).join('；')+'。业务结论仍待复核。':'旧报告保留原始内容，章节名称和数据完整性未通过现行 V1.0 验收。可重新发起分析生成新版本。')+'</p></div>'
@@ -473,7 +475,7 @@ export async function businessAnalysis({request,url,db,owner,reply,master,scopeS
  if(full)return show(context+qualityBlock+summary+objective+trend+dimensionsBlock+otherBlock+taskBlock+proof)
  const sibling=tab===14?21:14
  const links='<div class="row">'+(focused?'<a class="ba-link" href="'+urlFor(sibling)+'">'+reportPages[sibling].title+' →</a>':'')+'<a class="ba-link" href="'+urlFor(9)+'&amp;view=full">完整报告</a><a class="ba-link" href="'+urlFor(10)+'">运营目标与任务 →</a></div>'
- if(tab===22||tab===31){
+ if(tab===22||tab===31||tab===32){
   const panel=await trafficPanel({db,owner,a,evidenceIds,q,selected,tab,e,stamp,urlFor})
   return show(context+panel+dimensionsBlock+otherBlock+links)
  }

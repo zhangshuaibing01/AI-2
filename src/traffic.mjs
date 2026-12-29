@@ -172,6 +172,14 @@ export async function trafficPanel({db,owner,a,evidenceIds,q,selected,tab,e,stam
   <select name="${name}" aria-label="${title}统计区间">${rows.map(x=>'<option value="'+key(x)+'" '+(current===x?'selected':'')+'>'+e(x.label+(x.start?' · '+x.days+' 天 · '+x.start+' 至 '+x.end:'')+' · #'+x.id)+'</option>').join('')}</select><button>切换</button></form>`
  }
  if(tab===31)return style+'<section class="traffic" id="tf-sessions"><div class="ba-head"><h2>会话与成交</h2>'+choose(visits,'sessions',visit,null,null,'转化')+'</div>'+conversionBlock(visit,visits,e)+'<div class="row">'+[[30,'销量表现'],[22,'流量分析'],[16,'查看证据']].map(([n,title])=>'<a class="ba-link" href="'+urlFor(n)+'">'+title+' →</a>').join('')+'</div></section>'
+ if(tab===32){
+  const channels=source?sourceBlock(source,e,stamp):'<p>当前报告未关联可核实的 SIF 流量分。请在分析总览发起分析，补充当前 ASIN 的流量来源数据。</p>'
+  return style+`<section class="traffic" id="tf-sif"><div class="ba-head"><h2>渠道占比与趋势</h2>${choose(sources,'sif',source,'sessions',null,'流量分')}</div>
+  ${channels}</section>
+  <div class="row"><a class="ba-link" href="${urlFor(22)+(source?'&amp;sif='+key(source):'')}">查看实际会话与成交 →</a>
+  <a class="ba-link" href="${urlFor(21)}">广告表现 →</a><a class="ba-link" href="${urlFor(16)}">查看证据 →</a>
+  <a class="ba-link" href="${urlFor(9)}">分析总览 →</a></div>`
+ }
  return style+`<section class="traffic" id="tf-sessions"><div class="ba-head"><h2>访问与成交</h2>${choose(visits,'sessions',visit,'sif',source,'会话')}</div>
  ${visit?visitBlock(visit,visits):'<p>本报告未关联可核实的会话数。可从产品经营分析发起新分析，补充亚马逊或领星的会话数据。</p>'}</section>
  <section class="traffic" id="tf-sif"><div class="ba-head"><h2>流量来源与趋势</h2>${choose(sources,'sif',source,'sessions',visit,'流量分')}</div>

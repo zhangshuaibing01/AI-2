@@ -53,3 +53,16 @@ test('conversion pairs adjacent periods and only matches complete same-SKU Amazo
  assert.match(await panel(rows,'',31),/缺少同周期订单数/)
  assert.match(await panel([...rows,record(9,'amazon_order_metrics',metric)],'',31),/订单转化率<\/span><b>10%/)
 })
+
+test('traffic structure keeps report and source selection separate from actual sessions',async()=>{
+ const row={asin:a.asin,period:'近7天',mode:'relative',total:12,overview:[{name:'自然流量',ratio:0.75,score:9}]}
+ const rows=[record(1,'conversion',{sessions:40}),record(2,'period_traffic',row),record(3,'period_traffic',{...row,period:'近30天'})]
+ const html=await panel(rows,'sif=3-sif',32)
+ assert.match(html,/渠道占比与趋势/)
+ assert.match(html,/75%/)
+ assert.match(html,/name="tab" value="32"/)
+ assert.match(html,/name="version" value="report"/)
+ assert.match(html,/value="3-sif" selected/)
+ assert.doesNotMatch(html,/id="tf-sessions"/)
+ assert.match(await panel(rows.slice(0,1),'',32),/未关联可核实的 SIF/)
+})
