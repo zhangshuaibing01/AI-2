@@ -204,7 +204,7 @@ try {
     filter.dispatchEvent(new frame.contentWindow.Event('input'))
     if(d.querySelectorAll('.report-tables tr:not([hidden]) td').length!==2)errors.push(w+' filter failed '+tab)
    }
-   if(d.querySelectorAll('aside a').length!==26||d.querySelector('aside [aria-current=page]')?.textContent!==(tab==='9'?'分析总览':d.querySelector('h1')?.textContent))errors.push(w+' wrong navigation '+tab)
+   if(d.querySelectorAll('aside a').length!==27||d.querySelector('aside [aria-current=page]')?.textContent!==(tab==='9'?'分析总览':d.querySelector('h1')?.textContent))errors.push(w+' wrong navigation '+tab)
    const menu=d.querySelector('aside details.analysis-menu'),inside=['9','27','12','28','29','30','31','21'].includes(tab)
    if(!menu||menu.open!==inside||d.querySelector('main .analysis-menu,main .analysis-nav')||menu.querySelectorAll('a').length!==8||inside&&!menu.querySelector('[aria-current=page][href*="tab='+tab+'"]'))errors.push(w+' sidebar analysis menu '+tab)
    else{
