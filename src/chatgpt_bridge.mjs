@@ -373,7 +373,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
  }
  if(b.action!=="refresh"||!ops.has(b.operation)||!requestId(b.request_id)||b.confirm_refresh!==true||(["daily_sales","conversion","ad_campaigns","traffic"].includes(b.operation)&&!periodValid(b,deps)))return reply({ok:false,error:"刷新参数无效；须明确确认实时刷新"},400);
  const argsJson=JSON.stringify({operation:b.operation,sku:scope.sku,start:b.start||"",end:b.end||"",targets:b.targets||[]});
- await write(db,"UPDATE chatgpt_mcp_requests SET state='failed',completed_at=unixepoch(),result_json=? WHERE owner_id=? AND state='running' AND started_at<unixepoch()-180 AND json_extract(result_json,'$.amazonPending') IS NULL",JSON.stringify({note:"上次刷新中断，请查看已保存证据"}),OWNER);
+ await write(db,"UPDATE chatgpt_mcp_requests SET state='failed',completed_at=unixepoch(),result_json=? WHERE owner_id=? AND state='running' AND started_at<unixepoch()-180 AND operation NOT LIKE '[\"ad_view\",%' AND json_extract(result_json,'$.amazonPending') IS NULL",JSON.stringify({note:"上次刷新中断，请查看已保存证据"}),OWNER);
  const prev=await get(db,"SELECT * FROM chatgpt_mcp_requests WHERE owner_id=? AND request_id=?",OWNER,b.request_id);
  if(prev){if(prev.admission_id!==a.id||prev.generation!==a.generation||prev.args_json!==argsJson)return reply({ok:false,error:"request_id_conflict"},409);const result=parse(prev.result_json);return reply({ok:prev.state!=="failed",request_id:b.request_id,state:prev.state,result,evidence:prev.state==="running"?await evidence(db,a,scope,prev.baseline_id,prev.operation):result.evidence||[]})}
  const baseline=(await get(db,"SELECT COALESCE(MAX(id),0) AS id FROM mcp_permanent_history WHERE owner_id=?",OWNER)).id;

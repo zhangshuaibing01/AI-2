@@ -1,3 +1,4 @@
+import {resumeAds} from './ad_panel.mjs'
 import {imageHosts} from "./catalog_facts.mjs";
 import {login} from "./login.mjs";
 import {scheduledInspections} from './inspections.mjs';
@@ -30,7 +31,7 @@ const redirect = (location, headers={}) => reply(null,303,{Location:location,...
 const cookie = (token,age) => cookieName+"="+token+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+age;
 export default {
  async scheduled(event,env){
-  if(event.cron==='*/5 * * * *')await scheduledInspections(env.DB,owner=>inspectCalendar(env.DB,owner,scopeSql))
+  if(event.cron==='*/5 * * * *')await Promise.all([scheduledInspections(env.DB,owner=>inspectCalendar(env.DB,owner,scopeSql)),resumeAds(env.DB,env.AMAZON)])
  },
  async fetch(request,env,ctx){
  try {

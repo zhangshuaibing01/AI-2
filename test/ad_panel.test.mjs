@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
-import {adPanel,batches,groupAds} from '../src/ad_panel.mjs'
+import {resumeAds,adPanel,batches,groupAds} from '../src/ad_panel.mjs'
 import {readAdPages} from '../src/p02_ad_campaigns.mjs'
 
 test('read past first page and mark repeated upstream pages partial',async()=>{
@@ -31,6 +31,7 @@ test('Amazon report polling and state batches are scoped to SKU and appended onc
   if(sql.startsWith('SELECT a.*,d.parent_asin'))return {all:()=>({results:[a]})}
   const s=d.prepare(sql);return{first:()=>s.get(...args),all:()=>({results:s.all(...args)}),run:()=>({meta:s.run(...args)})}
  }}}}
+ d.exec("INSERT INTO ic_product_admissions(id,owner_id,product_identity_id,discovery_product_id,connection_id,connection_name,customer_id,store_id,store_name,asin,ops_enabled,identity_verified) VALUES('a',1,'a','a','c','fixture','amazon:AAAAA','amazon:AAAAA:US','fixture','B000000002',1,1)")
  const rows=Array.from({length:203},(_,i)=>({...example,adGroupId:String(i+10)}))
  assert.equal(batches(rows).length,3)
  const calls=[]
@@ -41,10 +42,11 @@ test('Amazon report polling and state batches are scoped to SKU and appended onc
  }}
  const view=update=>adPanel({db,owner:1,a,service,q:new URLSearchParams(),e:String,nonce:'abc',urlFor:String,stamp:String,update})
  assert.equal((await view('start')).delay,30)
- for(let i=0;i<4;i++){
-  d.exec("UPDATE chatgpt_mcp_requests SET result_json=json_set(result_json,'$.next',0)")
-  assert.equal((await view('continue')).delay,i===3?0:1)
- }
+ assert.match(await view(),/if\(true\)btn.click/)
+ d.exec("UPDATE chatgpt_mcp_requests SET result_json=json_set(result_json,'$.next',0)")
+ await resumeAds(db,service)
+ assert.equal(calls.length,5)
+ assert.equal((await view('continue')).delay,0)
  const html=await view()
  assert.match(html,/203 个广告组/)
  new Function(html.match(/<script nonce="abc">([\s\S]+)<\/script>/)[1])
