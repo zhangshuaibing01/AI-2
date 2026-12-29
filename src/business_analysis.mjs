@@ -147,6 +147,44 @@ function prose(v){
 }
 const concise=v=>typeof v==='string'&&v.length>350?prose(v.slice(0,320)+'…')+'<details class="ba-evidence"><summary>查看完整结论</summary>'+prose(v)+'</details>':prose(v)
 const preview=s=>{const line=String(s??'').split('\n').map(x=>x.trim().replace(/^#+\s*|^[-*•]\s+/g,'')).find(x=>x&&!x.startsWith('|'));return line?(line.length>115?line.slice(0,115)+'…':line):'点击查看分析详情'}
+function marketPanels(report){
+ const capacity=/市场容量|市场规模|市场总销量|市场月销量|类目销量|竞品样本销量|样本总销量/
+ const search=/搜索趋势|搜索量|搜索热度|搜索需求|周搜|月搜|关键词趋势|搜索频率|搜索指数/
+ const buckets=[new Set(),new Set()]
+ for(const section of Array.isArray(report.sections)?report.sections:[]){
+  if(typeof section?.title!=='string'||typeof section.body!=='string')continue
+  const {title,body}=section
+  if(!/市场|全年|年度|关键词|搜索|容量|竞品样本/.test(title)||/广告|投放|竞价/.test(title))continue
+  const table=body.trim().split('\n').every(line=>/[｜|]/.test(line))
+  if(table){
+   const rows=body.trim().split('\n').map(row=>tableCells(row.replaceAll('｜','|')))
+   const header=rows[0]
+   if(rows.length>1&&rows.every(row=>row.length===header.length)){
+    for(const [i,metric] of [capacity,search].entries()){
+     const cols=header.map((h,j)=>metric.test(h)||/年月|月份|日期|周期|时间|关键词|^月$|^周$/.test(h)?j:-1).filter(j=>j>=0)
+     if(header.some(h=>metric.test(h)))buckets[i].add(rows.map(row=>cols.map(j=>row[j]).join('｜')).join('\n'))
+     else if(metric.test(title)&&!header.some(h=>capacity.test(h)||search.test(h)||/利润|份额|竞争|广告/.test(h)))buckets[i].add(body)
+    }
+    continue
+   }
+  }
+  const parts=body.split(/[；。\n]+|，(?=搜索量|市场容量|搜索趋势|市场规模)/)
+  for(const part of parts){
+   const line=part.trim()
+   if(!line)continue
+   const label=line
+   const cap=capacity.test(label),query=search.test(label)
+   if(cap||query)buckets[cap?0:1].add(line)
+   else if(!/市场趋势与容量/.test(title)&&capacity.test(title)!==search.test(title)&&!/竞争|份额|利润|排名|广告/.test(label))
+    buckets[capacity.test(title)?0:1].add(line)
+  }
+ }
+ const panel=(title,body)=>'<section class="market-panel"><h2>'+title+'</h2>'+body+'</section>'
+ const details=(i,empty)=>buckets[i].size?[...buckets[i]].map(v=>v.includes('｜')?'<div style="overflow:auto;white-space:pre">'+e(v)+'</div>':prose(v)).join(''):'<p class="ba-quiet">'+empty+'</p>'
+ return panel('市场容量',details(0,'暂无可识别的市场容量数据。'))+
+  panel('搜索趋势',details(1,'暂无可识别的关键词搜索趋势数据。'))+
+  panel('销量趋势','<p class="ba-quiet">当前 SKU · 月销量</p>'+chart(report))
+}
 function chart(report){
  const map=new Map()
  for(const m of Array.isArray(report?.monthly)?report.monthly:[])if(m&&/^\d{4}-(0[1-9]|1[0-2])$/.test(m.month)&&(m.sales===null||Number.isSafeInteger(m.sales)&&m.sales>=0)&&!map.has(m.month))map.set(m.month,m.sales)
@@ -271,6 +309,7 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  ${tab===27?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
  ${inFlight.map(x=>'<p class="ba-quiet">Amazon '+(x.operation==='ad_campaigns'?'广告':'销售流量')+'报表生成中 · '+e(x.start)+' 至 '+e(x.end)+'。发起 ChatGPT 分析时先查询原请求，归档数据不会自动改写。</p>').join('')}
  ${tab!==27&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
+ if(tab===12)return show(context+marketPanels(report))
  if(tab===27){
   const members=await familyMembers(db,owner,a)
   const planning=familyTable({a,members,report,e,action:urlFor(27),saved:q.get('roleSaved'),target:launch(a,nonce,'',check,true)})
@@ -343,5 +382,5 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
   const status='<div class="row"><a href="'+urlFor(16)+'">'+e(qualityTitle)+' · 查看证据 →</a><a class="ba-link" href="'+urlFor(9)+'&amp;view=full">完整报告</a></div>'
   return show(context+status+'<p class="ba-quiet">17 个分析维度 · 点击问题展开报告内容</p>'+table(map)+summary+objective+otherBlock+(!goals.length?taskBlock:''))
  }
- return show(context+(tab===12?trend:'')+dimensionsBlock+otherBlock+links)
+ return show(context+dimensionsBlock+otherBlock+links)
 }
