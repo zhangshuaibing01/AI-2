@@ -17,10 +17,11 @@ test('price chart groups ties, ignores missing prices and exposes every ASIN',as
  const html=await draw(listing([offer(20)]))
  assert.match(html,/并列第 4 \/ 9 位/)
  assert.match(html,/低于本品 3 · 同价 2 · 高于本品 3/)
- assert.match(html,/本品 A000000001<\/em><em>Test3<\/em><em>Test4/)
+ assert.match(html,/本品 A000000001、Test3、Test4/)
+ assert.doesNotMatch(html,/band-detail|点击柱子|按美元标价|type="radio"/)
  assert.match(html,/Test8/)
  assert.doesNotMatch(html,/Test7|NaN|Infinity/)
- assert.doesNotMatch(await draw(null),/pm-row pm-own|并列第/)
+ assert.doesNotMatch(await draw(null),/bin home|并列第/)
 })
 
 import {priceBands} from '../src/price_position.mjs'

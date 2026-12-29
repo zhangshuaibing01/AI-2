@@ -411,10 +411,9 @@ export async function businessAnalysis({request,url,db,owner,reply,master,scopeS
   const frame=document.querySelector('.price-map .viewport')
   if(!frame)return
   const reveal=()=>{
-   const target=frame.querySelector('input:checked')
+   const target=frame.querySelector('.bin.home')
    if(target)frame.scrollLeft+=target.getBoundingClientRect().left-frame.getBoundingClientRect().left+(target.offsetWidth-frame.clientWidth)/2
   }
-  frame.addEventListener('change',reveal)
   new ResizeObserver(reveal).observe(frame)
   reveal()
  })()

@@ -153,14 +153,11 @@ export async function competition({db,owner,a,e,q,products}){
  const termLink='<a class="ba-link" href="/workspace?tab=17&amp;item='+encodeURIComponent(a.id)+'#keywords">维护关键词 →</a>'
  const tip='<a class="ba-link" href="/workspace?tab='+ (all.length?23:18)+'&amp;item='+encodeURIComponent(a.id)+'">'+(all.length?'更新竞品资料':'添加竞品')+' →</a>'
  const keywordTable=kw.terms.map(t=>`<tr><td>${e(t.key)}</td><td>${fmt(t.volume)}</td><td>${share(t.click)}</td><td>${share(t.conversion)}</td><td>${t.click===null?'待核实':t.click>=.5?'头部至少占半':'前三低于一半'}</td></tr>`).join('')
- const threshold=s.prices>=5?(s.bands[1]*2>=s.prices?'价格较集中':'价格较分散'):'样本不足 5 个'
  return style+`<div class="competition">
  ${choice}
  <section><h2>价格竞争</h2><small>${sample} · USD</small>
  ${await pricePosition(db,owner,a,rows,s.price,e)}
- ${s.prices?`<details><summary>价格分布与变化 · ${threshold}</summary>
- ${['低于中位价 90%','中位价的 90%–110%','高于中位价 110%'].map((x,i)=>bar(x,s.bands[i],s.prices)).join('')}
- <div class="mc-note">${s.comparable?s.comparable+' 个有前次记录的竞品中，'+s.cuts+' 个降价，'+s.rising+' 个降价且同类目排名上升。':'暂无前次可比价格，无法判断降价趋势。'}</div></details>`:tip}
+ ${s.prices?'':tip}
  </section>
  <section><h2>垄断程度 · 头部集中度</h2><small>${termDate} · 父体关键词</small>
  <div class="mc-cards">${card('前三点击占比中位数',share(kw.click),kw.clicks,'词')+card('前三转化占比中位数',share(kw.conversion),kw.conversions,'词')}</div>
