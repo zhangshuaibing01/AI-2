@@ -37,7 +37,7 @@ const styles=`<style>
 .ba .qa summary:focus-visible{outline:2px solid #078178;outline-offset:-2px}
 @media(max-width:640px){.ba .qa .index{width:42px}.ba .qa .dimension{width:79px}.ba .qa > table > * > tr > :is(th,td){padding-inline:5px}.ba .qa summary{gap:4px}.ba .qa summary:after{margin-right:3px}.ba .qa .answer{padding-right:2px}}
 </style>`
-export function questionTable({sections=[],map=new Map(),e,prose,urlFor,pages}){
+export function questionTable({sections=[],map=new Map(),e,prose,urlFor,pages,family,openFamily}){
  const valid=Array.isArray(sections)?sections.filter(x=>typeof x?.title==='string'&&typeof x.body==='string'):[]
  const answers=new Map()
  for(const row of (valid.find(s=>s.title===answerTitle)?.body||'').split('\n')){
@@ -51,6 +51,7 @@ export function questionTable({sections=[],map=new Map(),e,prose,urlFor,pages}){
   const parts=own?[own]:map.get(String(chapter))||[]
   const content=answer?prose(answer):review?review.body.split('\n').map(line=>prose(line.split('｜').slice(2).join(' · '))).join(''):parts.map(s=>'<small>报告原文 · '+e(s.title)+'</small>'+prose(s.body)).join('')
   const empty=i===14?'暂无 Listing 素材分析，无法判断图片、标题、卖点和 A+ 的质量。':i===16?'本版报告没有执行复盘，尚不能判断措施效果。':'本版报告暂无该项分析。'
+  if(i===0&&family)return '<tr><td>01</td><th scope="row">'+name+'</th><td><details id="family" '+(openFamily?'open':'')+'><summary>'+question+'</summary>'+family+'</details></td></tr>'
   const href=urlFor(tab)+(tab===9?'&amp;view=full':'')
   return '<tr><td>'+n+'</td><th scope="row">'+name+'</th><td><details><summary>'+question+'</summary><div class="answer">'+(content||'<p>'+empty+'</p>')+'<a href="'+href+'">'+(tab===9?'完整报告':pages[tab].title)+' →</a></div></details></td></tr>'
  }).join('')

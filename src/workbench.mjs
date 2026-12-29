@@ -1,3 +1,4 @@
+import {saveRole} from './family_roles.mjs'
 import {annualPage} from './annual.mjs'
 import {workflowPage} from './workflow.mjs'
 import {inspectionPage,checkDeadlines} from './inspections.mjs'
@@ -104,6 +105,7 @@ export async function desk({request,url,db,owner,reply,redirect,scopeSql,setting
   if(post)return reply('流程指南为只读页面。',405)
   return reply(html(tabs[24],baseNav(24)+'<main>'+workflowPage()+'</main>'))
  }
+ if(post&&requested===9)return saveRole({request,url,db,owner,reply,redirect})
  if(reportPages[requested]&&requested!==10){
   const nonce=crypto.randomUUID()
   return businessAnalysis({request,url,db,owner,reply,scopeSql,nonce,tab:requested,render:(body,product,version)=>{

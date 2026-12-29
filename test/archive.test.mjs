@@ -406,3 +406,36 @@ test('17 questions keep capacity distinct from trend and only use documented rev
  assert.match(rows[17],/复核内容/)
  assert.doesNotMatch(html,/record-id|不应显示/)
 })
+
+test('family roles preserve suggestions, isolate shop and parent, and reject stale edits',async()=>{
+ const {d,run,parent}=fixture()
+ const extra='&product='+encodeURIComponent(JSON.stringify(['a',1,'sku-a']))
+ const edit={op:'family-role',parent,child:'b',asin:'B000000003',generation:1,revision:0,mode:'manual',role:'主推 <蓝色>'}
+ const post=changes=>run(null,{...edit,...changes},extra,9)
+ const page=async()=> (await run(null,null,extra,9)).body
+ const family=(await page()).split('class="family-grid"')[1].split('</table>')[0]
+ assert.match(family,/sku-b/)
+ assert.doesNotMatch(family,/sku-off|sku-c|sku-d/)
+ assert.equal((await post({child:'c',asin:'B000000004'})).status,409)
+ assert.equal((await post({child:'d',asin:'B000000011'})).status,409)
+ assert.equal((await post({child:'off',asin:'B000000009'})).status,409)
+ assert.equal((await post({generation:2})).status,409)
+ assert.equal((await post({role:'  '})).status,400)
+ const saved=await post({})
+ assert.equal(saved.status,303)
+ assert.match(saved.location,/#family$/)
+ assert.equal((await post({})).status,409)
+ assert.match((await run('b',null,'',9)).body,/主推 &lt;蓝色&gt;/)
+ const sections=[{title:'附表·子体运营定位',body:parent+'｜B000000003｜1｜补充款｜测试依据\n'+parent+'｜B000000002｜2｜错误版本｜过期'}]
+ d.prepare("INSERT INTO chatgpt_analysis_reports(id,owner_id,request_id,admission_id,generation,connection_id,customer_id,store_id,asin,sku,period_start,period_end,report_json,evidence_json) VALUES('r',1,'req','a',1,'c','user','s1','B000000002','sku-a','2025-01-01','2025-02-01',?,'[]')").run(JSON.stringify({sections}))
+ const screen=await page()
+ assert.match(screen,/测试依据/)
+ assert.doesNotMatch(screen,/错误版本/)
+ assert.match(screen,/主推 &lt;蓝色&gt;/)
+ assert.equal((await post({revision:1,mode:'auto'})).status,303)
+ assert.doesNotMatch(await page(),/主推 &lt;蓝色&gt;/)
+ assert.match(await page(),/补充款/)
+ assert.equal(d.prepare("SELECT COUNT(*) n FROM ops_journal WHERE admission_id='b'").get().n,2)
+ assert.match((await run('solo',null,'',9)).body,/当前没有父子体关系/)
+ d.close()
+})
