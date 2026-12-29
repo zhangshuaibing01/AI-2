@@ -1,3 +1,4 @@
+import {calendarPage} from './calendar.mjs'
 import {parsePlan,planKey,reviews} from './stage_plan.mjs'
 import {goalsPage} from './goals.mjs'
 import {theme,symbol} from "./design.mjs"
@@ -26,6 +27,7 @@ export function extras(b){
  }
  return out
 }
+const reportFields="id,created_at,json_extract(report_json,'$.tasks') tasks,json_extract(report_json,'$.stage') stage,period_start,period_end,(SELECT json_extract(j.value,'$.body') FROM json_each(report_json,'$.sections') j WHERE json_extract(j.value,'$.title')='附表·阶段运营目标' LIMIT 1) plan,(SELECT json_extract(j.value,'$.body') FROM json_each(report_json,'$.sections') j WHERE json_extract(j.value,'$.title')='附表·执行复盘' LIMIT 1) review"
 export async function context(db,owner,a,sku,feedbackOnly=false){
  const args=[owner,a.customer_id,a.store_id,a.connection_name,a.marketplace_id,a.parent_asin||a.asin,a.parent_asin?'':sku]
  const base='owner_id=? AND customer_id=? AND store_id=? AND connection_name=? AND marketplace_id=? AND '
@@ -33,7 +35,10 @@ export async function context(db,owner,a,sku,feedbackOnly=false){
  feedbackOnly?[]:rows(db,"SELECT DISTINCT asin FROM market_competitors WHERE "+base+"self_asin=? AND self_sku=? AND monitor_status='active' AND source='manual' ORDER BY asin",...args),
  feedbackOnly?[]:rows(db,"SELECT DISTINCT keyword FROM kw_keywords WHERE "+base+"asin=? AND sku=? AND archived=0 AND source='manual' ORDER BY keyword",...args),
  rows(db,"SELECT * FROM ops_journal WHERE "+where+" ORDER BY id DESC",...key(owner,a,sku)),
- rows(db,"SELECT id,created_at,json_extract(report_json,'$.tasks') tasks,json_extract(report_json,'$.stage') stage,period_start,period_end,(SELECT json_extract(j.value,'$.body') FROM json_each(report_json,'$.sections') j WHERE json_extract(j.value,'$.title')='附表·阶段运营目标' LIMIT 1) plan,(SELECT json_extract(j.value,'$.body') FROM json_each(report_json,'$.sections') j WHERE json_extract(j.value,'$.title')='附表·执行复盘' LIMIT 1) review FROM chatgpt_analysis_reports WHERE "+where+" AND json_array_length(report_json,'$.tasks')>0 ORDER BY created_at DESC,id DESC",...key(owner,a,sku))])
+ rows(db,"SELECT "+reportFields+" FROM chatgpt_analysis_reports WHERE "+where+" AND json_array_length(report_json,'$.tasks')>0 ORDER BY created_at DESC,id DESC",...key(owner,a,sku))])
+ return assembleContext(j,r,c,k)
+}
+function assembleContext(j,r,c=[],k=[]){
  const log=j.map(x=>({item:x.item,revision:x.revision,at:x.created_at,...JSON.parse(x.payload)}))
  const latestByItem=new Map()
  for(const x of log)if(!latestByItem.has(x.item))latestByItem.set(x.item,x)
@@ -65,7 +70,7 @@ export async function context(db,owner,a,sku,feedbackOnly=false){
  }
  return {plans,goals,reviewLog,pendingReviews:pendingReviews.sort((a,b)=>(reviewLog.find(r=>r.item===a.item&&r.revision===a.revision)?.at||0)-(reviewLog.find(r=>r.item===b.item&&r.revision===b.revision)?.at||0)).slice(0,10),competitors:c.map(x=>x.asin),keywords:k.map(x=>x.keyword),brief:latest('brief')||{},tasks:feedback,log}
 }
-const tabs=['运营首页','产品档案','运营信息输入','经营分析','综合诊断','任务与记录','插件对接','商品准入','商品档案',...Object.values(reportPages).map(x=>x.title),...Object.values(libraryPages).map(x=>x.title)]
+const tabs=['运营首页','产品档案','运营信息输入','经营分析','综合诊断','任务与记录','插件对接','商品准入','商品档案',...Object.values(reportPages).map(x=>x.title),...Object.values(libraryPages).map(x=>x.title),'运营日历']
 const css=`${theme}
 *{box-sizing:border-box}body{margin:0;background:#f3f6f9;color:var(--ink);font:15px/1.65 var(--font)}a{text-decoration:none;color:#08776f}main{margin-left:222px;padding:30px clamp(18px,3vw,54px);max-width:1560px}aside{position:fixed;inset:0 auto 0 0;width:222px;padding:26px 17px;background:#102739;color:white;overflow:auto}strong{font-size:19px}aside strong{display:flex;align-items:center;gap:8px;margin:0 8px 36px}aside a{display:block;color:#b9cbd7;padding:12px 16px;border-radius:8px;margin:5px 0}aside a:hover,.active{background:#20505b;color:white}aside .nav-divider{border-top:1px solid #355060;margin:15px 10px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{margin-bottom:20px}h1,h2,h3,p{margin:0 0 10px}h1{font-size:26px}h2{font-size:18px}h3{font-size:15px}small,.muted{color:var(--muted);font-size:13px}section,article{background:white;border:1px solid #dfe7ed;border-radius:13px;padding:22px;margin-bottom:16px;min-width:0;overflow-wrap:anywhere}article{background:linear-gradient(115deg,#11334a,#12645f);color:white;border:0;padding:28px}article small{color:#a9e5da}article p{font-size:16px;max-width:82ch}article a{color:white}b{display:block;font-size:26px;color:#123c53}.grid,.stats{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr))}.stats{grid-template-columns:repeat(4,minmax(0,1fr))}.stats a{background:white;border:1px solid #dfe7ed;padding:16px;border-radius:12px;margin-bottom:16px}button,.btn{display:inline-block;border:0;border-radius:7px;background:var(--accent);color:white;cursor:pointer;padding:9px 16px;font:inherit}button:hover,.btn:hover{background:#115551}form{margin:8px 0}input,select,textarea{max-width:100%;border:1px solid #cedbe3;padding:9px;font:inherit;border-radius:7px;background:white;color:inherit}textarea{width:100%;display:block;margin:6px 0 12px;min-height:95px}select{max-width:min(430px,65vw)}.tag{display:inline-block;margin:3px 4px 3px 0;background:#eaf5f3;color:#176b64;padding:3px 9px;border-radius:6px;font-size:13px}.line,details{padding:13px 0;border-top:1px solid #e6edf2}.body{white-space:pre-wrap;line-height:1.9}summary{cursor:pointer;color:#136961}.bar{display:grid;grid-template-columns:80px 1fr 60px;align-items:center;margin:8px 0}.bar i{background:#2ba795;height:12px;border-radius:3px}.warn{background:#fff5de;color:#855621;padding:12px;border-radius:8px;margin:10px 0}
 @media(max-width:960px){aside{overflow-x:auto;position:static;width:auto;padding:10px;white-space:nowrap}aside a{scroll-snap-align:start}aside{scroll-snap-type:x proximity;scrollbar-width:thin}aside strong,aside a{display:inline-flex;vertical-align:middle;min-height:44px;margin:0;padding:8px}aside .nav-divider{display:inline-block;border:0;border-left:1px solid #355060;height:28px;vertical-align:middle;margin:0 5px}main{margin:0;padding:16px}.stats{grid-template-columns:1fr 1fr;gap:8px}.grid{display:block}section,article{padding:16px}.stats a{margin-bottom:8px}}
@@ -74,7 +79,7 @@ const html=(title,content)=>`<!doctype html><html lang="zh-CN"><meta charset="ut
 // Library pages are independent navigation entries; tab 8 remains the archive detail URL.
 const baseNav=(tab,product,version,item)=>{
  if(!item&&product){try{item=JSON.parse(product)[0]}catch{/* use default selection */}}
- const navTabs=[6,7,...Object.keys(libraryPages).map(Number),...Object.keys(reportPages).map(Number)]
+ const navTabs=[6,7,...Object.keys(libraryPages).map(Number),...Object.keys(reportPages).flatMap(x=>x==="10"?[10,19]:[Number(x)])]
  return '<aside><strong>'+symbol+'AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+navTabs.map(i=>'<a class="'+(tab===i?'active':'')+'" '+(tab===i?'aria-current="page"':'')+' href="/workspace?tab='+i+(libraryPages[i]&&item?'&amp;item='+encodeURIComponent(item):reportPages[i]&&product?'&amp;product='+encodeURIComponent(product)+(version?'&amp;version='+encodeURIComponent(version):''):'')+'">'+tabs[i]+'</a>').join('')+'</aside>'
 }
 export async function desk({request,url,db,owner,reply,redirect,scopeSql,settings,admissions,master,service}){
@@ -92,6 +97,8 @@ export async function desk({request,url,db,owner,reply,redirect,scopeSql,setting
  const products=await rows(db,`SELECT DISTINCT a.id,a.generation,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
  (SELECT max(created_at) FROM chatgpt_analysis_reports r WHERE r.admission_id=a.id AND r.generation=a.generation AND r.sku=k.sku AND r.owner_id=a.owner_id) recent`+scopeSql.replace(' WHERE a.ops_enabled',' JOIN ic_product_skus k ON k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND k.asin=d.asin WHERE a.ops_enabled')+' AND a.owner_id=? ORDER BY recent DESC,a.asin,k.sku'+([6,7].includes(requested)?' LIMIT 1':''),owner)
  const id=p=>JSON.stringify([p.id,p.generation,p.sku])
+ if(requested===19)return calendarPage({request,q,db,owner,products,id,reply,redirect,assembleContext,reportFields,
+  render:body=>reply(html(tabs[19],baseNav(19)+'<main>'+body+'</main>'))})
  // P01/P02 are account-level pages; keep all existing operational tab IDs stable.
  if(!post&&requested===6&&q.get('view')==='products'){
   const next=new URLSearchParams(q);next.set('tab','7');next.delete('view');next.delete('product');return redirect('/workspace?'+next)

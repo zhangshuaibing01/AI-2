@@ -34,7 +34,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.doesNotMatch(page,/<section id="(?:competitors|keywords)"/)
  for(const i of [1,2,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
  const nav=page.match(/<aside>[\s\S]*?<\/aside>/)[0]
- assert.equal((nav.match(/<a /g)||[]).length,12)
+ assert.equal((nav.match(/<a /g)||[]).length,13)
  assert.match(nav,/>商品准入<\/a>[\s\S]*?>关键词库<\/a>[\s\S]*?>竞品库<\/a>/)
  assert.doesNotMatch(nav,/>商品档案<\/a>/)
  assert.match(page,/商品经营分析/)
@@ -222,5 +222,49 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.equal(d.prepare('SELECT count(*) n FROM market_competitors').get().n,25)
  assert.equal(d.prepare('SELECT count(*) n FROM kw_keywords').get().n,28)
  assert.deepEqual(catalogFacts({image_url:'https://example.invalid/x',brand:'test'}),{brand:'test'})
+ // P14 reads P05 in bulk and keeps manual schedules isolated and versioned.
+ const calendar=(query={},body,originHeader=origin)=>{
+  const url=new URL(origin+'/workspace?'+new URLSearchParams({tab:19,...query}))
+  return desk({request:new Request(url,body?{method:'POST',headers:{origin:originHeader},body:new URLSearchParams(body)}:{}),url,db,owner:1,reply:(body,status=200)=>({body,status}),redirect:location=>({status:303,location}),scopeSql})
+ }
+ assert.match((await calendar({})).body,/暂无安排/)
+ d.exec("UPDATE ic_product_admissions SET ops_enabled=1 WHERE id IN ('a','b')")
+ const product=JSON.stringify(['a',1,'sku-a']),otherProduct=JSON.stringify(['b',1,'sku-b'])
+ const day='2024-02-29'
+ const milestone={scope:product,item:'calendar-'+crypto.randomUUID(),revision:0,title:'测试<准备>',type:'备货',start:day,due:'2024-03-01',status:'计划中',note:'<script>bad</script>'}
+ assert.equal((await calendar({},milestone,'https://other.invalid')).status,403)
+ assert.equal((await calendar({},{...milestone,start:'2024-03-05'})).status,400)
+ assert.equal((await calendar({},{...milestone,due:'2024-02-30'})).status,400)
+ assert.equal((await calendar({},{...milestone,scope:JSON.stringify(['a',0,'sku-a'])})).status,403)
+ const created=await calendar({},milestone)
+ assert.equal(created.status,303)
+ assert.match(created.location,/day=2024-03-01/)
+ assert.equal((await calendar({},milestone)).status,409)
+ const weekly=(await calendar({product,day,span:'week',view:'period'})).body
+ assert.match(weekly,/data-page="P14"/)
+ assert.equal((weekly.match(/class="cell/g)||[]).length,7)
+ assert.match(weekly,/测试&lt;准备&gt;/)
+ assert.match(weekly,/准备 · 测试/)
+ assert.match(weekly,/备货 · 测试/)
+ assert.doesNotMatch(weekly,/<script>bad/)
+ assert.doesNotMatch((await calendar({product:otherProduct,day})).body,/测试&lt;准备/)
+ assert.equal((await calendar({},{...milestone,revision:1,status:'已完成',due:'2024-03-06'})).status,303)
+ assert.doesNotMatch((await calendar({view:'late'})).body.split('id="agenda"')[1],/测试&lt;准备/)
+ assert.match((await calendar({view:'day',day:'2024-03-06'})).body,/已完成/)
+ assert.equal((await calendar({},{...milestone,scope:'',item:'calendar-'+crypto.randomUUID(),title:'全局测试'})).status,303)
+ assert.match((await calendar({product:otherProduct,day})).body,/全局测试/)
+ const reportData={tasks:[{title:'核对入仓',priority:'P0',due:day,criteria:'验收',reason:'测试'}],sections:[{title:'附表·阶段运营目标',body:'按期入仓｜基线｜验收｜2024-03-02｜停止｜1'}]}
+ report.run('version-new','request-new','a',1,'s1','B000000002','sku-a',JSON.stringify(reportData))
+ const period=(await calendar({day,product,span:'week',view:'period'})).body
+ assert.match(period,/复核 · 按期入仓/)
+ assert.match(period,/任务 · 核对入仓/)
+ const action=period.match(/href="([^"]+)">查看任务 →/)[1].replaceAll('&amp;','&')
+ const result=await calendar(Object.fromEntries(new URL(origin+action).searchParams))
+ assert.match(result.body,/class="task" open id="version-new-0"/)
+ assert.doesNotMatch(result.body,/已保存 · 已同步商品档案/)
+ d.exec("UPDATE ic_product_admissions SET ops_enabled=0 WHERE id='a'")
+ assert.equal((await calendar({product})).status,403)
+ assert.doesNotMatch((await calendar({day,view:'period'})).body,/核对入仓|测试&lt;准备/)
+
  d.close()
 })

@@ -17,7 +17,7 @@ try {
  const fixtureReport={tasks,stage:'生命周期分析：本测试商品处于成长期。',state:'经营结论：该报告为布局测试内容，长段落用于检验正文可读性。',next:'经营策略与复核条件。',gaps:'证据缺口测试',sections:[{title:'08 销量及异常归因',body:'销售变化测试。\n\n| 日期 | 销量 | 长文本字段 |\n| --- | --- | --- |\n| 2026-01-01 | 20 | LONG_TEST_STRING_WITHOUT_SPACES_ABCDEFGHIJKLMNOPQRSTUVWXYZ_1234567890 |'}],monthly:Array.from({length:12},(_,i)=>({month:'2026-'+String(i+1).padStart(2,'0'),sales:i===2?null:i*1234}))}
  const DB={prepare:sql=>({bind:()=>({
   first:()=>sql.startsWith('SELECT report_json,evidence_json')?{report_json:JSON.stringify(fixtureReport),evidence_json:'[]'}:({admin_id:1,verified_at:1700000000,total:1,enabled:1}),
-  all:()=>({results:sql.includes("json_extract(report_json,'$.tasks')")?[{id:'r1',stage:'测试阶段',plan:'测试目标｜依据｜核实库存｜2026-12-21｜风险停止｜1',tasks:JSON.stringify(tasks)}]:sql.startsWith('SELECT a.id,a.generation,a.connection_id')?[ar]:sql.startsWith('SELECT k.sku,k.fnsku')?[{sku:'SAMPLE-LONG-SKU-123456789',fnsku:'',source_json:'{"brand":"Example Brand","category":"Camping","variation":"Size"}'}]:sql.startsWith('SELECT id,asin value')?[{id:'comp',value:'B012345670',title:'长标题测试竞品'}]:sql.startsWith('SELECT id,keyword value')?[{id:'kw',value:'extra long outdoor camping portable fixture test keyword'}]:sql.startsWith('SELECT id,created_at,period_start,period_end FROM chatgpt_analysis_reports')?[{id:'r1',created_at:1700000000,period_start:'2026-01-01',period_end:'2026-11-01'},{id:'r0',created_at:1699990000,period_start:'2026-01-01',period_end:'2026-10-01'}]:sql.startsWith('SELECT DISTINCT a.id')?[{...ar,sku:'SAMPLE-LONG-SKU-123456789',recent:1700000000}]:sql.includes('SELECT a.id,a.asin')?[{id:'test',asin:'B012345678',store_name:store.store_name,identity_verified:1,identity_type:'child',product_name:'测试商品标题 · 用于多尺寸布局检查',ops_enabled:1,remark_name:'SP-API',parent_asin:'B012345679',sku_count:2,external_accessible:1,config_status:'enabled',auth_status:'valid',store_auth:'valid'}]:sql.includes('SELECT c.id,c.remark_name')?[{id:'test',remark_name:'领星测试连接',source_type:'lingxing_mcp',auth_status:'valid',conn_status:'connected'},{id:'amazon-test',remark_name:'SP-API',source_type:'amazon_api',auth_status:'valid',conn_status:'connected'}]:sql.includes('SELECT DISTINCT s.connection_id')?[store]:sql.includes('SELECT a.connection_id,a.store_id,max(a.store_name)')?[store]:sql.includes('group_key,count(*)')?[{group_key:'parent:B012345679',total:1,enabled:1}]:[]})
+  all:()=>({results:sql.includes("json_extract(report_json,'$.tasks')")?[{admission_id:ar.id,generation:ar.generation,sku:'SAMPLE-LONG-SKU-123456789',id:'r1',stage:'测试阶段',plan:'测试目标｜依据｜核实库存｜2026-12-21｜风险停止｜1',tasks:JSON.stringify(tasks)}]:sql.startsWith('SELECT a.id,a.generation,a.connection_id')?[ar]:sql.startsWith('SELECT k.sku,k.fnsku')?[{sku:'SAMPLE-LONG-SKU-123456789',fnsku:'',source_json:'{"brand":"Example Brand","category":"Camping","variation":"Size"}'}]:sql.startsWith('SELECT id,asin value')?[{id:'comp',value:'B012345670',title:'长标题测试竞品'}]:sql.startsWith('SELECT id,keyword value')?[{id:'kw',value:'extra long outdoor camping portable fixture test keyword'}]:sql.startsWith('SELECT id,created_at,period_start,period_end FROM chatgpt_analysis_reports')?[{id:'r1',created_at:1700000000,period_start:'2026-01-01',period_end:'2026-11-01'},{id:'r0',created_at:1699990000,period_start:'2026-01-01',period_end:'2026-10-01'}]:sql.startsWith('SELECT DISTINCT a.id')?[{...ar,sku:'SAMPLE-LONG-SKU-123456789',recent:1700000000}]:sql.includes('SELECT a.id,a.asin')?[{id:'test',asin:'B012345678',store_name:store.store_name,identity_verified:1,identity_type:'child',product_name:'测试商品标题 · 用于多尺寸布局检查',ops_enabled:1,remark_name:'SP-API',parent_asin:'B012345679',sku_count:2,external_accessible:1,config_status:'enabled',auth_status:'valid',store_auth:'valid'}]:sql.includes('SELECT c.id,c.remark_name')?[{id:'test',remark_name:'领星测试连接',source_type:'lingxing_mcp',auth_status:'valid',conn_status:'connected'},{id:'amazon-test',remark_name:'SP-API',source_type:'amazon_api',auth_status:'valid',conn_status:'connected'}]:sql.includes('SELECT DISTINCT s.connection_id')?[store]:sql.includes('SELECT a.connection_id,a.store_id,max(a.store_name)')?[store]:sql.includes('group_key,count(*)')?[{group_key:'parent:B012345679',total:1,enabled:1}]:[]})
  })})}
  const system=await worker.fetch(new Request('https://example.invalid/workspace?tab=6',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
  const admin=(await system.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
@@ -64,6 +64,9 @@ try {
  const goalResponse=await worker.fetch(new Request('https://example.invalid/workspace?tab=10',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
  assert.equal(goalResponse.status,200)
  const goalDoc=(await goalResponse.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
+ const calendarResponse=await worker.fetch(new Request('https://example.invalid/workspace?tab=19&day=2026-12-20&view=period&create=1',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
+ assert.equal(calendarResponse.status,200)
+ const calendarDoc=(await calendarResponse.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
  const page=join(directory,'check.html')
  writeFileSync(page,`<!doctype html><meta charset=utf-8><title>checking</title>
  ${sizes.map(([w,h])=>`<iframe width="${w}" height="${h}" srcdoc="${src}"></iframe>`).join('')}
@@ -74,10 +77,16 @@ try {
  ${libraries.flatMap(([tab,doc])=>sizes.map(([w,h])=>`<iframe data-library="${tab}" width="${w}" height="${h}" srcdoc="${doc}"></iframe>`)).join('')}
  ${sizes.map(([w,h])=>`<iframe data-analysis width="${w}" height="${h}" srcdoc="${analysisDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-goals width="${w}" height="${h}" srcdoc="${goalDoc}"></iframe>`).join('')}
+ ${sizes.map(([w,h])=>`<iframe data-calendar width="${w}" height="${h}" srcdoc="${calendarDoc}"></iframe>`).join('')}
  <script>window.onload=()=>{
  const errors=[]
  for(const frame of document.querySelectorAll('iframe')){
   const d=frame.contentDocument, w=+frame.width, h=+frame.height
+  if(frame.hasAttribute('data-calendar')){
+   if(d.querySelector('aside [aria-current=page]')?.textContent!=='运营日历'||d.querySelectorAll('.oc .cell').length!==35||!d.querySelector('.oc .task')||!d.querySelector('.oc .editor'))errors.push(w+' missing P14')
+   if(d.documentElement.scrollWidth>w)errors.push(w+' P14 overflow')
+   continue
+  }
   if(frame.hasAttribute('data-goals')){
    if(!d.querySelector('.go .plan .objective')||!d.querySelector('.go .task')||d.querySelector('aside [aria-current=page]')?.textContent!=='运营目标与任务')errors.push(w+' missing P05')
    for(const x of d.querySelectorAll('.go details'))x.open=true
@@ -86,7 +95,7 @@ try {
   }
   if(frame.hasAttribute('data-topic')){
    const tab=frame.dataset.topic
-   if(d.querySelectorAll('aside a').length!==12||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
+   if(d.querySelectorAll('aside a').length!==13||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
    if(d.documentElement.scrollWidth>w||d.querySelector('form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
    if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:3,11:3,12:3,13:2,14:2,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
    continue
@@ -114,7 +123,7 @@ try {
   }
   if(frame.hasAttribute('data-archive')||frame.hasAttribute('data-library')){
    const library=frame.dataset.library,nav=d.querySelector('aside'),links=[...nav.querySelectorAll('a')].map(a=>a.textContent)
-   if(links.length!==12||links.includes('商品档案')||links[2]!=='关键词库'||links[3]!=='竞品库')errors.push(w+' wrong library navigation')
+   if(links.length!==13||links.includes('商品档案')||links[2]!=='关键词库'||links[3]!=='竞品库')errors.push(w+' wrong library navigation')
    if(library){
     const kind=library==='17'?'keywords':'competitors',other=library==='17'?'competitors':'keywords',title=library==='17'?'关键词库':'竞品库'
     if(nav.querySelector('[aria-current=page]')?.textContent!==title||d.querySelector('h1')?.textContent!==title||!d.querySelector('#'+kind)||d.querySelector('#'+other))errors.push(w+' wrong library '+library)
