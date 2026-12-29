@@ -12,6 +12,7 @@ const fmt=x=>Number(x).toLocaleString('zh-CN')
 const id=p=>JSON.stringify([p.id,p.generation,p.sku])
 // Independent top-level routes share one immutable, SKU-scoped report.
 export const reportPages={
+ 27:{title:'父子体运营规划',ids:[]},
  9:{title:'商品经营分析',ids:[1,2,15]},
  10:{title:'运营目标与任务'},
  11:{title:'销量与转化',ids:[8,11]},
@@ -191,7 +192,7 @@ function switcher(products,a,q,selected,raw,tab){
  <div class="pick-body"><form method="get" action="/workspace#switch"><input type="hidden" name="tab" value="${tab}"><input type="hidden" name="product" value="${e(id(a))}">${selected?'<input type="hidden" name="version" value="'+e(selected.id)+'">':''}<input type="search" name="find" value="${e(query)}" maxlength="160" placeholder="店铺、ASIN、SKU 或标题" aria-label="搜索已准入商品"><button>搜索</button>${query?'<a href="'+link(a)+'&amp;find=#switch">清除</a>':''}</form>
  <div class="pick-list">${list||'<p role="status">没有匹配的已准入商品，请更换搜索词。</p>'}</div></div></details>`
 }
-function launch(a,nonce,latest,check,rolesOnly=false){
+function launch(a,nonce,latest,check,rolesOnly=false,returnTab=9){
  const test='https://chatgpt.com/?q='+encodeURIComponent('请只调用 AI-2 MCP 的 ai2_list_products，确认能否读取准入商品，只回答成功与否和 SKU 数量。检查 ai2_save_analysis 和 ai2_analysis_history 是否在本对话工具中，不执行写入，不请求领星或 SIF。')
  const checked=check?.success===1
  const status=checked?'上次成功读取准入商品 · '+stamp(check.created_at)+' 北京时间':check?'上次读取准入商品失败 · '+stamp(check.created_at)+' 北京时间':'尚未收到读取准入商品的请求'
@@ -203,7 +204,7 @@ function launch(a,nonce,latest,check,rolesOnly=false){
 使用本次真实证据 ID 和唯一 request_id 调用 ai2_save_analysis，随后用 ai2_analysis_history 按同一 request_id 核验，核对阶段目标及任务归属，再给出 P04 报告与 P05 任务链接。工具不可用、身份不符或缺少有效证据时停止并说明，禁止编造或声称已回填。`
  const target='https://chatgpt.com/?q='+encodeURIComponent(prompt.replace(diagnosisInstructions,'严格执行 ai2_operating_context 返回的 diagnosis_template，若未返回则停止并说明。'))
  if(rolesOnly)return 'https://chatgpt.com/?q='+encodeURIComponent('重点为当前父体每个已准入子ASIN生成运营定位，按 operating_context.family 逐个返回「附表·子体运营定位」，与人工定位分开。'+new URL(target).searchParams.get('q'))
- const newest='/workspace?tab=9&product='+encodeURIComponent(id(a))
+ const newest='/workspace?tab='+returnTab+'&product='+encodeURIComponent(id(a))
  return `<div class="launch">
  <details class="gateway-check" data-checked="${e(check?.id||0)}" ${checked?'':'open'}><summary>${e(status)}</summary>
  <p>发送前，请在 ChatGPT 输入框的「+」中选择 AI-2。这里显示账号的调用记录，不能确认新对话已加载工具。</p>
@@ -229,7 +230,7 @@ function launch(a,nonce,latest,check,rolesOnly=false){
  if(!response.ok)return
  const doc=new DOMParser().parseFromString(await response.text(),'text/html')
  const next=doc.querySelector('.launch .latest')?.dataset.report
- if(next&&next!==latest.dataset.report)location.assign(latest.href+(focusRoles?'&family=open#family':''))
+ if(next&&next!==latest.dataset.report)location.assign(latest.href+(focusRoles?'#family':''))
  else if(doc.querySelector('.gateway-check')?.dataset.checked!==box.querySelector('.gateway-check').dataset.checked&&doc.querySelector('.gateway-check'))location.reload()
  }catch{}
  })
@@ -261,21 +262,21 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  ${switcher(products,a,q,selected,raw,tab)}
  <div class="ba-product-title">${e(a.product_name||'商品标题未同步')}</div>
  <dl><div><dt>店铺</dt><dd>${e(a.store_name)}</dd></div><div><dt>父 ASIN</dt><dd>${e(a.parent_asin&&a.parent_asin!==a.asin?a.parent_asin:'独立商品')}</dd></div><div><dt>当前 SKU</dt><dd>${e(a.sku)}</dd></div></dl>
- ${tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
+ ${tab===27||tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check,false,tab)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
  ${inFlight.map(x=>'<p class="ba-quiet">Amazon '+(x.operation==='ad_campaigns'?'广告':'销售流量')+'报表生成中 · '+e(x.start)+' 至 '+e(x.end)+'。发起 ChatGPT 分析时先查询原请求，归档数据不会自动改写。</p>').join('')}
  ${raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
- let family=''
- if(tab===9&&!full){
+ if(tab===27){
   const members=await familyMembers(db,owner,a)
-  family=familyTable({a,members,report,e,action:urlFor(9),saved:q.get('roleSaved'),target:launch(a,nonce,'',check,true)})
+  const back='<a class="ba-link" href="'+urlFor(9)+'">← 返回商品经营分析</a>'
+  return show(context+back+familyTable({a,members,report,e,action:urlFor(27),saved:q.get('roleSaved'),target:launch(a,nonce,'',check,true)}))
  }
- const table=map=>questionTable({sections:report.sections,map,e,prose,urlFor,pages:reportPages,family,openFamily:q.has('roleSaved')||q.get('family')==='open'})
+ const table=map=>questionTable({sections:report.sections,map,e,prose,urlFor,pages:reportPages})
  if(!raw&&tab===9)return show(context+'<p class="ba-quiet">等待分析结果 · 点击问题查看各项说明</p>'+table())
  if(!raw&&tab===22)return show(context+'<section class="ba-no-report"><h2>暂无流量分析报告</h2><p>发起经营分析后，可在这里查看会话变化、自然与广告流量构成及逐日趋势。</p></section>')
  if(!raw&&(tab===14||tab===21))return show(context+'<section class="ba-no-report"><h2>暂无'+page.title+'报告</h2><p>'+(tab===14?'可先在关键词库维护该商品的关键词，再发起分析。':'发起经营分析后，这里会显示当前 SKU 的投放表现和建议。')+'</p></section>')
  if(!raw)return show(context+'<section class="pending-report" data-block="W02"><div><h2>等待分析结果</h2><p>当前 SKU 暂无报告。完成一次 ChatGPT 分析后，各页面会显示同一份报告。</p></div><div class="outline">'+groups.map(([title,items])=>'<div><h3>'+e(title)+'</h3><p>'+items.map(x=>e(x[1])).join('<br>')+'</p></div>').join('')+'</div></section>')
  const map=new Map(dimensions.map(d=>[d[0],[]])),other=[]
- for(const s of Array.isArray(report.sections)?report.sections:[]){if(!s||typeof s.title!=='string'||typeof s.body!=='string'||!s.body.trim())continue;if(s.title===planTitle||(!full&&(s.title===answerTitle||s.title===roleTitle)))continue;const k=s.title.startsWith('附表')?null:findDimension(s.title);if(k)map.get(k).push(s);else if(full||appendixTab(s.title)===tab)other.push(s)}
+ for(const s of Array.isArray(report.sections)?report.sections:[]){if(!s||typeof s.title!=='string'||typeof s.body!=='string'||!s.body.trim())continue;if(s.title===planTitle||s.title===roleTitle||(!full&&s.title===answerTitle))continue;const k=s.title.startsWith('附表')?null:findDimension(s.title);if(k)map.get(k).push(s);else if(full||appendixTab(s.title)===tab)other.push(s)}
  const covered=[...map.values()].filter(x=>x.length).length
  const quality=report.quality,qualityTitle=quality?.state==='partial'?'部分分析 · 待补齐':quality?.state==='review'?'结构核验通过 · 待复核':'历史报告 · 未按现行规范验收'
  const qualityBlock='<div class="ba-summary-card ba-gaps"><h3>'+e(qualityTitle)+'</h3><p>'+e(quality?quality.counts.complete+' 项标记完整 · '+quality.counts.partial+' 项部分 · '+quality.counts.missing+' 项缺失。'+(quality.reasons||[]).join('；')+'。业务结论仍待复核。':'旧报告保留原始内容，章节名称和数据完整性未通过现行 V1.0 验收。可重新发起分析生成新版本。')+'</p></div>'

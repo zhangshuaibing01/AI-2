@@ -1,6 +1,6 @@
 // Display order is independent of the archived V1.0 chapter numbers.
 export const questions=[
- ['父子体结构','各子体之间是什么关系，分别承担什么运营角色？',1,9],
+ ['父子体结构','各子体之间是什么关系，分别承担什么运营角色？',1,27],
  ['市场趋势','市场处于增长、稳定还是萎缩状态？是否存在季节性？',4,12],
  ['市场容量','产品所在市场有多大？各月份的市场需求是多少？',4,12],
  ['市场竞争','竞争是否激烈？竞争格局如何？',5,12],
@@ -36,8 +36,10 @@ const styles=`<style>
 .ba .qa .answer{padding:0 8px 14px 0}.ba .qa .answer small{display:block;margin-bottom:6px}.ba .qa .answer a{display:inline-flex;align-items:center;min-height:44px;font-weight:600}
 .ba .qa summary:focus-visible{outline:2px solid #078178;outline-offset:-2px}
 @media(max-width:640px){.ba .qa .index{width:42px}.ba .qa .dimension{width:79px}.ba .qa > table > * > tr > :is(th,td){padding-inline:5px}.ba .qa summary{gap:4px}.ba .qa summary:after{margin-right:3px}.ba .qa .answer{padding-right:2px}}
+.ba .qa .family-link{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 16px;min-height:44px;color:#086960;font-weight:600}
+.ba .qa .family-link span{font-size:14px}
 </style>`
-export function questionTable({sections=[],map=new Map(),e,prose,urlFor,pages,family,openFamily}){
+export function questionTable({sections=[],map=new Map(),e,prose,urlFor,pages}){
  const valid=Array.isArray(sections)?sections.filter(x=>typeof x?.title==='string'&&typeof x.body==='string'):[]
  const answers=new Map()
  for(const row of (valid.find(s=>s.title===answerTitle)?.body||'').split('\n')){
@@ -51,7 +53,7 @@ export function questionTable({sections=[],map=new Map(),e,prose,urlFor,pages,fa
   const parts=own?[own]:map.get(String(chapter))||[]
   const content=answer?prose(answer):review?review.body.split('\n').map(line=>prose(line.split('｜').slice(2).join(' · '))).join(''):parts.map(s=>'<small>报告原文 · '+e(s.title)+'</small>'+prose(s.body)).join('')
   const empty=i===14?'暂无 Listing 素材分析，无法判断图片、标题、卖点和 A+ 的质量。':i===16?'本版报告没有执行复盘，尚不能判断措施效果。':'本版报告暂无该项分析。'
-  if(i===0&&family)return '<tr><td>01</td><th scope="row">'+name+'</th><td><details id="family" '+(openFamily?'open':'')+'><summary>'+question+'</summary>'+family+'</details></td></tr>'
+  if(i===0)return '<tr><td>01</td><th scope="row">'+name+'</th><td><a class="family-link" href="'+urlFor(tab)+'">'+question+'<span>父子体运营规划 →</span></a></td></tr>'
   const href=urlFor(tab)+(tab===9?'&amp;view=full':'')
   return '<tr><td>'+n+'</td><th scope="row">'+name+'</th><td><details><summary>'+question+'</summary><div class="answer">'+(content||'<p>'+empty+'</p>')+'<a href="'+href+'">'+(tab===9?'完整报告':pages[tab].title)+' →</a></div></details></td></tr>'
  }).join('')

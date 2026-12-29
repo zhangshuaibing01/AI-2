@@ -38,7 +38,7 @@ test('P03 opens from the main navigation and keeps the selected child across pag
  const {run}=fixture()
  const archiveLink=body=>body.match(/<aside>.*?href="([^"]+)">商品档案<\/a>/)?.[1]
  assert.equal(archiveLink((await run(null,null,'',24)).body),'/workspace?tab=8')
- for(const tab of [9,17,18,23]){
+ for(const tab of [9,27,17,18,23]){
   const link=archiveLink((await run('b',null,'',tab)).body)
   assert.equal(link,'/workspace?tab=8&amp;item=b')
   const item=new URL(link.replaceAll('&amp;','&'),'https://test.invalid').searchParams.get('item')
@@ -54,7 +54,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.doesNotMatch(page,/<section id="(?:competitors|keywords)"/)
  for(const i of [1,2,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
  const nav=page.match(/<aside>[\s\S]*?<\/aside>/)[0]
- assert.equal((nav.match(/<a /g)||[]).length,21)
+ assert.equal((nav.match(/<a /g)||[]).length,22)
  assert.match(nav,/tab=25">年度目标计划<\/a>.*?>运营目标与任务<\/a>/)
  assert.match(nav,/>AI-2流程<\/a>.*?>插件对接<\/a>/)
  assert.match(nav,/>运营日历<\/a>.*?tab=20">巡检<\/a>/)
@@ -411,8 +411,11 @@ test('family roles preserve suggestions, isolate shop and parent, and reject sta
  const {d,run,parent}=fixture()
  const extra='&product='+encodeURIComponent(JSON.stringify(['a',1,'sku-a']))
  const edit={op:'family-role',parent,child:'b',asin:'B000000003',generation:1,revision:0,mode:'manual',role:'主推 <蓝色>'}
- const post=changes=>run(null,{...edit,...changes},extra,9)
- const page=async()=> (await run(null,null,extra,9)).body
+ const post=changes=>run(null,{...edit,...changes},extra,27)
+ const page=async()=> (await run(null,null,extra,27)).body
+ const overview=(await run(null,null,extra,9)).body
+ assert.match(overview,/class="family-link" href="[^"]*tab=27&amp;product=/)
+ assert.doesNotMatch(overview,/class="family-grid"|class="role-form"/)
  const family=(await page()).split('class="family-grid"')[1].split('</table>')[0]
  assert.match(family,/sku-b/)
  assert.doesNotMatch(family,/sku-off|sku-c|sku-d/)
@@ -421,14 +424,22 @@ test('family roles preserve suggestions, isolate shop and parent, and reject sta
  assert.equal((await post({child:'off',asin:'B000000009'})).status,409)
  assert.equal((await post({generation:2})).status,409)
  assert.equal((await post({role:'  '})).status,400)
- const saved=await post({})
+ assert.equal((await post({start:'2026-02-29'})).status,400)
+ assert.equal((await post({start:'2026-12-01',end:'2026-11-30'})).status,400)
+ const data=new URLSearchParams({...edit,mode:'plan',goal:'目标 <测试>',channel:'WOOT'})
+ data.append('channel','站外推广')
+ const saved=await run(null,data,extra,27)
  assert.equal(saved.status,303)
- assert.match(saved.location,/#family$/)
+ assert.match(saved.location,/tab=27.*#family$/)
+ const sibling=(await run('b',null,'',27)).body
+ assert.match(sibling,/WOOT · 站外推广/)
+ assert.match(sibling,/目标 &lt;测试&gt;/)
  assert.equal((await post({})).status,409)
- assert.match((await run('b',null,'',9)).body,/主推 &lt;蓝色&gt;/)
+ assert.match((await run('b',null,'',27)).body,/主推 &lt;蓝色&gt;/)
  const sections=[{title:'附表·子体运营定位',body:parent+'｜B000000003｜1｜补充款｜测试依据\n'+parent+'｜B000000002｜2｜错误版本｜过期'}]
  d.prepare("INSERT INTO chatgpt_analysis_reports(id,owner_id,request_id,admission_id,generation,connection_id,customer_id,store_id,asin,sku,period_start,period_end,report_json,evidence_json) VALUES('r',1,'req','a',1,'c','user','s1','B000000002','sku-a','2025-01-01','2025-02-01',?,'[]')").run(JSON.stringify({sections}))
  const screen=await page()
+ assert.match((await run(null,null,extra,9)).body,/class="family-link" href="[^"]*tab=27[^"]*version=r"/)
  assert.match(screen,/测试依据/)
  assert.doesNotMatch(screen,/错误版本/)
  assert.match(screen,/主推 &lt;蓝色&gt;/)
@@ -436,6 +447,6 @@ test('family roles preserve suggestions, isolate shop and parent, and reject sta
  assert.doesNotMatch(await page(),/主推 &lt;蓝色&gt;/)
  assert.match(await page(),/补充款/)
  assert.equal(d.prepare("SELECT COUNT(*) n FROM ops_journal WHERE admission_id='b'").get().n,2)
- assert.match((await run('solo',null,'',9)).body,/当前没有父子体关系/)
+ assert.match((await run('solo',null,'',27)).body,/当前没有父子体关系/)
  d.close()
 })

@@ -62,7 +62,7 @@ try {
  assert.match(analysis,/data-page="P04"/)
  assert.match(analysis,/已填写 1 \/ 15 项/)
  const topics=[]
- for(const tab of [9,11,22,12,13,14,21,15,16]){
+ for(const tab of [9,27,11,22,12,13,14,21,15,16]){
   const res=await worker.fetch(new Request('https://example.invalid/workspace?tab='+tab,{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
   assert.equal(res.status,200)
   topics.push([tab,(await res.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')])
@@ -163,11 +163,14 @@ try {
    if(tab==='9'){
     const rows=d.querySelectorAll('.qa > table > tbody > tr')
     if(rows.length!==17||d.querySelectorAll('.qa > table > thead th').length!==3)errors.push(w+' P04 table')
-    rows[0].querySelector('summary').click()
-    const family=d.querySelector('.family-grid')
-    if(!family||!family.querySelector('.role-form')||family.scrollWidth>family.clientWidth+1||family.getBoundingClientRect().left<0)errors.push(w+' family overflow')
+    if(!rows[0].querySelector('a[href*="tab=27"]')||d.querySelector('.family-grid'))errors.push(w+' planning link')
     rows[6].querySelector('summary').click()
     if(!rows[6].querySelector('details').open||d.querySelector('.qa').scrollWidth>d.querySelector('.qa').clientWidth+1)errors.push(w+' P04 table overflow')
+   }
+   if(tab==='27'){
+    d.querySelector('.family-grid summary')?.click()
+    const family=d.querySelector('.family-grid')
+    if(!family||!family.querySelector('.role-form')||family.scrollWidth>family.clientWidth+1||family.getBoundingClientRect().left<0)errors.push(w+' family overflow')
    }
    if(tab==='22'){
     if(!d.querySelector('.traffic svg')||!d.querySelector('.tf-cards')||!d.querySelector('[name="sessions"]'))errors.push(w+' missing traffic')
@@ -179,9 +182,9 @@ try {
     filter.dispatchEvent(new frame.contentWindow.Event('input'))
     if(d.querySelectorAll('.report-tables tr:not([hidden]) td').length!==2)errors.push(w+' filter failed '+tab)
    }
-   if(d.querySelectorAll('aside a').length!==21||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
-   if(d.documentElement.scrollWidth>w||d.querySelector(tab==='9'?'form[method=post]:not(.role-form)':'form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
-   if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:0,11:2,22:1,12:3,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
+   if(d.querySelectorAll('aside a').length!==22||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
+   if(d.documentElement.scrollWidth>w||d.querySelector(tab==='27'?'form[method=post]:not(.role-form)':'form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
+   if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:0,27:0,11:2,22:1,12:3,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
    continue
   }
   if(frame.hasAttribute('data-analysis')){
@@ -207,7 +210,7 @@ try {
   }
   if(frame.hasAttribute('data-archive')||frame.hasAttribute('data-library')){
    const library=frame.dataset.library,nav=d.querySelector('aside'),links=[...nav.querySelectorAll('a')].map(a=>a.textContent)
-   if(links.length!==21||links.slice(0,8).join('|')!=='AI-2流程|数据对照表|插件对接|商品准入|商品档案|关键词库|竞品库|竞品监控')errors.push(w+' wrong library navigation')
+   if(links.length!==22||links.slice(0,8).join('|')!=='AI-2流程|数据对照表|插件对接|商品准入|商品档案|关键词库|竞品库|竞品监控')errors.push(w+' wrong library navigation')
    if(library==='23'){
     if(nav.querySelector('[aria-current=page]')?.textContent!=='竞品监控'||!d.querySelector('.mw-values')||!d.querySelector('.mw button[value=refresh]')||d.querySelector('textarea'))errors.push(w+' monitor layout')
    }else if(library){

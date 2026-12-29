@@ -38,7 +38,7 @@ const pages=[
 
 // Use the same question text, order and destination as the operating review.
 const criteria={
- '父子体结构':['local manual lx sp','父 ASIN、已准入子 ASIN、SKU、销量贡献、流量、单件贡献、可售库存','按同父体、同周期比较贡献。主推看销售贡献，利润款核对单件贡献，引流款核对流量。人工定位优先，证据不足待验证。','ai2_operating_context'],
+ '父子体结构':['local manual lx sp','父 ASIN、已准入子 ASIN、SKU、定位、推广方式、目标、限制、起止日期、销量贡献、流量、单件贡献、可售库存','按同父体、同周期比较贡献。主推看销售贡献，利润款核对单件贡献，引流款核对流量。人工定位优先，证据不足待验证。','ai2_operating_context'],
  '市场趋势':['sif','核心词近 12 个月搜索量、月度峰谷及去年同期','固定词样本，结合环比和同比识别增长或萎缩。多期峰谷重复才支持季节性判断，单次峰值需排查促销。','market_get_keyword_history'],
  '市场容量':['sif manual','目标类目、去重竞品、月销量、样本覆盖范围、购买档位','同站点、同类商品逐月汇总可核实销量。只有档位时仅展示量级，样本覆盖不明时不能外推全市场。','market_get_asin_profile'],
  '市场竞争':['sif','品牌、同类目 BSR、价格带、评论数、头部商品销量','按品类与规格分组，对比头部品牌集中度、价格密度和评论门槛。缺精确销量时不计算销量集中度。','market_get_asin_profile'],
