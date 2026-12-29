@@ -44,7 +44,7 @@ try {
  assert.equal(archiveResponse.status,200)
  const archive=await archiveResponse.text()
  assert.match(archive,/data-page="P03"/)
- for(const i of [1,2,5])assert.ok(archive.includes('data-block="W0'+i+'"'))
+ for(const i of [1,2,5,6])assert.ok(archive.includes('data-block="W0'+i+'"'))
  assert.doesNotMatch(archive,/<section id="(?:keywords|competitors)"/)
  const archiveDoc=archive.replaceAll('&','&amp;').replaceAll('"','&quot;')
  const sample={brand:'Example',price:14.99,rank:[{rank:23,category:'Example category'}],salesTier:'100+',reviews:256,rating:4.3}
@@ -298,7 +298,19 @@ try {
     }
 
    }else{
-    if(nav.querySelector('[aria-current=page]')?.textContent!=='商品档案'||d.querySelectorAll('[data-block]').length!==3)errors.push(w+' missing archive detail')
+    if(nav.querySelector('[aria-current=page]')?.textContent!=='商品档案'||d.querySelectorAll('[data-block]').length!==4)errors.push(w+' missing archive detail')
+    const calc=d.querySelector('#unit-profit')
+    if(!calc||!calc.querySelector('input[name=purchase]')||!calc.querySelector('input[name=freight]'))errors.push(w+' missing profit calculator')
+    else{
+     calc.querySelector('details').open=true
+     for(const [name,n] of Object.entries({purchase:35,freight:7,fx:7,sale:20,delivery:4,returns:5,commission:15,promotion:1,storage:1,extra:0,wSale:18,wBuy:12})){
+      const input=calc.querySelector('input[name='+name+']')
+      input.value=n
+      input.dispatchEvent(new Event('input',{bubbles:true}))
+      if(input.getBoundingClientRect().height<44)errors.push(w+' profit input '+name)
+     }
+     if(calc.querySelector('[data-result=profit]').textContent!=='$4.00'||calc.querySelector('[data-result=margin]').textContent!=='20.00%')errors.push(w+' profit live preview')
+    }
     const dossier=d.querySelector('[data-block=W05]'),basic=d.querySelector('[data-block=W02]')
     if(!dossier||dossier.querySelectorAll('.dossier-link').length!==6)errors.push(w+' missing dossier categories')
     if(w===1440&&dossier.getBoundingClientRect().left<=basic.getBoundingClientRect().left)errors.push(w+' dossier not to right')

@@ -1,6 +1,7 @@
 import {loadKeywordScope,keywordMembers,memberDetails,changeKeywordScope,applicable} from './keyword_scope.mjs'
 import {keywordScopeStyle,groupPanel,keywordRow,bulkPanel,keywordScript} from './keyword_scope_view.mjs'
 import {monitorView,monitorAction} from './competitor_monitor.mjs'
+import {unitProfit,saveUnitProfit} from './unit_profit.mjs'
 import {productDossier} from './product_dossier.mjs'
 import {latestArchiveSync,syncArchive,safeArchiveFacts} from './archive_sync.mjs'
 import {icAll,icOne,icParse} from './integration_core.mjs'
@@ -148,6 +149,8 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
    return notice(result.message,'#keywords',result.ok?'success':'failed')
   }
 
+  if(tab===8&&kind==='unit-profit'&&op==='save'&&q.has('item'))
+   return saveUnitProfit({db,owner,selected,scopeSql,form,reply,redirect,href})
   if(kind==='basic'&&op==='sync'){
    const result=await syncArchive({db,owner,selected,scopeSql,master,service})
    return notice(result.note,'#basic',result.status)
@@ -202,8 +205,8 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
  }
  const feedback=kind=>q.get('notice')&&q.get('notice_kind')===kind?'<div class="'+(kind==='basic'?'sync-status '+(['success','partial','failed'].includes(q.get('notice_status'))?q.get('notice_status'):''):'notice'+(q.get('notice_status')==='failed'?' failed':''))+'" role="status">'+E(q.get('notice'))+'</div>':''
  const sibling=selected&&(monitor||tab===18)?'<a class="subtle" href="'+E(href({tab:monitor?18:23}))+'">'+(monitor?'管理竞品库':'查看竞品监控')+'</a>':''
- const actions=selected?(library?'<a class="subtle" href="'+E(href({tab:8}))+'">查看商品档案</a>':'<a class="subtle" href="'+E(href({tab:17}))+'">关键词库</a><a class="subtle" href="'+E(href({tab:18}))+'">竞品库</a>'):''
- const head=layout+`<div class="archive" data-page="${library?.page||'P03'}"><header><div><h1>${title}</h1><p>${monitor?'对比最近两次有效记录，跟踪价格、排名和口碑变化。':tab===17?'按父体维护关键词，按分组或子体设置适用范围。':library?'按店铺及父 ASIN 维护'+title+'，同一父体的子体共享。':'查看商品基础信息、分析报告及历史记录。'}</p></div><div class="archive-actions">${sibling}${actions}<a class="subtle" href="/workspace?tab=7">管理商品准入</a></div></header>`+(!monitor&&!q.get('notice_kind')&&q.get('notice')?'<div class="notice" role="status">'+E(q.get('notice'))+'</div>':'')
+ const actions=selected?(library?'<a class="subtle" href="'+E(href({tab:8}))+'">查看商品档案</a>':'<a class="subtle" href="#unit-profit">利润计算</a><a class="subtle" href="'+E(href({tab:17}))+'">关键词库</a><a class="subtle" href="'+E(href({tab:18}))+'">竞品库</a>'):''
+ const head=layout+`<div class="archive" data-page="${library?.page||'P03'}"><header><div><h1>${title}</h1><p>${monitor?'对比最近两次有效记录，跟踪价格、排名和口碑变化。':tab===17?'按父体维护关键词，按分组或子体设置适用范围。':library?'按店铺及父 ASIN 维护'+title+'，同一父体的子体共享。':'查看商品资料，按 SKU 试算利润，追溯分析和操作记录。'}</p></div><div class="archive-actions">${sibling}${actions}<a class="subtle" href="/workspace?tab=7">管理商品准入</a></div></header>`+(!monitor&&!q.get('notice_kind')&&q.get('notice')?'<div class="notice" role="status">'+E(q.get('notice'))+'</div>':'')
  if(!selected)return render(head+`<section class="empty-page"><div><h2>${admitted.length?(library&&query&&!q.has('item')?'没有匹配的商品':'商品不可用'):'暂无已准入商品'}</h2><p>${admitted.length?(library&&query&&!q.has('item')?'未找到与搜索条件匹配的父体或独立商品。':'该商品未在当前有效准入范围内，请重新选择。'):'在商品准入中开启商品后，会自动出现在此处。'}</p><a class="btn" style="margin-top:14px" href="/workspace?tab=${admitted.length?tab:7}">${admitted.length?'重新选择商品':'前往商品准入'}</a></div></section></div>`)
  const shopGroups=new Map()
  for(const p of admitted){
@@ -284,6 +287,7 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
  <dl class="facts">${facts.map(([label,v])=>`<div><dt>${label}</dt><dd>${E(v)}</dd></div>`).join('')}</dl>
  ${ownSkus.length?`<details class="sku-panel"><summary>查看 SKU 明细（${ownSkus.length}）</summary>${ownSkus.map(s=>`<div class="sku-row"><span><small>SKU</small>${E(s.sku)}</span><span><small>FNSKU</small>${E(s.fnsku||'待同步')}</span></div>`).join('')}</details>`:'<p class="archive-note">暂无 SKU 明细。</p>'}
  <p class="archive-note">点击同步读取当前商品所属数据源；未返回的字段不会由 AI 填写。</p></section>`
+ const profit=await unitProfit({db,owner,selected,ownSkus,href,q,nonce,E,stamp})
  const dossier=await productDossier({db,owner,selected,q,href})
- return render(head+`<div class="archive-grid">${sidebar}<div class="archive-main"><div class="archive-top">${basic}${dossier.card}</div>${dossier.detail}</div></div></div>`,selected.id)
+ return render(head+`<div class="archive-grid">${sidebar}<div class="archive-main"><div class="archive-top">${basic}${dossier.card}</div>${profit}${dossier.detail}</div></div></div>`,selected.id)
 }
