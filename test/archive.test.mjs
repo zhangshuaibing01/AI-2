@@ -227,6 +227,9 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
   assert.ok(screen.includes('name="tab" value="'+tab+'"'))
   assert.doesNotMatch(screen,/历史分析独有内容|其他店铺的秘密报告/)
  }
+ const diff=(await run('a',null,'',29)).body
+ assert.match(diff,/class="product-panel"/)
+ assert.doesNotMatch(diff,/class="report-strip"|产品优势与短板|标题差异|逐款核对|class="diff"/)
  const shown=(await p04('&item=a&sku=sku-a&view=full')).body
  assert.match(shown,/data-page="P04"/);assert.match(shown,/本期真实经营结论/);assert.match(shown,/&lt;script&gt;/)
  assert.match(shown,/历史报告 · 未按现行规范验收/);assert.match(shown,/已填写 3 \/ 15 项/);assert.match(shown,/销量分析测试结论/);assert.match(shown,/利润测试结果/);assert.match(shown,/自定义补充分析/)
@@ -576,8 +579,6 @@ test('market dimensions render independently and use only current authorized fam
  save('demand',[{keyword:'demo keyword',points:[{date:'2025-02-02',volume:200,clickShare:0.6,conversionShare:0},{date:'2025-01-26',volume:583}]},{keyword:'removed term',points:[{date:'2025-02-02',volume:250}]}])
  const html=await view('b')
  const compare=async item=>(await run(item,null,'',29)).body
- assert.match(await compare('b'),/Demo &lt;rival&gt; kit/)
- assert.doesNotMatch(await compare('c'),/Demo &lt;rival/) 
  assert.match(html,/18\.25/)
  assert.match(html,/test &lt;brand&gt;/)
  assert.match(html,/demo keyword/)
@@ -587,19 +588,10 @@ test('market dimensions render independently and use only current authorized fam
  assert.doesNotMatch(await view('c'),/18\.25|demo keyword/)
  await run('a',{kind:'monitor',op:'pause',id:d.prepare('SELECT id FROM market_competitors').get().id,parent,generation:'1'},'',23)
  const paused=await view('a')
- assert.doesNotMatch(await compare('a'),/Demo &lt;rival/)
  assert.doesNotMatch(paused,/18\.25/)
  assert.match(paused,/demo keyword/)
 })
 
-import {differenceAnswer} from '../src/differences.mjs'
-test('difference page prefers the scoped question and does not substitute price',()=>{
- const price={title:'价格竞争力',body:'price'}
- assert.equal(differenceAnswer([price]),undefined)
- const combined={title:'价格与产品差异',body:'combined'}
- assert.equal(differenceAnswer([combined]),'combined')
- assert.equal(differenceAnswer([combined,{title:answerTitle,body:'06｜产品差异化｜kit｜verified'}]),'kit｜verified')
-})
 
 test('sales compare only complete SKU windows and preserve zero baselines',async()=>{
  const {salesComparisons}=await import('../src/sales.mjs')
