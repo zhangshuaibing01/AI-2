@@ -81,6 +81,9 @@ try {
  const patrol=await worker.fetch(new Request('https://example.invalid/workspace?tab=20',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB:inspectionDB})
  assert.equal(patrol.status,200)
  const patrolDoc=(await patrol.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
+ const refResponse=await worker.fetch(new Request('https://example.invalid/workspace?tab=26',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
+ assert.equal(refResponse.status,200)
+ const refDoc=(await refResponse.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
  const flowResponse=await worker.fetch(new Request('https://example.invalid/workspace?tab=24',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
  assert.equal(flowResponse.status,200)
  const flowDoc=(await flowResponse.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
@@ -97,6 +100,7 @@ try {
  writeFileSync(page,`<!doctype html><meta charset=utf-8><title>checking</title>
  ${sizes.map(([w,h])=>`<iframe width="${w}" height="${h}" srcdoc="${src}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-flow width="${w}" height="${h}" srcdoc="${flowDoc}"></iframe>`).join('')}
+ ${sizes.map(([w,h])=>`<iframe data-reference width="${w}" height="${h}" srcdoc="${refDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-admin width="${w}" height="${h}" srcdoc="${admin}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-admission width="${w}" height="${h}" srcdoc="${admission}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-archive width="${w}" height="${h}" srcdoc="${archiveDoc}"></iframe>`).join('')}
@@ -115,6 +119,14 @@ try {
    if(d.querySelector('aside [aria-current=page]')?.textContent!=='年度目标计划'||d.documentElement.scrollWidth>w)errors.push(w+' P20 missing or overflow')
    if(frame.dataset.annual==='0'&&(d.querySelectorAll('.ap tbody tr').length!==12||d.querySelectorAll('.ap-cards b').length!==4))errors.push(w+' P20 missing month totals')
    if(frame.dataset.annual==='1'&&d.querySelectorAll('.ap-entry input').length!==15)errors.push(w+' P20 missing actuals')
+   continue
+  }
+  if(frame.hasAttribute('data-reference')){
+   if(d.querySelector('aside [aria-current=page]')?.textContent!=='数据对照表'||!d.querySelector('.ref tbody tr')||d.documentElement.scrollWidth>w)errors.push(w+' P21 missing or overflow')
+   for(const el of d.querySelectorAll('.ref input:not([type=hidden]),.ref select,.ref button,.ref a,.ref summary')){
+    const r=el.getBoundingClientRect()
+    if(r.height<44||r.left<0||r.right>w)errors.push(w+' P21 clipped control '+el.tagName)
+   }
    continue
   }
   if(frame.hasAttribute('data-flow')){
@@ -167,7 +179,7 @@ try {
     filter.dispatchEvent(new frame.contentWindow.Event('input'))
     if(d.querySelectorAll('.report-tables tr:not([hidden]) td').length!==2)errors.push(w+' filter failed '+tab)
    }
-   if(d.querySelectorAll('aside a').length!==20||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
+   if(d.querySelectorAll('aside a').length!==21||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
    if(d.documentElement.scrollWidth>w||d.querySelector(tab==='9'?'form[method=post]:not(.role-form)':'form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
    if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:0,11:2,22:1,12:3,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
    continue
@@ -195,7 +207,7 @@ try {
   }
   if(frame.hasAttribute('data-archive')||frame.hasAttribute('data-library')){
    const library=frame.dataset.library,nav=d.querySelector('aside'),links=[...nav.querySelectorAll('a')].map(a=>a.textContent)
-   if(links.length!==20||links.slice(0,7).join('|')!=='AI-2流程|插件对接|商品准入|商品档案|关键词库|竞品库|竞品监控')errors.push(w+' wrong library navigation')
+   if(links.length!==21||links.slice(0,8).join('|')!=='AI-2流程|数据对照表|插件对接|商品准入|商品档案|关键词库|竞品库|竞品监控')errors.push(w+' wrong library navigation')
    if(library==='23'){
     if(nav.querySelector('[aria-current=page]')?.textContent!=='竞品监控'||!d.querySelector('.mw-values')||!d.querySelector('.mw button[value=refresh]')||d.querySelector('textarea'))errors.push(w+' monitor layout')
    }else if(library){
