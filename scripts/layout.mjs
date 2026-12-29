@@ -21,7 +21,7 @@ try {
  const trafficFixture={asin:ar.asin,mode:'dated',window:windowDays,total:1200,overview:[{name:'自然流量',score:720,ratio:0.6},{name:'广告流量',score:480,ratio:0.4}],daily:Array.from({length:7},(_,i)=>({date:new Date(Date.parse(windowDays.start)+86400000*i).toISOString().slice(0,10),totalScore:120+i*10,nfScore:60+i*10,adScore:60}))}
  const evidence=[{dataset:'live_sif_trend',source:'sif',payload:{rows:[trafficFixture]}},{dataset:'conversion',source:'lingxing',payload:{sessions:1200,units:98,clicks:40}},{dataset:'conversion_prior',source:'lingxing',payload:{sessions:1000,units:62,clicks:20}}].map(({dataset,source,payload},i)=>({dataset,source,id:i+1,acquired_at:1700000000,scope_json:JSON.stringify({...ar,admission_id:ar.id}),payload_json:JSON.stringify(payload),period_start:i===2?'2026-10-19':windowDays.start,period_end:i===2?'2026-10-25':windowDays.end}))
  const DB={prepare:sql=>({bind:()=>({
-  first:()=>sql.includes("dataset='amazon_listing'")?{dataset:'amazon_listing',acquired_at:1700000000,payload_json:JSON.stringify({ok:true,asin:ar.asin,sku:'SAMPLE-LONG-SKU-123456789',marketplaceId:ar.marketplace_id,offers:[{type:'B2C',currency:'USD',price:19.95}]})}:sql.includes("object_type='market_purchase_snapshot'")?{details_json:JSON.stringify({year:2025,source:'测试',asOf:'2025-12-01',sizes:[3,2],monthly:Array.from({length:12},(_,i)=>i===11?[[null,0],[null,0]]:[[1200,2],[150,1]])})}:sql.startsWith('SELECT report_json,evidence_json')?{report_json:JSON.stringify(fixtureReport),evidence_json:'[1,2,3]'}:({admin_id:1,verified_at:1700000000,total:1,enabled:1}),
+  first:()=>sql.includes('listing_at AS at')?{at:1700000000,body:{fba_available:45,sales30:60}}:sql.includes("dataset='amazon_listing'")?{dataset:'amazon_listing',acquired_at:1700000000,payload_json:JSON.stringify({ok:true,asin:ar.asin,sku:'SAMPLE-LONG-SKU-123456789',marketplaceId:ar.marketplace_id,offers:[{type:'B2C',currency:'USD',price:19.95}]})}:sql.includes("object_type='market_purchase_snapshot'")?{details_json:JSON.stringify({year:2025,source:'测试',asOf:'2025-12-01',sizes:[3,2],monthly:Array.from({length:12},(_,i)=>i===11?[[null,0],[null,0]]:[[1200,2],[150,1]])})}:sql.startsWith('SELECT report_json,evidence_json')?{report_json:JSON.stringify(fixtureReport),evidence_json:'[1,2,3]'}:({admin_id:1,verified_at:1700000000,total:1,enabled:1}),
   all:()=>({results:sql.startsWith('SELECT id,keyword,value FROM kw_keywords')?[{id:'w1',keyword:'Example term',value:'core'},{id:'w2',keyword:'extra'.repeat(25)}]:sql.startsWith('SELECT k.*,s.metrics_json')?trendWords:sql.includes('json_group_array(DISTINCT k.sku)')?[{...ar,skus:'["sample"]',manual:'{"v":1,"role":"利润款"}'}]:sql.startsWith("SELECT id,dataset,source,scope_json,payload_json")?evidence:sql.includes("json_extract(report_json,'$.tasks')")?[{admission_id:ar.id,generation:ar.generation,sku:'SAMPLE-LONG-SKU-123456789',id:'r1',stage:'测试阶段',plan:'测试目标｜依据｜核实库存｜2026-12-21｜风险停止｜1',tasks:JSON.stringify(tasks)}]:sql.startsWith('SELECT a.id,a.generation,a.connection_id')?[ar]:sql.startsWith('SELECT k.sku,k.fnsku')?[{sku:'SAMPLE-LONG-SKU-123456789',fnsku:'',source_json:'{"brand":"Example Brand","category":"Camping","variation":"Size"}'}]:sql.startsWith('SELECT id,asin value')?[{id:'comp',value:'B012345670',title:'长标题测试竞品'}]:sql.startsWith('SELECT id,keyword value')?[{id:'kw',value:'extra long outdoor camping portable fixture test keyword'}]:sql.startsWith('SELECT id,created_at,period_start,period_end FROM chatgpt_analysis_reports')?[{id:'r1',created_at:1700000000,period_start:'2026-01-01',period_end:'2026-11-01'},{id:'r0',created_at:1699990000,period_start:'2026-01-01',period_end:'2026-10-01'}]:sql.startsWith('SELECT DISTINCT a.id')?[{...ar,sku:'SAMPLE-LONG-SKU-123456789',recent:1700000000}]:sql.includes('SELECT a.id,a.asin')?[{id:'test',asin:'B012345678',store_name:store.store_name,identity_verified:1,identity_type:'child',product_name:'测试商品标题 · 用于多尺寸布局检查',ops_enabled:1,remark_name:'SP-API',parent_asin:'B012345679',sku_count:2,external_accessible:1,config_status:'enabled',auth_status:'valid',store_auth:'valid'}]:sql.includes('SELECT c.id,c.remark_name')?[{id:'test',remark_name:'领星测试连接',source_type:'lingxing_mcp',auth_status:'valid',conn_status:'connected'},{id:'amazon-test',remark_name:'SP-API',source_type:'amazon_api',auth_status:'valid',conn_status:'connected'}]:sql.includes('SELECT DISTINCT s.connection_id')?[store]:sql.includes('SELECT a.connection_id,a.store_id,max(a.store_name)')?[store]:sql.includes('group_key,count(*)')?[{group_key:'parent:B012345679',total:1,enabled:1}]:[]})
  })})}
  const system=await worker.fetch(new Request('https://example.invalid/workspace?tab=6',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
@@ -63,7 +63,7 @@ try {
  assert.match(analysis,/data-page="P04"/)
  assert.match(analysis,/已填写 1 \/ 15 项/)
  const topics=[]
- for(const tab of [9,34,27,28,29,30,31,32,11,22,12,13,14,21,15,16]){
+ for(const tab of [9,35,34,27,28,29,30,31,32,11,22,12,13,14,21,15,16]){
   const res=await worker.fetch(new Request('https://example.invalid/workspace?tab='+tab,{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB:tab===28?monitorDB:DB})
   assert.equal(res.status,200)
   topics.push([tab,(await res.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')])
@@ -187,6 +187,7 @@ try {
     rows[6].querySelector('summary').click()
     if(!rows[6].querySelector('details').open||d.querySelector('.qa').scrollWidth>d.querySelector('.qa').clientWidth+1)errors.push(w+' P04 table overflow')
    }
+   if(tab==='35'&&(!d.querySelector('#stock-health button')||!d.querySelector('#stock-health output')?.textContent.includes('29 件')))errors.push(w+' inventory planner')
    if(tab==='34'){
     const filter=d.querySelector('#kw-state')
     if(!filter||!d.querySelector('#kw-update input[value="refreshRanks"]'))errors.push(w+' missing keyword performance')
@@ -230,15 +231,15 @@ try {
     filter.dispatchEvent(new frame.contentWindow.Event('input'))
     if(d.querySelectorAll('.report-tables tr:not([hidden]) td').length!==2)errors.push(w+' filter failed '+tab)
    }
-   if(d.querySelectorAll('aside a').length!==28||d.querySelector('aside [aria-current=page]')?.textContent!==(tab==='9'?'分析总览':d.querySelector('h1')?.textContent))errors.push(w+' wrong navigation '+tab)
-   const menu=d.querySelector('aside details.analysis-menu'),inside=['9','27','12','28','29','30','31','34','21','32'].includes(tab)
+   if(d.querySelectorAll('aside a').length!==29||d.querySelector('aside [aria-current=page]')?.textContent!==(tab==='9'?'分析总览':d.querySelector('h1')?.textContent))errors.push(w+' wrong navigation '+tab)
+   const menu=d.querySelector('aside details.analysis-menu'),inside=['9','27','12','28','29','30','31','34','21','32','35'].includes(tab)
    if(!menu||menu.open!==inside||d.querySelector('main .analysis-menu,main .analysis-nav')||menu.querySelectorAll('a').length!==10||inside&&!menu.querySelector('[aria-current=page][href*="tab='+tab+'"]'))errors.push(w+' sidebar analysis menu '+tab)
    else{
     menu.querySelector('summary').click()
     if(menu.open===inside||d.documentElement.scrollWidth>w)errors.push(w+' analysis toggle '+tab)
     menu.querySelector('summary').click()
    }
-   if(d.documentElement.scrollWidth>w||d.querySelector(tab==='32'?'form[method=post]:not(#tf-update)':tab==='34'?'form[method=post]:not(#kw-update)':tab==='27'?'form[method=post]:not(.role-form)':'form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
+   if(d.documentElement.scrollWidth>w||d.querySelector(tab==='35'?'form[method=post]:not(#stock-health form)':tab==='32'?'form[method=post]:not(#tf-update)':tab==='34'?'form[method=post]:not(#kw-update)':tab==='27'?'form[method=post]:not(.role-form)':'form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
    if(tab==='12'){
     if(d.querySelectorAll('.purchase-point').length!==12||!d.querySelector('.purchase-point .empty'))errors.push(w+' missing purchase bars')
     d.querySelector('.purchase summary')?.click()
@@ -252,7 +253,7 @@ try {
     pick.dispatchEvent(new frame.contentWindow.Event('change'))
    }
    if(tab==='12'&&([...d.querySelectorAll('.market-panel > h2')].map(h=>h.textContent).join('|')!=='搜索趋势|销量趋势'||d.querySelectorAll('.market-panel .ba-chart-col').length!==12))errors.push(w+' wrong market panels or missing monthly sales')
-   if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:0,34:0,27:0,28:0,29:0,30:1,31:1,11:2,22:1,32:0,12:0,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
+   if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:0,35:0,34:0,27:0,28:0,29:0,30:1,31:1,11:2,22:1,32:0,12:0,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
    continue
   }
   if(frame.hasAttribute('data-analysis')){
@@ -278,7 +279,7 @@ try {
   }
   if(frame.hasAttribute('data-archive')||frame.hasAttribute('data-library')){
    const library=frame.dataset.library,nav=d.querySelector('aside'),links=[...nav.querySelectorAll('a')].map(a=>a.textContent)
-   if(links.length!==28||links.slice(0,8).join('|')!=='AI-2流程|数据对照表|插件对接|商品准入|商品档案|关键词库|竞品库|竞品监控')errors.push(w+' wrong library navigation')
+   if(links.length!==29||links.slice(0,8).join('|')!=='AI-2流程|数据对照表|插件对接|商品准入|商品档案|关键词库|竞品库|竞品监控')errors.push(w+' wrong library navigation')
    if(library==='23'){
     if(nav.querySelector('[aria-current=page]')?.textContent!=='竞品监控'||!d.querySelector('.mw-values')||!d.querySelector('.mw button[value=refresh]')||d.querySelector('textarea'))errors.push(w+' monitor layout')
    }else if(library){
