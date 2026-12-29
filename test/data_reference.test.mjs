@@ -20,7 +20,7 @@ test('reference is authenticated, read-only and covers every other main navigati
  assert.match(html,/aria-current="page" href="\/workspace\?tab=26">数据对照表/)
  const links=html.match(/<aside>.*?<\/aside>/)[0]
  const ids=[...links.matchAll(/href="\/workspace\?tab=(\d+)"/g)].map(x=>Number(x[1])).filter(t=>t!==26)
- assert.deepEqual([...new Set(targets(html))],ids.flatMap(i=>i===9?[9,27,12]:i))
+ assert.deepEqual([...new Set(targets(html))],ids)
  const nonce=html.match(/<script nonce="([^"]+)">/)[1]
  const help=pageHelp(26,'数据对照表',nonce)
  assert.ok(html.includes(help))

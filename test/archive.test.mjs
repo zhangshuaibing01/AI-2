@@ -54,7 +54,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.doesNotMatch(page,/<section id="(?:competitors|keywords)"/)
  for(const i of [1,2,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
  const nav=page.match(/<aside>[\s\S]*?<\/aside>/)[0]
- assert.equal((nav.match(/<a /g)||[]).length,20)
+ assert.equal((nav.match(/<a /g)||[]).length,22)
  assert.match(nav,/tab=25">年度目标计划<\/a>.*?>运营目标与任务<\/a>/)
  assert.match(nav,/>AI-2流程<\/a>.*?>插件对接<\/a>/)
  assert.match(nav,/>运营日历<\/a>.*?tab=20">巡检<\/a>/)
@@ -62,13 +62,14 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.match(nav,/class="active" aria-current="page" href="\/workspace\?tab=8&amp;item=a">商品档案<\/a>/)
  assert.equal((nav.match(/aria-current="page"/g)||[]).length,1)
  assert.match(page,/产品经营分析/)
- assert.doesNotMatch(nav,/父子体运营规则|市场与趋势/)
+ assert.match(nav,/<details class="analysis-menu"><summary>产品经营分析<\/summary>/)
  for(const tab of [9,27,12]){
   const screen=(await run('a',null,'',tab)).body
-  const menu=screen.match(/<nav class="analysis-nav".*?<\/nav>/)[0]
+  const menu=screen.match(/<nav aria-label="产品经营分析".*?<\/nav>/)[0]
   assert.match(menu,/分析总览.*父子体运营规则.*市场与趋势/)
   assert.ok(menu.includes('aria-current="page" href="/workspace?tab='+tab+'&amp;product='))
-  assert.match(screen,/<aside>.*aria-current="page" href="[^"]+">产品经营分析<\/a>/)
+  assert.match(screen,/<aside>.*<details class="analysis-menu" open>.*<\/details>.*<\/aside>/)
+  assert.doesNotMatch(screen.split("<main>")[1],/analysis-menu|analysis-nav/)
  }
  assert.doesNotMatch(page,/B000000009|运营首页|运营信息输入|>经营分析<|综合诊断|任务与记录/)
  assert.match(page,/Test Brand|m.media-amazon.com/)
