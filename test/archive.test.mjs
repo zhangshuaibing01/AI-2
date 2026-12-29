@@ -34,7 +34,8 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.doesNotMatch(page,/<section id="(?:competitors|keywords)"/)
  for(const i of [1,2,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
  const nav=page.match(/<aside>[\s\S]*?<\/aside>/)[0]
- assert.equal((nav.match(/<a /g)||[]).length,13)
+ assert.equal((nav.match(/<a /g)||[]).length,14)
+ assert.match(nav,/>运营日历<\/a>.*?tab=20">巡检<\/a>/)
  assert.match(nav,/>商品准入<\/a>[\s\S]*?>关键词库<\/a>[\s\S]*?>竞品库<\/a>/)
  assert.doesNotMatch(nav,/>商品档案<\/a>/)
  assert.match(page,/商品经营分析/)
