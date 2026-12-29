@@ -406,7 +406,19 @@ export async function businessAnalysis({request,url,db,owner,reply,master,scopeS
  ${tab!==34&&tab!==27&&tab!==12&&tab!==28&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
  if(tab===34)return show(context+await keywordPerformance({db,owner,a,master,refresh,e,stamp,nonce,urlFor}))
  if(tab===29)return show(context+await differences({db,owner,a,e,products,report,urlFor,prose}))
- if(tab===28)return show(context+await competition({db,owner,a,e,q,products}))
+ if(tab===28)return show(context+await competition({db,owner,a,e,q,products})+`<script nonce="${nonce}">
+ (()=>{
+  const frame=document.querySelector('.price-map .viewport')
+  if(!frame)return
+  const reveal=()=>{
+   const target=frame.querySelector('input:checked')
+   if(target)frame.scrollLeft+=target.getBoundingClientRect().left-frame.getBoundingClientRect().left+(target.offsetWidth-frame.clientWidth)/2
+  }
+  frame.addEventListener('change',reveal)
+  new ResizeObserver(reveal).observe(frame)
+  reveal()
+ })()
+ </script>`)
  if(tab===12)return show(context+marketPanels(report,await searchTrend(db,owner,a,report,nonce),await purchaseSnapshots(db,owner,a,e)))
  if(tab===27){
   const members=await familyMembers(db,owner,a)

@@ -22,3 +22,14 @@ test('price chart groups ties, ignores missing prices and exposes every ASIN',as
  assert.doesNotMatch(html,/Test7|NaN|Infinity/)
  assert.doesNotMatch(await draw(null),/pm-row pm-own|并列第/)
 })
+
+import {priceBands} from '../src/price_position.mjs'
+test('price bins use a half-open interval, count ties and preserve unknown ratings',()=>{
+ const groups=new Map([[3500,['low']],[4999,['a','b']],[5000,['c']],[6500,['d']]])
+ const bars=priceBands([...groups.keys()],groups,new Map([['a',4.5],['b',4.4],['c',4.9]]),{price:4999})
+ const mine=bars.find(b=>b.mine)
+ assert.deepEqual([mine.low,mine.high,mine.n,mine.rated],[4500,5000,3,1])
+ assert.equal(bars.find(b=>b.low===5000).rated,1)
+ assert.equal(bars.at(-1).rated,null)
+ assert.equal(bars.reduce((sum,b)=>sum+b.n,0),6)
+})

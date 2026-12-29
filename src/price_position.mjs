@@ -28,24 +28,80 @@ const css=`<style>
 .ba .price-map .pm-stats>div{background:#f4f7fa;border-radius:10px;padding:12px 15px;line-height:1.6}
 .ba .price-map .pm-stats>div:first-child{background:#e7f5f2}
 .ba .price-map .pm-stats>div:first-child strong{color:#07685f}
-.ba .price-map .pm-axis{height:8px;background:#dfe9f3;position:relative;margin:40px 30px 30px;border-radius:6px}
-.ba .price-map .pm-axis i{position:absolute;top:50%;left:var(--pos);width:9px;height:9px;border-radius:50%;background:#5f82b5;transform:translate(-50%,-50%)}
-.ba .price-map .pm-axis b{position:absolute;bottom:15px;left:var(--pos);transform:translateX(-50%);color:#06675e;white-space:nowrap;font-size:14px}
-.ba .price-map .pm-axis b:after{content:'';position:absolute;bottom:-18px;left:50%;width:12px;height:12px;transform:translateX(-50%);border-radius:50%;background:#08766d;border:2px solid white;box-shadow:0 0 0 2px #08766d}
-.ba .price-map .pm-axis small{position:absolute;top:14px;transform:translateX(-50%)}
-.ba .price-map .pm-axis small:last-child{left:100%}
-.ba .price-map .pm-row{display:grid;grid-template-columns:74px minmax(120px,30%) 1fr;align-items:center;gap:8px 14px;padding:8px 12px;border-radius:8px;font-size:14px}
-.ba .price-map .pm-row.pm-own{background:#e7f5f2;color:#075e56;box-shadow:inset 3px 0 #08766d}
-.ba .price-map .pm-row span{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
-.ba .price-map .pm-row em{font-style:normal;padding:2px 7px;border:1px solid #dbe4ed;border-radius:5px;color:#334f65;background:white}
-.ba .price-map .pm-row em.pm-self{background:#07685f;border-color:#07685f;color:white}
-.ba .price-map .pm-row i{height:9px;background:#7799c8;border-radius:6px}
-.ba .price-map .pm-own i{background:#08766d}
-.ba .price-map .pm-caption{margin-top:20px;background:#f5f8fb;color:#4d6478}
-.ba .price-map .pm-scale{position:relative}
-.ba .price-map .pm-ruler{border-left:2px dashed #576b80;position:absolute;top:-5px;bottom:-5px}
-@container(max-width:690px){.ba .price-map .pm-stats{grid-template-columns:1fr 1fr}.ba .price-map .pm-stats>div:first-child{grid-column:1/-1}.ba .price-map .pm-row{grid-template-columns:65px 1fr;gap:6px;padding:8px}.ba .price-map .pm-row span:last-child{grid-column:1/-1}.ba .price-map .pm-caption span:last-child{display:none}.ba .price-map .pm-stats>div{padding:9px}}
+.price-map .key{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;font-size:13px;color:#41586e;margin:16px 0 4px}
+.price-map .key span:before{content:'';display:inline-block;width:11px;height:11px;border-radius:3px;background:#ffad31;margin-right:6px}
+.price-map .key span:nth-child(2):before{background:#7164c9}
+.price-map .key span:nth-child(3):before{width:18px;background:#359443;height:3px;vertical-align:middle}
+.price-map .viewport{overflow-x:auto;scrollbar-width:thin;padding:6px 0 0}
+.price-map .plot{margin:50px 2px 48px 32px;height:170px;position:relative;display:flex;isolation:isolate}
+.price-map .tick{position:absolute;left:0;right:0;border-top:1px dashed #dae3eb;pointer-events:none}
+.price-map .tick span{position:absolute;right:calc(100% + 6px);transform:translateY(-50%);font-size:13px;color:#53677c}
+.price-map .bin{flex:1;min-width:0;position:relative;text-align:center;border-bottom:1px solid #bccbd6}
+.price-map .bin input[type=radio]{position:absolute;inset:-46px 0 -40px;width:100%;height:calc(100% + 86px);cursor:pointer;opacity:0;margin:0;z-index:3}
+.price-map .bin:hover,.price-map .bin:has(:checked){background:#7264c90d;box-shadow:0 3px #7164c9}
+.price-map .bin:has(:focus-visible){outline:2px solid #14655c}
+.price-map .stack{position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:52%;max-width:84px;background:#ffad31;border-radius:3px 3px 0 0}
+.price-map .stack i{display:block;background:#7164c9;border-radius:3px 3px 0 0}
+.price-map .bin .value{position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);font-size:14px;white-space:nowrap;line-height:1.3;color:#28435b}
+.price-map .value mark{display:block;border-radius:4px;background:#6153b4;color:white;padding:2px 6px;font-size:13px;margin-bottom:2px}
+.price-map .bin .range{position:absolute;top:calc(100% + 10px);left:0;width:100%;font-size:13px;line-height:1.3;white-space:nowrap}
+.price-map .home .range{color:#5947ac;font-weight:700}
+.price-map .plot svg{pointer-events:none;position:absolute;inset:0;width:100%;height:100%;z-index:1;overflow:visible}
+.price-map .dot{position:absolute;left:50%;width:9px;height:9px;border-radius:50%;background:white;border:2px solid #359443;transform:translate(-50%,50%);z-index:2}
+.price-map .band-detail{display:none;margin:5px 0 10px;padding:12px 14px;background:#f6f8fb;border-radius:10px;max-height:230px;overflow:auto}
+.price-map .band-detail h3{font-size:15px;margin:0 0 6px}
+.price-map .pm-row{display:flex;align-items:baseline;gap:6px 12px;padding:4px 0;flex-wrap:wrap}
+.price-map .pm-row b{min-width:69px;white-space:nowrap;font-size:15px;line-height:1.4}
+.price-map .pm-row span{display:flex;flex-wrap:wrap;gap:5px;flex:1 1 160px}
+.price-map .pm-row em{font:13px/1.6 var(--font);background:white;border:1px solid #dbe5ed;padding:2px 7px;border-radius:5px;white-space:nowrap}
+.price-map .pm-row .pm-self{color:white;background:#6153b4;border-color:#6153b4}
+@container(max-width:690px){.ba .price-map .pm-stats{grid-template-columns:1fr 1fr}.ba .price-map .pm-stats>div:first-child{grid-column:1/-1}.ba .price-map .pm-stats>div{padding:9px}.price-map .plot{height:135px}}
 </style>`
+export function priceBands(levels,groups,ratings,own){
+ if(!levels.length)return []
+ const min=levels[0],max=levels.at(-1)
+ const span=Math.max(1,Math.ceil((max-min)/7))
+ const unit=10**Math.floor(Math.log10(span))
+ const step=[1,2,5,10].map(n=>n*unit).find(n=>n>=span)
+ const origin=Math.floor(min/step)*step
+ return Array.from({length:Math.floor((max-origin)/step)+1},(_,index)=>{
+  const low=origin+index*step,high=low+step
+  const prices=levels.filter(v=>v>=low&&v<high)
+  const ids=prices.flatMap(v=>groups.get(v))
+  const stars=ids.map(id=>ratings.get(id))
+  const rated=stars.every(n=>Number.isFinite(n)&&n>0&&n<=5)?stars.filter(n=>n>=4.5).length:null
+  const mine=prices.includes(own?.price)
+  return {low,high,prices,rated,mine,n:ids.length+Number(mine)}
+ })
+}
+function distribution(levels,groups,ratings,own,asin,e){
+ const bins=priceBands(levels,groups,ratings,own)
+ const peak=Math.max(...bins.map(b=>b.n)),step=Math.ceil(peak/5),top=step*Math.ceil(peak/step)
+ const focus=own?bins.findIndex(b=>b.mine):bins.findIndex(b=>b.n===peak)
+ const rules=bins.map((_,i)=>'.price-map:has(#price-band-'+i+':checked) .band-'+i+'{display:block}').join('')
+ const ticks=Array.from({length:top/step+1},(_,i)=>'<div class="tick" style="bottom:'+100*i*step/top+'%"><span>'+i*step+'</span></div>').join('')
+ const short=n=>usd(n).replace(/\.00$/,'')
+ const range=b=>short(b.low)+'–'+short(b.high)
+ const bars=bins.map((b,i)=>`<div class="bin ${b.mine?'home':''}">
+ <input type="radio" name="price-band" id="price-band-${i}" aria-labelledby="price-text-${i} price-count-${i}" ${i===focus?'checked':''}>
+ <div class="stack" style="height:${100*b.n/top}%"><div class="value" id="price-count-${i}">${b.mine?'<mark>本品 '+usd(own.price)+'</mark>':''}${b.n}</div>${b.mine?'<i style="height:'+100/b.n+'%"></i>':''}</div>
+ <span id="price-text-${i}" class="range">${range(b)}</span>
+ ${b.rated==null?'':'<span class="dot" style="bottom:'+100*b.rated/top+'%"></span>'}</div>`).join('')
+ const x=i=>(i+.5)*1000/bins.length,y=b=>100*(1-b.rated/top)
+ const path=bins.map((b,i)=>{
+  const prev=bins[i-1]
+  if(b.rated==null||prev?.rated==null)return ''
+  const mid=(x(i)+x(i-1))/2
+  return 'M'+x(i-1)+' '+y(prev)+' C'+mid+' '+y(prev)+' '+mid+' '+y(b)+' '+x(i)+' '+y(b)
+ }).join(' ')
+ const panels=bins.map((b,i)=>`<div class="band-detail band-${i}" role="region" aria-label="${range(b)} 对应 ASIN">
+ <h3>${range(b)} · ${b.n} 个 ASIN · ${b.rated==null?'评分数据不全':'高评分竞品 '+b.rated+' 个'}</h3>
+ ${b.prices.map(v=>'<div class="pm-row"><b>'+usd(v)+'</b><span>'+(own?.price===v?'<em class="pm-self">本品 '+e(asin)+'</em>':'')+groups.get(v).map(id=>'<em>'+e(id)+'</em>').join('')+'</span></div>').join('')}</div>`).join('')
+ return `<style>${rules}</style><div class="key"><span>竞品数量</span><span>本品</span><span>评分 ≥ 4.5 星的竞品数量</span></div>
+ <div class="viewport"><div class="plot" role="radiogroup" aria-label="按价格区间查看 ASIN" style="min-width:${bins.length*92}px">${ticks}${bars}
+ <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d="${path}" stroke="#359443" fill="none" stroke-width="2.3" vector-effect="non-scaling-stroke"/></svg></div></div>
+ <small>点击柱子查看对应 ASIN 和售价。区间含下限、不含上限。评分不全时绿线断开。</small>${panels}`
+}
 export async function pricePosition(db,owner,a,rows,median,e){
  const own=listingPrice(await icOne(db,...ownPriceQuery(owner,a)),a)
  const groups=new Map()
@@ -61,22 +117,12 @@ export async function pricePosition(db,owner,a,rows,median,e){
  const lower=levels.reduce((n,v)=>n+(v<own?.price?groups.get(v).length:0),0)
  const equal=own?groups.get(own.price).length:0
  const position=own&&count
- const min=levels[0],max=levels.at(-1)
- const at=v=>max===min?50:100*(v-min)/(max-min)
- const center=levels.indexOf(own?.price??levels[Math.floor(levels.length/2)])
- const start=Math.max(0,Math.min(center-2,levels.length-5))
- const line=value=>{
-  const mine=value===own?.price
-  return `<div class="pm-row${mine?' pm-own':''}"><b>${usd(value)}</b><span class="pm-scale"><i style="width:${100*value/max}%"></i>${median?'<span class="pm-ruler" style="left:'+100*median*100/max+'%"></span>':''}</span><span>${mine?'<em class="pm-self">本品 '+e(a.asin)+'</em>':''}${groups.get(value).map(asin=>'<em>'+e(asin)+'</em>').join('')}</span></div>`
- }
- const head='<div class="pm-row pm-caption"><span>售价</span><span>价格条 · 虚线为中位价</span><span>对应 ASIN</span></div>'
- const axis=count&&max!==min?`<div class="pm-axis" aria-hidden="true">${levels.map(v=>'<i style="--pos:'+at(v)+'%"></i>').join('')}${own?'<b style="--pos:'+at(own.price)+'%">本品 '+usd(own.price)+'</b>':''}<small>${usd(min)}</small><small>${usd(max)}</small></div>`:''
+ const ratings=new Map(rows.map(r=>[r.asin,r.current.rating]))
  const delta=position?(own.price/(median*100)-1)*100:null
  return css+`<div class="price-map"><div class="pm-stats">
  <div>本品 · ${e(a.asin)}<strong>${own?usd(own.price):'暂无可核实售价'}</strong><small>${own?own.source+' · '+own.date:'未取得当前 SKU 的美元零售价，不参与排序'}</small></div>
  <div>竞品中位价<strong>${count?'$'+median.toFixed(2):'—'}</strong><small>${position?(Math.abs(delta)<0.001?'本品与中位价相同':'本品'+(delta>0?'高于':'低于')+'中位价 '+Math.abs(delta).toFixed(1)+'%'):count+' 个有效价格'}</small></div>
  <div>价格从低到高<strong>${position?(equal?'并列':'')+'第 '+(lower+1)+' / '+(count+1)+' 位':'—'}</strong><small>${position?'低于本品 '+lower+' · 同价 '+equal+' · 高于本品 '+(count-lower-equal):'缺少可比价格'}</small></div></div>
- ${axis}
- ${count?head+levels.slice(start,start+5).map(line).join('')+(levels.length>5?'<details><summary>查看全部 '+levels.length+' 个价位及对应 ASIN</summary>'+head+levels.map(line).join('')+'</details>':''):''}
+ ${count?distribution(levels,groups,ratings,own,a.asin,e):''}
  <small>按美元标价比较，排名含本品，同价并列。竞品中位价不含本品。采集日期、规格和优惠条件可能不同。</small></div>`
 }

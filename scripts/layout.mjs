@@ -198,6 +198,14 @@ try {
    }
    if(tab==='29'&&!d.querySelector('.diff'))errors.push(w+' missing differentiation page')
    if(tab==='28'&&(!d.querySelector('.competition tbody tr')||!d.querySelector('.price-map .pm-self')))errors.push(w+' missing competition sample')
+   if(tab==='28'){
+    const map=d.querySelector('.price-map'),home=map.querySelector('.home input'),frame=map.querySelector('.viewport').getBoundingClientRect()
+    const active=()=>[...map.querySelectorAll('.band-detail')].filter(el=>el.offsetHeight)
+    if(!home.checked||home.getBoundingClientRect().right>frame.right+1||active().length!==1||!active()[0].querySelector('.pm-self'))errors.push(w+' price chart default')
+    map.querySelector('.bin:not(.home) input').click()
+    if(active().length!==1||active()[0].querySelector('.pm-self')||!active()[0].textContent.includes('B012345670'))errors.push(w+' price chart selection')
+    home.click()
+   }
    if(tab==='27'){
     d.querySelector('.family-grid summary')?.click()
     const family=d.querySelector('.family-grid')
