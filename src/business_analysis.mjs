@@ -8,7 +8,7 @@ import {searchSeries} from './search_totals.mjs'
 import {filterApplicable} from './keyword_scope.mjs'
 import {loadParentKeywords} from './p05_parent_keywords.mjs'
 import {familyTable,familyMembers,roleTitle} from './family_roles.mjs'
-import {questionTable,answerTitle} from './operating_questions.mjs'
+import {questionTable,answerTitle,productContent} from './operating_questions.mjs'
 import {refreshPeriodTraffic} from './p02_period_traffic.mjs'
 import {perfWindows} from './p02_diagnosis.mjs'
 import {trafficPanel} from './traffic.mjs'
@@ -26,7 +26,7 @@ export const reportPages={
  35:{title:'库存健康',ids:[14]},
  32:{title:'流量结构',ids:[9]},
  34:{title:'关键词表现',ids:[]},
- 29:{title:'产品差异化',ids:[6]},
+ 29:{title:'产品与内容竞争力',ids:[6,7]},
  30:{title:'销量表现',ids:[8]},
  28:{title:'市场竞争',ids:[]},
  27:{title:'父子体运营规则',ids:[]},
@@ -439,7 +439,7 @@ export async function businessAnalysis({service,request,url,db,owner,reply,maste
  ${tab!==34&&tab!==27&&tab!==12&&tab!==28&&tab!==29&&tab!==30&&tab!==35&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
  if(tab===34)return show(context+await keywordPerformance({db,owner,a,master,refresh,e,stamp,nonce,urlFor}))
  if(tab===35)return show(context+await inventoryPanel({db,owner,a,nonce,e,stamp,urlFor,q}))
- if(tab===29)return show(context)
+ if(tab===29)return show(context+productContent({sections:report.sections,e,prose}))
  if(tab===28)return show(context+await competition({db,owner,a,e,q,products,nonce})+`<script nonce="${nonce}">
  (()=>{
   const frame=document.querySelector('.price-map .viewport')

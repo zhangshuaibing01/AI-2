@@ -197,7 +197,7 @@ try {
      if(d.querySelector('#kw-count').textContent!=='共 1 个词')errors.push(w+' keyword filter')
     }
    }
-   if(tab==='29'&&(!d.querySelector('.product-panel')||d.querySelector('.diff,.report-strip')))errors.push(w+' unexpected differentiation layout')
+   if(tab==='29'&&(d.querySelectorAll('.product-topic').length!==3||!d.querySelector('.product-panel')||d.querySelector('.diff,.report-strip')))errors.push(w+' unexpected differentiation layout')
    if(tab==='28'){
     const mix=d.querySelector('#mc-distribution')
     if(!mix.querySelector('.graph rect')||!mix.querySelector('.graph polyline'))errors.push(w+' missing concentration graph')

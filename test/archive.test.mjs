@@ -67,7 +67,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  for(const tab of [9,27,12,28,29,30,31,34,21,32]){
   const screen=(await run('a',null,'',tab)).body
   const menu=screen.match(/<nav aria-label="产品经营分析".*?<\/nav>/)[0]
-  assert.match(menu,/分析总览.*父子体运营规则.*市场与趋势.*市场竞争.*产品差异化.*销量表现.*流量结构/)
+  assert.match(menu,/分析总览.*父子体运营规则.*市场与趋势.*市场竞争.*产品与内容竞争力.*销量表现.*流量结构/)
   assert.ok(menu.includes('aria-current="page" href="/workspace?tab='+tab+'&amp;product='))
   assert.match(screen,/<aside>.*<details class="analysis-menu" open>.*<\/details>.*<\/aside>/)
   assert.doesNotMatch(screen.split("<main>")[1],/analysis-menu|analysis-nav/)
@@ -230,6 +230,10 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  }
  const diff=(await run('a',null,'',29)).body
  assert.match(diff,/class="product-panel"/)
+ assert.match(diff,/<h1>产品与内容竞争力<\/h1>.*<h2>产品差异化<\/h2>.*<h2>评论与口碑<\/h2>.*<h2>Listing质量<\/h2>/s)
+ for(const id of ['difference','reviews','listing'])assert.ok(overview.includes('version=r-current#'+id))
+ assert.match(diff,/待补充标题/)
+ assert.doesNotMatch(diff,/历史分析独有内容|其他店铺的秘密报告/)
  assert.doesNotMatch(diff,/class="report-strip"|产品优势与短板|标题差异|逐款核对|class="diff"/)
  const shown=(await p04('&item=a&sku=sku-a&view=full')).body
  assert.match(shown,/data-page="P04"/);assert.match(shown,/本期真实经营结论/);assert.match(shown,/&lt;script&gt;/)
@@ -243,6 +247,10 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.match((await run('solo',null,'',22)).body,/暂无流量分析报告/)
  assert.match((await run('a',null,'&version=r-other',22)).body,/报告不可用/)
  assert.equal((await run('a',{op:'save'},'',22)).status,405)
+ const features=[{title:answerTitle,body:'06｜产品差异化｜独立结论\n14｜评论与口碑｜买家反馈\n15｜Listing质量｜素材 <script>'},{title:'06 价格与产品差异',body:'规格细节'}]
+ d.prepare("UPDATE chatgpt_analysis_reports SET report_json=json_set(report_json,'$.sections',json(?)) WHERE id='r-current'").run(JSON.stringify(features))
+ const merged=(await run('a',null,'&version=r-current',29)).body
+ assert.match(merged,/独立结论.*规格细节.*买家反馈.*素材 &lt;script&gt;/s)
  const splitSections=[{title:'流量结构',body:'测试流量结构结论'},{title:'附表·流量来源',body:'来源｜分值\nfixture-source｜2'},{title:'关键词需求与排名',body:'自然位置测试'},{title:'广告活动、广告组及搜索词',body:'投放建议测试'},{title:'附表·人工关键词',body:'词｜排名\nfixture-key｜3'},{title:'附表·启用投放',body:'广告组｜点击\nfixture-ad｜10'}]
  d.prepare("UPDATE chatgpt_analysis_reports SET report_json=json_set(report_json,'$.sections',json(?)) WHERE id='r-current'").run(JSON.stringify(splitSections))
  for(const tab of [14,21]){
