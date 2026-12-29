@@ -184,7 +184,7 @@ function trafficBreakdown(t,e){
   const title='<text y="-130" text-anchor="middle" fill="#41596a" font-size="16" font-weight="600">'+titles[i]+'</text>'
   if(empty){
    const reason=sum?'占比合计异常':i===2&&t.mode==='dated'?'仅概览提供推荐明细':'暂无可用占比'
-   return {cx,radius,body:title+'<text text-anchor="middle" fill="#607584" font-size="15" y="5">'+reason+'</text>'}
+   return {cx,radius,body:title+'<circle r="'+radius+'" fill="#f6f9fb" stroke="#b8cbd5" stroke-width="2" stroke-dasharray="5 5"/><text text-anchor="middle" fill="#607584" font-size="15" y="5">'+reason+'</text>'}
   }
   const scale=sum>=.995?sum:1
   if(i===2&&sum>=.995){
@@ -199,6 +199,7 @@ function trafficBreakdown(t,e){
    const arc=tau*x.ratio/scale,mid=angle+arc/2
    const color=x.unknown?'#dbe3ea':x===parent?palette[i][i===1?2:1]:
     i===0&&/自然/.test(x.name)?palette[0][0]:
+    i===1&&/^SBV/i.test(x.name)?'#be6250':
     i===1&&/^SB.*常规/i.test(x.name)?palette[1][0]:
     i===1&&/^SP.*常规/i.test(x.name)?palette[1][1]:
     i===2&&sum>=.995?palette[2][(j===0?0:rows.length-j)%palette[2].length]:
@@ -261,24 +262,46 @@ export async function trafficPanel({db,owner,a,evidenceIds,q,selected,tab,e,stam
  FROM mcp_permanent_history WHERE owner_id=? AND id IN (SELECT value FROM json_each(?))
  AND dataset IN ('amazon_order_metrics','amazon_sales_traffic','msku_periods','conversion','conversion_prior','live_sif_trend','period_traffic')
  ORDER BY acquired_at DESC,id DESC`,owner,JSON.stringify(evidenceIds)):[]
+ if(tab===32){
+  // The chart is an ASIN-level observation. Report text and its evidence stay immutable.
+  const history=await icAll(db,`SELECT id,dataset,source,scope_json,payload_json,period_start,period_end,acquired_at
+   FROM mcp_permanent_history WHERE owner_id=? AND source='sif' AND dataset IN ('period_traffic','live_sif_trend')
+   AND json_extract(scope_json,'$.admission_id')=? AND json_extract(scope_json,'$.generation')=?
+   AND json_extract(scope_json,'$.asin')=? AND json_extract(scope_json,'$.store_id')=?
+   AND json_extract(scope_json,'$.customer_id')=? AND json_extract(scope_json,'$.connection_id')=?
+   AND (json_extract(scope_json,'$.sku') IS NULL OR json_extract(scope_json,'$.sku')=?)
+   ORDER BY acquired_at DESC,id DESC LIMIT 80`,owner,a.id,a.generation,a.asin,a.store_id,a.customer_id,a.connection_id,a.sku)
+  const known=new Set(records.map(r=>r.id))
+  records.push(...history.filter(r=>!known.has(r.id)))
+ }
  const {visits,sources}=trafficData(records,a)
  const key=x=>x.id+'-'+(x.start||'sif')+(tab===31?'-'+x.end:'')
  const pick=(rows,name)=>rows.find(x=>key(x)===q.get(name))||rows[0]
- if(tab===32)sources.sort((a,b)=>Number(!!list(b.t.recommend).length)-Number(!!list(a.t.recommend).length))
- const visit=pick(visits,'sessions'),source=pick(sources,'sif')
+ if(tab===32)sources.sort((a,b)=>Number(b.t.mode==='relative')-Number(a.t.mode==='relative')||b.acquired-a.acquired||b.id-a.id)
+ const visit=pick(visits,'sessions'),source=(tab===32&&sources.find(x=>x.t.period==='近'+q.get('days')+'天'))||pick(sources,'sif')
  const choose=(rows,name,current,other,second,title)=>{
   if(rows.length<2)return ''
   const hidden=(k,v)=>'<input type="hidden" name="'+k+'" value="'+e(v)+'">'
   return `<form class="ba-select" method="get" action="/workspace#tf-${name}">
-  ${hidden('tab',tab)+hidden('item',a.id)+hidden('sku',a.sku)+hidden('version',selected.id)+(second?hidden(other,key(second)):'')}
-  <select name="${name}" aria-label="${title}统计区间">${rows.map(x=>'<option value="'+key(x)+'" '+(current===x?'selected':'')+'>'+e(x.label+(x.start?' · '+x.days+' 天 · '+x.start+' 至 '+x.end:'')+' · #'+x.id)+'</option>').join('')}</select><button>切换</button></form>`
+  ${hidden('tab',tab)+hidden('item',a.id)+hidden('sku',a.sku)+(selected?hidden('version',selected.id):'')+(second?hidden(other,key(second)):'')}
+  <select name="${name}" aria-label="${title}统计区间">${rows.map(x=>'<option value="'+key(x)+'" '+(current===x?'selected':'')+'>'+e(x.label+(x.start?' · '+x.days+' 天 · '+x.start+' 至 '+x.end:'')+(tab===32?' · '+stamp(x.acquired):'')+' · #'+x.id)+'</option>').join('')}</select><button>切换</button></form>`
  }
  if(tab===31)return style+'<section class="traffic" id="tf-sessions"><div class="ba-head"><h2>会话与成交</h2>'+choose(visits,'sessions',visit,null,null,'转化')+'</div>'+conversionBlock(visit,visits,e)+'<div class="row">'+[[30,'销量表现'],[22,'流量分析'],[16,'查看证据']].map(([n,title])=>'<a class="ba-link" href="'+urlFor(n)+'">'+title+' →</a>').join('')+'</div></section>'
  if(tab===32){
-  const channels=source?sourceBlock(source,e,stamp,true):'<p>当前报告未关联可核实的 SIF 流量分。请在分析总览发起分析，补充当前 ASIN 的流量来源数据。</p>'
-  return style+`<section class="traffic" id="tf-sif"><div class="ba-head"><h2>渠道占比与趋势</h2>${choose(sources,'sif',source,'sessions',null,'流量分')}</div>
-  ${channels}</section>
-  <div class="row"><a class="ba-link" href="${urlFor(22)+(source?'&amp;sif='+key(source):'')}">查看实际会话与成交 →</a>
+  const channels=source?sourceBlock(source,e,stamp,true):trafficBreakdown({},e)+'<p>当前商品未关联可核实的 SIF 流量分。请选择周期并点击更新。</p>'
+  const issue=new Map([['quota','SIF 额度不足或无法核实'],['auth','请检查 SIF 连接和接口授权'],['busy','该周期正在更新，请稍后查看'],['unavailable','未取得有效的 SIF 流量数据，请稍后重试']]).get(q.get('issue'))
+  const note=source&&evidenceIds.includes(source.id)?'本报告关联的 SIF 记录':selected?'商品独立采集记录 · 与历史报告分开统计':'商品独立采集记录'
+  return style+`<section class="traffic" id="tf-sif"><div class="ba-head"><h2>渠道占比与趋势</h2>
+  <form class="ba-select" method="post" id="tf-update" action="${urlFor(32)}">
+   <input type="hidden" name="op" value="refreshTraffic">
+   <select aria-label="更新流量周期" name="days"><option value="30">近 30 天</option><option value="7" ${source?.t.period==='近7天'?'selected':''}>近 7 天</option></select>
+   <button>更新 SIF 流量</button>
+  </form></div>
+  <div class="ba-head"><small>${source?note+' · ':''}手动更新消耗 SIF 额度</small>${choose(sources,'sif',source,'sessions',null,'流量分')}</div>
+  ${issue?'<p role="alert">'+issue+'。原有记录已保留。</p>':''}
+  ${channels}
+  ${source&&!list(source.t.recommend).length?'<p class="ba-quiet">该记录未提供推荐来源明细，第三级不推算占比。</p>':''}</section>
+  <div class="row"><a class="ba-link" href="${urlFor(22)+(source&&evidenceIds.includes(source.id)?'&amp;sif='+key(source):'')}">查看实际会话与成交 →</a>
   <a class="ba-link" href="${urlFor(21)}">广告表现 →</a><a class="ba-link" href="${urlFor(16)}">查看证据 →</a>
   <a class="ba-link" href="${urlFor(9)}">分析总览 →</a></div>`
  }

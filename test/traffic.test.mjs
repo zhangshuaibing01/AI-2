@@ -83,3 +83,18 @@ test('structure connects ad and recommended SP slices only with matching child d
  assert.match(await render({...overview,ad:[item('SP',.5)]}),/未细分/)
  assert.match(await render({...overview,ad:[item('SP',.8),item('SB',.8)]}),/占比合计异常/)
 })
+
+test('structure can open an independent SIF observation with no report and isolates stores',async()=>{
+ const t={asin:a.asin,mode:'relative',period:'近30天',overview:[{name:'自然流量',ratio:.59},{name:'广告流量',ratio:.41}],ad:[{name:'SP(常规)',ratio:1}]}
+ const rows=[record(11,'period_traffic',t,{sku:undefined}),record(12,'period_traffic',t,{store_id:'another'}),record(13,'period_traffic',t,{generation:2})]
+ const html=await panel(rows,'',32)
+ assert.match(html,/59%/)
+ assert.match(html,/更新 SIF 流量/)
+ assert.doesNotMatch(html,/#12|#13/)
+ const db={prepare:()=>({bind:()=>({all:()=>({results:rows})})})}
+ const page=await trafficPanel({db,owner:1,a,evidenceIds:[],q:new URLSearchParams(),tab:32,e:String,stamp:String,urlFor:String})
+ assert.match(page,/59%/)
+ assert.match(page,/商品独立采集记录/)
+ assert.doesNotMatch(page,/name="version"/)
+ assert.match(await panel([],'',32),/tf-breakdown/)
+})

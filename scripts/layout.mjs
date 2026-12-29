@@ -216,7 +216,7 @@ try {
     if(!family||!family.querySelector('.role-form')||family.scrollWidth>family.clientWidth+1||family.getBoundingClientRect().left<0)errors.push(w+' family overflow')
    }
    if(tab==='32'){
-    if(!d.querySelector('#tf-sif svg')||d.querySelector('#tf-sessions'))errors.push(w+' traffic structure')
+    if(!d.querySelector('#tf-sif .tf-wide svg')||!d.querySelector('#tf-update button')||d.querySelector('#tf-sessions'))errors.push(w+' traffic structure')
     for(const x of d.querySelectorAll('.traffic details'))x.open=true
    }
    if(tab==='22'){
@@ -237,7 +237,7 @@ try {
     if(menu.open===inside||d.documentElement.scrollWidth>w)errors.push(w+' analysis toggle '+tab)
     menu.querySelector('summary').click()
    }
-   if(d.documentElement.scrollWidth>w||d.querySelector(tab==='34'?'form[method=post]:not(#kw-update)':tab==='27'?'form[method=post]:not(.role-form)':'form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
+   if(d.documentElement.scrollWidth>w||d.querySelector(tab==='32'?'form[method=post]:not(#tf-update)':tab==='34'?'form[method=post]:not(#kw-update)':tab==='27'?'form[method=post]:not(.role-form)':'form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
    if(tab==='12'){
     if(d.querySelectorAll('.purchase-point').length!==12||!d.querySelector('.purchase-point .empty'))errors.push(w+' missing purchase bars')
     d.querySelector('.purchase summary')?.click()

@@ -9,6 +9,8 @@ import {filterApplicable} from './keyword_scope.mjs'
 import {loadParentKeywords} from './p05_parent_keywords.mjs'
 import {familyTable,familyMembers,roleTitle} from './family_roles.mjs'
 import {questionTable,answerTitle} from './operating_questions.mjs'
+import {refreshPeriodTraffic} from './p02_period_traffic.mjs'
+import {perfWindows} from './p02_diagnosis.mjs'
 import {trafficPanel} from './traffic.mjs'
 import {pendingReports} from './stage_plan.mjs'
 import {parsePlan,planTitle,planBody,planPath} from './stage_plan.mjs'
@@ -378,6 +380,7 @@ function watchReport(nonce){
 export async function businessAnalysis({service,request,url,db,owner,reply,master,scopeSql,render,nonce,tab=9}){
  const refresh=tab===34&&request.method==='POST'
  if(refresh&&(!url.searchParams.get('product')||new URLSearchParams(await request.text()).get('op')!=='refreshRanks'))return reply('请从关键词表现页更新指定商品。',400)
+ const updateTraffic=tab===32&&request.method==='POST'
  const adPost=tab===21&&request.method==='POST'
  let update
  if(adPost){
@@ -385,7 +388,7 @@ export async function businessAnalysis({service,request,url,db,owner,reply,maste
   update=form.get('step')
   if(!url.searchParams.get('product')||form.get('op')!=='adUpdate'||!['start','continue'].includes(update))return reply('请从广告表现页更新指定商品。',400)
  }
- if(!refresh&&!adPost&&request.method!=='GET')return reply('产品经营分析仅用于阅读已归档的分析结果。',405)
+ if(!refresh&&!updateTraffic&&!adPost&&request.method!=='GET')return reply('产品经营分析仅用于阅读已归档的分析结果。',405)
  const page=reportPages[tab],full=tab===9&&url.searchParams.get('view')==='full'
  const q=url.searchParams
  const products=await icAll(db,`SELECT DISTINCT a.id,a.generation,a.connection_id,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
@@ -398,20 +401,33 @@ export async function businessAnalysis({service,request,url,db,owner,reply,maste
  const versions=await icAll(db,'SELECT id,created_at,period_start,period_end FROM chatgpt_analysis_reports WHERE '+where+' ORDER BY created_at DESC,id DESC',...args)
  const selected=q.has('version')?versions.find(v=>v.id===q.get('version')):versions[0]
  if(q.has('version')&&!selected)return render(base+'<section class="ba-no-report"><h3>报告不可用</h3><p>该报告不属于当前商品、SKU 或准入版本。</p><a class="ba-link" href="/workspace?tab=9&amp;product='+encodeURIComponent(id(a))+'">查看当前报告</a></section></div>')
+ if(updateTraffic){
+  const form=new URLSearchParams(await request.text()),days=form.get('days')
+  if(!a||q.get('product')!==id(a)||form.get('op')!=='refreshTraffic'||!['7','30'].includes(days))return reply('请在流量结构页选择商品和周期。',400)
+  const {end}=perfWindows()[0],start=new Date(Date.parse(end)-(Number(days)-1)*86400000).toISOString().slice(0,10)
+  const scope={customerId:a.customer_id,storeId:a.store_id,connectionName:a.connection_name,asin:a.asin,sku:a.sku}
+  const result=await refreshPeriodTraffic({db,owner,master,scope,window:{start,end}})
+  const params=new URLSearchParams({tab:32,product:id(a),days,...(selected?{version:selected.id}:{})})
+  if(!result.startsWith('已更新')){
+   params.delete('days')
+   params.set('issue',result.includes('额度')?'quota':result.includes('授权')?'auth':result.includes('正在读取')?'busy':'unavailable')
+  }
+  return new Response(null,{status:303,headers:{Location:'/workspace?'+params+'#tf-sif'}})
+ }
  const raw=selected?await icOne(db,'SELECT report_json,evidence_json FROM chatgpt_analysis_reports WHERE '+where+' AND id=?',...args,selected.id):null
  const report=icParse(raw?.report_json,{})||{},ids=icParse(raw?.evidence_json,[]),evidenceIds=Array.isArray(ids)?ids.filter(n=>Number.isSafeInteger(n)&&n>0):[]
  const show=content=>render(base+content+'</div>',id(a),selected?.id)
  const urlFor=n=>e('/workspace?'+new URLSearchParams({tab:n,product:id(a),...(selected?{version:selected.id}:{})}))
  const versionPicker=versions.length>1?'<form class="ba-select ba-report-form" method="get" action="/workspace"><input type="hidden" name="tab" value="'+tab+'"><input type="hidden" name="product" value="'+e(id(a))+'"><div><label for="ba-version">历史报告</label><select id="ba-version" name="version">'+versions.map(v=>'<option value="'+e(v.id)+'" '+(v===selected?'selected':'')+'>'+e(stamp(v.created_at)+' · '+v.period_start+' — '+v.period_end)+'</option>').join('')+'</select></div><button>查看</button></form>':''
- const check=tab===34||tab===27||tab===28?null:await icOne(db,"SELECT id,success,created_at FROM chatgpt_mcp_audit WHERE owner_id=? AND method='tools/call' AND tool_name='ai2_list_products' ORDER BY created_at DESC,id DESC LIMIT 1",owner)
- const inFlight=tab===34||tab===27||tab===28?[]:await pendingReports(db,owner,a,a.sku).catch(()=>[])
+ const check=tab===32||tab===34||tab===27||tab===28?null:await icOne(db,"SELECT id,success,created_at FROM chatgpt_mcp_audit WHERE owner_id=? AND method='tools/call' AND tool_name='ai2_list_products' ORDER BY created_at DESC,id DESC LIMIT 1",owner)
+ const inFlight=tab===32||tab===34||tab===27||tab===28?[]:await pendingReports(db,owner,a,a.sku).catch(()=>[])
  const ad=tab===21?await adPanel({db,owner,a,master,service,q,nonce,e,stamp,urlFor,update}):''
  if(adPost)return reply(JSON.stringify(ad),200,{'Content-Type':'application/json'})
  const context=`<section class="product-panel"  data-block="W01">
  ${switcher(products,a,q,selected,raw,tab)}
  <div class="ba-product-title">${e(a.product_name||'商品标题未同步')}</div>
  <dl><div><dt>店铺</dt><dd>${e(a.store_name)}</dd></div><div><dt>父 ASIN</dt><dd>${e(a.parent_asin&&a.parent_asin!==a.asin?a.parent_asin:'独立商品')}</dd></div><div><dt>当前 SKU</dt><dd>${e(a.sku)}</dd></div></dl>
- ${tab===21||tab===34||tab===27||tab===28?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
+ ${tab===21||tab===32||tab===34||tab===27||tab===28?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
  ${inFlight.map(x=>'<p class="ba-quiet">Amazon '+(x.operation==='ad_campaigns'?'广告':'销售流量')+'报表生成中 · '+e(x.start)+' 至 '+e(x.end)+'。发起 ChatGPT 分析时先查询原请求，归档数据不会自动改写。</p>').join('')}
  ${tab!==34&&tab!==27&&tab!==12&&tab!==28&&tab!==30&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
  if(tab===34)return show(context+await keywordPerformance({db,owner,a,master,refresh,e,stamp,nonce,urlFor}))
@@ -439,7 +455,7 @@ export async function businessAnalysis({service,request,url,db,owner,reply,maste
  if(!raw&&tab===9)return show(context+'<p class="ba-quiet">等待分析结果 · 点击问题查看各项说明</p>'+table())
  if(!raw&&tab===30)return show(context+'<section class="ba-no-report"><h2>暂无销量表现报告</h2><p>发起经营分析后，可查看每日销量曲线、近 30 天和近 90 天销量及异常原因。</p></section>')
  if(!raw&&tab===31)return show(context+'<section class="ba-no-report"><h2>暂无转化能力报告</h2><p>发起经营分析后，可在这里查看会话、订单和销量，以及转化率与前期的差距。</p></section>')
- if(!raw&&tab===32)return show(context+'<section class="ba-no-report"><h2>暂无流量结构数据</h2><p>发起经营分析并获取 SIF 流量数据后，可查看渠道占比和趋势。</p></section>')
+ if(!raw&&tab===32)return show(context+await trafficPanel({db,owner,a,evidenceIds,q,selected,tab,e,stamp,urlFor}))
  if(!raw&&tab===22)return show(context+'<section class="ba-no-report"><h2>暂无流量分析报告</h2><p>发起经营分析后，可在这里查看会话变化、自然与广告流量构成及逐日趋势。</p></section>')
  if(!raw&&tab===21)return show(context+ad)
  if(!raw&&tab===14)return show(context+'<section class="ba-no-report"><h2>暂无'+page.title+'报告</h2><p>'+(tab===14?'可先在关键词库维护该商品的关键词，再发起分析。':'发起经营分析后，可查看当前 SKU 的投放建议，并按活动、广告组或搜索词查找报告明细。')+'</p></section>')
