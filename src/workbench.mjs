@@ -82,11 +82,11 @@ const css=`${theme}
 @media(max-width:960px){aside{overflow-x:auto;position:static;width:auto;padding:10px;white-space:nowrap}aside a{scroll-snap-align:start}aside{scroll-snap-type:x proximity;scrollbar-width:thin}aside strong,aside a{display:inline-flex;vertical-align:middle;min-height:44px;margin:0;padding:8px}aside .nav-divider{display:inline-block;border:0;border-left:1px solid #355060;height:28px;vertical-align:middle;margin:0 5px}main{margin:0;padding:16px}.stats{grid-template-columns:1fr 1fr;gap:8px}.grid{display:block}section,article{padding:16px}.stats a{margin-bottom:8px}}
 `
 const html=(title,content)=>`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · AI-2 智能运营管理平台</title><style>${css}</style><body>${content}</body></html>`
-// Library pages are independent navigation entries; tab 8 remains the archive detail URL.
+// The archive and parent libraries share the selected admission ID.
 const baseNav=(tab,product,version,item)=>{
  if(!item&&product){try{item=JSON.parse(product)[0]}catch{/* use default selection */}}
- const navTabs=[24,6,7,...Object.keys(libraryPages).map(Number),9,10,19,20,11,22,12,13,14,21,15,16]
- return '<aside><strong>'+symbol+'AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+navTabs.map(i=>'<a class="'+(tab===i?'active':'')+'" '+(tab===i?'aria-current="page"':'')+' href="/workspace?tab='+i+(libraryPages[i]&&item?'&amp;item='+encodeURIComponent(item):reportPages[i]&&product?'&amp;product='+encodeURIComponent(product)+(version?'&amp;version='+encodeURIComponent(version):''):'')+'">'+tabs[i]+'</a>').join('')+'</aside>'
+ const navTabs=[24,6,7,8,...Object.keys(libraryPages).map(Number),9,10,19,20,11,22,12,13,14,21,15,16]
+ return '<aside><strong>'+symbol+'AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+navTabs.map(i=>'<a class="'+(tab===i?'active':'')+'" '+(tab===i?'aria-current="page"':'')+' href="/workspace?tab='+i+((i===8||libraryPages[i])&&item?'&amp;item='+encodeURIComponent(item):reportPages[i]&&product?'&amp;product='+encodeURIComponent(product)+(version?'&amp;version='+encodeURIComponent(version):''):'')+'">'+tabs[i]+'</a>').join('')+'</aside>'
 }
 const listProducts=(db,owner,scopeSql,requested)=>rows(db,`SELECT DISTINCT a.id,a.generation,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
  (SELECT max(created_at) FROM chatgpt_analysis_reports r WHERE r.admission_id=a.id AND r.generation=a.generation AND r.sku=k.sku AND r.owner_id=a.owner_id) recent`+scopeSql.replace(' WHERE a.ops_enabled',' JOIN ic_product_skus k ON k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND k.asin=d.asin WHERE a.ops_enabled')+' AND a.owner_id=? ORDER BY recent DESC,a.asin,k.sku'+([6,7].includes(requested)?' LIMIT 1':''),owner)

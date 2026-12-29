@@ -34,6 +34,18 @@ function fixture(){
  return {run,db,d,master,origin,add,parent,other}
 }
 
+test('P03 opens from the main navigation and keeps the selected child across pages',async()=>{
+ const {run}=fixture()
+ const archiveLink=body=>body.match(/<aside>.*?href="([^"]+)">商品档案<\/a>/)?.[1]
+ assert.equal(archiveLink((await run(null,null,'',24)).body),'/workspace?tab=8')
+ for(const tab of [9,17,18,23]){
+  const link=archiveLink((await run('b',null,'',tab)).body)
+  assert.equal(link,'/workspace?tab=8&amp;item=b')
+  const item=new URL(link.replaceAll('&amp;','&'),'https://test.invalid').searchParams.get('item')
+  assert.match((await run(item)).body,/hero-asin">B000000003/)
+ }
+})
+
 test('P12/P13 independent libraries share parent-scoped lists and retain P03 history',async()=>{
  const {run,db,d,origin,add,parent,other}=fixture()
  const page=(await run('a')).body
@@ -42,11 +54,12 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.doesNotMatch(page,/<section id="(?:competitors|keywords)"/)
  for(const i of [1,2,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
  const nav=page.match(/<aside>[\s\S]*?<\/aside>/)[0]
- assert.equal((nav.match(/<a /g)||[]).length,18)
+ assert.equal((nav.match(/<a /g)||[]).length,19)
  assert.match(nav,/>AI-2流程<\/a>.*?>插件对接<\/a>/)
  assert.match(nav,/>运营日历<\/a>.*?tab=20">巡检<\/a>/)
- assert.match(nav,/>商品准入<\/a>[\s\S]*?>关键词库<\/a>[\s\S]*?>竞品库<\/a>/)
- assert.doesNotMatch(nav,/>商品档案<\/a>/)
+ assert.match(nav,/>商品准入<\/a><a [^>]*>商品档案<\/a><a [^>]*>关键词库<\/a>[\s\S]*?>竞品库<\/a>/)
+ assert.match(nav,/class="active" aria-current="page" href="\/workspace\?tab=8&amp;item=a">商品档案<\/a>/)
+ assert.equal((nav.match(/aria-current="page"/g)||[]).length,1)
  assert.match(page,/商品经营分析/)
  assert.doesNotMatch(page,/B000000009|运营首页|运营信息输入|>经营分析<|综合诊断|任务与记录/)
  assert.match(page,/Test Brand|m.media-amazon.com/)

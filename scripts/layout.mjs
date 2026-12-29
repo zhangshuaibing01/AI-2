@@ -142,7 +142,7 @@ try {
     filter.dispatchEvent(new frame.contentWindow.Event('input'))
     if(d.querySelectorAll('.report-tables tr:not([hidden]) td').length!==2)errors.push(w+' filter failed '+tab)
    }
-   if(d.querySelectorAll('aside a').length!==18||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
+   if(d.querySelectorAll('aside a').length!==19||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
    if(d.documentElement.scrollWidth>w||d.querySelector('form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
    if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:3,11:2,22:1,12:3,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
    continue
@@ -170,7 +170,7 @@ try {
   }
   if(frame.hasAttribute('data-archive')||frame.hasAttribute('data-library')){
    const library=frame.dataset.library,nav=d.querySelector('aside'),links=[...nav.querySelectorAll('a')].map(a=>a.textContent)
-   if(links.length!==18||links[0]!=='AI-2流程'||links[5]!=='竞品监控'||links.includes('商品档案')||links[3]!=='关键词库'||links[4]!=='竞品库')errors.push(w+' wrong library navigation')
+   if(links.length!==19||links.slice(0,7).join('|')!=='AI-2流程|插件对接|商品准入|商品档案|关键词库|竞品库|竞品监控')errors.push(w+' wrong library navigation')
    if(library==='23'){
     if(nav.querySelector('[aria-current=page]')?.textContent!=='竞品监控'||!d.querySelector('.mw-values')||!d.querySelector('.mw button[value=refresh]')||d.querySelector('textarea'))errors.push(w+' monitor layout')
    }else if(library){
@@ -179,7 +179,7 @@ try {
     if(d.querySelectorAll('.archive textarea').length!==1||d.querySelector('.archive textarea').getBoundingClientRect().height<44||!d.querySelector('.archive .family-item[aria-current=true]')||!d.querySelector('.archive-actions a[href*="tab=8&"]'))errors.push(w+' missing library tools '+library)
     if(d.querySelector('.sync-button,.dossier-index,.list-fold'))errors.push(w+' unrelated archive controls '+library)
    }else{
-    if(nav.querySelector('[aria-current=page]')||d.querySelectorAll('[data-block]').length!==3)errors.push(w+' missing archive detail')
+    if(nav.querySelector('[aria-current=page]')?.textContent!=='商品档案'||d.querySelectorAll('[data-block]').length!==3)errors.push(w+' missing archive detail')
     const dossier=d.querySelector('[data-block=W05]'),basic=d.querySelector('[data-block=W02]')
     if(!dossier||dossier.querySelectorAll('.dossier-link').length!==6)errors.push(w+' missing dossier categories')
     if(w===1440&&dossier.getBoundingClientRect().left<=basic.getBoundingClientRect().left)errors.push(w+' dossier not to right')
