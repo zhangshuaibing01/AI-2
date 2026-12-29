@@ -22,7 +22,7 @@ test('clean database / login / manual discovery / admission / manual lists',asyn
  const home=await (await req('/workspace')).text()
  assert.match(home,/<h1>插件对接<\/h1>/)
  assert.doesNotMatch(home,/同步领星商品|系统管理/)
- assert.equal((home.match(/class="tile"/g)||[]).length,4)
+ assert.equal((home.match(/class="tile"/g)||[]).length,5)
  assert.match(home,/data-block="W04"/)
  assert.match(await (await req('/workspace?tab=7')).text(),/暂无可准入商品/)
  assert.equal((await req('/workspace?tab=6&view=products')).headers.get('location'),'/workspace?tab=7')

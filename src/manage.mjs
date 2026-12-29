@@ -16,7 +16,7 @@ const css=`<style>
 .hub details[open]>summary:after{transform:rotate(180deg)}
 .hub .quiet:hover,.hub summary:hover{background:#edf8f7;color:var(--hover);border-color:#86bcb6}
 .hub .cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
-.hub .tile{display:flex;flex-direction:column;box-shadow:0 4px 18px #20395708;margin:0;padding:24px;border-radius:16px;min-height:260px}
+.hub .tile[data-block="W05"]{grid-column:1/-1;min-height:0;overflow-wrap:anywhere}.hub .tile{display:flex;flex-direction:column;box-shadow:0 4px 18px #20395708;margin:0;padding:24px;border-radius:16px;min-height:260px}
 .hub .top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .hub .top h2{margin:0 auto 0 0;font-size:20px}
 .hub .mark{display:grid;place-items:center;width:46px;height:46px;border-radius:13px;color:var(--brand);background:var(--wash)}
@@ -118,7 +118,8 @@ const icons=[
  ['#2065cf','#eaf2ff','<path d="M4 23 14 5h6l-10 18zm11 0 6-10 6 10z" fill="currentColor"/>'],
  ['#6a49c2','#f1edff','<g stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 23v-8m7 8V8m7 15V12m7 11V5"/></g>'],
  ['#233344','#fff3df','<text x="8" y="20" font-family="Georgia,serif" font-size="26" font-weight="bold" fill="currentColor">a</text><path d="M3 22q11 8 24 0m-5 0h5l-2 5" fill="none" stroke="#d67900" stroke-width="2"/>'],
- ['#137e6f','#e6f5f0','<path d="M3 4h23L15 24z" fill="#ff9950"/><path d="M3 4h12v20L3 17z" fill="#298d87"/><path d="M15 13 27 7v10L15 25z" fill="#445abd"/>']
+ ['#137e6f','#e6f5f0','<path d="M3 4h23L15 24z" fill="#ff9950"/><path d="M3 4h12v20L3 17z" fill="#298d87"/><path d="M15 13 27 7v10L15 25z" fill="#445abd"/>'],
+ ['#b84a13','#fff0df','<g fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="13" cy="13" r="9"/><path d="m20 20 6 6M8 15l4-4 3 3 3-4"/></g>']
 ]
 const stamp=t=>t?new Date(t*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'暂无'
 const ok=c=>c?.auth_status==='valid'&&c.conn_status==='connected'
@@ -136,14 +137,18 @@ const pageHead=(e,q,code,title,desc)=>{
  return css+`<div class="hub" data-page="${code}"><header><div><h1>${title}</h1><p>${desc}</p></div><form method="post" action="/logout"><button class="quiet">退出登录</button></form></header>`+(q.get('message')?'<div class="notice" role="status">'+e(q.get('message'))+result+'</div>':'')
 }
 export async function settings(db,owner,e,q){
- const conns=await icAll(db,"SELECT id,remark_name,source_type,subtype,last_error,auth_status,conn_status,last_verified_at FROM ic_connections WHERE owner_id=? AND config_status='enabled' AND (source_type IN ('lingxing_mcp','sif_mcp') OR (source_type='amazon_api' AND auth_type='service_binding' AND address='amazon-api-integration')) ORDER BY updated_at DESC",owner)
+ const conns=await icAll(db,"SELECT id,remark_name,source_type,subtype,app_id,tool_count,scope_json,last_error,auth_status,conn_status,last_verified_at FROM ic_connections WHERE owner_id=? AND config_status='enabled' AND ((source_type='other' AND app_id='sellersprite' AND subtype='mcp') OR source_type IN ('lingxing_mcp','sif_mcp') OR (source_type='amazon_api' AND auth_type='service_binding' AND address='amazon-api-integration')) ORDER BY updated_at DESC",owner)
  const ap=await icOne(db,'SELECT verified_at FROM apify_listing_config WHERE owner_id=?',owner)
  const form=(id,op,body,kind='')=>manageForm(e,id,op,body,kind)
  const find=k=>conns.find(c=>c.source_type===k||c.subtype===k)
  const lx=find('lingxing_mcp'),sif=find('sif_mcp'),sp=find('sp_api'),ads=find('ads_api')
+ const sprite=conns.find(c=>c.app_id==='sellersprite'&&c.source_type==='other')
+ const units=sprite?JSON.parse(sprite.scope_json||'{}').remainingUnits:null
+ const spriteInfo=sprite?'<div class="info">上次验证 '+stamp(sprite.last_verified_at)+' · '+Number(sprite.tool_count)+' 个工具'+(Number.isSafeInteger(units)?' · 当时剩余 '+units+' 次':'')+'</div>':'<div class="info">使用官网 MCP 密钥，验证时仅查询工具和额度。</div>'
  const head=pageHead(e,q,'P01','插件对接','管理数据源授权与连接状态。')
  const info=c=>c?'<div class="info">'+e(c.remark_name)+'　·　上次验证 '+stamp(c.last_verified_at)+'</div>':'<div class="info">尚未添加授权</div>'
  const verify=(c,k)=>c?form(c.id,'verify','<button>验证连接</button>',k):''
+ const spriteActions=verify(sprite,'sellersprite_mcp')+fold(sprite?'更新密钥':'配置连接',form(sprite?.id||'','configure','<p class="info">官方 V2 地址 · https://mcp.sellersprite.com/v2/mcp</p>'+field('key','卖家精灵 MCP 密钥（secret-key）')+'<button>验证并保存</button>','sellersprite_mcp'))+'<a class="quiet" href="https://open.sellersprite.com/pricing/mcp" target="_blank" rel="noopener noreferrer">前往官网获取密钥 ↗</a>'
  const mcp=(c,k)=>verify(c,k)+fold(c?'更新密钥':'配置连接',form(c?.id,'configure',(c?'':field('label','连接备注','text')+(k==='lingxing_mcp'?field('principal','领星负责人 UID','text'):''))+field('key',k==='lingxing_mcp'?'领星 X-Mcp-Key':'SIF Secret Key')+'<button>验证并保存</button>',k))
  const amazon=(c,label)=>'<div class="info">'+label+'　'+(!c?state('待验证'):ok(c)?badge(c):state(Object.hasOwn(reasons,c.last_error)?reasons[c.last_error]:'验证失败','bad'))+'</div>'
  const apiState=ok(sp)&&ok(ads)?state('已验证','ok'):ok(sp)||ok(ads)?state('部分已验证','bad'):sp||ads?state('验证失败','bad'):state('待验证')
@@ -153,6 +158,7 @@ export async function settings(db,owner,e,q){
  box(1,'SIF MCP',badge(sif),'查询竞品表现、关键词排名和市场需求趋势。',info(sif),mcp(sif,'sif_mcp'))+
  box(2,'亚马逊 API',apiState,'美国站 · 卖家与广告账户授权验证。',amazon(sp,'卖家 SP-API')+amazon(ads,'广告 Ads API')+'<div class="info">上次检查 '+stamp(sp?.last_verified_at)+'</div>',form('','verify-amazon','<button>验证连接</button>'))+
  box(3,'Apify',ap?state('已配置','ok'):state('未配置'),'按 ASIN 抓取亚马逊前台商品详情、图片与卖点。','<div class="info">'+(ap?'上次验证 '+stamp(ap.verified_at)+' · 验证账号不启动抓取':'使用 Apify API Token 连接')+'</div>',(ap?form('','verify-apify','<button>验证账号</button>'):'')+fold(ap?'更新密钥':'配置连接',form('','save-apify',field('key','Apify API Token')+'<button>验证并保存</button>'))+scrape)+
+ box(4,'卖家精灵 MCP',badge(sprite),'商品、关键词与评论数据服务 · V2',spriteInfo,spriteActions)+
  '</div><p class="note">连接状态取自最近一次验证记录，时间均为北京时间。</p></div>'
 }
 // P02: selecting existing admission records never changes discovery history or credentials.

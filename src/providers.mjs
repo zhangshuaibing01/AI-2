@@ -1,4 +1,4 @@
-import {icOne,encryptConfig,decryptConfig,icConnectionCreds,icMcpOpen} from './integration_core.mjs'
+import {SPRITE_ENDPOINT,icOne,encryptConfig,decryptConfig,icConnectionCreds,icMcpOpen} from './integration_core.mjs'
 import {sifTransportConfig,SIF_ENDPOINT} from './sif_mcp.mjs'
 
 const api='https://api.apify.com/v2/'
@@ -33,8 +33,39 @@ export async function apify(db,owner,master,f,done){
  }else await db.prepare("UPDATE apify_listing_config SET verified_at=unixepoch() WHERE owner_id=? AND encrypted_config=?").bind(owner,row.encrypted_config).run()
  return done('Apify 账号验证成功，未启动抓取')
 }
+async function sellerSprite(db,owner,master,f,done){
+ const save=f.get('op')==='configure',cid='sellersprite-mcp-'+owner
+ const old=await icOne(db,"SELECT * FROM ic_connections WHERE owner_id=? AND id=? AND app_id='sellersprite' AND source_type='other' AND subtype='mcp' AND config_status='enabled'",owner,cid)
+ if((f.get('id')||'')!==(old?.id||'')||(!old&&!save))return done('连接已变化，请刷新后重试')
+ const key=save?(f.get('key')||'').trim():(await icConnectionCreds(db,owner,master,old)).key
+ if(!/^[!-~]{1,4096}$/.test(key)||key.includes('://'))return done('请只填写卖家精灵 MCP 密钥，不要粘贴链接')
+ let names,quota
+ try{
+  const client=await icMcpOpen(SPRITE_ENDPOINT,key,18000,'secret-key','2025-06-18',true)
+  names=[...new Set((await client.listTools()).map(t=>t.name))]
+  if(!names.includes('quota_remaining'))throw Error('quota')
+  quota=(await client.call('quota_remaining',{})).remainingUnits
+ }catch(err){
+  if(old&&!save)await db.prepare("UPDATE ic_connections SET conn_status='error',auth_status=? WHERE owner_id=? AND id=?").bind(err.message==='auth'?'invalid':'pending',owner,cid).run()
+  const msg=err.message==='auth'?'密钥或权限无效':err.message==='quota'?'未取得有效额度，请检查 V2 工具权限':'请检查密钥、服务状态或网络'
+  return done('卖家精灵验证失败，'+msg+(old?'。原密钥已保留':''))
+ }
+ const scope=JSON.stringify({remainingUnits:quota})
+ const changes=[old?db.prepare("UPDATE ic_connections SET scope_json=?,tool_count=?,last_verified_at=unixepoch(),updated_at=unixepoch(),conn_status='connected',auth_status='valid',tools_status='discovered',last_error='' WHERE owner_id=? AND id=?").bind(scope,names.length,owner,cid):
+ db.prepare("INSERT INTO ic_connections(id,owner_id,app_id,source_type,subtype,remark_name,address,auth_type,scope_json,config_status,conn_status,auth_status,tools_status,tool_count,last_verified_at) VALUES(?,?,'sellersprite','other','mcp','卖家精灵 MCP',?,'secret-key',?,'enabled','connected','valid','discovered',?,unixepoch())").bind(cid,owner,SPRITE_ENDPOINT,scope,names.length)]
+ if(save){
+  const sealed=await encryptConfig(master,[owner,cid],{address:SPRITE_ENDPOINT,header_name:'secret-key',key})
+  changes.push(old?db.prepare("UPDATE ic_credential_versions SET encrypted_config=?,verified_at=unixepoch() WHERE owner_id=? AND connection_id=? AND status='active'").bind(sealed,owner,cid):
+  db.prepare("INSERT INTO ic_credential_versions(id,owner_id,connection_id,version,encrypted_config,status,verified_at,activated_at) VALUES(?,?,?,1,?,'active',unixepoch(),unixepoch())").bind(crypto.randomUUID(),owner,cid,sealed))
+ }
+ changes.push(db.prepare("UPDATE ic_interface_tools SET status='unavailable' WHERE owner_id=? AND connection_id=?").bind(owner,cid))
+ changes.push(db.prepare("INSERT INTO ic_interface_tools(id,owner_id,connection_id,tool_id,tool_type,status) SELECT lower(hex(randomblob(16))),?,?,value,CASE WHEN value='quota_remaining' THEN 'read' ELSE 'unknown' END,CASE WHEN value='quota_remaining' THEN 'verified' ELSE 'discovered' END FROM json_each(?) WHERE true ON CONFLICT(owner_id,connection_id,tool_id) DO UPDATE SET status=excluded.status,updated_at=unixepoch()").bind(owner,cid,JSON.stringify(names)))
+ await db.batch(changes)
+ return done('卖家精灵 MCP '+(save?'已验证并保存':'验证成功')+'，剩余 '+quota+' 次')
+}
 export async function configure(db,owner,master,f,done){
  const kind=f.get('kind'),id=f.get('id'),read=k=>(f.get(k)||'').trim()
+ if(kind==='sellersprite_mcp')return sellerSprite(db,owner,master,f,done)
  if(!['lingxing_mcp','sif_mcp'].includes(kind))throw Error('kind')
  const source=kind,sub='mcp'
  const old=id?await icOne(db,"SELECT * FROM ic_connections WHERE owner_id=? AND id=? AND source_type=? AND subtype=? AND config_status='enabled'",owner,id,source,sub):null

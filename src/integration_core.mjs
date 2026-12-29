@@ -73,8 +73,9 @@ export function normalizeMcpHeaderName(value = "X-Mcp-Key") {
   if (!/^(?:X-[A-Za-z0-9-]{1,76}|Authorization|Api-Key)$/i.test(name) || /^(?:X-Forwarded-|X-Real-IP$|X-HTTP-Method|X-Original-|X-Host$)/i.test(name)) throw Error("请求头名称无效");
   return /^x-mcp-key$/i.test(name) ? "X-Mcp-Key" : name;
 }
+export const SPRITE_ENDPOINT="https://mcp.sellersprite.com/v2/mcp";
 export async function icMcpOpen(address, key, timeoutMs = 18000, headerName = "X-Mcp-Key", requestedVersion = "2025-03-26", perRequestTimeout = false) {
-  const headers = {"Accept":"application/json, text/event-stream","Content-Type":"application/json",[normalizeMcpHeaderName(headerName)]:key};
+  const headers = {"Accept":"application/json, text/event-stream","Content-Type":"application/json",[address===SPRITE_ENDPOINT && headerName==="secret-key" ? headerName : normalizeMcpHeaderName(headerName)]:key};
   const sharedSignal = perRequestTimeout ? null : AbortSignal.timeout(timeoutMs);
   async function send(message) {
     const signal = sharedSignal ?? AbortSignal.timeout(timeoutMs);
@@ -100,6 +101,17 @@ export async function icMcpOpen(address, key, timeoutMs = 18000, headerName = "X
     const callId=id++;
     const result = await icReadRpc(await send({id:callId, method:"tools/call", params:{name, arguments:args}}), callId);
     if (result.isError) throw Error("tool");
+    if(address===SPRITE_ENDPOINT && name==="quota_remaining"){
+      const parts=(result.content||[]).filter(x=>x?.type==="text").map(x=>x.text)
+      for(const part of [result.structuredContent,...parts]){
+        let p=part
+        if(typeof p==="string"){try{p=JSON.parse(p)}catch{continue}}
+        if(p?.success===false||p?.error)throw Error("auth")
+        const n=p?.remainingUnits??p?.data?.remainingUnits??p?.result?.remainingUnits
+        if(Number.isSafeInteger(n)&&n>=0)return {remainingUnits:n}
+      }
+      throw Error("quota")
+    }
     const text = (Array.isArray(result.content) ? result.content : []).filter(part => part?.type === "text" && typeof part.text === "string").map(part => part.text).join("");
     if (!text) throw Error("tool");
     let payload;

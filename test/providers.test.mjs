@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {manage,settings} from '../src/manage.mjs'
-test('four sources, encryption, credential failure, billing confirmation',async t=>{
+test('five sources, encryption, credential failure, billing confirmation',async t=>{
  const d=new DatabaseSync(':memory:')
  d.exec(readFileSync('schema.sql','utf8'))
  d.exec('INSERT INTO admin(id) VALUES(1)')
@@ -47,7 +47,7 @@ test('four sources, encryption, credential failure, billing confirmation',async 
  assert.deepEqual(await check('unexpected'),{sp:'ok',ads:'error'})
  assert.equal(d.prepare("select count(*) n from ic_connections where source_type='amazon_api'").get().n,2)
  const html=await settings(db,1,x=>x,new URLSearchParams())
- assert.equal(html.match(/class="tile"/g).length,4)
+ assert.equal(html.match(/class="tile"/g).length,5)
  assert.match(html,/部分已验证/)
  assert.ok(!html.includes('refresh_token'))
  assert.ok(!html.includes(key))
@@ -75,4 +75,41 @@ test('private Amazon entrypoint checks active US seller and US ad profile only',
  active=true
  assert.deepEqual(await check(),{sp:'ok',ads:'ok'})
  assert.equal(calls,4)
+})
+test('SellerSprite V2 verifies quota before saving, preserves valid credentials and isolates owner',async t=>{
+ const d=new DatabaseSync(':memory:')
+ d.exec(readFileSync('schema.sql','utf8'))
+ d.exec('INSERT INTO admin(id) VALUES(1)')
+ const db={prepare(sql){return{bind(...args){const s=d.prepare(sql);return {first:()=>s.get(...args),all:()=>({results:s.all(...args)}),run:()=>({meta:s.run(...args)})}}}},batch:qs=>qs.map(x=>x.run())}
+ const master=Buffer.alloc(32,7).toString('base64'),key=crypto.randomUUID()
+ const post=async body=>decodeURIComponent(await manage(new Request('https://test.invalid/manage',{method:'POST',body:new URLSearchParams({kind:'sellersprite_mcp',...body})}),db,1,master,x=>x,()=>''))
+ let quota=0, calls=0
+ t.mock.method(globalThis,'fetch',async(url,opt)=>{
+  assert.equal(url,'https://mcp.sellersprite.com/v2/mcp')
+  assert.equal(opt.redirect,'manual')
+  assert.ok(!url.includes(key))
+  if(opt.headers['secret-key']!==key)return new Response(null,{status:401})
+  const {id,method,params}=JSON.parse(opt.body)
+  if(method==='notifications/initialized')return new Response(null,{status:202})
+  if(method==='tools/call'){assert.equal(params.name,'quota_remaining');calls++}
+  const result=method==='initialize'?{protocolVersion:'2025-06-18',capabilities:{tools:{}}}:method==='tools/list'?{tools:[{name:'quota_remaining'},{name:'sample'}]}:{structuredContent:{remainingUnits:quota}}
+  return Response.json({jsonrpc:'2.0',id,result})
+ })
+ assert.match(await post({op:'configure',key:'bad'}),/验证失败/)
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM ic_connections').get().n,0)
+ assert.match(await post({op:'configure',key}),/已验证并保存/)
+ const {id}=d.prepare("SELECT id FROM ic_connections WHERE app_id='sellersprite'").get()
+ const cipher=()=>d.prepare('SELECT encrypted_config FROM ic_credential_versions WHERE connection_id=?').get(id).encrypted_config
+ const old=cipher()
+ assert.ok(!old.includes(key))
+ assert.match(await post({op:'configure',id,key:'bad'}),/原密钥已保留/)
+ assert.equal(cipher(),old)
+ quota=23
+ assert.match(await post({op:'verify',id}),/验证成功/)
+ assert.equal(calls,2)
+ const html=await settings(db,1,x=>x,new URLSearchParams())
+ assert.match(html,/W05/);assert.match(html,/当时剩余 23 次/);assert.ok(!html.includes(key))
+ assert.equal(d.prepare("SELECT COUNT(*) n FROM ic_interface_tools WHERE connection_id=?").get(id).n,2)
+ assert.match(await post({op:'verify',id:'foreign'}),/连接已变化/)
+ d.close()
 })

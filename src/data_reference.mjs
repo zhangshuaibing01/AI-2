@@ -2,7 +2,7 @@ import {questions} from './operating_questions.mjs'
 
 export const sources={
  lx:'领星 MCP',sp:'亚马逊 SP-API',ads:'亚马逊 Ads API',sif:'SIF MCP',
- apify:'Apify',manual:'人工提供',local:'AI-2 记录',report:'ChatGPT 报告'
+ sprite:'卖家精灵 MCP',apify:'Apify',manual:'人工提供',local:'AI-2 记录',report:'ChatGPT 报告'
 }
 
 // Each row describes a requirement. Reading this catalog never invokes a provider.
@@ -12,7 +12,7 @@ function entry(tab,title,question,keys,method,fields,rule,tool=''){
 const pages=[
  entry(24,'操作顺序','现在该做哪一步，谁负责？','local','内置流程','步骤、执行人、操作说明、关联页面','按步骤从接入到复盘。完成第 24 步后回到第 07 步重新诊断，流程图不跟踪实际进度。'),
  entry(6,'店铺授权','哪些连接可以用于商品同步和广告查询？','lx sp ads','手动验证','连接名称、授权结果、美国站卖家和广告账户','逐个核验连接。亚马逊卖家与广告权限分开判断，验证通过后还要单独同步商品。'),
- entry(6,'市场与素材','能否查询市场数据或抓取商品详情？','sif apify','手动验证','SIF 连接结果、Apify 账号、单次抓取状态','分别检查授权结果。Apify 抓取需另行确认，结果在其控制台查看。'),
+ entry(6,'市场与素材','能否查询市场数据或抓取商品详情？','sif sprite apify','手动验证','SIF 连接结果、卖家精灵工具数量与剩余额度、Apify 账号、单次抓取状态','分别检查授权结果。Apify 抓取需另行确认，结果在其控制台查看。'),
  entry(7,'商品准入','哪些商品可以进入运营工作台？','lx sp manual','手动同步与选择','连接、店铺、站点、父子 ASIN、SKU、准入开关','按连接核实商品身份和变体关系。默认关闭，授权有效且人工开启后才纳入运营。'),
  entry(8,'基础资料','商品身份和规格是否齐全？','lx sp','手动同步','ASIN、SKU、标题、品牌、图片、变体、同步时间','以所选连接返回的同一商品为准。未返回字段标记待同步，保留上次有效资料。'),
  entry(8,'档案追溯','谁在何时更新了哪些资料或任务？','local report','读取历史','准入版本、SKU、清单、操作时间、报告、反馈及结果','按版本和 SKU 追溯，父体清单单独看。没有记录时，无法判断是否发生了系统外操作。'),

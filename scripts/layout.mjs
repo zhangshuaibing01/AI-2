@@ -280,7 +280,7 @@ try {
    continue
   }
   if(frame.hasAttribute('data-admin')){
-   if(d.querySelectorAll('.tile').length!==4||!d.querySelector('aside svg'))errors.push(w+' missing data source')
+   if(d.querySelectorAll('.tile').length!==5||!d.querySelector('aside svg'))errors.push(w+' missing data source')
    for(const el of d.querySelectorAll('details'))el.open=true
    if(d.documentElement.scrollWidth>w)errors.push(w+' admin overflow')
    continue
