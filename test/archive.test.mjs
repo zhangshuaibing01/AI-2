@@ -539,3 +539,16 @@ test('competition uses separate denominators, median bounds and valid zero revie
  assert.deepEqual(s.bands,[1,3,1])
  assert.equal(s.rating,null)
 })
+
+test('market purchase chart combines lower bounds with missing periods and stays within parent and store',async t=>{
+ const {run,d,parent}=fixture()
+ t.after(()=>d.close())
+ const data={year:2025,sizes:[2,1],monthly:Array.from({length:12},(_,i)=>i===0?[[100,1],[50,1]]:[[null,0],[null,0]])}
+ d.prepare("INSERT INTO p03_product_events(owner_id,connection_id,customer_id,store_id,marketplace_id,subject_asin,event_scope,object_type,object_id,action,details_json) VALUES(1,'c','user','s1','ATVPDKIKX0DER',?,'parent','market_purchase_snapshot','test','test',?)").run(parent,JSON.stringify(data))
+ const view=async id=>(await run(id,null,'',12)).body
+ const page=await view('b')
+ assert.match(page,/150\+/)
+ assert.match(page,/2月，无快照/)
+ assert.match(page,/2\/3/)
+ for(const item of ['c','d'])assert.doesNotMatch(await view(item),/class="purchase"/)
+})

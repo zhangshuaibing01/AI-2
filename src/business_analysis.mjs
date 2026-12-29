@@ -1,3 +1,4 @@
+import {purchaseSnapshots} from './purchase_snapshots.mjs'
 import {competition} from './market_competition.mjs'
 import {searchSeries} from './search_totals.mjs'
 import {filterApplicable} from './keyword_scope.mjs'
@@ -237,7 +238,7 @@ function drawSearch(data){
  new ResizeObserver(paint).observe(canvas)
  update()
 }
-function marketPanels(report,plot){
+function marketPanels(report,plot,purchases){
  const capacity=/市场容量|市场规模|市场总销量|市场月销量|类目销量|竞品样本销量|样本总销量/
  const search=/搜索趋势|搜索量|搜索热度|搜索需求|周搜|月搜|关键词趋势|搜索频率|搜索指数/
  const trends=new Set()
@@ -266,7 +267,7 @@ function marketPanels(report,plot){
  const panel=(title,body)=>'<section class="market-panel"><h2>'+title+'</h2>'+body+'</section>'
  const details=[...trends].map(v=>v.includes('｜')?'<div style="overflow:auto;white-space:pre">'+e(v)+'</div>':prose(v)).join('')
  return panel('搜索趋势',plot+(trends.size?'<details><summary>报告中的搜索趋势</summary>'+details+'</details>':''))+
-  panel('销量趋势','<p class="ba-quiet">当前 SKU · 月销量</p>'+chart(report))
+  panel('销量趋势',purchases+'<p class="ba-quiet">当前 SKU · 月销量</p>'+chart(report))
 }
 function chart(report){
  const map=new Map()
@@ -393,7 +394,7 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  ${inFlight.map(x=>'<p class="ba-quiet">Amazon '+(x.operation==='ad_campaigns'?'广告':'销售流量')+'报表生成中 · '+e(x.start)+' 至 '+e(x.end)+'。发起 ChatGPT 分析时先查询原请求，归档数据不会自动改写。</p>').join('')}
  ${tab!==27&&tab!==12&&tab!==28&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
  if(tab===28)return show(context+await competition({db,owner,a,e,q}))
- if(tab===12)return show(context+marketPanels(report,await searchTrend(db,owner,a,report,nonce)))
+ if(tab===12)return show(context+marketPanels(report,await searchTrend(db,owner,a,report,nonce),await purchaseSnapshots(db,owner,a,e)))
  if(tab===27){
   const members=await familyMembers(db,owner,a)
   const planning=familyTable({a,members,report,e,action:urlFor(27),saved:q.get('roleSaved'),target:launch(a,nonce,'',check,true)})
