@@ -46,8 +46,8 @@ export function parseMonth(text,allowed){
    if(!Number.isSafeInteger(Math.round(n*100)))fail(k+'超出范围。')
    return money?Math.round(n*100):n
   }
-  const row={asin,listed,brand:read('品牌'),seller:read('卖家'),parent:read('父ASIN'),sales:number('销量'),revenue:number('销售额USD',true)}
-  if(!row.brand&&!row.seller&&!row.parent)fail('缺少品牌、卖家或父 ASIN。')
+  const row={asin,listed,floor:number('购买量下限'),brand:read('品牌'),seller:read('卖家'),parent:read('父ASIN'),sales:number('销量'),revenue:number('销售额USD',true)}
+  if(!row.brand&&!row.seller)fail('缺少品牌或卖家。')
   result.get(month).set(asin,row)
  }
  return result
@@ -62,10 +62,8 @@ const style=`<style>
 .ba .mix button:hover{color:var(--accent);background:#fff8eb}
 .ba .mix .tools select{width:auto;max-width:100%;min-height:44px;padding:6px 10px}
 .ba .mix label{display:inline-flex;align-items:center;gap:6px;width:auto;margin:0;color:#455e71;font-size:14px;min-height:42px}
-.ba .mix input[type=checkbox]{width:17px;min-height:17px;height:17px;accent-color:#c8750c}
 .ba .mix .legend{justify-content:center;font-size:13px;color:#455e71;margin:14px 0 4px}
 .ba .mix .legend span:before{content:'';display:inline-block;border-radius:50%;width:11px;height:11px;margin-right:6px;background:#f8aa2c}
-.ba .mix .legend .fresh:before{background:#999bea}
 .ba .mix .legend .curve:before{background:#359643;width:20px;height:3px;vertical-align:middle}
 .ba .mix .scroller{overflow-x:auto;scrollbar-width:thin}
 .ba .mix .graph{display:block;width:100%;height:310px;max-width:none}
@@ -81,82 +79,85 @@ const style=`<style>
 .ba .mix [hidden]{display:none!important}
 </style>`
 export function concentration(rows,dates,nonce,allowed){
- const items=rows.map(({asin,current:p,parent_asin})=>{
+ const items=rows.map(({asin,current:p})=>{
   const tier=String(p.salesTier||'').trim().match(/^(\d+(?:\.\d+)?)([kK]?)\+?$/)
   const floor=tier?Number(tier[1])*(tier[2]?1000:1):null
-  return {asin,brand:p.brand,seller:p.sellerName||p.sellerId,parent:p.sifParentAsin||p.parentAsin||parent_asin,
+  return {asin,brand:p.brand,seller:p.sellerName||p.sellerId,
    floor:floor>0&&Number.isSafeInteger(floor)?floor:null}
  })
  const data=JSON.stringify({items,dates,allowed}).replaceAll('<','\\u003c')
  return style+`<section class="mix" id="mc-distribution">
- <div class="tools"><h2>品牌分布与卖家集中度</h2><select class="period" aria-label="统计月份"><option value="">SIF 采集记录</option></select></div>
- <div class="tabs dimensions"><button data-key="brand">品牌</button><button data-key="seller">卖家</button><button data-key="parent">父 ASIN</button></div>
- <div class="tools"><div class="tabs measures"><button data-key="count">商品数量</button><button data-key="floor">购买量下限</button><button data-key="sales">销量分布</button><button data-key="revenue">销售额分布</button></div></div>
- <div class="tools"><label>范围<select class="range"><option value="10">前 10 名</option><option value="half">前 50%</option><option value="all" selected>全部</option></select></label>
- <div class="tools"><label><input type="checkbox" class="new-only">只看新品</label><label>新品定义<select class="age">${[1,3,6,12].map(n=>'<option '+(n===6?'selected':'')+' value="'+n+'">'+n+' 个月</option>').join('')}</select></label></div></div>
+ <h2>品牌分布与卖家集中度</h2>
+ <div class="tabs dimensions"><button data-key="brand">品牌</button><button data-key="seller">卖家</button></div>
+ <div class="tools"><div class="tabs measures"><button data-key="count">商品数量</button><button data-key="floor">购买量下限</button></div>
+ <label>范围<select class="range"><option value="10">前 10 名</option><option value="half">前 50%</option><option value="all" selected>全部</option></select></label></div>
  <p class="status" aria-live="polite"></p><small class="note"></small>
- <div class="legend"><span class="main-key"></span><span class="fresh">新品贡献</span><span class="curve">占比</span></div>
+ <div class="legend"><span class="main-key"></span><span class="curve">占比</span></div>
  <div class="scroller" tabindex="0"></div><output class="info"></output>
  <details class="import"><summary>补充月报数据</summary>
- <small>从 Excel 复制带表头的数据，按当前竞品 ASIN 匹配。每个 ASIN 每月一行，月份用 YYYY-MM，上架日期用 YYYY-MM-DD，金额为美元。仅在此页预览，刷新后清除。</small>
- <pre style="overflow:auto;user-select:all">月份\tASIN\t品牌\t卖家\t父ASIN\t上架日期\t销量\t销售额USD</pre>
- <textarea rows="4" aria-label="粘贴月报" placeholder="粘贴带表头的数据"></textarea><button type="button" class="apply">显示月报</button> <span role="alert"></span></details>
+ <small>从 Excel 复制带表头的数据，按当前竞品 ASIN 匹配。每个 ASIN 每月一行，月份用 YYYY-MM，多月数据默认展示最新月份。仅在此页预览，刷新后清除。</small>
+ <pre style="overflow:auto;user-select:all">月份\tASIN\t品牌\t卖家\t购买量下限</pre>
+ <textarea rows="4" aria-label="粘贴月报" placeholder="粘贴带表头的数据"></textarea><button type="button" class="apply">显示月报</button> <select class="month" title="月报月份" hidden></select> <button class="reset-preview" hidden>退出预览</button> <span role="alert"></span></details>
  </section><script nonce="${nonce}">(${mount.toString()})(${data},${aggregate.toString()},${parseMonth.toString()})</script>`
 }
 function mount(data,group,parse){
  const root=document.getElementById('mc-distribution'),get=s=>root.querySelector(s)
- const period=get('.period'),range=get('.range'),age=get('.age'),only=get('.new-only'),stage=get('.scroller'),info=get('.info')
- const label={brand:'品牌',seller:'卖家',parent:'父 ASIN',count:'商品数',floor:'购买量下限',sales:'销量',revenue:'销售额'}
+ const period=get('.month'),range=get('.range'),stage=get('.scroller'),info=get('.info')
+ const label={brand:'品牌',seller:'卖家',count:'商品数',floor:'购买量下限'}
  let dim='brand',metric='count',months=new Map()
  const percent=n=>n==null?'—':(n*100).toFixed(1)+'%'
- const format=n=>metric==='revenue'?'$'+(n/100).toLocaleString('en-US',{minimumFractionDigits:2}):n.toLocaleString('en-US')
+ const format=n=>n.toLocaleString('en-US')
  const opts=[...root.querySelectorAll('button[data-key]')]
  for(const b of opts)b.onclick=()=>{
   if(b.closest('.dimensions'))dim=b.dataset.key
   else metric=b.dataset.key
   render()
  }
- period.onchange=()=>{metric=period.value?'sales':'count';only.checked=false;render()}
- range.onchange=age.onchange=only.onchange=()=>render()
+ period.onchange=()=>{metric='count';render()}
+ get('.reset-preview').onclick=()=>{
+  months.clear()
+  period.length=0
+  period.hidden=get('.reset-preview').hidden=true
+  get('[role=alert]').textContent=''
+  dim='brand';metric='count';render()
+ }
+ range.onchange=()=>render()
  get('.apply').onclick=()=>{
   const msg=get('[role=alert]')
   try{
    const next=parse(get('textarea').value,new Set(data.allowed))
    months=next
-   period.length=1
+   period.length=0
    for(const month of [...months.keys()].sort().reverse())period.add(new Option(month+' · 月报',month))
-   period.selectedIndex=1
+   period.selectedIndex=0
+   period.hidden=months.size<2
+   get('.reset-preview').hidden=false
    msg.textContent='已载入 '+months.size+' 个月'
    get('.import').open=false
    const first=[...months.get(period.value).values()]
-   dim=['brand','seller','parent'].find(k=>first.some(r=>r[k]))||'brand'
-   metric=first.some(r=>r.sales!=null)?'sales':first.some(r=>r.revenue!=null)?'revenue':'count'
-   only.checked=false
+   dim=first.some(r=>r.brand)?'brand':'seller'
+   metric='count'
    render()
   }catch(e){msg.textContent=e.message}
  }
  function render(){
   for(const b of opts)b.setAttribute('aria-pressed',String([dim,metric].includes(b.dataset.key)))
   const monthly=!!period.value,items=monthly?[...months.get(period.value).values()]:data.items
-  const dated=items.some(r=>r.listed&&r[dim])
-  if(!dated)only.checked=false
-  only.disabled=age.disabled=!dated
-  get('.fresh').hidden=!dated
-  const result=group(items,dim,metric,period.value,+age.value,only.checked)
+  const result=group(items,dim,metric,period.value,0,false)
   const {list,valid,total,cr3}=result
   const shown=list.slice(0,range.value==='all'?list.length:range.value==='half'?Math.ceil(list.length/2):10)
   const stat=label[dim]+' · '+label[metric]
   get('.status').textContent=(period.value||data.dates)+'　'+stat+'　覆盖 '+valid+' / '+items.length+' 个 ASIN'+(valid?'　前 3 名合计占比 '+percent(cr3):'')
   const note=get('.note')
-  note.textContent=(metric==='floor'?'按近月购买档位下限计算，仅比较有记录的样本。':metric==='count'?'按有效 ASIN 数统计，不代表销量份额。':'按所选月报的有效记录计算。')+(dated?' ▼ 表示包含新品，按统计月及之前连续自然月计算。已知上架日期 '+result.dated+' 个。':' 缺少上架日期，无法区分新品。')
+  note.textContent=metric==='floor'?'按近月购买档位下限计算，仅比较有记录的样本。':'按有效 ASIN 数统计，不代表销量份额。'
   stage.replaceChildren()
   info.textContent=''
   get('.legend').hidden=info.hidden=stage.hidden=!shown.length
   if(!shown.length){
-   note.textContent=only.checked?'所选期间没有符合条件的新品。':monthly&&metric==='floor'?'购买档位请切换到 SIF 采集记录。':'缺少可用的'+label[dim]+'或'+label[metric]+'数据。可在下方补充月报。'
+   note.textContent='缺少可用的'+label[dim]+'或'+label[metric]+'数据。可在下方补充月报。'
    return
   }
-  get('.main-key').textContent=label[metric]+(dated?'（不含已识别新品）':'')
+  get('.main-key').textContent=label[metric]
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
   svg.setAttribute('class','graph')
   svg.setAttribute('role','group')
@@ -179,25 +180,23 @@ function mount(data,group,parse){
    const y=base-i*40
    add('line',{x1:left,x2:W-right,y1:y,y2:y,stroke:'#dce5ec','stroke-dasharray':i?'4 4':'none'})
    const v=i*max/4
-   add('text',{x:left-8,y:y+4,'text-anchor':'end'},v>=100000?(metric==='revenue'?'$':'')+(v/(metric==='revenue'?100000:1000)).toFixed(1)+'k':format(v))
+   add('text',{x:left-8,y:y+4,'text-anchor':'end'},v>=100000?(v/1000).toFixed(1)+'k':format(v))
    add('text',{x:W-right+7,y:y+4},total?percent(limit*i/4):'—')
   }
   const dots=[],buttons=[]
   const select=i=>{
    const g=shown[i]
    buttons.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)))
-   info.textContent=g.label+'　'+label[metric]+' '+format(g.value)+'　占比 '+percent(total?g.value/total:null)+(dated?'　新品贡献 '+format(g.young):'')+'　·　'+g.ids.join('、')
+   info.textContent=g.label+'　'+label[metric]+' '+format(g.value)+'　占比 '+percent(total?g.value/total:null)+'　·　'+g.ids.join('、')
   }
   shown.forEach((g,i)=>{
-   const x=left+(i+.5)*step,h=g.value*160/max,newH=g.young*160/max,txt=g.label+' · '+format(g.value)+' · '+percent(total?g.value/total:null)
+   const x=left+(i+.5)*step,h=g.value*160/max,txt=g.label+' · '+format(g.value)+' · '+percent(total?g.value/total:null)
    const button=add('g',{tabindex:0,role:'button','aria-label':txt})
    buttons.push(button)
    add('title',{},txt,button)
    add('rect',{x:x-step/2,y:6,width:step,height:240,fill:'transparent',class:'shade'},null,button)
-   add('rect',{x:x-bar/2,y:base-h+newH,width:bar,height:h-newH,fill:'#ffae31'},null,button)
-   if(newH)add('rect',{x:x-bar/2,y:base-h,width:bar,height:newH,fill:'#989de9'},null,button)
-   if(g.newCount)add('text',{x,y:base-h-23,'text-anchor':'middle',style:'fill:#777cd3'},'▼',button)
-   if(metric!=='revenue'||step>=84)add('text',{x,y:base-h-8,'text-anchor':'middle'},format(g.value),button)
+   add('rect',{x:x-bar/2,y:base-h,width:bar,height:h,fill:'#ffae31'},null,button)
+   add('text',{x,y:base-h-8,'text-anchor':'middle'},format(g.value),button)
    add('text',{transform:'translate('+x+' 224) rotate(-40)','text-anchor':'end'},g.label.length>12?g.label.slice(0,11)+'…':g.label,button)
    if(total)dots.push([x,base-160*g.value/total/limit])
    button.onclick=button.onfocus=button.onmouseenter=()=>select(i)

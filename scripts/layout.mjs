@@ -200,12 +200,13 @@ try {
    if(tab==='28'){
     const mix=d.querySelector('#mc-distribution')
     if(!mix.querySelector('.graph rect')||!mix.querySelector('.graph polyline'))errors.push(w+' missing concentration graph')
+    if(mix.querySelector('.period,.age,.new-only,[data-key=parent],[data-key=sales],[data-key=revenue]')||mix.querySelectorAll('[data-key]').length!==4)errors.push(w+' unexpected concentration controls')
     mix.querySelector('.import').open=true
-    mix.querySelector('textarea').value=['月份','ASIN','卖家','上架日期','销量','销售额USD'].join(String.fromCharCode(9))+String.fromCharCode(10)+['2025-02','B012345670','Demo','2025-01-10','51','205'].join(String.fromCharCode(9))
+    mix.querySelector('textarea').value=['月份','ASIN','卖家','购买量下限'].join(String.fromCharCode(9))+String.fromCharCode(10)+['2025-02','B012345670','Demo','51'].join(String.fromCharCode(9))
     mix.querySelector('.apply').click()
-    if(!mix.querySelector('.info').textContent.includes('Demo')||!mix.querySelector('.info').textContent.includes('51'))errors.push(w+' seller distribution')
-    mix.querySelector('[data-key="revenue"]').click()
-    if(!mix.querySelector('.info').textContent.includes('205.00'))errors.push(w+' revenue distribution')
+    if(!mix.querySelector('.info').textContent.includes('Demo'))errors.push(w+' seller distribution')
+    mix.querySelector('[data-key="floor"]').click()
+    if(!mix.querySelector('.info').textContent.includes('51'))errors.push(w+' purchase floor distribution')
     const map=d.querySelector('.price-map'),home=map.querySelector('.bin.home'),frame=map.querySelector('.viewport').getBoundingClientRect()
     if(!home?.querySelector('mark')||home.getBoundingClientRect().right>frame.right+1||!map.querySelector('svg')||!d.querySelector('.competition tbody tr'))errors.push(w+' price chart')
     if(map.querySelector('.band-detail,input')||d.querySelector('.competition').textContent.includes('价格分布与变化'))errors.push(w+' obsolete price detail')

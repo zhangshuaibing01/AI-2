@@ -565,8 +565,8 @@ test('market dimensions render independently and use only current authorized fam
  t.after(()=>d.close())
  const view=async item=>(await run(item,null,'',28)).body
  const empty=await view('b')
- for(const label of ['价格竞争','垄断程度','关键词竞争','评价门槛','品牌分布'])assert.ok(empty.includes(label))
- assert.doesNotMatch(empty,/竞争格局|前往竞品监控更新|暂无可用竞品数据/)
+ for(const label of ['价格竞争','关键词竞争','评价门槛','品牌分布'])assert.ok(empty.includes(label))
+ assert.doesNotMatch(empty,/垄断程度|头部集中度|竞争格局|前往竞品监控更新|暂无可用竞品数据/)
  for(const [kind,values,tab] of [['keywords','demo keyword',17],['competitors','C123456789',18]])await run('a',{kind,op:'add',values,generation:'1'},'',tab)
  const insert=d.prepare("INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,scope_json,payload_json) VALUES(1,'sif',?,'test',?,?,?)")
  const scope={customer_id:'user',store_id:'s1',connection_id:'c',admission_id:'a',generation:1,sku:'sku-a',asin:'B000000002'}

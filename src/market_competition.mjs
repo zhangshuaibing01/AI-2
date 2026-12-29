@@ -161,11 +161,6 @@ export async function competition({db,owner,a,e,q,products,nonce}){
  ${s.prices?'':tip}
  </section>
  ${concentration(rows,dates,nonce,(filter?rows:all).filter(r=>r.active&&(!r.status||['success','partial'].includes(r.status))).map(r=>r.asin))}
- <section><h2>垄断程度 · 头部集中度</h2><small>${termDate} · 父体关键词</small>
- <div class="mc-cards">${card('前三点击占比中位数',share(kw.click),kw.clicks,'词')+card('前三转化占比中位数',share(kw.conversion),kw.conversions,'词')}</div>
- ${kw.clicks?bar('前三商品获得至少一半点击的词',kw.dominant,kw.clicks):'<p>尚无前三商品点击占比。</p>'}
- <div class="mc-note">按每个词的前三商品合计。不同词的前三商品可能不同，不能据此认定单一品牌垄断市场。</div>
- </section>
  <section><div class="mc-row"><h2>关键词竞争</h2>${termLink}</div>
  <small>${termDate} · 同周覆盖 ${kw.terms.length} / ${kw.total} 个父体词 · 按搜索量排序，不随竞品类目筛选</small>
  ${keywordTable?`<div class="mc-scroll" tabindex="0"><table><thead><tr><th>关键词</th><th>周搜索量</th><th>前三点击占比</th><th>前三转化占比</th><th>点击集中情况</th></tr></thead><tbody>${keywordTable}</tbody></table></div>`:'<p>请在关键词库更新搜索历史，获取每周搜索量与头部商品占比。</p>'}
