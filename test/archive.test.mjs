@@ -199,6 +199,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.doesNotMatch(pending,/历史分析独有内容|其他店铺的秘密报告/)
  report.run('r-current','request-current','a',1,'s1','B000000002','sku-a',JSON.stringify({stage:'测试成长期',state:'本期真实经营结论 <script>alert(1)</script>',next:'测试策略',gaps:'测试证据缺口',monthly:[{month:'2025-01',sales:33},{month:'2025-02',sales:0},{month:'2025-03',sales:null}],sections:[{title:'11 转化能力',body:'转化测试结论'},{title:'08 销量及异常归因',body:'销量分析测试结论\n\n| 日期 | 件数 |\n| --- | --- |\n| 2025-02-01 | 33 |'},{title:'13 利润及投入回收',body:'利润测试结果'},{title:'逐日异常表',body:'自定义补充分析'}]}))
  const sales=(await run("a",null,"&version=r-current",30)).body
+ assert.doesNotMatch(sales,/class="report-strip"|id="ba-version"|归档于/)
  assert.match(sales,/<h1>销量表现<\/h1>.*2025-02 0 件.*2025-03 未提供.*销量分析测试结论/s)
  assert.doesNotMatch(sales,/利润测试结果|自定义补充分析/)
  const overview=(await p04('&item=a&sku=sku-a')).body
