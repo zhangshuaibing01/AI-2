@@ -63,7 +63,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.equal((nav.match(/aria-current="page"/g)||[]).length,1)
  assert.match(page,/产品经营分析/)
  assert.match(nav,/<details class="analysis-menu"><summary>产品经营分析<\/summary>/)
- for(const tab of [9,27,12,28,29,30,31,21]){
+ for(const tab of [9,27,12,28,29,30,31,34,21]){
   const screen=(await run('a',null,'',tab)).body
   const menu=screen.match(/<nav aria-label="产品经营分析".*?<\/nav>/)[0]
   assert.match(menu,/分析总览.*父子体运营规则.*市场与趋势.*市场竞争.*产品差异化.*销量表现/)
