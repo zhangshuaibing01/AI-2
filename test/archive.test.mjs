@@ -34,7 +34,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.doesNotMatch(page,/<section id="(?:competitors|keywords)"/)
  for(const i of [1,2,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
  const nav=page.match(/<aside>[\s\S]*?<\/aside>/)[0]
- assert.equal((nav.match(/<a /g)||[]).length,14)
+ assert.equal((nav.match(/<a /g)||[]).length,15)
  assert.match(nav,/>运营日历<\/a>.*?tab=20">巡检<\/a>/)
  assert.match(nav,/>商品准入<\/a>[\s\S]*?>关键词库<\/a>[\s\S]*?>竞品库<\/a>/)
  assert.doesNotMatch(nav,/>商品档案<\/a>/)
@@ -169,7 +169,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  const overview=(await p04('&item=a&sku=sku-a')).body
  assert.match(overview,/本期真实经营结论/)
  assert.doesNotMatch(overview,/利润测试结果|销量分析测试结论/)
- for(const [tab,name] of [[11,'销量与转化'],[12,'市场与趋势'],[13,'商品竞争力'],[14,'关键词与广告'],[15,'利润与库存'],[16,'数据与证据']]){
+ for(const [tab,name] of [[11,'销量与转化'],[12,'市场与趋势'],[13,'商品竞争力'],[14,'关键词维护'],[21,'广告分析'],[15,'利润与库存'],[16,'数据与证据']]){
   const href=overview.match(new RegExp('href="(/workspace[?]tab='+tab+'&amp;product=[^"]+)"'))[1]
   const url=new URL(origin+href.replaceAll('&amp;','&'))
   assert.equal(url.searchParams.get('version'),'r-current')
@@ -193,6 +193,19 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.match((await p04('&item=off')).body,/该商品不可用/)
  assert.equal((await p04('&item=a',{op:'save'})).status,405)
  assert.equal(d.prepare("SELECT count(*) n FROM chatgpt_analysis_reports WHERE admission_id='a'").get().n,2)
+ const splitSections=[{title:'关键词需求与排名',body:'自然位置测试'},{title:'广告活动、广告组及搜索词',body:'投放建议测试'},{title:'附表·人工关键词',body:'词｜排名\nfixture-key｜3'},{title:'附表·启用投放',body:'广告组｜点击\nfixture-ad｜10'}]
+ d.prepare("UPDATE chatgpt_analysis_reports SET report_json=json_set(report_json,'$.sections',json(?)) WHERE id='r-current'").run(JSON.stringify(splitSections))
+ for(const tab of [14,21]){
+  const url=new URL(origin+'/workspace?tab='+tab+'&item=a&version=r-current')
+  const screen=await desk({request:new Request(url),url,db,owner:1,reply:s=>s,scopeSql})
+  assert.match(screen,/关键词维护<\/a><a [^>]+>广告分析<\/a>/)
+  assert.equal(screen.includes('自然位置测试'),tab===14)
+  assert.equal(screen.includes('投放建议测试'),tab===21)
+  assert.equal(screen.includes('fixture-key'),tab===14)
+  assert.equal(screen.includes('fixture-ad'),tab===21)
+  assert.equal(screen.includes('tab=17&amp;item=a#keywords'),tab===14)
+  assert.match(screen,/id="report-filter"/)
+ }
  // Legacy tab-8 form submissions still write to existing tables and redirect to dedicated pages.
  const legacyPost=await run('d',{kind:'keywords',op:'add',values:'legacy keyword',generation:'1'})
  assert.equal(legacyPost.status,303);assert.match(legacyPost.location,/tab=17&item=d/)
