@@ -184,7 +184,8 @@ try {
    }
    if(d.querySelectorAll('aside a').length!==22||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
    if(d.documentElement.scrollWidth>w||d.querySelector(tab==='27'?'form[method=post]:not(.role-form)':'form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
-   if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:0,27:0,11:2,22:1,12:3,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
+   if(tab==='12'&&([...d.querySelectorAll('.market-panel > h2')].map(h=>h.textContent).join('|')!=='市场容量|搜索趋势|销量趋势'||d.querySelectorAll('.market-panel .ba-chart-col').length!==12))errors.push(w+' wrong market panels or missing monthly sales')
+   if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:0,27:0,11:2,22:1,12:0,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
    continue
   }
   if(frame.hasAttribute('data-analysis')){
