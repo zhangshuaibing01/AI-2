@@ -233,7 +233,7 @@ try {
    }
    if(d.querySelectorAll('aside a').length!==29||d.querySelector('aside [aria-current=page]')?.textContent!==(tab==='9'?'分析总览':d.querySelector('h1')?.textContent))errors.push(w+' wrong navigation '+tab)
    const menu=d.querySelector('aside details.analysis-menu'),inside=['9','27','12','28','29','30','31','34','21','32','35'].includes(tab)
-   if(!menu||menu.open!==inside||d.querySelector('main .analysis-menu,main .analysis-nav')||menu.querySelectorAll('a').length!==10||inside&&!menu.querySelector('[aria-current=page][href*="tab='+tab+'"]'))errors.push(w+' sidebar analysis menu '+tab)
+   if(!menu||menu.open!==inside||d.querySelector('main .analysis-menu,main .analysis-nav')||menu.querySelectorAll('a').length!==11||inside&&!menu.querySelector('[aria-current=page][href*="tab='+tab+'"]'))errors.push(w+' sidebar analysis menu '+tab)
    else{
     menu.querySelector('summary').click()
     if(menu.open===inside||d.documentElement.scrollWidth>w)errors.push(w+' analysis toggle '+tab)
