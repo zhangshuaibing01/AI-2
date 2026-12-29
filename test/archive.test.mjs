@@ -34,7 +34,7 @@ test('P03 admitted product archive shares lists by parent, isolates stores and p
  assert.equal((page.match(/<details class="list-fold" /g)||[]).length,2)
  assert.doesNotMatch(page,/<details class="list-fold" open/)
  for(const i of [1,2,3,4,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
- assert.equal((page.match(/<aside>[\s\S]*?<\/aside>/)[0].match(/<a /g)||[]).length,5)
+ assert.equal((page.match(/<aside>[\s\S]*?<\/aside>/)[0].match(/<a /g)||[]).length,11)
  assert.match(page,/商品经营分析/)
  assert.doesNotMatch(page,/B000000009|运营首页|运营信息输入|>经营分析<|综合诊断|任务与记录/)
  assert.match(page,/Test Brand|m.media-amazon.com/)
@@ -131,7 +131,25 @@ test('P03 admitted product archive shares lists by parent, isolates stores and p
  assert.match((await p04('&item=a&find=unmatched')).body,/没有匹配的已准入商品/)
  assert.doesNotMatch(pending,/历史分析独有内容|其他店铺的秘密报告/)
  report.run('r-current','request-current','a',1,'s1','B000000002','sku-a',JSON.stringify({stage:'测试成长期',state:'本期真实经营结论 <script>alert(1)</script>',next:'测试策略',gaps:'测试证据缺口',monthly:[{month:'2025-01',sales:33},{month:'2025-02',sales:0},{month:'2025-03',sales:null}],sections:[{title:'08 销量及异常归因',body:'销量分析测试结论\n\n| 日期 | 件数 |\n| --- | --- |\n| 2025-02-01 | 33 |'},{title:'13 利润及投入回收',body:'利润测试结果'},{title:'逐日异常表',body:'自定义补充分析'}]}))
- const shown=(await p04('&item=a&sku=sku-a')).body
+ const overview=(await p04('&item=a&sku=sku-a')).body
+ assert.match(overview,/本期真实经营结论/)
+ assert.doesNotMatch(overview,/利润测试结果|销量分析测试结论/)
+ for(const [tab,name] of [[11,'销量与转化'],[12,'市场与趋势'],[13,'商品竞争力'],[14,'关键词与广告'],[15,'利润与库存'],[16,'数据与证据']]){
+  const href=overview.match(new RegExp('href="(/workspace[?]tab='+tab+'&amp;product=[^"]+)"'))[1]
+  const url=new URL(origin+href.replaceAll('&amp;','&'))
+  assert.equal(url.searchParams.get('version'),'r-current')
+  assert.deepEqual(JSON.parse(url.searchParams.get('product')),['a',1,'sku-a'])
+  const screen=(await desk({request:new Request(url),url,db,owner:1,reply:s=>s,scopeSql}))
+  assert.ok(screen.includes('<h1>'+name+'</h1>'))
+  assert.equal(screen.includes('利润测试结果'),tab===15)
+  assert.equal(screen.includes('销量分析测试结论'),tab===11)
+  assert.equal(screen.includes('自定义补充分析'),tab===11)
+  assert.equal(screen.includes('测试证据缺口'),tab===16)
+  assert.equal(screen.includes('2025-02 0 件'),tab===12)
+  assert.ok(screen.includes('name="tab" value="'+tab+'"'))
+  assert.doesNotMatch(screen,/历史分析独有内容|其他店铺的秘密报告/)
+ }
+ const shown=(await p04('&item=a&sku=sku-a&view=full')).body
  assert.match(shown,/data-page="P04"/);assert.match(shown,/本期真实经营结论/);assert.match(shown,/&lt;script&gt;/)
  assert.match(shown,/历史报告 · 未按现行规范验收/);assert.match(shown,/已填写 2 \/ 15 项/);assert.match(shown,/销量分析测试结论/);assert.match(shown,/利润测试结果/);assert.match(shown,/自定义补充分析/)
  assert.match(shown,/<th scope="col">日期<\/th>/);assert.match(shown,/2025-02 0 件/);assert.match(shown,/2025-03 未提供/)

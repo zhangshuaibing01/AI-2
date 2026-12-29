@@ -41,11 +41,17 @@ try {
  assert.match(archive,/data-page="P03"/)
  for(let i=1;i<=5;i++)assert.ok(archive.includes('data-block="W0'+i+'"'))
  const archiveDoc=archive.replaceAll('&','&amp;').replaceAll('"','&quot;')
- const analysisResponse=await worker.fetch(new Request('https://example.invalid/workspace?tab=9',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
+ const analysisResponse=await worker.fetch(new Request('https://example.invalid/workspace?tab=9&view=full',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
  assert.equal(analysisResponse.status,200)
  const analysis=await analysisResponse.text()
  assert.match(analysis,/data-page="P04"/)
  assert.match(analysis,/已填写 1 \/ 15 项/)
+ const topics=[]
+ for(const tab of [9,11,12,13,14,15,16]){
+  const res=await worker.fetch(new Request('https://example.invalid/workspace?tab='+tab,{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
+  assert.equal(res.status,200)
+  topics.push([tab,(await res.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')])
+ }
  const analysisDoc=analysis.replaceAll('&','&amp;').replaceAll('"','&quot;')
  const goalResponse=await worker.fetch(new Request('https://example.invalid/workspace?tab=10',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
  assert.equal(goalResponse.status,200)
@@ -56,6 +62,7 @@ try {
  ${sizes.map(([w,h])=>`<iframe data-admin width="${w}" height="${h}" srcdoc="${admin}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-admission width="${w}" height="${h}" srcdoc="${admission}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-archive width="${w}" height="${h}" srcdoc="${archiveDoc}"></iframe>`).join('')}
+ ${topics.flatMap(([tab,doc])=>sizes.map(([w,h])=>`<iframe data-topic="${tab}" width="${w}" height="${h}" srcdoc="${doc}"></iframe>`)).join('')}
  ${sizes.map(([w,h])=>`<iframe data-analysis width="${w}" height="${h}" srcdoc="${analysisDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-goals width="${w}" height="${h}" srcdoc="${goalDoc}"></iframe>`).join('')}
  <script>window.onload=()=>{
@@ -66,6 +73,13 @@ try {
    if(!d.querySelector('.go .plan .objective')||!d.querySelector('.go .task')||d.querySelector('aside [aria-current=page]')?.textContent!=='运营目标与任务')errors.push(w+' missing P05')
    for(const x of d.querySelectorAll('.go details'))x.open=true
    if(d.documentElement.scrollWidth>w)errors.push(w+' P05 overflow')
+   continue
+  }
+  if(frame.hasAttribute('data-topic')){
+   const tab=frame.dataset.topic
+   if(d.querySelectorAll('aside a').length!==11||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
+   if(d.documentElement.scrollWidth>w||d.querySelector('form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
+   if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:3,11:3,12:3,13:2,14:2,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
    continue
   }
   if(frame.hasAttribute('data-analysis')){
@@ -90,7 +104,7 @@ try {
    continue
   }
   if(frame.hasAttribute('data-archive')){
-   if(d.querySelectorAll('aside a').length!==5||d.querySelector('aside [aria-current=page]')?.textContent!=='商品档案'||d.querySelectorAll('[data-block]').length!==5)errors.push(w+' missing archive')
+   if(d.querySelectorAll('aside a').length!==11||d.querySelector('aside [aria-current=page]')?.textContent!=='商品档案'||d.querySelectorAll('[data-block]').length!==5)errors.push(w+' missing archive')
    const dossier=d.querySelector('[data-block=W05]'),basic=d.querySelector('[data-block=W02]')
    if(!dossier||dossier.querySelectorAll('.dossier-link').length!==6)errors.push(w+' missing dossier categories')
    if(w===1440&&dossier.getBoundingClientRect().left<=basic.getBoundingClientRect().left)errors.push(w+' dossier not to right')
@@ -142,7 +156,7 @@ try {
  }
  document.title=errors.join(', ')||'layout passed'
 }</script>`)
- const rendered=execFileSync(process.env.CHROME_BIN||'google-chrome',['--headless',...(process.env.CHROME_NO_SANDBOX?['--no-sandbox']:[]),'--disable-gpu','--disable-background-networking','--no-first-run','--user-data-dir='+directory+'/chrome','--dump-dom',pathToFileURL(page).href],{encoding:'utf8',timeout:30000,maxBuffer:4000000,stdio:['ignore','pipe','pipe']})
+ const rendered=execFileSync(process.env.CHROME_BIN||'google-chrome',['--headless',...(process.env.CHROME_NO_SANDBOX?['--no-sandbox']:[]),'--disable-gpu','--disable-background-networking','--no-first-run','--user-data-dir='+directory+'/chrome','--dump-dom',pathToFileURL(page).href],{encoding:'utf8',timeout:30000,maxBuffer:12000000,stdio:['ignore','pipe','pipe']})
  const result=rendered.match(/<title>([^<]*)<\/title>/)?.[1]
  assert.equal(result,'layout passed')
  console.log(result,sizes)

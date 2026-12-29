@@ -55,6 +55,19 @@ P04 发起分析时先读取 MCP 返回的完整规范。新报告严格校验�
 
 对于 SP-API 已准入的美国站商品，MCP 的 daily_sales 调用 Amazon Sales API，按已核实卖家和 SKU 返回太平洋时间的逐日订单、件数和销售额；targets=["monthly"] 获取日历月粒度（最长730天，受 Amazon 接口数据保留期约束）。profile 读取 Listing 在售状态及报价，inventory 读取 FBA Inventory API。每次调用先核验 Listing SKU/ASIN，结果追加在现有永久证据表（兼容 source=mixed 的约束，dataset=amazon_*、payload.source=amazon_sp_api）。前台标明实际来源。Amazon conversion 和 ad_campaigns 分别发起 SKU Sales and Traffic 和 SP advertised product 异步报表，最多31天，按同一 request_id 查询状态，不重复创建。不将全店流量或共享广告归因混入本SKU。profile targets=["fees"] 查询按SKU当前报价估算的平台费用；ad_campaigns targets=["states","广告证据ID"] 查询经该SKU报表验证的活动和组当前状态。搜索词、SB/SD及实际财务成本仍需独立核实，不使用其他店铺领星数据代替。
 
+### 经营分析一级页面
+
+保留 P04 经营结论、定位、阶段与突降预案，P05 继续承接目标与任务。完整报告通过 tab=9&view=full 查看。以下各页均从主导航直接访问，按商品和报告版本读取，切换页面不重新取数。
+
+| 编号 | 页面 | 路由 |
+| --- | --- | --- |
+| P06 | 销量与转化 | tab=11 |
+| P07 | 市场与趋势 | tab=12 |
+| P08 | 商品竞争力 | tab=13 |
+| P09 | 关键词与广告 | tab=14 |
+| P10 | 利润与库存 | tab=15 |
+| P11 | 数据与证据 | tab=16 |
+
 ### P04 → P05 阶段目标
 
 ChatGPT 先判断生命周期与季节，再依据经营问题及执行反馈确定 1–4 项结果目标，最后分解任务。新报告使用附表·阶段运营目标。工作台按报告、SKU、准入版本和任务序号关联，读取时不生成重复任务。目标验收独立于任务状态。默认显示最新报告任务、手动任务及往期有反馈的任务，历史建议可切换报告查看。已存在的报告可通过同范围的 ops_journal 追加阶段目标，不修改原始报告。目标与任务均为建议，不直接改变店铺。

@@ -7,6 +7,26 @@ const e=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt
 const stamp=x=>Number(x)>0?new Date(Number(x)*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'未记录'
 const fmt=x=>Number(x).toLocaleString('zh-CN')
 const id=p=>JSON.stringify([p.id,p.generation,p.sku])
+// Independent top-level routes share one immutable, SKU-scoped report.
+export const reportPages={
+ 9:{title:'商品经营分析',ids:[1,2,15]},
+ 10:{title:'运营目标与任务'},
+ 11:{title:'销量与转化',ids:[8,9,11]},
+ 12:{title:'市场与趋势',ids:[3,4,5]},
+ 13:{title:'商品竞争力',ids:[6,7]},
+ 14:{title:'关键词与广告',ids:[10,12]},
+ 15:{title:'利润与库存',ids:[13,14]},
+ 16:{title:'数据与证据',ids:[]}
+}
+function appendixTab(title){
+ if(/执行复盘/.test(title))return 9
+ if(/库存|情景|压力测试|毛利/.test(title))return 15
+ if(/关键词|广告|投放|搜索词/.test(title))return 14
+ if(/竞品|口碑|差评|价格/.test(title))return 13
+ if(/全年|年度|市场/.test(title))return 12
+ if(/逐日|转化|流量|异常/.test(title))return 11
+ return 16
+}
 const groups=[
  ['产品与经营定位',[
   ['1','产品身份和父子结构',/父子|父体结构|产品身份|商品身份|产品定位|商品定位/],
@@ -132,7 +152,7 @@ function chart(report){
 }
 const sourceTitle={lingxing:'领星 MCP',sif:'SIF MCP',mixed:'多来源'}
 const datasets={amazon_fee_estimate:"亚马逊平台费估算",amazon_sp_ad_states:"Amazon Ads SP活动状态",amazon_sales_traffic:'亚马逊销售与流量',amazon_sp_advertised_product:'Amazon Ads SP商品广告',amazon_order_metrics:'亚马逊订单与销量',amazon_listing:'亚马逊Listing与价格',amazon_inventory:'亚马逊FBA库存',daily_sales:'每日销量',conversion:'转化数据',conversion_prior:'基期转化数据',ad_campaigns:'广告活动',keyword_ad_report:'广告搜索词',listing:'商品资料与库存',fees:'费用',period_traffic:'流量结构',competitor_profile:'竞品资料',keyword_economics:'关键词推广指标',keyword_history:'关键词历史',keyword_month_history:'关键词月度趋势',keyword_tool:'关键词工具结果',keyword_ranks:'关键词排名',live_sif_demand:'关键词需求',live_sif_profiles:'竞品资料',live_sif_ranks:'关键词排名',live_sif_trend:'流量趋势'}
-function switcher(products,a,q,selected,raw){
+function switcher(products,a,q,selected,raw,tab){
  const query=(q.get('find')||'').trim().slice(0,160), stores=new Map()
  for(const p of products){
   if(query&&![p.asin,p.sku,p.parent_asin,p.product_name,p.store_name,p.connection_name].some(x=>String(x||'').toLowerCase().includes(query.toLowerCase())))continue
@@ -144,7 +164,7 @@ function switcher(products,a,q,selected,raw){
   if(!family.has(p.id))family.set(p.id,[])
   family.get(p.id).push(p)
  }
- const link=p=>'/workspace?tab=9&amp;product='+encodeURIComponent(id(p))
+ const link=p=>'/workspace?tab='+tab+'&amp;product='+encodeURIComponent(id(p))+(p===a&&selected?'&amp;version='+encodeURIComponent(selected.id):'')
  const sku=p=>'<a class="pick-sku" href="'+link(p)+'" '+(a===p?'aria-current="true"':'')+'><span>SKU　'+e(p.sku)+'</span><small>'+(a===p?'当前选择':p.recent?'有报告':'待分析')+'</small></a>'
  const children=rows=>{
   const p=rows[0],label='<span><strong>'+e(p.asin)+'</strong>　'+e(p.product_name)+'</span>'
@@ -159,7 +179,7 @@ function switcher(products,a,q,selected,raw){
   }).join('')+'</details>'
  }).join('')
  return `<details class="pick" id="switch" ${q.has('find')?'open':''}><summary><span class="product-label"><span class="ba-asin">${e(a.asin)}</span><span class="ba-status ${raw?'':'pending'}">${raw?'已归档 · 待复核':'待分析'}</span></span><span class="switch-button">切换商品</span></summary>
- <div class="pick-body"><form method="get" action="/workspace#switch"><input type="hidden" name="tab" value="9"><input type="hidden" name="product" value="${e(id(a))}">${selected?'<input type="hidden" name="version" value="'+e(selected.id)+'">':''}<input type="search" name="find" value="${e(query)}" maxlength="160" placeholder="店铺、ASIN、SKU 或标题" aria-label="搜索已准入商品"><button>搜索</button>${query?'<a href="'+link(a)+(selected?'&amp;version='+encodeURIComponent(selected.id):'')+'&amp;find=#switch">清除</a>':''}</form>
+ <div class="pick-body"><form method="get" action="/workspace#switch"><input type="hidden" name="tab" value="${tab}"><input type="hidden" name="product" value="${e(id(a))}">${selected?'<input type="hidden" name="version" value="'+e(selected.id)+'">':''}<input type="search" name="find" value="${e(query)}" maxlength="160" placeholder="店铺、ASIN、SKU 或标题" aria-label="搜索已准入商品"><button>搜索</button>${query?'<a href="'+link(a)+'&amp;find=#switch">清除</a>':''}</form>
  <div class="pick-list">${list||'<p role="status">没有匹配的已准入商品，请更换搜索词。</p>'}</div></div></details>`
 }
 function launch(a,nonce,latest,check){
@@ -203,13 +223,14 @@ function launch(a,nonce,latest,check){
  })()
  </script>`
 }
-export async function businessAnalysis({request,url,db,owner,reply,scopeSql,render,nonce}){
+export async function businessAnalysis({request,url,db,owner,reply,scopeSql,render,nonce,tab=9}){
  if(request.method!=='GET')return reply('商品经营分析仅用于阅读已归档的分析结果。',405)
+ const page=reportPages[tab],full=tab===9&&url.searchParams.get('view')==='full'
  const q=url.searchParams
  const products=await icAll(db,`SELECT DISTINCT a.id,a.generation,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
  (SELECT max(created_at) FROM chatgpt_analysis_reports r WHERE r.admission_id=a.id AND r.generation=a.generation AND r.sku=k.sku AND r.owner_id=a.owner_id) recent`+scopeSql.replace(' WHERE a.ops_enabled',' JOIN ic_product_skus k ON k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND k.asin=d.asin WHERE a.ops_enabled')+' AND a.owner_id=? ORDER BY recent DESC,a.store_name,a.asin,k.sku',owner)
  const a=q.has('product')?products.find(p=>id(p)===q.get('product')):q.has('item')?products.find(p=>p.id===q.get('item')&&(!q.has('sku')||p.sku===q.get('sku'))):products[0]
- const base=`<div class="ba" data-page="P04">${css}<header><div><h1>商品经营分析</h1></div><a class="ba-link" href="/workspace?tab=8${a?'&amp;item='+encodeURIComponent(a.id):''}">商品档案</a></header>`
+ const base=`<div class="ba" data-page="P${String(tab-5).padStart(2,"0")}">${css}<header><div><h1>${full?"完整报告":page.title}</h1></div><a class="ba-link" href="/workspace?tab=8${a?'&amp;item='+encodeURIComponent(a.id):''}">商品档案</a></header>`
  if(!a)return render(base+'<section class="ba-no-report"><h3>'+ (products.length?'该商品不可用':'暂无已准入商品')+'</h3><p>'+(products.length?'请选择当前有效准入的商品。':'商品准入后，经营分析结果将在此展示。')+'</p><a class="ba-link" href="'+(products.length?'/workspace?tab=9':'/workspace?tab=7')+'">'+(products.length?'重新选择商品':'前往商品准入')+'</a></section></div>')
  const args=[owner,a.id,a.generation,a.sku],where='owner_id=? AND admission_id=? AND generation=? AND sku=?'
  const versions=await icAll(db,'SELECT id,created_at,period_start,period_end FROM chatgpt_analysis_reports WHERE '+where+' ORDER BY created_at DESC,id DESC',...args)
@@ -217,19 +238,21 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  if(q.has('version')&&!selected)return render(base+'<section class="ba-no-report"><h3>报告不可用</h3><p>该报告不属于当前商品、SKU 或准入版本。</p><a class="ba-link" href="/workspace?tab=9&amp;product='+encodeURIComponent(id(a))+'">查看当前报告</a></section></div>')
  const raw=selected?await icOne(db,'SELECT report_json,evidence_json FROM chatgpt_analysis_reports WHERE '+where+' AND id=?',...args,selected.id):null
  const report=icParse(raw?.report_json,{})||{},ids=icParse(raw?.evidence_json,[]),evidenceIds=Array.isArray(ids)?ids.filter(n=>Number.isSafeInteger(n)&&n>0):[]
- const versionPicker=versions.length>1?'<form class="ba-select ba-report-form" method="get" action="/workspace"><input type="hidden" name="tab" value="9"><input type="hidden" name="product" value="'+e(id(a))+'"><div><label for="ba-version">历史报告</label><select id="ba-version" name="version">'+versions.map(v=>'<option value="'+e(v.id)+'" '+(v===selected?'selected':'')+'>'+e(stamp(v.created_at)+' · '+v.period_start+' — '+v.period_end)+'</option>').join('')+'</select></div><button>查看</button></form>':''
+ const show=content=>render(base+content+'</div>',id(a),selected?.id)
+ const urlFor=n=>e('/workspace?'+new URLSearchParams({tab:n,product:id(a),...(selected?{version:selected.id}:{})}))
+ const versionPicker=versions.length>1?'<form class="ba-select ba-report-form" method="get" action="/workspace"><input type="hidden" name="tab" value="'+tab+'"><input type="hidden" name="product" value="'+e(id(a))+'"><div><label for="ba-version">历史报告</label><select id="ba-version" name="version">'+versions.map(v=>'<option value="'+e(v.id)+'" '+(v===selected?'selected':'')+'>'+e(stamp(v.created_at)+' · '+v.period_start+' — '+v.period_end)+'</option>').join('')+'</select></div><button>查看</button></form>':''
  const check=await icOne(db,"SELECT id,success,created_at FROM chatgpt_mcp_audit WHERE owner_id=? AND method='tools/call' AND tool_name='ai2_list_products' ORDER BY created_at DESC,id DESC LIMIT 1",owner)
  const inFlight=await pendingReports(db,owner,a,a.sku).catch(()=>[])
  const context=`<section class="product-panel"  data-block="W01">
- ${switcher(products,a,q,selected,raw)}
+ ${switcher(products,a,q,selected,raw,tab)}
  <div class="ba-product-title">${e(a.product_name||'商品标题未同步')}</div>
  <dl><div><dt>店铺</dt><dd>${e(a.store_name)}</dd></div><div><dt>父 ASIN</dt><dd>${e(a.parent_asin&&a.parent_asin!==a.asin?a.parent_asin:'独立商品')}</dd></div><div><dt>当前 SKU</dt><dd>${e(a.sku)}</dd></div></dl>
- ${launch(a,nonce,versions[0]?.id||"",check)}
+ ${tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
  ${inFlight.map(x=>'<p class="ba-quiet">Amazon '+(x.operation==='ad_campaigns'?'广告':'销售流量')+'报表生成中 · '+e(x.start)+' 至 '+e(x.end)+'。发起 ChatGPT 分析时先查询原请求，归档数据不会自动改写。</p>').join('')}
  ${raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
- if(!raw)return render(base+context+'<section class="pending-report" data-block="W02"><div><h2>等待分析结果</h2><p>当前 SKU 暂无报告。报告归档后，这里会展示经营结论、销量趋势和以下六类分析。</p></div><div class="outline">'+groups.map(([title,items])=>'<div><h3>'+e(title)+'</h3><p>'+items.map(x=>e(x[1])).join('<br>')+'</p></div>').join('')+'</div></section></div>')
+ if(!raw)return show(context+'<section class="pending-report" data-block="W02"><div><h2>等待分析结果</h2><p>当前 SKU 暂无报告。完成一次 ChatGPT 分析后，各页面会显示同一份报告。</p></div><div class="outline">'+groups.map(([title,items])=>'<div><h3>'+e(title)+'</h3><p>'+items.map(x=>e(x[1])).join('<br>')+'</p></div>').join('')+'</div></section>')
  const map=new Map(dimensions.map(d=>[d[0],[]])),other=[]
- for(const s of Array.isArray(report.sections)?report.sections:[]){if(!s||typeof s.title!=='string'||typeof s.body!=='string'||!s.body.trim())continue;if(s.title===planTitle)continue;const k=s.title.startsWith('附表')?null:findDimension(s.title);if(k)map.get(k).push(s);else other.push(s)}
+ for(const s of Array.isArray(report.sections)?report.sections:[]){if(!s||typeof s.title!=='string'||typeof s.body!=='string'||!s.body.trim())continue;if(s.title===planTitle)continue;const k=s.title.startsWith('附表')?null:findDimension(s.title);if(k)map.get(k).push(s);else if(full||appendixTab(s.title)===tab)other.push(s)}
  const covered=[...map.values()].filter(x=>x.length).length
  const quality=report.quality,qualityTitle=quality?.state==='partial'?'部分分析 · 待补齐':quality?.state==='review'?'结构核验通过 · 待复核':'历史报告 · 未按现行规范验收'
  const qualityBlock='<div class="ba-summary-card ba-gaps"><h3>'+e(qualityTitle)+'</h3><p>'+e(quality?quality.counts.complete+' 项标记完整 · '+quality.counts.partial+' 项部分 · '+quality.counts.missing+' 项缺失。'+(quality.reasons||[]).join('；')+'。业务结论仍待复核。':'旧报告保留原始内容，章节名称和数据完整性未通过现行 V1.0 验收。可重新发起分析生成新版本。')+'</p></div>'
@@ -241,14 +264,23 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
   return '<div role="region" aria-label="'+e(title)+'" style="overflow:auto;max-height:420px" tabindex="0"><table style="width:100%;border-collapse:collapse;text-align:left;font-size:15px;font-variant-numeric:tabular-nums">'+rows.map((r,i)=>'<tr>'+r.map(v=>i?'<td style="min-width:6em;padding:8px;border-bottom:1px solid #dde7ea">'+e(v)+'</td>':'<th scope="col" style="position:sticky;top:0;background:#edf5f6;padding:8px">'+e(v)+'</th>').join('')+'</tr>').join('')+'</table></div>'
  }
  const detailBody=arr=>arr.map(s=>'<div>'+ (arr.length>1?'<h3>'+e(s.title)+'</h3>':'')+prose(s.body)+'</div>').join('')
- const dimensionsBlock='<div data-block="W04"><div class="ba-head"><div><h2>分维度经营分析</h2><p class="ba-subtitle">六类十五项 · '+(raw?'已填写 '+covered+' / 15 项（填写不代表完成）':'等待分析结果')+'</p></div></div><div class="ba-analysis-grid">'+groups.map(([group,ds])=>'<section class="ba-group"><div class="ba-group-title"><h2>'+e(group)+'</h2><span class="ba-count">'+ds.filter(d=>map.get(d[0]).length).length+' / '+ds.length+' 项</span></div>'+ds.map(([i,title])=>{const arr=map.get(i);return '<details class="ba-dimension"><summary><span class="ba-row-title">'+e(title)+(arr.length?'<span class="ba-preview">'+e(arr[0].body.match(/^判断与反证[：:] *(.+)/m)?.[1].slice(0,66)||preview(arr[0].body))+'</span>':'')+'</span><span class="ba-row-status '+(arr.length?'':'empty')+'">'+(arr.length?(arr[0].body.match(/^状态[：:] *(完整|部分|缺失)/)?.[1]||'查看详情'):raw?'未提供':'待分析')+'</span></summary><div class="ba-detail">'+(arr.length?detailBody(arr):'<p class="ba-quiet">没有已归档的本项分析内容。</p>')+'</div></details>'}).join('')+'</section>').join('')+'</div></div>'
+ const visible=page.ids.map(n=>dimensions.find(x=>x[0]===String(n)))
+ const rows=full?groups:[[tab===9?'阶段与风险':page.title+'分析',visible]]
+ const dimensionsBlock='<div data-block="W04">'+(full?'<div class="ba-head"><div><h2>分维度经营分析</h2><p class="ba-subtitle">六类十五项 · '+(raw?'已填写 '+covered+' / 15 项（填写不代表完成）':'等待分析结果')+'</p></div></div>':'')+'<div class="ba-analysis-grid" '+(full?'':'style="grid-template-columns:minmax(0,1fr)"')+'>'+rows.map(([group,ds])=>'<section class="ba-group"><div class="ba-group-title"><h2>'+e(group)+'</h2><span class="ba-count">'+ds.filter(d=>map.get(d[0]).length).length+' / '+ds.length+' 项</span></div>'+ds.map(([i,title])=>{const arr=map.get(i);return '<details class="ba-dimension" '+(!full&&tab!==9&&arr.length&&visible.find(d=>map.get(d[0]).length)?.[0]===i?'open':'')+'><summary><span class="ba-row-title">'+e(title)+(arr.length?'<span class="ba-preview">'+e(arr[0].body.match(/^判断与反证[：:] *(.+)/m)?.[1].slice(0,66)||preview(arr[0].body))+'</span>':'')+'</span><span class="ba-row-status '+(arr.length?'':'empty')+'">'+(arr.length?(arr[0].body.match(/^状态[：:] *(完整|部分|缺失)/)?.[1]||'查看详情'):raw?'未提供':'待分析')+'</span></summary><div class="ba-detail">'+(arr.length?detailBody(arr):'<p class="ba-quiet">没有已归档的本项分析内容。</p>')+'</div></details>'}).join('')+'</section>').join('')+'</div></div>'
  const otherBlock=other.length?'<section><div class="ba-head"><h2>其他分析与对照表</h2></div>'+other.map(s=>'<details class="ba-dimension"><summary><span class="ba-row-title">'+e(s.title)+'</span><span class="ba-row-status">查看详情</span></summary><div class="ba-detail">'+(s.title==='附表·执行复盘'?prose(s.body.split('\n').map(x=>x.split('｜').slice(2).join(' · ')).join('\n')):tabulate(s.body,s.title))+'</div></details>').join('')+'</section>':''
  const tasks=Array.isArray(report.tasks)?report.tasks.filter(t=>t&&typeof t.title==='string'):[]
  const legacy=tasks.length&&!planBody(report)?await icOne(db,'SELECT payload FROM ops_journal WHERE '+where+' AND item=? ORDER BY revision DESC LIMIT 1',...args,'plan-'+selected.id).catch(()=>null):null
  const goals=parsePlan(planBody(report)||icParse(legacy?.payload,{})?.body,tasks)
  const objective=goals.length?'<section><div class="ba-head"><h2>当前阶段运营目标</h2><a class="ba-link" href="'+e(planPath(id(a),selected.id))+'">查看目标与任务 →</a></div>'+goals.map((g,i)=>'<div class="ba-summary-card"><h3>'+String(i+1).padStart(2,'0')+' · '+e(g.title)+'</h3><p>'+e(g.criteria)+'</p><small>'+e(g.due)+' 复核 · '+g.indices.length+' 项任务</small></div>').join('')+'</section>':''
  const taskBlock=tasks.length?'<section><div class="ba-head"><h2>报告建议与复核条件</h2><a class="ba-link" href="/workspace?tab=10&amp;product='+encodeURIComponent(id(a))+'&amp;version='+encodeURIComponent(selected.id)+'#list">跟进本报告任务 →</a></div>'+tasks.map(t=>'<details class="ba-dimension"><summary><span class="ba-row-title">'+e(t.priority)+' · '+e(t.title)+'</span><span class="ba-row-status">'+e(t.due)+'</span></summary><div class="ba-detail">'+prose(t.reason)+(t.criteria?'<h3>验收条件</h3>'+prose(t.criteria):'')+'</div></details>').join('')+'</section>':''
- const evidence=evidenceIds.length?await icAll(db,'SELECT id,source,dataset,period_start,period_end,acquired_at,scope_json FROM mcp_permanent_history WHERE owner_id=? AND id IN (SELECT value FROM json_each(?)) ORDER BY acquired_at DESC,id DESC',owner,JSON.stringify(evidenceIds)):[]
+ const evidence=(full||tab===16)&&evidenceIds.length?await icAll(db,'SELECT id,source,dataset,period_start,period_end,acquired_at,scope_json FROM mcp_permanent_history WHERE owner_id=? AND id IN (SELECT value FROM json_each(?)) ORDER BY acquired_at DESC,id DESC',owner,JSON.stringify(evidenceIds)):[]
  const proof='<section data-block="W05"><div class="ba-head"><h2>数据来源与证据</h2><a class="ba-link" href="/workspace?tab=8&amp;item='+encodeURIComponent(a.id)+'&amp;dossier=reports#dossier">查看历史档案</a></div>'+(report.gaps?'<div class="ba-summary-card ba-gaps"><h3>证据缺口与风险</h3>'+prose(report.gaps)+'</div>':'')+(raw?'<details class="ba-evidence"><summary>已保存证据 '+evidence.length+' / '+evidenceIds.length+'</summary><div class="ba-evidence-list">'+evidence.map(x=>'<div class="ba-evidence-row"><span>'+e(['amazon_sp_advertised_product','amazon_sp_ad_states'].includes(x.dataset)?'Amazon Ads API':x.dataset.startsWith('amazon_')?'亚马逊 SP-API':sourceTitle[x.source]||x.source)+' · '+e(datasets[x.dataset]||x.dataset)+' · #'+e(x.id)+'</span><span>'+e((x.dataset==='amazon_order_metrics'&&icParse(x.scope_json,{})?.sku?'SKU '+icParse(x.scope_json,{}).sku+' · ':'')+(x.period_start&&x.period_end?x.period_start+' — '+x.period_end:'业务日期未记录'))+'</span></div>').join('')+'</div></details>':'<p>尚无分析报告及关联证据。</p>')+'</section>'
- return render(base+context+qualityBlock+summary+objective+trend+dimensionsBlock+otherBlock+taskBlock+proof+'</div>')
+ if(full)return show(context+qualityBlock+summary+objective+trend+dimensionsBlock+otherBlock+taskBlock+proof)
+ const links='<div class="row"><a class="ba-link" href="'+urlFor(9)+'&amp;view=full">完整报告</a><a class="ba-link" href="'+urlFor(10)+'">运营目标与任务 →</a></div>'
+ if(tab===16)return show(context+qualityBlock+proof+otherBlock+links)
+ if(tab===9){
+  const status='<div class="row"><a href="'+urlFor(16)+'">'+e(qualityTitle)+' · 已填写 '+covered+' / 15 项 · 查看证据 →</a><a class="ba-link" href="'+urlFor(9)+'&amp;view=full">完整报告</a></div>'
+  return show(context+status+summary+objective+dimensionsBlock+otherBlock+(!goals.length?taskBlock:''))
+ }
+ return show(context+(tab===12?trend:'')+dimensionsBlock+otherBlock+links)
 }
