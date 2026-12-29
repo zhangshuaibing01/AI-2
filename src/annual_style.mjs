@@ -70,7 +70,7 @@ export const annualStyle=`
 .ap-product{display:flex;align-items:center;gap:6px 20px;flex-wrap:wrap;margin:12px 0 0;padding:10px 14px;background:#e3f3f6;color:#114c5d;border-radius:8px}
 .ap-product strong{min-width:0;max-width:100%;flex:1 1 260px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:16px}
 .ap-product span{font-size:14px}
-.ap-scroll{width:100%;overflow:auto;overscroll-behavior-inline:contain;scroll-padding-inline-start:154px;margin-top:14px;border:1px solid #d2dfe7;border-radius:9px}
+.ap-scroll{position:relative;contain:inline-size;max-width:100%;width:100%;overflow:auto;overscroll-behavior-inline:contain;scroll-padding-inline-start:154px;margin-top:14px;border:1px solid #d2dfe7;border-radius:9px}
 .ap .ap-sheet{border-collapse:separate;border-spacing:0;white-space:nowrap;line-height:1.45;text-align:center}
 .ap .ap-sheet :is(td,th){background:var(--paper,white);padding:10px 6px;min-width:59px;border:0;border-right:1px solid #d9e4eb;border-bottom:1px solid #d9e4eb}
 .ap .ap-sheet th:first-child{position:sticky;left:0;z-index:1;padding-left:12px;box-shadow:2px 0 3px #14415b0c;text-align:left}
@@ -96,7 +96,8 @@ export const annualStyle=`
 .ap-legend{padding:12px 0}
 .ap-list details{padding-bottom:0}
 .ap-list summary{min-height:44px;line-height:44px}
-.ap-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.ap .ap-sheet label{display:block;position:relative}
+.ap-sr{position:absolute;top:0;left:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media(max-width:700px){
  .ap .ap-sheet th:first-child{min-width:105px;max-width:117px;white-space:normal;padding-left:8px}
  .ap-scroll{scroll-padding-inline-start:118px}

@@ -136,7 +136,7 @@ try {
    }
   }
   if(frame.hasAttribute('data-annual')){
-   if(d.querySelector('aside [aria-current=page]')?.textContent!=='年度目标计划'||d.documentElement.scrollWidth>w)errors.push(w+' P20 missing or overflow')
+   if(d.querySelector('aside [aria-current=page]')?.textContent!=='年度目标计划'||d.documentElement.scrollWidth>w)errors.push(w+' P20 view '+frame.dataset.annual+' missing or overflow '+d.documentElement.scrollWidth)
    if(frame.dataset.annual==='0'&&(d.querySelector('.ap-sheet')?.querySelectorAll('thead a').length!==12||d.querySelector('.ap-sheet')?.querySelectorAll('tbody tr').length!==8||d.querySelectorAll('.ap-cards b').length!==4))errors.push(w+' P20 missing month totals')
    if(frame.dataset.annual==='2'&&d.querySelectorAll('.ap-sheet input').length!==48)errors.push(w+' P20 missing target or history fields')
    if(frame.dataset.annual!=='1'){
