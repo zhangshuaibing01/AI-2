@@ -1,0 +1,155 @@
+import {icAll,icParse} from './integration_core.mjs'
+import {dailyDates} from './p02_diagnosis.mjs'
+
+const list=value=>Array.isArray(value)?value:[]
+const valid=n=>Number.isFinite(n)&&n>=0
+const number=n=>valid(n)?n.toLocaleString('zh-CN',{maximumFractionDigits:2}):'—'
+const percent=n=>valid(n)?number(n*100)+'%':'—'
+const day=86400000
+const iso=t=>new Date(t).toISOString().slice(0,10)
+const delta=(now,prior)=>{
+ if(!valid(now)||!valid(prior))return '缺少可比数据'
+ if(!prior)return now?'前期为 0':'持平'
+ const change=(now-prior)/prior
+ return change?(change>0?'增加 ':'减少 ')+percent(Math.abs(change)):'持平'
+}
+
+// Never supplement a report from a different report, an ASIN sibling or a later refresh.
+export function trafficData(records,a){
+ const visits=[],sources=[]
+ for(const r of records){
+  const s=icParse(r.scope_json,null),p=icParse(r.payload_json,null)
+  if(!s||!p||s.admission_id!==a.id||Number(s.generation)!==a.generation||s.asin!==a.asin||
+     String(s.customer_id)!==String(a.customer_id)||String(s.store_id)!==String(a.store_id)||
+     s.connection_id!==a.connection_id||(s.sku!=null&&s.sku!==a.sku))continue
+  const window={start:r.period_start,end:r.period_end}
+  const add=(label,w,sessions,units,extra={})=>{
+   const days=dailyDates(w).length
+   if(!days||!valid(sessions)||w.start<window.start||w.end>window.end)return
+   visits.push({id:r.id,label,start:w.start,end:w.end,days,sessions,units,...extra})
+  }
+  if(r.dataset==='amazon_sales_traffic'&&s.sku===a.sku&&p.sku===a.sku&&p.asin===a.asin&&p.grain==='sku_period'){
+   const t=p.traffic
+   add('亚马逊 · SKU',window,t?.sessions,p.sales?.units,{views:t?.pageViews,browser:t?.browserSessions,app:t?.mobileAppSessions})
+  }else if(r.dataset==='msku_periods'&&s.sku===a.sku){
+   for(const row of list(p.rows)){
+    const c=row?.counts
+    if(row?.grain==='store/msku/period')add('领星 · SKU',row.window,c?.sessions_total,c?.volume,{clicks:c?.clicks})
+   }
+  }else if(['conversion','conversion_prior'].includes(r.dataset)){
+   add('领星 · 店铺 ASIN',window,p.sessions,p.units,{clicks:p.clicks})
+  }else if(r.source==='sif'&&['period_traffic','live_sif_trend'].includes(r.dataset)){
+   const t=r.dataset==='live_sif_trend'?p.rows?.[0]:p
+   if(t?.asin!==a.asin)continue
+   const relative=t.mode==='relative',dates=dailyDates(window)
+   if(relative?!/^近(7|30)天$/.test(t.period):t.mode!=='dated'||!dates.length||
+      t.window?.start!==window.start||t.window?.end!==window.end)continue
+   const daily=list(t.daily)
+   const aligned=dates.length&&daily.length===dates.length&&dates.every((d,i)=>daily[i]?.date===d)
+   sources.push({id:r.id,t,daily:aligned?daily:[],acquired:r.acquired_at,
+    label:relative?'概览 · '+t.period:'逐日 · '+dates.length+' 天 · '+window.start+' 至 '+window.end})
+  }
+ }
+ // Input is newest acquisition first. Prefer recent SKU windows to ASIN aggregates.
+ visits.sort((x,y)=>Number(y.label.endsWith('SKU'))-Number(x.label.endsWith('SKU'))||
+  y.end.localeCompare(x.end)||Number(y.days===7)-Number(x.days===7)||y.days-x.days)
+ return {visits,sources}
+}
+
+const style=`<style>
+.ba .traffic{font-variant-numeric:tabular-nums;scroll-margin-top:14px}
+.traffic .ba-select{min-width:0;max-width:100%}.traffic .ba-select select{min-width:0}
+.traffic .tf-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:10px;margin:14px 0}
+.traffic .tf-cards>div{background:#f2f6f8;padding:13px 16px;border-radius:10px}
+.traffic .tf-cards>div:first-child{background:#e7f5f1}.traffic .tf-cards>div:first-child b{color:#07695f}
+.traffic .tf-cards b{font-size:24px}.traffic .tf-cards span{font-size:14px;color:#385466}
+.traffic summary{display:flex;align-items:center;min-height:44px;gap:8px;font-weight:600}
+.traffic summary:before{content:'＋'}.traffic details[open]>summary:before{content:'−'}
+.traffic details{margin-top:12px;padding:4px 0}.traffic .tf-key{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px}
+.traffic .tf-key i{display:inline-block;width:12px;height:4px;margin:0 6px 3px 0}
+.traffic .tf-share{display:grid;grid-template-columns:minmax(92px,1fr) 2fr 75px 90px;align-items:center;gap:12px;margin:12px 0}
+.tf-share span{text-align:right}.tf-share i{display:block;border-radius:6px;height:10px;background:#ebf0f3}
+.tf-share i i{background:#08776f}.traffic .ba-table-scroll{max-height:360px}.traffic th{position:sticky;top:0}
+.traffic .tf-plot{margin-top:12px;background:linear-gradient(#f4f8fa,#fff);padding:12px;border-radius:10px}
+.traffic .tf-plot svg{display:block;width:100%;height:145px;overflow:visible}
+.traffic .tf-plot small{display:flex;justify-content:space-between}
+@media(max-width:650px){.traffic .tf-share{grid-template-columns:1fr auto auto;gap:6px 14px}.tf-share>i{grid-area:2/1/3/-1}}
+</style>`
+
+function visitBlock(v,visits){
+ const end=Date.parse(v.start)-day
+ const prev=visits.find(x=>x.label===v.label&&x.days===v.days&&x.end===iso(end))
+ const rate=x=>x?.sessions>0&&valid(x.units)?x.units/x.sessions:null
+ const card=(name,value,foot='')=>'<div><span>'+name+'</span><b>'+value+'</b><small>'+foot+'</small></div>'
+ const compare=prev?'对比 '+prev.start+' 至 '+prev.end+' · #'+prev.id:'本报告缺少同来源、同范围的相邻等长前期'
+ const extra=valid(v.views)?card('浏览量（次）',number(v.views),'每次会话浏览 '+(v.sessions?number(v.views/v.sessions)+' 页':'—')):
+  valid(v.clicks)?card('广告点击（次）',number(v.clicks),'点击与会话口径不同'):''
+ return `<p>${v.label} · ${v.start} 至 ${v.end} · #${v.id}</p>
+ <div class="tf-cards">${card('会话数（次）',number(v.sessions),prev?'前期 '+number(prev.sessions)+' · '+delta(v.sessions,prev.sessions):'日均 '+number(v.sessions/v.days))}
+ ${extra}${card('销量（件）',number(v.units),prev?'前期 '+number(prev.units):'')}
+ ${card('件数 / 会话',percent(rate(v)),prev?'前期 '+percent(rate(prev)):'销量 ÷ 会话数')}</div>
+ ${valid(v.browser)||valid(v.app)?'<p>浏览器会话 '+number(v.browser)+' 次　移动应用会话 '+number(v.app)+' 次</p>':''}
+ <p class="ba-quiet">${compare}</p>`
+}
+
+const series=[['totalScore','总分','#193e60'],['nfScore','自然','#08776f'],['adScore','广告','#b45c17']]
+function trend(rows){
+ if(!rows.length)return ''
+ const max=Math.max(0,...rows.flatMap(r=>series.map(([k])=>valid(r[k])?r[k]:0)))
+ const lines=series.map(([k,,color])=>{
+  let path='',dots=''
+  rows.forEach((r,i)=>{
+   if(!valid(r[k]))return
+   const x=rows.length===1?300:600*i/(rows.length-1),y=120-120*r[k]/(max||1)
+   const connected=valid(rows[i-1]?.[k])
+   path+=(connected?'L':'M')+x.toFixed(2)+' '+y.toFixed(2)
+   if(!connected&&!valid(rows[i+1]?.[k]))dots+='<circle cx="'+x+'" cy="'+y+'" r="3" fill="'+color+'"/>'
+  })
+  return '<path d="'+path+'" fill="none" stroke="'+color+'" stroke-width="2.5" vector-effect="non-scaling-stroke"/>'+dots
+ }).join('')
+ const count=rows.filter(r=>valid(r.totalScore)).length
+ return `<div class="tf-plot"><div class="tf-key">${series.map(([,name,c])=>'<span><i style="background:'+c+'"></i>'+name+'</span>').join('')}<span>总分有效 ${count} / ${rows.length} 天</span></div>
+ <small>${number(max)} 分</small><svg role="img" aria-label="SIF 每日流量分，缺失日期断开，具体数值见逐日明细" viewBox="0 0 600 120" preserveAspectRatio="none"><path d="M0 60H600 M0 120H600" stroke="#c5d5dc" stroke-dasharray="4 4"/>${lines}</svg>
+ <small><span>${rows[0].date}</span><span>${rows.at(-1).date}</span></small></div>
+ <details><summary>逐日明细 · 流量分</summary><div class="ba-table-scroll" tabindex="0" role="region" aria-label="逐日流量分"><table>
+ <thead><tr><th scope="col">日期</th>${series.map(([,name])=>'<th scope="col">'+name+'</th>').join('')}</tr></thead>
+ <tbody>${rows.map(r=>'<tr><td>'+r.date+'</td>'+series.map(([k])=>'<td>'+number(r[k])+'</td>').join('')+'</tr>').join('')}</tbody></table></div></details>`
+}
+
+function sourceBlock({t,id,label,daily,acquired},e,stamp){
+ const bars=group=>list(group).filter(x=>x?.name).map(x=>{
+  const ratio=valid(x.ratio)&&x.ratio<=1?x.ratio:null
+  return '<div class="tf-share"><div>'+e(x.name)+'</div><i aria-hidden="true">'+(ratio===null?'':'<i style="width:'+100*ratio+'%"></i>')+'</i><span>'+percent(ratio)+'</span><span>'+number(x.score)+' 分</span></div>'
+ }).join('')
+ const detail=(title,items)=>list(items).length?'<details><summary>'+title+'</summary>'+bars(items)+'</details>':''
+ return `<p>SIF · ASIN · ${e(label)} · #${id}</p>
+ <p class="ba-quiet">采集于 ${e(stamp(acquired))} 北京时间${t.mode==='relative'?' · 截止日以 SIF 为准':''}</p>
+ <div class="row" style="margin-top:16px"><h3>${t.mode==='relative'?'概览得分':'逐日合计'}　${number(t.total)} 分</h3><small>占比以所属上级渠道为基准</small></div>
+ ${bars(t.overview)||'<p>缺少完整的渠道构成。</p>'}
+ ${detail('广告渠道细分',t.ad)}${detail('推荐来源细分',t.recommend)}
+ ${trend(daily)}
+ <p class="ba-quiet">流量分衡量相对表现，不能换算为会话数。仅展示来源提供的渠道，未单列的站外流量无法推算。缺失值以 — 标记。</p>`
+}
+
+export async function trafficPanel({db,owner,a,evidenceIds,q,selected,tab,e,stamp,urlFor}){
+ const records=evidenceIds.length?await icAll(db,`SELECT id,dataset,source,scope_json,payload_json,period_start,period_end,acquired_at
+ FROM mcp_permanent_history WHERE owner_id=? AND id IN (SELECT value FROM json_each(?))
+ AND dataset IN ('amazon_sales_traffic','msku_periods','conversion','conversion_prior','live_sif_trend','period_traffic')
+ ORDER BY acquired_at DESC,id DESC`,owner,JSON.stringify(evidenceIds)):[]
+ const {visits,sources}=trafficData(records,a)
+ const key=x=>x.id+'-'+(x.start||'sif')
+ const pick=(rows,name)=>rows.find(x=>key(x)===q.get(name))||rows[0]
+ const visit=pick(visits,'sessions'),source=pick(sources,'sif')
+ const choose=(rows,name,current,other,second,title)=>{
+  if(rows.length<2)return ''
+  const hidden=(k,v)=>'<input type="hidden" name="'+k+'" value="'+e(v)+'">'
+  return `<form class="ba-select" method="get" action="/workspace#tf-${name}">
+  ${hidden('tab',tab)+hidden('item',a.id)+hidden('sku',a.sku)+hidden('version',selected.id)+(second?hidden(other,key(second)):'')}
+  <select name="${name}" aria-label="${title}统计区间">${rows.map(x=>'<option value="'+key(x)+'" '+(current===x?'selected':'')+'>'+e(x.label+(x.start?' · '+x.days+' 天 · '+x.start+' 至 '+x.end:'')+' · #'+x.id)+'</option>').join('')}</select><button>切换</button></form>`
+ }
+ return style+`<section class="traffic" id="tf-sessions"><div class="ba-head"><h2>访问与成交</h2>${choose(visits,'sessions',visit,'sif',source,'会话')}</div>
+ ${visit?visitBlock(visit,visits):'<p>本报告未关联可核实的会话数。可从商品经营分析发起新分析，补充亚马逊或领星的会话数据。</p>'}</section>
+ <section class="traffic" id="tf-sif"><div class="ba-head"><h2>流量来源与趋势</h2>${choose(sources,'sif',source,'sessions',visit,'流量分')}</div>
+ ${source?sourceBlock(source,e,stamp):'<p>本报告未关联 SIF 流量数据，无法判断自然、广告或站外流量占比。</p>'}</section>
+ <div class="row">${[[11,'销量与转化'],[14,'关键词维护'],[21,'广告分析'],[16,'查看证据'],[9,'前往经营分析']].map(([n,name])=>'<a class="ba-link" href="'+urlFor(n)+'">'+name+' →</a>').join('')}</div>`
+}

@@ -34,7 +34,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.doesNotMatch(page,/<section id="(?:competitors|keywords)"/)
  for(const i of [1,2,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
  const nav=page.match(/<aside>[\s\S]*?<\/aside>/)[0]
- assert.equal((nav.match(/<a /g)||[]).length,15)
+ assert.equal((nav.match(/<a /g)||[]).length,16)
  assert.match(nav,/>运营日历<\/a>.*?tab=20">巡检<\/a>/)
  assert.match(nav,/>商品准入<\/a>[\s\S]*?>关键词库<\/a>[\s\S]*?>竞品库<\/a>/)
  assert.doesNotMatch(nav,/>商品档案<\/a>/)
@@ -169,7 +169,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  const overview=(await p04('&item=a&sku=sku-a')).body
  assert.match(overview,/本期真实经营结论/)
  assert.doesNotMatch(overview,/利润测试结果|销量分析测试结论/)
- for(const [tab,name] of [[11,'销量与转化'],[12,'市场与趋势'],[13,'商品竞争力'],[14,'关键词维护'],[21,'广告分析'],[15,'利润与库存'],[16,'数据与证据']]){
+ for(const [tab,name] of [[11,'销量与转化'],[22,'流量分析'],[12,'市场与趋势'],[13,'商品竞争力'],[14,'关键词维护'],[21,'广告分析'],[15,'利润与库存'],[16,'数据与证据']]){
   const href=overview.match(new RegExp('href="(/workspace[?]tab='+tab+'&amp;product=[^"]+)"'))[1]
   const url=new URL(origin+href.replaceAll('&amp;','&'))
   assert.equal(url.searchParams.get('version'),'r-current')
@@ -193,7 +193,10 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.match((await p04('&item=off')).body,/该商品不可用/)
  assert.equal((await p04('&item=a',{op:'save'})).status,405)
  assert.equal(d.prepare("SELECT count(*) n FROM chatgpt_analysis_reports WHERE admission_id='a'").get().n,2)
- const splitSections=[{title:'关键词需求与排名',body:'自然位置测试'},{title:'广告活动、广告组及搜索词',body:'投放建议测试'},{title:'附表·人工关键词',body:'词｜排名\nfixture-key｜3'},{title:'附表·启用投放',body:'广告组｜点击\nfixture-ad｜10'}]
+ assert.match((await run('solo',null,'',22)).body,/暂无流量分析报告/)
+ assert.match((await run('a',null,'&version=r-other',22)).body,/报告不可用/)
+ assert.equal((await run('a',{op:'save'},'',22)).status,405)
+ const splitSections=[{title:'流量结构',body:'测试流量结构结论'},{title:'附表·流量来源',body:'来源｜分值\nfixture-source｜2'},{title:'关键词需求与排名',body:'自然位置测试'},{title:'广告活动、广告组及搜索词',body:'投放建议测试'},{title:'附表·人工关键词',body:'词｜排名\nfixture-key｜3'},{title:'附表·启用投放',body:'广告组｜点击\nfixture-ad｜10'}]
  d.prepare("UPDATE chatgpt_analysis_reports SET report_json=json_set(report_json,'$.sections',json(?)) WHERE id='r-current'").run(JSON.stringify(splitSections))
  for(const tab of [14,21]){
   const url=new URL(origin+'/workspace?tab='+tab+'&item=a&version=r-current')
@@ -206,6 +209,20 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
   assert.equal(screen.includes('tab=17&amp;item=a#keywords'),tab===14)
   assert.match(screen,/id="report-filter"/)
  }
+ const insertTraffic=d.prepare("INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,period_start,period_end,scope_json,payload_json) VALUES(1,'lingxing','msku_periods','fixture',123,'2025-01-01','2025-01-14',?,?)")
+ const sample={admission_id:'a',generation:1,connection_id:'c',customer_id:'user',store_id:'s1',asin:'B000000002',sku:'sku-a'}
+ const metrics=(scope,n)=>insertTraffic.run(JSON.stringify(scope),JSON.stringify({rows:[1,8].map(i=>({grain:'store/msku/period',window:{start:i===1?'2025-01-01':'2025-01-08',end:i===1?'2025-01-07':'2025-01-14'},counts:{sessions_total:i===1?100:n,volume:0}}))})).lastInsertRowid
+ const ids=[metrics(sample,140),metrics({...sample,sku:'other'},9991),metrics({...sample,generation:2},9992),metrics({...sample,store_id:'s2'},9993)]
+ metrics(sample,9994)
+ d.prepare("UPDATE chatgpt_analysis_reports SET evidence_json=? WHERE id='r-current'").run(JSON.stringify(ids))
+ const traffic=(await run('a',null,'&version=r-current',22)).body
+ assert.match(traffic,/测试流量结构结论/)
+ assert.match(traffic,/fixture-source/)
+ assert.match(traffic,/前期 100 · 增加 40%/)
+ assert.match(traffic,/未关联 SIF 流量数据/)
+ assert.doesNotMatch(traffic,/9,99[1234]|fixture-ad|fixture-key/)
+ assert.doesNotMatch((await run('a',null,'&version=r-current',11)).body,/测试流量结构结论|fixture-source/)
+ assert.match((await p04('&item=a&version=r-current&view=full')).body,/测试流量结构结论/)
  // Legacy tab-8 form submissions still write to existing tables and redirect to dedicated pages.
  const legacyPost=await run('d',{kind:'keywords',op:'add',values:'legacy keyword',generation:'1'})
  assert.equal(legacyPost.status,303);assert.match(legacyPost.location,/tab=17&item=d/)

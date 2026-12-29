@@ -16,9 +16,12 @@ try {
  const tasks=[{title:'测试任务'+ 'X'.repeat(100),priority:'P0',due:'2026-12-20',reason:'测试依据',criteria:'测试验收'}]
  const fixtureReport={tasks,stage:'生命周期分析：本测试商品处于成长期。',state:'经营结论：该报告为布局测试内容，长段落用于检验正文可读性。',next:'经营策略与复核条件。',gaps:'证据缺口测试',sections:[{title:'08 销量及异常归因',body:'销售变化测试。\n\n| 日期 | 销量 | 长文本字段 |\n| --- | --- | --- |\n| 2026-01-01 | 20 | LONG_TEST_STRING_WITHOUT_SPACES_ABCDEFGHIJKLMNOPQRSTUVWXYZ_1234567890 |'}],monthly:Array.from({length:12},(_,i)=>({month:'2026-'+String(i+1).padStart(2,'0'),sales:i===2?null:i*1234}))}
  fixtureReport.sections.push({title:'附表·人工关键词',body:'词｜排名\nfixture-key｜1\nother-key｜2'},{title:'附表·启用投放',body:'活动｜花费\nfixture-ad｜3\nother-ad｜4'})
+ const windowDays={start:'2026-10-26',end:'2026-11-01'}
+ const trafficFixture={asin:ar.asin,mode:'dated',window:windowDays,total:1200,overview:[{name:'自然流量',score:720,ratio:0.6},{name:'广告流量',score:480,ratio:0.4}],daily:Array.from({length:7},(_,i)=>({date:new Date(Date.parse(windowDays.start)+86400000*i).toISOString().slice(0,10),totalScore:120+i*10,nfScore:60+i*10,adScore:60}))}
+ const evidence=[{dataset:'live_sif_trend',source:'sif',payload:{rows:[trafficFixture]}},{dataset:'conversion',source:'lingxing',payload:{sessions:1200,units:98,clicks:40}},{dataset:'conversion_prior',source:'lingxing',payload:{sessions:1000,units:62,clicks:20}}].map(({dataset,source,payload},i)=>({dataset,source,id:i+1,acquired_at:1700000000,scope_json:JSON.stringify({...ar,admission_id:ar.id}),payload_json:JSON.stringify(payload),period_start:i===2?'2026-10-19':windowDays.start,period_end:i===2?'2026-10-25':windowDays.end}))
  const DB={prepare:sql=>({bind:()=>({
-  first:()=>sql.startsWith('SELECT report_json,evidence_json')?{report_json:JSON.stringify(fixtureReport),evidence_json:'[]'}:({admin_id:1,verified_at:1700000000,total:1,enabled:1}),
-  all:()=>({results:sql.includes("json_extract(report_json,'$.tasks')")?[{admission_id:ar.id,generation:ar.generation,sku:'SAMPLE-LONG-SKU-123456789',id:'r1',stage:'测试阶段',plan:'测试目标｜依据｜核实库存｜2026-12-21｜风险停止｜1',tasks:JSON.stringify(tasks)}]:sql.startsWith('SELECT a.id,a.generation,a.connection_id')?[ar]:sql.startsWith('SELECT k.sku,k.fnsku')?[{sku:'SAMPLE-LONG-SKU-123456789',fnsku:'',source_json:'{"brand":"Example Brand","category":"Camping","variation":"Size"}'}]:sql.startsWith('SELECT id,asin value')?[{id:'comp',value:'B012345670',title:'长标题测试竞品'}]:sql.startsWith('SELECT id,keyword value')?[{id:'kw',value:'extra long outdoor camping portable fixture test keyword'}]:sql.startsWith('SELECT id,created_at,period_start,period_end FROM chatgpt_analysis_reports')?[{id:'r1',created_at:1700000000,period_start:'2026-01-01',period_end:'2026-11-01'},{id:'r0',created_at:1699990000,period_start:'2026-01-01',period_end:'2026-10-01'}]:sql.startsWith('SELECT DISTINCT a.id')?[{...ar,sku:'SAMPLE-LONG-SKU-123456789',recent:1700000000}]:sql.includes('SELECT a.id,a.asin')?[{id:'test',asin:'B012345678',store_name:store.store_name,identity_verified:1,identity_type:'child',product_name:'测试商品标题 · 用于多尺寸布局检查',ops_enabled:1,remark_name:'SP-API',parent_asin:'B012345679',sku_count:2,external_accessible:1,config_status:'enabled',auth_status:'valid',store_auth:'valid'}]:sql.includes('SELECT c.id,c.remark_name')?[{id:'test',remark_name:'领星测试连接',source_type:'lingxing_mcp',auth_status:'valid',conn_status:'connected'},{id:'amazon-test',remark_name:'SP-API',source_type:'amazon_api',auth_status:'valid',conn_status:'connected'}]:sql.includes('SELECT DISTINCT s.connection_id')?[store]:sql.includes('SELECT a.connection_id,a.store_id,max(a.store_name)')?[store]:sql.includes('group_key,count(*)')?[{group_key:'parent:B012345679',total:1,enabled:1}]:[]})
+  first:()=>sql.startsWith('SELECT report_json,evidence_json')?{report_json:JSON.stringify(fixtureReport),evidence_json:'[1,2,3]'}:({admin_id:1,verified_at:1700000000,total:1,enabled:1}),
+  all:()=>({results:sql.startsWith("SELECT id,dataset,source,scope_json,payload_json")?evidence:sql.includes("json_extract(report_json,'$.tasks')")?[{admission_id:ar.id,generation:ar.generation,sku:'SAMPLE-LONG-SKU-123456789',id:'r1',stage:'测试阶段',plan:'测试目标｜依据｜核实库存｜2026-12-21｜风险停止｜1',tasks:JSON.stringify(tasks)}]:sql.startsWith('SELECT a.id,a.generation,a.connection_id')?[ar]:sql.startsWith('SELECT k.sku,k.fnsku')?[{sku:'SAMPLE-LONG-SKU-123456789',fnsku:'',source_json:'{"brand":"Example Brand","category":"Camping","variation":"Size"}'}]:sql.startsWith('SELECT id,asin value')?[{id:'comp',value:'B012345670',title:'长标题测试竞品'}]:sql.startsWith('SELECT id,keyword value')?[{id:'kw',value:'extra long outdoor camping portable fixture test keyword'}]:sql.startsWith('SELECT id,created_at,period_start,period_end FROM chatgpt_analysis_reports')?[{id:'r1',created_at:1700000000,period_start:'2026-01-01',period_end:'2026-11-01'},{id:'r0',created_at:1699990000,period_start:'2026-01-01',period_end:'2026-10-01'}]:sql.startsWith('SELECT DISTINCT a.id')?[{...ar,sku:'SAMPLE-LONG-SKU-123456789',recent:1700000000}]:sql.includes('SELECT a.id,a.asin')?[{id:'test',asin:'B012345678',store_name:store.store_name,identity_verified:1,identity_type:'child',product_name:'测试商品标题 · 用于多尺寸布局检查',ops_enabled:1,remark_name:'SP-API',parent_asin:'B012345679',sku_count:2,external_accessible:1,config_status:'enabled',auth_status:'valid',store_auth:'valid'}]:sql.includes('SELECT c.id,c.remark_name')?[{id:'test',remark_name:'领星测试连接',source_type:'lingxing_mcp',auth_status:'valid',conn_status:'connected'},{id:'amazon-test',remark_name:'SP-API',source_type:'amazon_api',auth_status:'valid',conn_status:'connected'}]:sql.includes('SELECT DISTINCT s.connection_id')?[store]:sql.includes('SELECT a.connection_id,a.store_id,max(a.store_name)')?[store]:sql.includes('group_key,count(*)')?[{group_key:'parent:B012345679',total:1,enabled:1}]:[]})
  })})}
  const system=await worker.fetch(new Request('https://example.invalid/workspace?tab=6',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
  const admin=(await system.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
@@ -56,7 +59,7 @@ try {
  assert.match(analysis,/data-page="P04"/)
  assert.match(analysis,/已填写 1 \/ 15 项/)
  const topics=[]
- for(const tab of [9,11,12,13,14,21,15,16]){
+ for(const tab of [9,11,22,12,13,14,21,15,16]){
   const res=await worker.fetch(new Request('https://example.invalid/workspace?tab='+tab,{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
   assert.equal(res.status,200)
   topics.push([tab,(await res.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')])
@@ -114,15 +117,19 @@ try {
   }
   if(frame.hasAttribute('data-topic')){
    const tab=frame.dataset.topic
+   if(tab==='22'){
+    if(!d.querySelector('.traffic svg')||!d.querySelector('.tf-cards')||!d.querySelector('[name="sessions"]'))errors.push(w+' missing traffic')
+    for(const x of d.querySelectorAll('.traffic details'))x.open=true
+   }
    if(tab==='14'||tab==='21'){
     const filter=d.querySelector('#report-filter')
     filter.value='fixture-'
     filter.dispatchEvent(new frame.contentWindow.Event('input'))
     if(d.querySelectorAll('.report-tables tr:not([hidden]) td').length!==2)errors.push(w+' filter failed '+tab)
    }
-   if(d.querySelectorAll('aside a').length!==15||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
+   if(d.querySelectorAll('aside a').length!==16||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
    if(d.documentElement.scrollWidth>w||d.querySelector('form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
-   if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:3,11:3,12:3,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
+   if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:3,11:2,22:1,12:3,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
    continue
   }
   if(frame.hasAttribute('data-analysis')){
@@ -148,7 +155,7 @@ try {
   }
   if(frame.hasAttribute('data-archive')||frame.hasAttribute('data-library')){
    const library=frame.dataset.library,nav=d.querySelector('aside'),links=[...nav.querySelectorAll('a')].map(a=>a.textContent)
-   if(links.length!==15||links.includes('商品档案')||links[2]!=='关键词库'||links[3]!=='竞品库')errors.push(w+' wrong library navigation')
+   if(links.length!==16||links.includes('商品档案')||links[2]!=='关键词库'||links[3]!=='竞品库')errors.push(w+' wrong library navigation')
    if(library){
     const kind=library==='17'?'keywords':'competitors',other=library==='17'?'competitors':'keywords',title=library==='17'?'关键词库':'竞品库'
     if(nav.querySelector('[aria-current=page]')?.textContent!==title||d.querySelector('h1')?.textContent!==title||!d.querySelector('#'+kind)||d.querySelector('#'+other))errors.push(w+' wrong library '+library)

@@ -1,3 +1,4 @@
+import {trafficPanel} from './traffic.mjs'
 import {pendingReports} from './stage_plan.mjs'
 import {parsePlan,planTitle,planBody,planPath} from './stage_plan.mjs'
 import {diagnosisInstructions} from "./diagnosis_contract.mjs";
@@ -11,7 +12,8 @@ const id=p=>JSON.stringify([p.id,p.generation,p.sku])
 export const reportPages={
  9:{title:'商品经营分析',ids:[1,2,15]},
  10:{title:'运营目标与任务'},
- 11:{title:'销量与转化',ids:[8,9,11]},
+ 11:{title:'销量与转化',ids:[8,11]},
+ 22:{title:'流量分析',ids:[9]},
  12:{title:'市场与趋势',ids:[3,4,5]},
  13:{title:'商品竞争力',ids:[6,7]},
  14:{title:'关键词维护',ids:[10]},
@@ -22,11 +24,14 @@ export const reportPages={
 function appendixTab(title){
  if(/执行复盘/.test(title))return 9
  if(/库存|情景|压力测试|毛利/.test(title))return 15
+ if(/流量结构|流量来源|流量趋势|流量分析|渠道构成|访问来源/.test(title))return 22
  if(/广告|投放|搜索词|竞价|campaign|ad group/i.test(title))return 21
  if(/关键词|词库|词位|自然排名/.test(title))return 14
  if(/竞品|口碑|差评|价格/.test(title))return 13
  if(/全年|年度|市场/.test(title))return 12
- if(/逐日|转化|流量|异常/.test(title))return 11
+ if(/逐日异常|转化/.test(title))return 11
+ if(/流量|会话|访问量|访客/.test(title))return 22
+ if(/逐日|异常/.test(title))return 11
  return 16
 }
 const groups=[
@@ -229,7 +234,7 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  if(request.method!=='GET')return reply('商品经营分析仅用于阅读已归档的分析结果。',405)
  const page=reportPages[tab],full=tab===9&&url.searchParams.get('view')==='full'
  const q=url.searchParams
- const products=await icAll(db,`SELECT DISTINCT a.id,a.generation,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
+ const products=await icAll(db,`SELECT DISTINCT a.id,a.generation,a.connection_id,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
  (SELECT max(created_at) FROM chatgpt_analysis_reports r WHERE r.admission_id=a.id AND r.generation=a.generation AND r.sku=k.sku AND r.owner_id=a.owner_id) recent`+scopeSql.replace(' WHERE a.ops_enabled',' JOIN ic_product_skus k ON k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND k.asin=d.asin WHERE a.ops_enabled')+' AND a.owner_id=? ORDER BY recent DESC,a.store_name,a.asin,k.sku',owner)
  const a=q.has('product')?products.find(p=>id(p)===q.get('product')):q.has('item')?products.find(p=>p.id===q.get('item')&&(!q.has('sku')||p.sku===q.get('sku'))):products[0]
  const libraryLink=tab===14&&a?'<a class="ba-link" href="/workspace?tab=17&amp;item='+encodeURIComponent(a.id)+'#keywords">编辑关键词库 →</a>':''
@@ -253,6 +258,7 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  ${tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
  ${inFlight.map(x=>'<p class="ba-quiet">Amazon '+(x.operation==='ad_campaigns'?'广告':'销售流量')+'报表生成中 · '+e(x.start)+' 至 '+e(x.end)+'。发起 ChatGPT 分析时先查询原请求，归档数据不会自动改写。</p>').join('')}
  ${raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
+ if(!raw&&tab===22)return show(context+'<section class="ba-no-report"><h2>暂无流量分析报告</h2><p>发起经营分析后，可在这里查看会话变化、自然与广告流量构成及逐日趋势。</p></section>')
  if(!raw&&(tab===14||tab===21))return show(context+'<section class="ba-no-report"><h2>暂无'+page.title+'报告</h2><p>'+(tab===14?'可先在关键词库维护该商品的关键词，再发起分析。':'发起经营分析后，这里会显示当前 SKU 的投放表现和建议。')+'</p></section>')
  if(!raw)return show(context+'<section class="pending-report" data-block="W02"><div><h2>等待分析结果</h2><p>当前 SKU 暂无报告。完成一次 ChatGPT 分析后，各页面会显示同一份报告。</p></div><div class="outline">'+groups.map(([title,items])=>'<div><h3>'+e(title)+'</h3><p>'+items.map(x=>e(x[1])).join('<br>')+'</p></div>').join('')+'</div></section>')
  const map=new Map(dimensions.map(d=>[d[0],[]])),other=[]
@@ -269,10 +275,10 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  }
  const detailBody=arr=>arr.map(s=>'<div>'+ (arr.length>1?'<h3>'+e(s.title)+'</h3>':'')+prose(s.body)+'</div>').join('')
  const visible=page.ids.map(n=>dimensions.find(x=>x[0]===String(n)))
- const rows=full?groups:[[({9:'阶段与风险',14:'需求与排名',21:'投放表现与建议'})[tab]||page.title+'分析',visible]]
+ const rows=full?groups:[[({9:'阶段与风险',14:'需求与排名',22:'流量变化与行动建议',21:'投放表现与建议'})[tab]||page.title+'分析',visible]]
  const dimensionsBlock='<div data-block="W04">'+(full?'<div class="ba-head"><div><h2>分维度经营分析</h2><p class="ba-subtitle">六类十五项 · '+(raw?'已填写 '+covered+' / 15 项（填写不代表完成）':'等待分析结果')+'</p></div></div>':'')+'<div class="ba-analysis-grid" '+(full?'':'style="grid-template-columns:minmax(0,1fr)"')+'>'+rows.map(([group,ds])=>'<section class="ba-group"><div class="ba-group-title"><h2>'+e(group)+'</h2><span class="ba-count">'+ds.filter(d=>map.get(d[0]).length).length+' / '+ds.length+' 项</span></div>'+ds.map(([i,title])=>{const arr=map.get(i);return '<details class="ba-dimension" '+(!full&&tab!==9&&arr.length&&visible.find(d=>map.get(d[0]).length)?.[0]===i?'open':'')+'><summary><span class="ba-row-title">'+e(title)+(arr.length?'<span class="ba-preview">'+e(arr[0].body.match(/^判断与反证[：:] *(.+)/m)?.[1].slice(0,66)||preview(arr[0].body))+'</span>':'')+'</span><span class="ba-row-status '+(arr.length?'':'empty')+'">'+(arr.length?(arr[0].body.match(/^状态[：:] *(完整|部分|缺失)/)?.[1]||'查看详情'):raw?'未提供':'待分析')+'</span></summary><div class="ba-detail">'+(arr.length?detailBody(arr):'<p class="ba-quiet">没有已归档的本项分析内容。</p>')+'</div></details>'}).join('')+'</section>').join('')+'</div></div>'
  const focused=tab===14||tab===21
- const tableTitle=tab===14?'关键词明细':tab===21?'广告明细':'其他分析与对照表'
+ const tableTitle=tab===22?'流量明细':tab===14?'关键词明细':tab===21?'广告明细':'其他分析与对照表'
  const filter=focused?'<div class="row"><input style="min-height:44px;font-size:16px;width:min(100%,300px)" type="search" id="report-filter" aria-label="搜索'+tableTitle+'" placeholder="'+(tab===14?'搜索关键词':'搜索活动、广告组或搜索词')+'"><small role="status" id="report-count"></small></div>':''
  const searchScript=focused?`<script nonce="${nonce}">
  (()=>{
@@ -307,6 +313,10 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  if(full)return show(context+qualityBlock+summary+objective+trend+dimensionsBlock+otherBlock+taskBlock+proof)
  const sibling=tab===14?21:14
  const links='<div class="row">'+(focused?'<a class="ba-link" href="'+urlFor(sibling)+'">'+reportPages[sibling].title+' →</a>':'')+'<a class="ba-link" href="'+urlFor(9)+'&amp;view=full">完整报告</a><a class="ba-link" href="'+urlFor(10)+'">运营目标与任务 →</a></div>'
+ if(tab===22){
+  const panel=await trafficPanel({db,owner,a,evidenceIds,q,selected,tab,e,stamp,urlFor})
+  return show(context+panel+dimensionsBlock+otherBlock+links)
+ }
  if(tab===16)return show(context+qualityBlock+proof+otherBlock+links)
  if(tab===9){
   const status='<div class="row"><a href="'+urlFor(16)+'">'+e(qualityTitle)+' · 已填写 '+covered+' / 15 项 · 查看证据 →</a><a class="ba-link" href="'+urlFor(9)+'&amp;view=full">完整报告</a></div>'

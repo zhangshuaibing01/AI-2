@@ -83,7 +83,7 @@ const html=(title,content)=>`<!doctype html><html lang="zh-CN"><meta charset="ut
 // Library pages are independent navigation entries; tab 8 remains the archive detail URL.
 const baseNav=(tab,product,version,item)=>{
  if(!item&&product){try{item=JSON.parse(product)[0]}catch{/* use default selection */}}
- const navTabs=[6,7,...Object.keys(libraryPages).map(Number),9,10,19,20,11,12,13,14,21,15,16]
+ const navTabs=[6,7,...Object.keys(libraryPages).map(Number),9,10,19,20,11,22,12,13,14,21,15,16]
  return '<aside><strong>'+symbol+'AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+navTabs.map(i=>'<a class="'+(tab===i?'active':'')+'" '+(tab===i?'aria-current="page"':'')+' href="/workspace?tab='+i+(libraryPages[i]&&item?'&amp;item='+encodeURIComponent(item):reportPages[i]&&product?'&amp;product='+encodeURIComponent(product)+(version?'&amp;version='+encodeURIComponent(version):''):'')+'">'+tabs[i]+'</a>').join('')+'</aside>'
 }
 const listProducts=(db,owner,scopeSql,requested)=>rows(db,`SELECT DISTINCT a.id,a.generation,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,

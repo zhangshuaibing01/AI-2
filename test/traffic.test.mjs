@@ -1,0 +1,40 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {trafficData,trafficPanel} from '../src/traffic.mjs'
+import {datedTraffic} from '../src/p02_period_traffic.mjs'
+
+const a={id:'sample',generation:1,customer_id:'c',store_id:'s',connection_id:'p',asin:'B000000001',sku:'sku1'}
+const window={start:'2025-02-01',end:'2025-02-03'}
+const record=(id,dataset,payload,scope={})=>({id,dataset,source:dataset.startsWith('amazon')?'mixed':dataset==='conversion'?'lingxing':'sif',acquired_at:100,
+ period_start:window.start,period_end:window.end,scope_json:JSON.stringify({...a,admission_id:a.id,...scope}),payload_json:JSON.stringify(payload)})
+const panel=(records,query='')=>trafficPanel({db:{prepare:()=>({bind:()=>({all:()=>({results:records})})})},a,owner:1,evidenceIds:records.map(r=>r.id),q:new URLSearchParams(query),selected:{id:'report'},tab:22,e:x=>String(x).replaceAll('<','&lt;'),stamp:String,urlFor:String})
+
+test('ASIN sessions and SKU sessions stay separate, zero sessions never yield a conversion rate',async()=>{
+ const p={sku:a.sku,asin:a.asin,grain:'sku_period',traffic:{sessions:0,pageViews:10,mobileAppSessions:0},sales:{units:2}}
+ const rows=[record(1,'conversion',{sessions:40,units:5},{sku:undefined}),record(2,'amazon_sales_traffic',p),
+ record(3,'amazon_sales_traffic',{...p,sku:'other'}),record(4,'amazon_sales_traffic',p,{connection_id:'other'})]
+ assert.deepEqual(trafficData(rows,a).visits.map(x=>x.id),[2,1])
+ const html=await panel(rows)
+ assert.match(html,/会话数（次）<\/span><b>0<\/b>/)
+ assert.match(html,/件数 \/ 会话<\/span><b>—<\/b>/)
+ assert.match(html,/移动应用会话 0 次/)
+ assert.doesNotMatch(html,/Infinity|NaN/)
+ assert.match(await panel(rows,'sessions=1-2025-02-01'),/领星 · 店铺 ASIN · 2025-02-01 至 2025-02-03 · #1/)
+})
+
+test('SIF dated scores keep gaps and overview ratios stay scoped to their channel',async()=>{
+ const t=datedTraffic({asin:a.asin,dates:[window.start,window.end],totalScore:[0,8],nfScore:[0,6],adScore:[0,2]},a.asin,window)
+ const overview={asin:a.asin,period:'近7天',mode:'relative',total:10,overview:[{name:'广告',ratio:0.2,score:2}],ad:[{name:'<img>',ratio:1,score:2}]}
+ const rows=[record(5,'live_sif_trend',{rows:[t]}),record(6,'period_traffic',overview,{sku:undefined})]
+ const html=await panel(rows)
+ assert.match(html,/总分有效 2 \/ 3 天/)
+ assert.match(html,/2025-02-02<\/td><td>—<\/td>/)
+ assert.match(html,/2025-02-01<\/td><td>0<\/td>/)
+ assert.doesNotMatch(html,/100%<\/span>|<img>/)
+ const other=await panel(rows,'sif=6-sif')
+ assert.match(other,/广告渠道细分/)
+ assert.match(other,/20%<\/span>/)
+ assert.match(other,/100%<\/span>/)
+ assert.match(other,/&lt;img>/)
+ assert.doesNotMatch(other,/<img>|逐日明细/)
+})
