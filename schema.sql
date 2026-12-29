@@ -714,3 +714,32 @@ BEGIN
  INSERT INTO p03_product_events(owner_id,connection_id,customer_id,store_id,marketplace_id,subject_asin,event_scope,object_type,object_id,action,details_json)
  SELECT NEW.owner_id,d.connection_id,d.customer_id,d.store_key,d.marketplace_id,d.asin,'product','sku',NEW.id,'同步 SKU 资料',json_object('sku',NEW.sku,'before',json_object('fnsku',OLD.fnsku,'title',OLD.title,'status',OLD.status_text,'source',CASE WHEN json_valid(OLD.source_json) THEN json(OLD.source_json) ELSE json('{}') END),'after',json_object('fnsku',NEW.fnsku,'title',NEW.title,'status',NEW.status_text,'source',CASE WHEN json_valid(NEW.source_json) THEN json(NEW.source_json) ELSE json('{}') END)) FROM ic_discovered_products d WHERE d.owner_id=NEW.owner_id AND d.id=NEW.discovery_product_id AND d.asin=NEW.asin;
 END;
+-- Additive only. Plan changes append a revision. Completed runs are immutable.
+CREATE TABLE IF NOT EXISTS inspection_plans (
+ owner_id INTEGER NOT NULL REFERENCES admin(id),
+ job TEXT NOT NULL CHECK(job IN ('deadlines','requests')),
+ revision INTEGER NOT NULL,
+ cadence TEXT NOT NULL CHECK(cadence IN ('off','hourly','daily')),
+ hour INTEGER NOT NULL CHECK(hour BETWEEN 0 AND 23),
+ first_due INTEGER,
+ created_at INTEGER NOT NULL DEFAULT(unixepoch()),
+ PRIMARY KEY(owner_id,job,revision)
+);
+CREATE TABLE IF NOT EXISTS inspection_runs (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ owner_id INTEGER NOT NULL REFERENCES admin(id),
+ job TEXT NOT NULL CHECK(job IN ('deadlines','requests')),
+ revision INTEGER NOT NULL,
+ trigger_type TEXT NOT NULL CHECK(trigger_type IN ('manual','scheduled')),
+ run_key TEXT NOT NULL,
+ due INTEGER,
+ started INTEGER NOT NULL,
+ finished INTEGER,
+ state TEXT NOT NULL CHECK(state IN ('running','success','warning','failed')),
+ summary TEXT NOT NULL DEFAULT '',
+ details TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(details)),
+ UNIQUE(owner_id,job,run_key)
+);
+CREATE INDEX IF NOT EXISTS inspection_history ON inspection_runs(owner_id,job,id DESC);
+CREATE INDEX IF NOT EXISTS inspection_schedule ON inspection_runs(owner_id,job,revision,trigger_type,id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS inspection_lock ON inspection_runs(owner_id,job) WHERE state='running';

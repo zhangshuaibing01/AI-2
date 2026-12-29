@@ -1,6 +1,7 @@
 import {imageHosts} from "./catalog_facts.mjs";
 import {login} from "./login.mjs";
-import {desk} from "./workbench.mjs";
+import {scheduledInspections} from './inspections.mjs';
+import {desk,inspectCalendar} from "./workbench.mjs";
 import {scopeSql} from "./p02_diagnosis.mjs";
 import {handleChatgptBridge} from "./chatgpt_bridge.mjs";
 import {loadPeriodTraffic,refreshPeriodTraffic} from "./p02_period_traffic.mjs";
@@ -28,6 +29,9 @@ function reply(body, status=200, headers={}) {
 const redirect = (location, headers={}) => reply(null,303,{Location:location,...headers});
 const cookie = (token,age) => cookieName+"="+token+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+age;
 export default {
+ async scheduled(event,env){
+  if(event.cron==='*/5 * * * *')await scheduledInspections(env.DB,owner=>inspectCalendar(env.DB,owner,scopeSql))
+ },
  async fetch(request,env,ctx){
  try {
       if(new URL(request.url).pathname==="/api/internal/chatgpt-mcp")return await handleChatgptBridge(request,env,ctx,{selectedAdmission,dailyDates,perfWindows,loadP02DailySales,refreshP02DailySales,refreshP02Conversion,refreshAdCampaigns,refreshMcpProfile,refreshPeriodTraffic,loadPeriodTraffic,parentMarketScope,refreshCompetitors,parentKeywordScope,loadParentKeywords,handleParentKeywordAction,refreshKeywordRanks});

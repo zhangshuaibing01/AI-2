@@ -29,7 +29,7 @@ const group=rows=>{
 }
 
 // Use the same scoped journal and stage-plan parser as P05, in two bulk reads.
-async function loadCalendar({db,owner,selected,assembleContext,reportFields,id}){
+export async function loadCalendar({db,owner,selected,assembleContext,reportFields,id}){
  const scope=`WITH allowed(a,g,s) AS (
   SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]') FROM json_each(?)
  ) `

@@ -67,6 +67,13 @@ try {
  const calendarResponse=await worker.fetch(new Request('https://example.invalid/workspace?tab=19&day=2026-12-20&view=period&create=1',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
  assert.equal(calendarResponse.status,200)
  const calendarDoc=(await calendarResponse.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
+ const inspectionRun={id:1,job:'deadlines',trigger_type:'scheduled',state:'warning',started:1700000000,finished:1700000001,summary:'逾期 1 项',details:JSON.stringify(['测试节点'+'X'.repeat(200)])}
+ const inspectionDB={prepare:sql=>sql.includes('inspection_')?{bind:()=>({
+  first:()=>inspectionRun,all:()=>({results:sql.startsWith('SELECT * FROM inspection_runs')?[inspectionRun]:[]})
+ })}:DB.prepare(sql)}
+ const patrol=await worker.fetch(new Request('https://example.invalid/workspace?tab=20',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB:inspectionDB})
+ assert.equal(patrol.status,200)
+ const patrolDoc=(await patrol.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
  const page=join(directory,'check.html')
  writeFileSync(page,`<!doctype html><meta charset=utf-8><title>checking</title>
  ${sizes.map(([w,h])=>`<iframe width="${w}" height="${h}" srcdoc="${src}"></iframe>`).join('')}
@@ -78,10 +85,21 @@ try {
  ${sizes.map(([w,h])=>`<iframe data-analysis width="${w}" height="${h}" srcdoc="${analysisDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-goals width="${w}" height="${h}" srcdoc="${goalDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-calendar width="${w}" height="${h}" srcdoc="${calendarDoc}"></iframe>`).join('')}
+ ${sizes.map(([w,h])=>`<iframe data-patrol width="${w}" height="${h}" srcdoc="${patrolDoc}"></iframe>`).join('')}
  <script>window.onload=()=>{
  const errors=[]
  for(const frame of document.querySelectorAll('iframe')){
   const d=frame.contentDocument, w=+frame.width, h=+frame.height
+  if(frame.hasAttribute('data-patrol')){
+   if(d.querySelector('aside [aria-current=page]')?.textContent!=='巡检'||d.querySelectorAll('.patrol .job').length!==2||!d.querySelector('.record'))errors.push(w+' missing patrol')
+   for(const x of d.querySelectorAll('.patrol details'))x.open=true
+   if(d.documentElement.scrollWidth>w)errors.push(w+' patrol overflow')
+   for(const el of d.querySelectorAll('.patrol button,.patrol select,.patrol summary')){
+    const rect=el.getBoundingClientRect(),panel=el.closest('section').getBoundingClientRect()
+    if(rect.height<44||rect.right>panel.right||rect.left<panel.left)errors.push(w+' patrol clipped '+el.tagName)
+   }
+   continue
+  }
   if(frame.hasAttribute('data-calendar')){
    if(d.querySelector('aside [aria-current=page]')?.textContent!=='运营日历'||d.querySelectorAll('.oc .cell').length!==35||!d.querySelector('.oc .task')||!d.querySelector('.oc .editor'))errors.push(w+' missing P14')
    if(d.documentElement.scrollWidth>w)errors.push(w+' P14 overflow')
@@ -95,7 +113,7 @@ try {
   }
   if(frame.hasAttribute('data-topic')){
    const tab=frame.dataset.topic
-   if(d.querySelectorAll('aside a').length!==13||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
+   if(d.querySelectorAll('aside a').length!==14||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
    if(d.documentElement.scrollWidth>w||d.querySelector('form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
    if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:3,11:3,12:3,13:2,14:2,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
    continue
@@ -123,7 +141,7 @@ try {
   }
   if(frame.hasAttribute('data-archive')||frame.hasAttribute('data-library')){
    const library=frame.dataset.library,nav=d.querySelector('aside'),links=[...nav.querySelectorAll('a')].map(a=>a.textContent)
-   if(links.length!==13||links.includes('商品档案')||links[2]!=='关键词库'||links[3]!=='竞品库')errors.push(w+' wrong library navigation')
+   if(links.length!==14||links.includes('商品档案')||links[2]!=='关键词库'||links[3]!=='竞品库')errors.push(w+' wrong library navigation')
    if(library){
     const kind=library==='17'?'keywords':'competitors',other=library==='17'?'competitors':'keywords',title=library==='17'?'关键词库':'竞品库'
     if(nav.querySelector('[aria-current=page]')?.textContent!==title||d.querySelector('h1')?.textContent!==title||!d.querySelector('#'+kind)||d.querySelector('#'+other))errors.push(w+' wrong library '+library)
