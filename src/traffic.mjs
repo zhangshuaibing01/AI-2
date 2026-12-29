@@ -151,5 +151,5 @@ export async function trafficPanel({db,owner,a,evidenceIds,q,selected,tab,e,stam
  ${visit?visitBlock(visit,visits):'<p>本报告未关联可核实的会话数。可从商品经营分析发起新分析，补充亚马逊或领星的会话数据。</p>'}</section>
  <section class="traffic" id="tf-sif"><div class="ba-head"><h2>流量来源与趋势</h2>${choose(sources,'sif',source,'sessions',visit,'流量分')}</div>
  ${source?sourceBlock(source,e,stamp):'<p>本报告未关联 SIF 流量数据，无法判断自然、广告或站外流量占比。</p>'}</section>
- <div class="row">${[[11,'销量与转化'],[14,'关键词维护'],[21,'广告分析'],[16,'查看证据'],[9,'前往经营分析']].map(([n,name])=>'<a class="ba-link" href="'+urlFor(n)+'">'+name+' →</a>').join('')}</div>`
+ <div class="row">${[[11,'销量与转化'],[14,'关键词分析'],[21,'广告分析'],[16,'查看证据'],[9,'前往经营分析']].map(([n,name])=>'<a class="ba-link" href="'+urlFor(n)+'">'+name+' →</a>').join('')}</div>`
 }

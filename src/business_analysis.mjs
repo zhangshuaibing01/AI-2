@@ -16,7 +16,7 @@ export const reportPages={
  22:{title:'流量分析',ids:[9]},
  12:{title:'市场与趋势',ids:[3,4,5]},
  13:{title:'商品竞争力',ids:[6,7]},
- 14:{title:'关键词维护',ids:[10]},
+ 14:{title:'关键词分析',ids:[10]},
  21:{title:'广告分析',ids:[12]},
  15:{title:'利润与库存',ids:[13,14]},
  16:{title:'数据与证据',ids:[]}

@@ -191,7 +191,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  const overview=(await p04('&item=a&sku=sku-a')).body
  assert.match(overview,/本期真实经营结论/)
  assert.doesNotMatch(overview,/利润测试结果|销量分析测试结论/)
- for(const [tab,name] of [[11,'销量与转化'],[22,'流量分析'],[12,'市场与趋势'],[13,'商品竞争力'],[14,'关键词维护'],[21,'广告分析'],[15,'利润与库存'],[16,'数据与证据']]){
+ for(const [tab,name] of [[11,'销量与转化'],[22,'流量分析'],[12,'市场与趋势'],[13,'商品竞争力'],[14,'关键词分析'],[21,'广告分析'],[15,'利润与库存'],[16,'数据与证据']]){
   const href=overview.match(new RegExp('href="(/workspace[?]tab='+tab+'&amp;product=[^"]+)"'))[1]
   const url=new URL(origin+href.replaceAll('&amp;','&'))
   assert.equal(url.searchParams.get('version'),'r-current')
@@ -223,7 +223,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  for(const tab of [14,21]){
   const url=new URL(origin+'/workspace?tab='+tab+'&item=a&version=r-current')
   const screen=await desk({request:new Request(url),url,db,owner:1,reply:s=>s,scopeSql})
-  assert.match(screen,/关键词维护<\/a><a [^>]+>广告分析<\/a>/)
+  assert.match(screen,/关键词分析<\/a><a [^>]+>广告分析<\/a>/)
   assert.equal(screen.includes('自然位置测试'),tab===14)
   assert.equal(screen.includes('投放建议测试'),tab===21)
   assert.equal(screen.includes('fixture-key'),tab===14)
