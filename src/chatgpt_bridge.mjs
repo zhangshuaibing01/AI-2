@@ -127,7 +127,7 @@ function periodValid(b,deps){
  const w={start:b.start,end:b.end},days=deps.dailyDates(w).length;
  return (b.operation==="daily_sales"&&b.targets?.length===1&&b.targets[0]==="monthly"?((Date.parse(b.end)-Date.parse(b.start))/86400000+1<=730):["daily_sales","conversion","ad_campaigns"].includes(b.operation)?days>0:[7,14,30,90,180].includes(days))&&b.end<=deps.perfWindows()[0].end;
 }
-async function amazonRefresh(db,env,deps,a,scope,b){
+export async function amazonRefresh(db,env,deps,a,scope,b){
  const conn=await get(db,"SELECT source_type,subtype,auth_type,address,config_status,auth_status FROM ic_connections WHERE owner_id=? AND id=?",OWNER,a.connection_id);
  if(conn?.source_type!=="amazon_api"||conn.subtype!=="sp_api")return null;
  if(!["daily_sales","inventory","profile","conversion","ad_campaigns"].includes(b.operation))return null;

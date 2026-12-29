@@ -1,3 +1,4 @@
+import {inventoryPanel,updateInventory} from './inventory_health.mjs'
 import {adPanel} from './ad_panel.mjs'
 import {keywordPerformance} from './keyword_performance.mjs'
 import {salesPanel} from './sales.mjs'
@@ -22,6 +23,7 @@ const fmt=x=>Number(x).toLocaleString('zh-CN')
 const id=p=>JSON.stringify([p.id,p.generation,p.sku])
 // Independent top-level routes share one immutable, SKU-scoped report.
 export const reportPages={
+ 35:{title:'库存健康',ids:[14]},
  32:{title:'流量结构',ids:[9]},
  34:{title:'关键词表现',ids:[]},
  29:{title:'产品差异化',ids:[6]},
@@ -380,6 +382,8 @@ export async function businessAnalysis({service,request,url,db,owner,reply,maste
  const refresh=tab===34&&request.method==='POST'
  if(refresh&&(!url.searchParams.get('product')||new URLSearchParams(await request.text()).get('op')!=='refreshRanks'))return reply('请从关键词表现页更新指定商品。',400)
  const updateTraffic=tab===32&&request.method==='POST'
+ const stockPost=tab===35&&request.method==='POST'
+ if(stockPost&&(!url.searchParams.get('product')||new URLSearchParams(await request.text()).get('op')!=='stockUpdate'))return reply('请从库存健康页更新指定商品。',400)
  const adPost=tab===21&&request.method==='POST'
  let update
  if(adPost){
@@ -387,7 +391,7 @@ export async function businessAnalysis({service,request,url,db,owner,reply,maste
   update=form.get('step')
   if(!url.searchParams.get('product')||form.get('op')!=='adUpdate'||!['start','continue'].includes(update))return reply('请从广告表现页更新指定商品。',400)
  }
- if(!refresh&&!updateTraffic&&!adPost&&request.method!=='GET')return reply('产品经营分析仅用于阅读已归档的分析结果。',405)
+ if(!refresh&&!updateTraffic&&!stockPost&&!adPost&&request.method!=='GET')return reply('产品经营分析仅用于阅读已归档的分析结果。',405)
  const page=reportPages[tab],full=tab===9&&url.searchParams.get('view')==='full'
  const q=url.searchParams
  const products=await icAll(db,`SELECT DISTINCT a.id,a.generation,a.connection_id,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
@@ -396,6 +400,10 @@ export async function businessAnalysis({service,request,url,db,owner,reply,maste
  const libraryLink=tab===14&&a?'<a class="ba-link" href="/workspace?tab=17&amp;item='+encodeURIComponent(a.id)+'#keywords">编辑关键词库 →</a>':''
  const base=`<div class="ba" data-page="P${String(tab-5).padStart(2,"0")}">${css}<header><div><h1>${full?"完整报告":page.title}</h1></div><div class="row">${libraryLink}<a class="ba-link" href="/workspace?tab=8${a?'&amp;item='+encodeURIComponent(a.id):''}">商品档案</a></div></header>`
  if(!a)return render(base+'<section class="ba-no-report"><h3>'+ (products.length?'该商品不可用':'暂无已准入商品')+'</h3><p>'+(products.length?'请选择当前有效准入的商品。':'商品准入后，经营分析结果将在此展示。')+'</p><a class="ba-link" href="'+(products.length?'/workspace?tab=9':'/workspace?tab=7')+'">'+(products.length?'重新选择商品':'前往商品准入')+'</a></section></div>')
+ if(stockPost){
+  const result=await updateInventory({db,owner,a,master,service})
+  return reply(null,303,{Location:'/workspace?'+new URLSearchParams({tab,product:id(a),stock:result})})
+ }
  const args=[owner,a.id,a.generation,a.sku],where='owner_id=? AND admission_id=? AND generation=? AND sku=?'
  const versions=await icAll(db,'SELECT id,created_at,period_start,period_end FROM chatgpt_analysis_reports WHERE '+where+' ORDER BY created_at DESC,id DESC',...args)
  const selected=q.has('version')?versions.find(v=>v.id===q.get('version')):versions[0]
@@ -418,18 +426,19 @@ export async function businessAnalysis({service,request,url,db,owner,reply,maste
  const show=content=>render(base+content+'</div>',id(a),selected?.id)
  const urlFor=n=>e('/workspace?'+new URLSearchParams({tab:n,product:id(a),...(selected?{version:selected.id}:{})}))
  const versionPicker=versions.length>1?'<form class="ba-select ba-report-form" method="get" action="/workspace"><input type="hidden" name="tab" value="'+tab+'"><input type="hidden" name="product" value="'+e(id(a))+'"><div><label for="ba-version">历史报告</label><select id="ba-version" name="version">'+versions.map(v=>'<option value="'+e(v.id)+'" '+(v===selected?'selected':'')+'>'+e(stamp(v.created_at)+' · '+v.period_start+' — '+v.period_end)+'</option>').join('')+'</select></div><button>查看</button></form>':''
- const check=tab===32||tab===34||tab===27||tab===28||tab===29?null:await icOne(db,"SELECT id,success,created_at FROM chatgpt_mcp_audit WHERE owner_id=? AND method='tools/call' AND tool_name='ai2_list_products' ORDER BY created_at DESC,id DESC LIMIT 1",owner)
- const inFlight=tab===32||tab===34||tab===27||tab===28||tab===29?[]:await pendingReports(db,owner,a,a.sku).catch(()=>[])
+ const check=tab===32||tab===34||tab===27||tab===28||tab===35||tab===29?null:await icOne(db,"SELECT id,success,created_at FROM chatgpt_mcp_audit WHERE owner_id=? AND method='tools/call' AND tool_name='ai2_list_products' ORDER BY created_at DESC,id DESC LIMIT 1",owner)
+ const inFlight=tab===32||tab===34||tab===27||tab===28||tab===35||tab===29?[]:await pendingReports(db,owner,a,a.sku).catch(()=>[])
  const ad=tab===21?await adPanel({db,owner,a,master,service,q,nonce,e,stamp,urlFor,update}):''
  if(adPost)return reply(JSON.stringify(ad),200,{'Content-Type':'application/json'})
  const context=`<section class="product-panel"  data-block="W01">
  ${switcher(products,a,q,selected,raw,tab)}
  <div class="ba-product-title">${e(a.product_name||'商品标题未同步')}</div>
  <dl><div><dt>店铺</dt><dd>${e(a.store_name)}</dd></div><div><dt>父 ASIN</dt><dd>${e(a.parent_asin&&a.parent_asin!==a.asin?a.parent_asin:'独立商品')}</dd></div><div><dt>当前 SKU</dt><dd>${e(a.sku)}</dd></div></dl>
- ${tab===21||tab===32||tab===34||tab===27||tab===28||tab===29?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
+ ${tab===21||tab===32||tab===34||tab===27||tab===28||tab===35||tab===29?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
  ${inFlight.map(x=>'<p class="ba-quiet">Amazon '+(x.operation==='ad_campaigns'?'广告':'销售流量')+'报表生成中 · '+e(x.start)+' 至 '+e(x.end)+'。发起 ChatGPT 分析时先查询原请求，归档数据不会自动改写。</p>').join('')}
- ${tab!==34&&tab!==27&&tab!==12&&tab!==28&&tab!==29&&tab!==30&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
+ ${tab!==34&&tab!==27&&tab!==12&&tab!==28&&tab!==29&&tab!==30&&tab!==35&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
  if(tab===34)return show(context+await keywordPerformance({db,owner,a,master,refresh,e,stamp,nonce,urlFor}))
+ if(tab===35)return show(context+await inventoryPanel({db,owner,a,nonce,e,stamp,urlFor,q}))
  if(tab===29)return show(context)
  if(tab===28)return show(context+await competition({db,owner,a,e,q,products,nonce})+`<script nonce="${nonce}">
  (()=>{
