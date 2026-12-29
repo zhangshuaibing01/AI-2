@@ -39,8 +39,16 @@ try {
  assert.equal(archiveResponse.status,200)
  const archive=await archiveResponse.text()
  assert.match(archive,/data-page="P03"/)
- for(let i=1;i<=5;i++)assert.ok(archive.includes('data-block="W0'+i+'"'))
+ for(const i of [1,2,5])assert.ok(archive.includes('data-block="W0'+i+'"'))
+ assert.doesNotMatch(archive,/<section id="(?:keywords|competitors)"/)
  const archiveDoc=archive.replaceAll('&','&amp;').replaceAll('"','&quot;')
+ const libraries=[]
+ for(const tab of [17,18]){
+  const res=await worker.fetch(new Request('https://example.invalid/workspace?tab='+tab,{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
+  assert.equal(res.status,200)
+  libraries.push([tab,(await res.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')])
+ }
+
  const analysisResponse=await worker.fetch(new Request('https://example.invalid/workspace?tab=9&view=full',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
  assert.equal(analysisResponse.status,200)
  const analysis=await analysisResponse.text()
@@ -63,6 +71,7 @@ try {
  ${sizes.map(([w,h])=>`<iframe data-admission width="${w}" height="${h}" srcdoc="${admission}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-archive width="${w}" height="${h}" srcdoc="${archiveDoc}"></iframe>`).join('')}
  ${topics.flatMap(([tab,doc])=>sizes.map(([w,h])=>`<iframe data-topic="${tab}" width="${w}" height="${h}" srcdoc="${doc}"></iframe>`)).join('')}
+ ${libraries.flatMap(([tab,doc])=>sizes.map(([w,h])=>`<iframe data-library="${tab}" width="${w}" height="${h}" srcdoc="${doc}"></iframe>`)).join('')}
  ${sizes.map(([w,h])=>`<iframe data-analysis width="${w}" height="${h}" srcdoc="${analysisDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-goals width="${w}" height="${h}" srcdoc="${goalDoc}"></iframe>`).join('')}
  <script>window.onload=()=>{
@@ -77,7 +86,7 @@ try {
   }
   if(frame.hasAttribute('data-topic')){
    const tab=frame.dataset.topic
-   if(d.querySelectorAll('aside a').length!==11||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
+   if(d.querySelectorAll('aside a').length!==12||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
    if(d.documentElement.scrollWidth>w||d.querySelector('form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
    if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:3,11:3,12:3,13:2,14:2,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
    continue
@@ -103,20 +112,25 @@ try {
    }
    continue
   }
-  if(frame.hasAttribute('data-archive')){
-   if(d.querySelectorAll('aside a').length!==11||d.querySelector('aside [aria-current=page]')?.textContent!=='商品档案'||d.querySelectorAll('[data-block]').length!==5)errors.push(w+' missing archive')
-   const dossier=d.querySelector('[data-block=W05]'),basic=d.querySelector('[data-block=W02]')
-   if(!dossier||dossier.querySelectorAll('.dossier-link').length!==6)errors.push(w+' missing dossier categories')
-   if(w===1440&&dossier.getBoundingClientRect().left<=basic.getBoundingClientRect().left)errors.push(w+' dossier not to right')
-   const folds=[...d.querySelectorAll('.list-fold')]
-   if(folds.length!==2||folds.some(el=>el.open)||!d.querySelector('.sync-button'))errors.push(w+' archive fold or sync missing')
-   if(folds.some(el=>el.querySelector('textarea').getBoundingClientRect().height!==0))errors.push(w+' archive not collapsed')
-   if(d.documentElement.scrollWidth>w)errors.push(w+' archive overflow')
-   for(const el of folds)el.querySelector('summary').click()
-   if(folds.some(el=>!el.open)||d.documentElement.scrollWidth>w)errors.push(w+' expanded archive overflow')
+  if(frame.hasAttribute('data-archive')||frame.hasAttribute('data-library')){
+   const library=frame.dataset.library,nav=d.querySelector('aside'),links=[...nav.querySelectorAll('a')].map(a=>a.textContent)
+   if(links.length!==12||links.includes('商品档案')||links[2]!=='关键词库'||links[3]!=='竞品库')errors.push(w+' wrong library navigation')
+   if(library){
+    const kind=library==='17'?'keywords':'competitors',other=library==='17'?'competitors':'keywords',title=library==='17'?'关键词库':'竞品库'
+    if(nav.querySelector('[aria-current=page]')?.textContent!==title||d.querySelector('h1')?.textContent!==title||!d.querySelector('#'+kind)||d.querySelector('#'+other))errors.push(w+' wrong library '+library)
+    if(d.querySelectorAll('.archive textarea').length!==1||d.querySelector('.archive textarea').getBoundingClientRect().height<44||!d.querySelector('.archive .family-item[aria-current=true]')||!d.querySelector('.archive-actions a[href*="tab=8&"]'))errors.push(w+' missing library tools '+library)
+    if(d.querySelector('.sync-button,.dossier-index,.list-fold'))errors.push(w+' unrelated archive controls '+library)
+   }else{
+    if(nav.querySelector('[aria-current=page]')||d.querySelectorAll('[data-block]').length!==3)errors.push(w+' missing archive detail')
+    const dossier=d.querySelector('[data-block=W05]'),basic=d.querySelector('[data-block=W02]')
+    if(!dossier||dossier.querySelectorAll('.dossier-link').length!==6)errors.push(w+' missing dossier categories')
+    if(w===1440&&dossier.getBoundingClientRect().left<=basic.getBoundingClientRect().left)errors.push(w+' dossier not to right')
+    if(d.querySelector('.list-card')||!d.querySelector('.sync-button'))errors.push(w+' archive detail sync missing')
+   }
+   if(d.documentElement.scrollWidth>w)errors.push(w+' archive/library overflow '+library)
    for(const el of d.querySelectorAll('.archive button,.archive textarea,.archive select,.archive input[type=search],.archive summary')){
     const r=el.getBoundingClientRect(),panel=el.closest('section')?.getBoundingClientRect()
-    if(r.height<44||panel&&(r.right>panel.right+1||r.left<panel.left-1))errors.push(w+' archive control clipped or too small: '+el.tagName+' '+el.textContent.slice(0,10))
+    if(r.height<44||panel&&(r.right>panel.right+1||r.left<panel.left-1))errors.push(w+' archive/library control clipped or too small: '+el.tagName+' '+el.textContent.slice(0,10))
    }
    continue
   }

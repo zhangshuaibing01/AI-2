@@ -7,7 +7,7 @@ import {scopeSql} from '../src/p02_diagnosis.mjs'
 import {syncArchive} from '../src/archive_sync.mjs'
 import {catalogFacts} from '../src/catalog_facts.mjs'
 
-test('P03 admitted product archive shares lists by parent, isolates stores and preserves history',async()=>{
+test('P12/P13 independent libraries share parent-scoped lists and retain P03 history',async()=>{
  const d=new DatabaseSync(':memory:')
  d.exec(readFileSync('schema.sql','utf8'))
  d.exec("INSERT INTO admin(id) VALUES(1); INSERT INTO ic_connections(id,owner_id,source_type,remark_name,config_status,auth_status,conn_status,customer_bind) VALUES('c',1,'lingxing_mcp','fixture','enabled','valid','connected','user')")
@@ -24,34 +24,68 @@ test('P03 admitted product archive shares lists by parent, isolates stores and p
  add('off','B000000009','s1',parent,0)
  const db={prepare(sql){return {bind(...args){const s=d.prepare(sql);return{first:()=>s.get(...args),all:()=>({results:s.all(...args)}),run:()=>({meta:s.run(...args)})}}}},batch:xs=>xs.map(x=>x.run())}
  const origin='https://test.invalid'
- const run=(item,body,extra='')=>{
-  const url=new URL(origin+'/workspace?tab=8'+(item?'&item='+item:'')+extra)
+ const run=(item,body,extra='',tab=8)=>{
+  const url=new URL(origin+'/workspace?tab='+tab+(item?'&item='+item:'')+extra)
   return desk({request:new Request(url,body?{method:'POST',headers:{origin},body:new URLSearchParams(body)}:{}),url,db,owner:1,reply:(s,n=200)=>({body:s,status:n}),redirect:location=>({status:303,location}),scopeSql})
  }
  const page=(await run('a')).body
  assert.match(page,/商品档案/)
  assert.match(page,/同步基础信息/)
- assert.equal((page.match(/<details class="list-fold" /g)||[]).length,2)
- assert.doesNotMatch(page,/<details class="list-fold" open/)
- for(const i of [1,2,3,4,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
- assert.equal((page.match(/<aside>[\s\S]*?<\/aside>/)[0].match(/<a /g)||[]).length,11)
+ assert.doesNotMatch(page,/<section id="(?:competitors|keywords)"/)
+ for(const i of [1,2,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
+ const nav=page.match(/<aside>[\s\S]*?<\/aside>/)[0]
+ assert.equal((nav.match(/<a /g)||[]).length,12)
+ assert.match(nav,/>商品准入<\/a>[\s\S]*?>关键词库<\/a>[\s\S]*?>竞品库<\/a>/)
+ assert.doesNotMatch(nav,/>商品档案<\/a>/)
  assert.match(page,/商品经营分析/)
  assert.doesNotMatch(page,/B000000009|运营首页|运营信息输入|>经营分析<|综合诊断|任务与记录/)
  assert.match(page,/Test Brand|m.media-amazon.com/)
  assert.match((await run(null,null,'&find=sku-b')).body,/hero-asin">B000000003/)
- const post=(id,kind,values,generation='1')=>run(id,{kind,op:'add',values,generation})
- assert.equal((await post('a','competitors','B123456789,B123456789')).status,303)
+ const tabFor=kind=>kind==='keywords'?17:18
+ const library=(id,kind,extra='')=>run(id,null,extra,tabFor(kind))
+ const post=(id,kind,values,generation='1')=>run(id,{kind,op:'add',values,generation},'',tabFor(kind))
+ for(const [kind,title,tab] of [['keywords','关键词库',17],['competitors','竞品库',18]]){
+  const screen=(await library('a',kind)).body
+  assert.match(screen,new RegExp('<h1>'+title+'</h1>'))
+  assert.match(screen,new RegExp('aria-current="page" href="/workspace[?]tab='+tab+'&amp;item=a">'+title))
+  assert.match(screen,new RegExp('<section id="'+kind+'"'))
+  assert.match(screen,/父 ASIN：B000000001/)
+  assert.match(screen,/查看商品档案/)
+  assert.match(screen,/tab=8&amp;item=a/)
+  assert.match(screen,/tab=17&amp;item=a.*tab=18&amp;item=a/)
+  assert.match(screen,/class="family-item|class="tree-item family-item"/)
+  assert.doesNotMatch(screen,/<section id="basic"|class="dossier-index"|class="list-fold"|B000000009/)
+  assert.doesNotMatch(screen,new RegExp('<section id="'+(kind==='keywords'?'competitors':'keywords')+'"'))
+  assert.equal((screen.match(/<textarea /g)||[]).length,1)
+  assert.equal((screen.match(/aria-current="true"/g)||[]).length,1)
+  const legacy=await run('a',null,'&open='+kind+'&limit=50')
+  assert.equal(legacy.status,303);assert.equal(new URL(origin+legacy.location).searchParams.get('tab'),String(tab))
+  assert.match((await library(null,kind,'&find=sku-b')).body,/tab=8&amp;item=b/)
+  const unmatched=(await library(null,kind,'&find=unmatched')).body
+  assert.match(unmatched,/没有匹配的商品/);assert.doesNotMatch(unmatched,/<textarea /)
+  assert.equal((await run('a',{kind:kind==='keywords'?'competitors':'keywords',op:'add',values:'B123456789',generation:'1'},'',tab)).status,409)
+  assert.match((await library('off',kind)).body,/商品不可用/)
+ }
+
+ const added=await post('a','competitors','B123456789,B123456789')
+ assert.equal(added.status,303);assert.match(added.location,/tab=18&item=a/)
  assert.equal((await post('b','competitors','B123456789')).status,303)
- assert.equal((await post('a','keywords','Camping Fixture,camping fixture,lantern')).status,303)
+ const wordsAdded=await post('a','keywords','Camping Fixture,camping fixture,lantern')
+ assert.equal(wordsAdded.status,303);assert.match(wordsAdded.location,/tab=17&item=a/)
  assert.equal(d.prepare('SELECT count(*) n FROM market_competitors').get().n,1)
  assert.equal(d.prepare('SELECT count(*) n FROM kw_keywords').get().n,2)
- let shared=(await run('b')).body
- assert.match(shared,/B123456789/);assert.match(shared,/camping fixture/)
- for(const id of ['c','d','solo'])assert.doesNotMatch((await run(id)).body,/B123456789|camping fixture/)
- assert.match((await run('solo')).body,/独立商品资料/)
+ assert.match((await library('b','competitors')).body,/B123456789/)
+ assert.match((await library('b','keywords')).body,/camping fixture/)
+ assert.doesNotMatch((await library('b','competitors')).body,/camping fixture/)
+ assert.doesNotMatch((await library('b','keywords')).body,/B123456789/)
+ for(const id of ['c','d','solo']){
+  assert.doesNotMatch((await library(id,'competitors')).body,/B123456789/)
+  assert.doesNotMatch((await library(id,'keywords')).body,/camping fixture/)
+ }
+ assert.match((await library('solo','keywords')).body,/归属商品：B000000012/)
  assert.equal((await post('solo','keywords','standalone keyword')).status,303)
- assert.match((await run('solo')).body,/standalone keyword/)
- assert.doesNotMatch((await run('a')).body,/standalone keyword/)
+ assert.match((await library('solo','keywords')).body,/standalone keyword/)
+ assert.doesNotMatch((await library('a','keywords')).body,/standalone keyword/)
  assert.equal((await post('off','keywords','not allowed')).status,403)
  assert.equal((await post('a','keywords','not allowed','0')).status,409)
  assert.match(decodeURIComponent((await post('a','competitors','B000000003')).location),/本店铺自有商品/)
@@ -61,17 +95,17 @@ test('P03 admitted product archive shares lists by parent, isolates stores and p
  assert.match(receipt.get('notice'),/录入 5 项 · 新增 1 项 · 已存在 1 项 · 重复 1 项 · 自有商品 1 项 · 格式错误 1 项 · 未保存 0 项/)
  assert.match(receipt.get('notice'),/本店铺自有商品（已跳过）：B000000003/)
  assert.equal(receipt.get('notice_kind'),'competitors')
- const receiptPage=(await run('a',null,'&notice_kind=competitors&notice='+encodeURIComponent(receipt.get('notice')))).body
- assert.match(receiptPage,/<section id="competitors"[\s\S]*?<details class="list-fold" open[\s\S]*?<div class="notice" role="status">录入 5 项/)
+ const receiptPage=(await library('a','competitors','&notice_kind=competitors&notice='+encodeURIComponent(receipt.get('notice')))).body
+ assert.match(receiptPage,/<section id="competitors"[\s\S]*?<div class="notice" role="status">录入 5 项/)
  assert.equal(d.prepare('SELECT count(*) n FROM market_competitors').get().n,2)
  const over=Array.from({length:51},(_,i)=>'T'+String(i).padStart(9,'0')).join('\n')
  assert.match(new URL(origin+(await post('a','competitors',over)).location).searchParams.get('notice'),/51 项，未写入/)
  assert.equal(d.prepare('SELECT count(*) n FROM market_competitors').get().n,2)
  const kw=d.prepare("SELECT id FROM kw_keywords WHERE normalized_key='camping fixture'").get().id
- const remove=id=>run(id,{kind:'keywords',op:'remove',generation:'1',remove_id:kw})
+ const remove=id=>run(id,{kind:'keywords',op:'remove',generation:'1',remove_id:kw},'',17)
  await remove('c');assert.equal(d.prepare('SELECT archived FROM kw_keywords WHERE id=?').get(kw).archived,0)
  await remove('b');assert.equal(d.prepare('SELECT archived FROM kw_keywords WHERE id=?').get(kw).archived,1)
- assert.doesNotMatch((await run('a')).body,/camping fixture/)
+ assert.doesNotMatch((await library('a','keywords')).body,/camping fixture/)
  await post('a','keywords','camping fixture')
  assert.equal(d.prepare("SELECT count(*) n FROM kw_keywords WHERE normalized_key='camping fixture'").get().n,2)
  const scope={id:'b',generation:1,connection_name:'fixture',customer_id:'user',store_id:'s1',marketplace_id:'ATVPDKIKX0DER',parent_asin:parent,asin:'B000000003'}
@@ -158,11 +192,35 @@ test('P03 admitted product archive shares lists by parent, isolates stores and p
  assert.match((await p04('&item=off')).body,/该商品不可用/)
  assert.equal((await p04('&item=a',{op:'save'})).status,405)
  assert.equal(d.prepare("SELECT count(*) n FROM chatgpt_analysis_reports WHERE admission_id='a'").get().n,2)
+ // Legacy tab-8 form submissions still write to existing tables and redirect to dedicated pages.
+ const legacyPost=await run('d',{kind:'keywords',op:'add',values:'legacy keyword',generation:'1'})
+ assert.equal(legacyPost.status,303);assert.match(legacyPost.location,/tab=17&item=d/)
+ const bulk=Array.from({length:23},(_,i)=>'fixture keyword '+i).join('\n')
+ assert.equal((await post('d','keywords',bulk)).status,303)
+ for(const [query,n] of [['&limit=20',20],['&limit=20&kpage=2',4],['&limit=50',24],['&limit=100',24]]){
+  const html=(await library('d','keywords',query)).body
+  assert.equal((html.match(/class="list-item"/g)||[]).length,n,query)
+  assert.match(html,/name="tab" value="17"/)
+  assert.match(html,/tab=17&amp;item=d/)
+ }
+ assert.match((await library('d','keywords','&limit=20&kpage=99')).body,/第 2 \/ 2 页/)
+ const compBulk=Array.from({length:23},(_,i)=>'Z'+String(i).padStart(9,'0')).join('\n')
+ const compPage=await post('d','competitors',compBulk)
+ assert.equal(compPage.status,303);assert.match(compPage.location,/tab=18&item=d/)
+ for(const [query,n] of [['&limit=20',20],['&limit=20&cpage=2',3],['&limit=50',23],['&limit=100',23]]){
+  const html=(await library('d','competitors',query)).body
+  assert.equal((html.match(/class="list-item"/g)||[]).length,n,query)
+  assert.match(html,/name="tab" value="18"/)
+  assert.match(html,/tab=18&amp;item=d/)
+ }
+ assert.doesNotMatch((await library('a','competitors')).body,/Z0000000/)
+
+ assert.doesNotMatch((await library('a','keywords')).body,/legacy keyword|fixture keyword/)
  // Disable all admissions; previously entered records remain.
  d.exec('UPDATE ic_product_admissions SET ops_enabled=0')
- assert.match((await run()).body,/暂无已准入商品/)
- assert.equal(d.prepare('SELECT count(*) n FROM market_competitors').get().n,2)
- assert.equal(d.prepare('SELECT count(*) n FROM kw_keywords').get().n,4)
+ for(const tab of [8,17,18])assert.match((await run(null,null,'',tab)).body,/暂无已准入商品/)
+ assert.equal(d.prepare('SELECT count(*) n FROM market_competitors').get().n,25)
+ assert.equal(d.prepare('SELECT count(*) n FROM kw_keywords').get().n,28)
  assert.deepEqual(catalogFacts({image_url:'https://example.invalid/x',brand:'test'}),{brand:'test'})
  d.close()
 })
