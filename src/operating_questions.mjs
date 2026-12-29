@@ -12,7 +12,7 @@ export const questions=[
  ['关键词表现','核心关键词的覆盖率、自然排名及广告排名如何？',10,34],
  ['广告表现','哪些广告活动有效，哪些存在浪费？',12,21],
  ['价格竞争力','当前售价处于市场什么位置？是否具有竞争力？',6,13],
- ['盈利能力','实际利润、利润率及盈亏平衡点如何？',13,15],
+ ['盈利能力','实际利润、利润率及盈亏平衡点如何？',13,36],
  ['评论与口碑','消费者认可什么、不满意什么？',7,29],
  ['Listing质量','图片、标题、卖点、A+等内容是否存在问题？',null,29],
  ['库存健康','是否存在断货、库存积压或库存结构不合理？',14,35],
@@ -39,7 +39,7 @@ const styles=`<style>
 .ba .qa .family-link{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 16px;min-height:44px;color:#086960;font-weight:600}
 .ba .qa .family-link span{font-size:14px}
 </style>`
-function questionData(sections){
+export function questionData(sections){
  const valid=Array.isArray(sections)?sections.filter(x=>typeof x?.title==='string'&&typeof x.body==='string'):[]
  const answers=new Map()
  for(const row of (valid.find(s=>s.title===answerTitle)?.body||'').split('\n')){

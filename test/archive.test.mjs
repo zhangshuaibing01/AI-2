@@ -54,7 +54,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.doesNotMatch(page,/<section id="(?:competitors|keywords)"/)
  for(const i of [1,2,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
  const nav=page.match(/<aside>[\s\S]*?<\/aside>/)[0]
- assert.equal((nav.match(/<a /g)||[]).length,29)
+ assert.equal((nav.match(/<a /g)||[]).length,30)
  assert.match(nav,/tab=35[^>]*>库存健康/)
  assert.match(nav,/tab=25">年度目标计划<\/a>.*?>运营目标与任务<\/a>/)
  assert.match(nav,/>AI-2流程<\/a>.*?>插件对接<\/a>/)
@@ -64,7 +64,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.equal((nav.match(/aria-current="page"/g)||[]).length,1)
  assert.match(page,/产品经营分析/)
  assert.match(nav,/<details class="analysis-menu"><summary>产品经营分析<\/summary>/)
- for(const tab of [9,27,12,28,29,30,31,34,21,32]){
+ for(const tab of [9,27,12,28,29,30,31,34,21,32,36]){
   const screen=(await run('a',null,'',tab)).body
   const menu=screen.match(/<nav aria-label="产品经营分析".*?<\/nav>/)[0]
   assert.match(menu,/分析总览.*父子体运营规则.*市场与趋势.*市场竞争.*产品与内容竞争力.*销量表现.*流量结构/)
@@ -211,14 +211,14 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.match(overview,/暂无 Listing 素材分析/)
  assert.match(overview,/本版报告没有执行复盘/)
  assert.equal((pending.match(/<th scope="row">/g)||[]).length,17)
- for(const [tab,name] of [[11,'销量与转化'],[31,'转化能力'],[22,'流量分析'],[32,'流量结构'],[12,'市场与趋势'],[13,'商品竞争力'],[14,'关键词分析'],[21,'广告表现'],[15,'利润与库存'],[16,'数据与证据']]){
+ for(const [tab,name] of [[11,'销量与转化'],[31,'转化能力'],[22,'流量分析'],[32,'流量结构'],[12,'市场与趋势'],[13,'商品竞争力'],[14,'关键词分析'],[21,'广告表现'],[36,'盈利能力'],[15,'利润与库存'],[16,'数据与证据']]){
   const href=overview.match(new RegExp('href="(/workspace[?]tab='+tab+'&amp;product=[^"]+)"'))[1]
   const url=new URL(origin+href.replaceAll('&amp;','&'))
   assert.equal(url.searchParams.get('version'),'r-current')
   assert.deepEqual(JSON.parse(url.searchParams.get('product')),['a',1,'sku-a'])
   const screen=(await desk({request:new Request(url),url,db,owner:1,reply:s=>s,scopeSql}))
   assert.ok(screen.includes('<h1>'+name+'</h1>'))
-  assert.equal(screen.includes('利润测试结果'),tab===15)
+  assert.equal(screen.includes('利润测试结果'),tab===15||tab===36)
   assert.equal(screen.includes('转化测试结论'),tab===31||tab===11)
   assert.equal(screen.includes('销量分析测试结论'),tab===11)
   assert.equal(screen.includes('自定义补充分析'),tab===11)
