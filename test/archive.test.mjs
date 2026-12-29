@@ -54,14 +54,22 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.doesNotMatch(page,/<section id="(?:competitors|keywords)"/)
  for(const i of [1,2,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
  const nav=page.match(/<aside>[\s\S]*?<\/aside>/)[0]
- assert.equal((nav.match(/<a /g)||[]).length,22)
+ assert.equal((nav.match(/<a /g)||[]).length,20)
  assert.match(nav,/tab=25">年度目标计划<\/a>.*?>运营目标与任务<\/a>/)
  assert.match(nav,/>AI-2流程<\/a>.*?>插件对接<\/a>/)
  assert.match(nav,/>运营日历<\/a>.*?tab=20">巡检<\/a>/)
  assert.match(nav,/>商品准入<\/a><a [^>]*>商品档案<\/a><a [^>]*>关键词库<\/a>[\s\S]*?>竞品库<\/a>/)
  assert.match(nav,/class="active" aria-current="page" href="\/workspace\?tab=8&amp;item=a">商品档案<\/a>/)
  assert.equal((nav.match(/aria-current="page"/g)||[]).length,1)
- assert.match(page,/商品经营分析/)
+ assert.match(page,/产品经营分析/)
+ assert.doesNotMatch(nav,/父子体运营规则|市场与趋势/)
+ for(const tab of [9,27,12]){
+  const screen=(await run('a',null,'',tab)).body
+  const menu=screen.match(/<nav class="analysis-nav".*?<\/nav>/)[0]
+  assert.match(menu,/分析总览.*父子体运营规则.*市场与趋势/)
+  assert.ok(menu.includes('aria-current="page" href="/workspace?tab='+tab+'&amp;product='))
+  assert.match(screen,/<aside>.*aria-current="page" href="[^"]+">产品经营分析<\/a>/)
+ }
  assert.doesNotMatch(page,/B000000009|运营首页|运营信息输入|>经营分析<|综合诊断|任务与记录/)
  assert.match(page,/Test Brand|m.media-amazon.com/)
  assert.match((await run(null,null,'&find=sku-b')).body,/hero-asin">B000000003/)
@@ -440,7 +448,7 @@ test('family roles preserve suggestions, isolate shop and parent, and reject sta
  d.prepare("INSERT INTO chatgpt_analysis_reports(id,owner_id,request_id,admission_id,generation,connection_id,customer_id,store_id,asin,sku,period_start,period_end,report_json,evidence_json) VALUES('r',1,'req','a',1,'c','user','s1','B000000002','sku-a','2025-01-01','2025-02-01',?,'[]')").run(JSON.stringify({sections}))
  const screen=await page()
  assert.match((await run(null,null,extra,9)).body,/class="family-link" href="[^"]*tab=27[^"]*version=r"/)
- assert.doesNotMatch(screen,/发起 ChatGPT 分析与检查连接|报表生成中|历史报告|class="report-strip"|返回商品经营分析|class="launch"/)
+ assert.doesNotMatch(screen,/发起 ChatGPT 分析与检查连接|报表生成中|历史报告|class="report-strip"|返回产品经营分析|class="launch"/)
  assert.doesNotMatch(screen,/ChatGPT 自动生成定位|ChatGPT 建议与依据|测试依据|待安排推广方式/)
  assert.match(screen,/当前定位与阶段计划/)
  assert.match(screen,/编辑规划/)

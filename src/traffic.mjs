@@ -148,7 +148,7 @@ export async function trafficPanel({db,owner,a,evidenceIds,q,selected,tab,e,stam
   <select name="${name}" aria-label="${title}统计区间">${rows.map(x=>'<option value="'+key(x)+'" '+(current===x?'selected':'')+'>'+e(x.label+(x.start?' · '+x.days+' 天 · '+x.start+' 至 '+x.end:'')+' · #'+x.id)+'</option>').join('')}</select><button>切换</button></form>`
  }
  return style+`<section class="traffic" id="tf-sessions"><div class="ba-head"><h2>访问与成交</h2>${choose(visits,'sessions',visit,'sif',source,'会话')}</div>
- ${visit?visitBlock(visit,visits):'<p>本报告未关联可核实的会话数。可从商品经营分析发起新分析，补充亚马逊或领星的会话数据。</p>'}</section>
+ ${visit?visitBlock(visit,visits):'<p>本报告未关联可核实的会话数。可从产品经营分析发起新分析，补充亚马逊或领星的会话数据。</p>'}</section>
  <section class="traffic" id="tf-sif"><div class="ba-head"><h2>流量来源与趋势</h2>${choose(sources,'sif',source,'sessions',visit,'流量分')}</div>
  ${source?sourceBlock(source,e,stamp):'<p>本报告未关联 SIF 流量数据，无法判断自然、广告或站外流量占比。</p>'}</section>
  <div class="row">${[[11,'销量与转化'],[14,'关键词分析'],[21,'广告分析'],[16,'查看证据'],[9,'前往经营分析']].map(([n,name])=>'<a class="ba-link" href="'+urlFor(n)+'">'+name+' →</a>').join('')}</div>`

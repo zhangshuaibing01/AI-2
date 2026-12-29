@@ -14,8 +14,8 @@ const fmt=x=>Number(x).toLocaleString('zh-CN')
 const id=p=>JSON.stringify([p.id,p.generation,p.sku])
 // Independent top-level routes share one immutable, SKU-scoped report.
 export const reportPages={
- 27:{title:'父子体运营规划',ids:[]},
- 9:{title:'商品经营分析',ids:[1,2,15]},
+ 27:{title:'父子体运营规则',ids:[]},
+ 9:{title:'产品经营分析',ids:[1,2,15]},
  10:{title:'运营目标与任务'},
  11:{title:'销量与转化',ids:[8,11]},
  22:{title:'流量分析',ids:[9]},
@@ -382,7 +382,7 @@ function watchReport(nonce){
  </script>`
 }
 export async function businessAnalysis({request,url,db,owner,reply,scopeSql,render,nonce,tab=9}){
- if(request.method!=='GET')return reply('商品经营分析仅用于阅读已归档的分析结果。',405)
+ if(request.method!=='GET')return reply('产品经营分析仅用于阅读已归档的分析结果。',405)
  const page=reportPages[tab],full=tab===9&&url.searchParams.get('view')==='full'
  const q=url.searchParams
  const products=await icAll(db,`SELECT DISTINCT a.id,a.generation,a.connection_id,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,

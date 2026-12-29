@@ -53,9 +53,9 @@ export function questionTable({sections=[],map=new Map(),e,prose,urlFor,pages}){
   const parts=own?[own]:map.get(String(chapter))||[]
   const content=answer?prose(answer):review?review.body.split('\n').map(line=>prose(line.split('｜').slice(2).join(' · '))).join(''):parts.map(s=>'<small>报告原文 · '+e(s.title)+'</small>'+prose(s.body)).join('')
   const empty=i===14?'暂无 Listing 素材分析，无法判断图片、标题、卖点和 A+ 的质量。':i===16?'本版报告没有执行复盘，尚不能判断措施效果。':'本版报告暂无该项分析。'
-  if(i===0)return '<tr><td>01</td><th scope="row">'+name+'</th><td><a class="family-link" href="'+urlFor(tab)+'">'+question+'<span>父子体运营规划 →</span></a></td></tr>'
+  if(i===0)return '<tr><td>01</td><th scope="row">'+name+'</th><td><a class="family-link" href="'+urlFor(tab)+'">'+question+'<span>父子体运营规则 →</span></a></td></tr>'
   const href=urlFor(tab)+(tab===9?'&amp;view=full':'')
   return '<tr><td>'+n+'</td><th scope="row">'+name+'</th><td><details><summary>'+question+'</summary><div class="answer">'+(content||'<p>'+empty+'</p>')+'<a href="'+href+'">'+(tab===9?'完整报告':pages[tab].title)+' →</a></div></details></td></tr>'
  }).join('')
- return styles+'<section class="qa" data-block="W04"><table aria-label="商品经营分析 17 个维度"><colgroup><col class="index"><col class="dimension"><col></colgroup><thead><tr><th scope="col">序号</th><th scope="col">分析维度</th><th scope="col">需要回答的问题</th></tr></thead><tbody>'+rows+'</tbody></table></section>'
+ return styles+'<section class="qa" data-block="W04"><table aria-label="产品经营分析 17 个维度"><colgroup><col class="index"><col class="dimension"><col></colgroup><thead><tr><th scope="col">序号</th><th scope="col">分析维度</th><th scope="col">需要回答的问题</th></tr></thead><tbody>'+rows+'</tbody></table></section>'
 }

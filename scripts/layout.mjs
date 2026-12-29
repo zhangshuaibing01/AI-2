@@ -201,14 +201,15 @@ try {
     filter.dispatchEvent(new frame.contentWindow.Event('input'))
     if(d.querySelectorAll('.report-tables tr:not([hidden]) td').length!==2)errors.push(w+' filter failed '+tab)
    }
-   if(d.querySelectorAll('aside a').length!==22||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
+   if(d.querySelectorAll('aside a').length!==20||d.querySelector('aside [aria-current=page]')?.textContent!==(['27','12'].includes(tab)?'产品经营分析':d.querySelector('h1')?.textContent))errors.push(w+' wrong navigation '+tab)
+   if(['9','27','12'].includes(tab)&&(!d.querySelector('.analysis-nav [aria-current=page][href*="tab='+tab+'"]')||d.querySelectorAll('.analysis-nav a').length!==3))errors.push(w+' wrong analysis navigation '+tab)
    if(d.documentElement.scrollWidth>w||d.querySelector(tab==='27'?'form[method=post]:not(.role-form)':'form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
    if(tab==='12'&&([...d.querySelectorAll('.market-panel > h2')].map(h=>h.textContent).join('|')!=='市场容量|搜索趋势|销量趋势'||d.querySelectorAll('.market-panel .ba-chart-col').length!==12))errors.push(w+' wrong market panels or missing monthly sales')
    if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:0,27:0,11:2,22:1,12:0,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
    continue
   }
   if(frame.hasAttribute('data-analysis')){
-   if(d.querySelector('aside [aria-current=page]')?.textContent!=='商品经营分析'||d.querySelectorAll('[data-block]').length!==5)errors.push(w+' missing P04')
+   if(d.querySelector('aside [aria-current=page]')?.textContent!=='产品经营分析'||d.querySelectorAll('[data-block]').length!==5)errors.push(w+' missing P04')
    if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==15||d.querySelectorAll('.ba-group').length!==6||d.querySelectorAll('.ba-chart-col').length!==12)errors.push(w+' missing template dimensions or months')
    if(d.querySelectorAll('.ba-analysis-grid details[open]').length||d.querySelector('form[method=post]'))errors.push(w+' P04 should be read only and collapsed')
    if(d.documentElement.scrollWidth>w)errors.push(w+' P04 overflow')
@@ -230,7 +231,7 @@ try {
   }
   if(frame.hasAttribute('data-archive')||frame.hasAttribute('data-library')){
    const library=frame.dataset.library,nav=d.querySelector('aside'),links=[...nav.querySelectorAll('a')].map(a=>a.textContent)
-   if(links.length!==22||links.slice(0,8).join('|')!=='AI-2流程|数据对照表|插件对接|商品准入|商品档案|关键词库|竞品库|竞品监控')errors.push(w+' wrong library navigation')
+   if(links.length!==20||links.slice(0,8).join('|')!=='AI-2流程|数据对照表|插件对接|商品准入|商品档案|关键词库|竞品库|竞品监控')errors.push(w+' wrong library navigation')
    if(library==='23'){
     if(nav.querySelector('[aria-current=page]')?.textContent!=='竞品监控'||!d.querySelector('.mw-values')||!d.querySelector('.mw button[value=refresh]')||d.querySelector('textarea'))errors.push(w+' monitor layout')
    }else if(library){
