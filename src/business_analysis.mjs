@@ -427,7 +427,7 @@ export async function businessAnalysis({request,url,db,owner,reply,master,scopeS
  }
  const table=map=>questionTable({sections:report.sections,map,e,prose,urlFor,pages:reportPages})
  if(!raw&&tab===9)return show(context+'<p class="ba-quiet">等待分析结果 · 点击问题查看各项说明</p>'+table())
- if(!raw&&tab===30)return show(context+'<section class="ba-no-report"><h2>暂无销量表现报告</h2><p>发起经营分析后，可查看当前 SKU 的销量对比、月度趋势和异常原因。</p></section>')
+ if(!raw&&tab===30)return show(context+'<section class="ba-no-report"><h2>暂无销量表现报告</h2><p>发起经营分析后，可查看每日销量曲线、近 30 天和近 90 天销量及异常原因。</p></section>')
  if(!raw&&tab===31)return show(context+'<section class="ba-no-report"><h2>暂无转化能力报告</h2><p>发起经营分析后，可在这里查看会话、订单和销量，以及转化率与前期的差距。</p></section>')
  if(!raw&&tab===32)return show(context+'<section class="ba-no-report"><h2>暂无流量结构数据</h2><p>发起经营分析并获取 SIF 流量数据后，可查看渠道占比和趋势。</p></section>')
  if(!raw&&tab===22)return show(context+'<section class="ba-no-report"><h2>暂无流量分析报告</h2><p>发起经营分析后，可在这里查看会话变化、自然与广告流量构成及逐日趋势。</p></section>')
@@ -449,7 +449,7 @@ export async function businessAnalysis({request,url,db,owner,reply,master,scopeS
  const visible=page.ids.map(n=>dimensions.find(x=>x[0]===String(n)))
  const rows=full?groups:[[({9:'阶段与风险',14:'需求与排名',31:'转化诊断与市场对比',22:'流量变化与行动建议',21:'投放表现与建议'})[tab]||page.title+'分析',visible]]
  const dimensionsBlock='<div data-block="W04">'+(full?'<div class="ba-head"><div><h2>分维度经营分析</h2><p class="ba-subtitle">六类十五项 · '+(raw?'已填写 '+covered+' / 15 项（填写不代表完成）':'等待分析结果')+'</p></div></div>':'')+'<div class="ba-analysis-grid" '+(full?'':'style="grid-template-columns:minmax(0,1fr)"')+'>'+rows.map(([group,ds])=>'<section class="ba-group"><div class="ba-group-title"><h2>'+e(group)+'</h2><span class="ba-count">'+ds.filter(d=>map.get(d[0]).length).length+' / '+ds.length+' 项</span></div>'+ds.map(([i,title])=>{const arr=map.get(i);return '<details class="ba-dimension" '+(!full&&tab!==9&&arr.length&&visible.find(d=>map.get(d[0]).length)?.[0]===i?'open':'')+'><summary><span class="ba-row-title">'+e(title)+(arr.length?'<span class="ba-preview">'+e(arr[0].body.match(/^判断与反证[：:] *(.+)/m)?.[1].slice(0,66)||preview(arr[0].body))+'</span>':'')+'</span><span class="ba-row-status '+(arr.length?'':'empty')+'">'+(arr.length?(arr[0].body.match(/^状态[：:] *(完整|部分|缺失)/)?.[1]||'查看详情'):raw?'未提供':'待分析')+'</span></summary><div class="ba-detail">'+(arr.length?detailBody(arr):'<p class="ba-quiet">没有已归档的本项分析内容。</p>')+'</div></details>'}).join('')+'</section>').join('')+'</div></div>'
- if(tab===30)return show(context+await salesPanel({db,owner,a,evidenceIds,selected,e,urlFor})+trend+dimensionsBlock)
+ if(tab===30)return show(context+await salesPanel({db,owner,a,evidenceIds,selected,q,urlFor})+'<details><summary>查看全年月度销量</summary>'+trend+'</details>'+dimensionsBlock)
  const focused=tab===14||tab===21
  const tableTitle=tab===22?'流量明细':tab===14?'关键词明细':tab===21?'广告明细':'其他分析与对照表'
  const filter=focused?'<div class="row"><input style="min-height:44px;font-size:16px;width:min(100%,300px)" type="search" id="report-filter" aria-label="搜索'+tableTitle+'" placeholder="'+(tab===14?'搜索关键词':'搜索活动、广告组或搜索词')+'"><small role="status" id="report-count"></small></div>':''

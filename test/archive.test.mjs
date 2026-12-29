@@ -258,7 +258,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  const ids=[metrics(sample,140),metrics({...sample,sku:'other'},9991),metrics({...sample,generation:2},9992),metrics({...sample,store_id:'s2'},9993)]
  metrics(sample,9994)
  d.prepare("UPDATE chatgpt_analysis_reports SET evidence_json=? WHERE id='r-current'").run(JSON.stringify(ids))
- assert.match((await run("a",null,"&version=r-current",30)).body,/近 7 天 · 领星.*日均 0 件 · 持平/s)
+ assert.match((await run("a",null,"&version=r-current",30)).body,/近 30 天销量.*近 90 天销量.*暂无逐日销量/s)
  const traffic=(await run('a',null,'&version=r-current',22)).body
  assert.match(traffic,/测试流量结构结论/)
  assert.match(traffic,/fixture-source/)
@@ -609,6 +609,27 @@ test('sales compare only complete SKU windows and preserve zero baselines',async
   payload_json:JSON.stringify({sku,asin:a.asin,granularity:'Day',
    rows:Array.from({length:60},(_,i)=>({start:date(i+1),endExclusive:date(i+2),units:i<30?0:2})).filter((_,i)=>i!==skip)})})
  const results=skip=>salesComparisons([record('B'),record('A',skip)],a,date(60))
- assert.deepEqual(results().map(x=>[x.now,x.prior]),[[14,14],[60,0]])
- assert.deepEqual(results(56).map(x=>[x.now,x.prior]),[[null,14],[null,0]])
+ assert.deepEqual(results().map(x=>[x.now,x.prior]),[[60,0],[null,null]])
+ assert.deepEqual(results(56).map(x=>[x.now,x.prior]),[[null,0],[null,null]])
+})
+
+test('daily curve distinguishes ASIN and SKU, breaks gaps, switches periods and retains zero',async()=>{
+ const {salesPanel}=await import('../src/sales.mjs')
+ const a={id:'a',generation:1,sku:'A',asin:'test',store_id:'shop',connection_id:'c',customer_id:'u'}
+ const date=i=>new Date(Date.UTC(2025,0,i)).toISOString().slice(0,10)
+ const records=Array.from({length:90},(_,i)=>({
+  scope_json:JSON.stringify({...a,sku:undefined,admission_id:a.id}),dataset:'daily_sales',
+  period_start:date(i+1),period_end:date(i+1),payload_json:JSON.stringify({sales_date:date(i+1),units:i?2:0})
+ }))
+ const db={prepare:()=>({bind:()=>({all:async()=>({results:records})})})}
+ const panel=days=>salesPanel({db,owner:1,a,evidenceIds:[1],selected:{period_end:date(90)},q:new URLSearchParams({days}),urlFor:()=>'/workspace?tab=30'})
+ const chart=await panel(90)
+ assert.match(chart,/领星 · 店铺 ASIN.*60 件.*178 件.*2025-01-01 · 0 件/s)
+ assert.equal(chart.match(/<circle /g).length,90)
+ assert.equal((await panel(30)).match(/<circle /g).length,30)
+ records.splice(35,1)
+ const partial=await panel(90)
+ assert.match(partial,/89 \/ 90 天/)
+ assert.match(partial,/<path d="M[^"]+ M/)
+ assert.doesNotMatch(partial,/178 件/)
 })
