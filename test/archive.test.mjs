@@ -63,7 +63,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.equal((nav.match(/aria-current="page"/g)||[]).length,1)
  assert.match(page,/产品经营分析/)
  assert.match(nav,/<details class="analysis-menu"><summary>产品经营分析<\/summary>/)
- for(const tab of [9,27,12,28,29,30]){
+ for(const tab of [9,27,12,28,29,30,21]){
   const screen=(await run('a',null,'',tab)).body
   const menu=screen.match(/<nav aria-label="产品经营分析".*?<\/nav>/)[0]
   assert.match(menu,/分析总览.*父子体运营规则.*市场与趋势.*市场竞争.*产品差异化.*销量表现/)
@@ -209,7 +209,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.match(overview,/暂无 Listing 素材分析/)
  assert.match(overview,/本版报告没有执行复盘/)
  assert.equal((pending.match(/<th scope="row">/g)||[]).length,17)
- for(const [tab,name] of [[11,'销量与转化'],[22,'流量分析'],[12,'市场与趋势'],[13,'商品竞争力'],[14,'关键词分析'],[21,'广告分析'],[15,'利润与库存'],[16,'数据与证据']]){
+ for(const [tab,name] of [[11,'销量与转化'],[22,'流量分析'],[12,'市场与趋势'],[13,'商品竞争力'],[14,'关键词分析'],[21,'广告表现'],[15,'利润与库存'],[16,'数据与证据']]){
   const href=overview.match(new RegExp('href="(/workspace[?]tab='+tab+'&amp;product=[^"]+)"'))[1]
   const url=new URL(origin+href.replaceAll('&amp;','&'))
   assert.equal(url.searchParams.get('version'),'r-current')
@@ -242,7 +242,8 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  for(const tab of [14,21]){
   const url=new URL(origin+'/workspace?tab='+tab+'&item=a&version=r-current')
   const screen=await desk({request:new Request(url),url,db,owner:1,reply:s=>s,scopeSql})
-  assert.match(screen,/关键词分析<\/a><a [^>]+>广告分析<\/a>/)
+  assert.match(screen,/<nav aria-label="产品经营分析".*?href="[^"]*tab=21&amp;product=[^"]*">广告表现<\/a>.*?<\/nav>/)
+  assert.match(screen,/>关键词分析<\/a>/)
   assert.equal(screen.includes('自然位置测试'),tab===14)
   assert.equal(screen.includes('投放建议测试'),tab===21)
   assert.equal(screen.includes('fixture-key'),tab===14)
