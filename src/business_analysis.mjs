@@ -1,3 +1,4 @@
+import {competition} from './market_competition.mjs'
 import {searchSeries} from './search_totals.mjs'
 import {filterApplicable} from './keyword_scope.mjs'
 import {loadParentKeywords} from './p05_parent_keywords.mjs'
@@ -15,6 +16,7 @@ const fmt=x=>Number(x).toLocaleString('zh-CN')
 const id=p=>JSON.stringify([p.id,p.generation,p.sku])
 // Independent top-level routes share one immutable, SKU-scoped report.
 export const reportPages={
+ 28:{title:'市场竞争',ids:[]},
  27:{title:'父子体运营规则',ids:[]},
  9:{title:'产品经营分析',ids:[1,2,15]},
  10:{title:'运营目标与任务'},
@@ -381,15 +383,16 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  const show=content=>render(base+content+'</div>',id(a),selected?.id)
  const urlFor=n=>e('/workspace?'+new URLSearchParams({tab:n,product:id(a),...(selected?{version:selected.id}:{})}))
  const versionPicker=versions.length>1?'<form class="ba-select ba-report-form" method="get" action="/workspace"><input type="hidden" name="tab" value="'+tab+'"><input type="hidden" name="product" value="'+e(id(a))+'"><div><label for="ba-version">历史报告</label><select id="ba-version" name="version">'+versions.map(v=>'<option value="'+e(v.id)+'" '+(v===selected?'selected':'')+'>'+e(stamp(v.created_at)+' · '+v.period_start+' — '+v.period_end)+'</option>').join('')+'</select></div><button>查看</button></form>':''
- const check=tab===27?null:await icOne(db,"SELECT id,success,created_at FROM chatgpt_mcp_audit WHERE owner_id=? AND method='tools/call' AND tool_name='ai2_list_products' ORDER BY created_at DESC,id DESC LIMIT 1",owner)
- const inFlight=tab===27?[]:await pendingReports(db,owner,a,a.sku).catch(()=>[])
+ const check=tab===27||tab===28?null:await icOne(db,"SELECT id,success,created_at FROM chatgpt_mcp_audit WHERE owner_id=? AND method='tools/call' AND tool_name='ai2_list_products' ORDER BY created_at DESC,id DESC LIMIT 1",owner)
+ const inFlight=tab===27||tab===28?[]:await pendingReports(db,owner,a,a.sku).catch(()=>[])
  const context=`<section class="product-panel"  data-block="W01">
  ${switcher(products,a,q,selected,raw,tab)}
  <div class="ba-product-title">${e(a.product_name||'商品标题未同步')}</div>
  <dl><div><dt>店铺</dt><dd>${e(a.store_name)}</dd></div><div><dt>父 ASIN</dt><dd>${e(a.parent_asin&&a.parent_asin!==a.asin?a.parent_asin:'独立商品')}</dd></div><div><dt>当前 SKU</dt><dd>${e(a.sku)}</dd></div></dl>
- ${tab===27?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
+ ${tab===27||tab===28?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
  ${inFlight.map(x=>'<p class="ba-quiet">Amazon '+(x.operation==='ad_campaigns'?'广告':'销售流量')+'报表生成中 · '+e(x.start)+' 至 '+e(x.end)+'。发起 ChatGPT 分析时先查询原请求，归档数据不会自动改写。</p>').join('')}
- ${tab!==27&&tab!==12&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
+ ${tab!==27&&tab!==12&&tab!==28&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
+ if(tab===28)return show(context+await competition({db,owner,a,e,q}))
  if(tab===12)return show(context+marketPanels(report,await searchTrend(db,owner,a,report,nonce)))
  if(tab===27){
   const members=await familyMembers(db,owner,a)

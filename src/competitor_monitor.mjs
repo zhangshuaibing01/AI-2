@@ -63,7 +63,7 @@ export function compareProfiles(row){
  return {...row,current,previous,rank,oldRank,price,bsr,active,focus,drop:fresh&&price<0,rise:fresh&&bsr>0,gap:active&&row.status!=='success'}
 }
 
-async function readRows({db,condition,keys}){
+export async function readRows({db,condition,keys}){
  // The latest valid snapshot is already appended by the permanent-history triggers.
  // Skip its own entry, including when two different results have the same timestamp.
  const rows=await icAll(db,`SELECT m.id,m.asin,m.title,m.image_url,m.brand,m.parent_asin,m.monitor_status,m.watch_level,

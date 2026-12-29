@@ -54,7 +54,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.doesNotMatch(page,/<section id="(?:competitors|keywords)"/)
  for(const i of [1,2,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
  const nav=page.match(/<aside>[\s\S]*?<\/aside>/)[0]
- assert.equal((nav.match(/<a /g)||[]).length,22)
+ assert.equal((nav.match(/<a /g)||[]).length,23)
  assert.match(nav,/tab=25">年度目标计划<\/a>.*?>运营目标与任务<\/a>/)
  assert.match(nav,/>AI-2流程<\/a>.*?>插件对接<\/a>/)
  assert.match(nav,/>运营日历<\/a>.*?tab=20">巡检<\/a>/)
@@ -63,10 +63,10 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.equal((nav.match(/aria-current="page"/g)||[]).length,1)
  assert.match(page,/产品经营分析/)
  assert.match(nav,/<details class="analysis-menu"><summary>产品经营分析<\/summary>/)
- for(const tab of [9,27,12]){
+ for(const tab of [9,27,12,28]){
   const screen=(await run('a',null,'',tab)).body
   const menu=screen.match(/<nav aria-label="产品经营分析".*?<\/nav>/)[0]
-  assert.match(menu,/分析总览.*父子体运营规则.*市场与趋势/)
+  assert.match(menu,/分析总览.*父子体运营规则.*市场与趋势.*市场竞争/)
   assert.ok(menu.includes('aria-current="page" href="/workspace?tab='+tab+'&amp;product='))
   assert.match(screen,/<aside>.*<details class="analysis-menu" open>.*<\/details>.*<\/aside>/)
   assert.doesNotMatch(screen.split("<main>")[1],/analysis-menu|analysis-nav/)
@@ -387,12 +387,19 @@ test('P18 manually fetches only active parent-scoped IDs, persists history and p
  assert.match(await view(),/首次记录/)
  await action('refresh','b')
  const html=await view('a','&filter=drop&history='+id)
+ const competition=async item=>(await run(item,null,'',28)).body
+ const sibling=await competition('b')
+ assert.match(sibling,/降价且排名上升/)
+ assert.match(sibling,/降价 \$2.50/)
+ assert.match(sibling,/C123456789/)
+ assert.doesNotMatch(await competition('c'),/C123456789/)
  assert.match(html,/−\$2.50/)
  assert.match(html,/上升 3 名/)
  assert.match(html,/最近 10 次有效记录/)
  assert.doesNotMatch(html,/<script>unsafe/)
  assert.deepEqual(calls.map(x=>x.arguments.asins),[[asin],[asin]])
  await action('refresh')
+ assert.doesNotMatch(await competition('a'),/C123456789/)
  const failed=await view()
  assert.match(failed,/更新失败/)
  assert.match(failed,/\$17.50/)
@@ -520,4 +527,15 @@ test('P12 groups and batch applicability support dozens of children, exclusions,
  assert.match((await run('b',null,'&dossier=actions&record=event%3A'+event)).body,/设置关键词适用范围|lighted|digital/)
  assert.match((await run('c',null,'&dossier=actions&record=event%3A'+event)).body,/该记录不存在或不属于当前商品档案/)
  d.close()
+})
+
+import {competitionStats} from '../src/market_competition.mjs'
+test('competition uses separate denominators, median bounds and valid zero reviews',()=>{
+ const s=competitionStats([5,9,10,11,19,null].map((price,i)=>({current:{price,brand:['A','a','B'][i],reviews:i===2?0:null},price:null})))
+ assert.equal(s.known,3)
+ assert.equal(s.brands[0].count,2)
+ assert.equal(s.price,10)
+ assert.equal(s.reviews,0)
+ assert.deepEqual(s.bands,[1,3,1])
+ assert.equal(s.rating,null)
 })

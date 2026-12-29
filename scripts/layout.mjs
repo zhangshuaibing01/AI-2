@@ -63,8 +63,8 @@ try {
  assert.match(analysis,/data-page="P04"/)
  assert.match(analysis,/已填写 1 \/ 15 项/)
  const topics=[]
- for(const tab of [9,27,11,22,12,13,14,21,15,16]){
-  const res=await worker.fetch(new Request('https://example.invalid/workspace?tab='+tab,{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
+ for(const tab of [9,27,28,11,22,12,13,14,21,15,16]){
+  const res=await worker.fetch(new Request('https://example.invalid/workspace?tab='+tab,{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB:tab===28?monitorDB:DB})
   assert.equal(res.status,200)
   topics.push([tab,(await res.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')])
  }
@@ -187,6 +187,7 @@ try {
     rows[6].querySelector('summary').click()
     if(!rows[6].querySelector('details').open||d.querySelector('.qa').scrollWidth>d.querySelector('.qa').clientWidth+1)errors.push(w+' P04 table overflow')
    }
+   if(tab==='28'&&!d.querySelector('.competition tbody tr'))errors.push(w+' missing competition sample')
    if(tab==='27'){
     d.querySelector('.family-grid summary')?.click()
     const family=d.querySelector('.family-grid')
@@ -202,9 +203,9 @@ try {
     filter.dispatchEvent(new frame.contentWindow.Event('input'))
     if(d.querySelectorAll('.report-tables tr:not([hidden]) td').length!==2)errors.push(w+' filter failed '+tab)
    }
-   if(d.querySelectorAll('aside a').length!==22||d.querySelector('aside [aria-current=page]')?.textContent!==(tab==='9'?'分析总览':d.querySelector('h1')?.textContent))errors.push(w+' wrong navigation '+tab)
-   const menu=d.querySelector('aside details.analysis-menu'),inside=['9','27','12'].includes(tab)
-   if(!menu||menu.open!==inside||d.querySelector('main .analysis-menu,main .analysis-nav')||menu.querySelectorAll('a').length!==3||inside&&!menu.querySelector('[aria-current=page][href*="tab='+tab+'"]'))errors.push(w+' sidebar analysis menu '+tab)
+   if(d.querySelectorAll('aside a').length!==23||d.querySelector('aside [aria-current=page]')?.textContent!==(tab==='9'?'分析总览':d.querySelector('h1')?.textContent))errors.push(w+' wrong navigation '+tab)
+   const menu=d.querySelector('aside details.analysis-menu'),inside=['9','27','12','28'].includes(tab)
+   if(!menu||menu.open!==inside||d.querySelector('main .analysis-menu,main .analysis-nav')||menu.querySelectorAll('a').length!==4||inside&&!menu.querySelector('[aria-current=page][href*="tab='+tab+'"]'))errors.push(w+' sidebar analysis menu '+tab)
    else{
     menu.querySelector('summary').click()
     if(menu.open===inside||d.documentElement.scrollWidth>w)errors.push(w+' analysis toggle '+tab)
@@ -221,7 +222,7 @@ try {
     pick.dispatchEvent(new frame.contentWindow.Event('change'))
    }
    if(tab==='12'&&([...d.querySelectorAll('.market-panel > h2')].map(h=>h.textContent).join('|')!=='搜索趋势|销量趋势'||d.querySelectorAll('.market-panel .ba-chart-col').length!==12))errors.push(w+' wrong market panels or missing monthly sales')
-   if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:0,27:0,11:2,22:1,12:0,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
+   if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:0,27:0,28:0,11:2,22:1,12:0,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
    continue
   }
   if(frame.hasAttribute('data-analysis')){
@@ -247,7 +248,7 @@ try {
   }
   if(frame.hasAttribute('data-archive')||frame.hasAttribute('data-library')){
    const library=frame.dataset.library,nav=d.querySelector('aside'),links=[...nav.querySelectorAll('a')].map(a=>a.textContent)
-   if(links.length!==22||links.slice(0,8).join('|')!=='AI-2流程|数据对照表|插件对接|商品准入|商品档案|关键词库|竞品库|竞品监控')errors.push(w+' wrong library navigation')
+   if(links.length!==23||links.slice(0,8).join('|')!=='AI-2流程|数据对照表|插件对接|商品准入|商品档案|关键词库|竞品库|竞品监控')errors.push(w+' wrong library navigation')
    if(library==='23'){
     if(nav.querySelector('[aria-current=page]')?.textContent!=='竞品监控'||!d.querySelector('.mw-values')||!d.querySelector('.mw button[value=refresh]')||d.querySelector('textarea'))errors.push(w+' monitor layout')
    }else if(library){
