@@ -81,9 +81,13 @@ try {
  const patrol=await worker.fetch(new Request('https://example.invalid/workspace?tab=20',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB:inspectionDB})
  assert.equal(patrol.status,200)
  const patrolDoc=(await patrol.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
+ const flowResponse=await worker.fetch(new Request('https://example.invalid/workspace?tab=24',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
+ assert.equal(flowResponse.status,200)
+ const flowDoc=(await flowResponse.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
  const page=join(directory,'check.html')
  writeFileSync(page,`<!doctype html><meta charset=utf-8><title>checking</title>
  ${sizes.map(([w,h])=>`<iframe width="${w}" height="${h}" srcdoc="${src}"></iframe>`).join('')}
+ ${sizes.map(([w,h])=>`<iframe data-flow width="${w}" height="${h}" srcdoc="${flowDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-admin width="${w}" height="${h}" srcdoc="${admin}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-admission width="${w}" height="${h}" srcdoc="${admission}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-archive width="${w}" height="${h}" srcdoc="${archiveDoc}"></iframe>`).join('')}
@@ -97,6 +101,14 @@ try {
  const errors=[]
  for(const frame of document.querySelectorAll('iframe')){
   const d=frame.contentDocument, w=+frame.width, h=+frame.height
+  if(frame.hasAttribute('data-flow')){
+   const steps=[...d.querySelectorAll('.wf-step')]
+   if(d.querySelector('aside [aria-current=page]')?.textContent!=='AI-2流程'||steps.length!==24||d.querySelector('.workflow form')||d.documentElement.scrollWidth>w)errors.push(w+' P19 flow missing or overflow')
+   if(steps.some((s,i)=>s.id!=='step-'+String(i+1).padStart(2,'0')))errors.push(w+' P19 wrong step order')
+   if(steps.some(s=>s.getBoundingClientRect().width<150)||[...d.querySelectorAll('.wf-links a')].some(a=>a.getBoundingClientRect().height<44))errors.push(w+' P19 controls clipped')
+   if(!d.querySelector('.wf-return a[href="#step-07"]'))errors.push(w+' P19 loop missing')
+   continue
+  }
   if(frame.hasAttribute('data-patrol')){
    if(d.querySelector('aside [aria-current=page]')?.textContent!=='巡检'||d.querySelectorAll('.patrol .job').length!==2||!d.querySelector('.record'))errors.push(w+' missing patrol')
    for(const x of d.querySelectorAll('.patrol details'))x.open=true
@@ -130,7 +142,7 @@ try {
     filter.dispatchEvent(new frame.contentWindow.Event('input'))
     if(d.querySelectorAll('.report-tables tr:not([hidden]) td').length!==2)errors.push(w+' filter failed '+tab)
    }
-   if(d.querySelectorAll('aside a').length!==17||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
+   if(d.querySelectorAll('aside a').length!==18||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
    if(d.documentElement.scrollWidth>w||d.querySelector('form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
    if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:3,11:2,22:1,12:3,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
    continue
@@ -158,7 +170,7 @@ try {
   }
   if(frame.hasAttribute('data-archive')||frame.hasAttribute('data-library')){
    const library=frame.dataset.library,nav=d.querySelector('aside'),links=[...nav.querySelectorAll('a')].map(a=>a.textContent)
-   if(links.length!==17||links[4]!=='竞品监控'||links.includes('商品档案')||links[2]!=='关键词库'||links[3]!=='竞品库')errors.push(w+' wrong library navigation')
+   if(links.length!==18||links[0]!=='AI-2流程'||links[5]!=='竞品监控'||links.includes('商品档案')||links[3]!=='关键词库'||links[4]!=='竞品库')errors.push(w+' wrong library navigation')
    if(library==='23'){
     if(nav.querySelector('[aria-current=page]')?.textContent!=='竞品监控'||!d.querySelector('.mw-values')||!d.querySelector('.mw button[value=refresh]')||d.querySelector('textarea'))errors.push(w+' monitor layout')
    }else if(library){
