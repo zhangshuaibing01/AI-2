@@ -1,3 +1,4 @@
+import {questionTable,answerTitle} from './operating_questions.mjs'
 import {trafficPanel} from './traffic.mjs'
 import {pendingReports} from './stage_plan.mjs'
 import {parsePlan,planTitle,planBody,planPath} from './stage_plan.mjs'
@@ -255,14 +256,16 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  ${switcher(products,a,q,selected,raw,tab)}
  <div class="ba-product-title">${e(a.product_name||'商品标题未同步')}</div>
  <dl><div><dt>店铺</dt><dd>${e(a.store_name)}</dd></div><div><dt>父 ASIN</dt><dd>${e(a.parent_asin&&a.parent_asin!==a.asin?a.parent_asin:'独立商品')}</dd></div><div><dt>当前 SKU</dt><dd>${e(a.sku)}</dd></div></dl>
- ${tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
+ ${tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
  ${inFlight.map(x=>'<p class="ba-quiet">Amazon '+(x.operation==='ad_campaigns'?'广告':'销售流量')+'报表生成中 · '+e(x.start)+' 至 '+e(x.end)+'。发起 ChatGPT 分析时先查询原请求，归档数据不会自动改写。</p>').join('')}
  ${raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
+ const table=map=>questionTable({sections:report.sections,map,e,prose,urlFor,pages:reportPages})
+ if(!raw&&tab===9)return show(context+'<p class="ba-quiet">等待分析结果 · 点击问题查看各项说明</p>'+table())
  if(!raw&&tab===22)return show(context+'<section class="ba-no-report"><h2>暂无流量分析报告</h2><p>发起经营分析后，可在这里查看会话变化、自然与广告流量构成及逐日趋势。</p></section>')
  if(!raw&&(tab===14||tab===21))return show(context+'<section class="ba-no-report"><h2>暂无'+page.title+'报告</h2><p>'+(tab===14?'可先在关键词库维护该商品的关键词，再发起分析。':'发起经营分析后，这里会显示当前 SKU 的投放表现和建议。')+'</p></section>')
  if(!raw)return show(context+'<section class="pending-report" data-block="W02"><div><h2>等待分析结果</h2><p>当前 SKU 暂无报告。完成一次 ChatGPT 分析后，各页面会显示同一份报告。</p></div><div class="outline">'+groups.map(([title,items])=>'<div><h3>'+e(title)+'</h3><p>'+items.map(x=>e(x[1])).join('<br>')+'</p></div>').join('')+'</div></section>')
  const map=new Map(dimensions.map(d=>[d[0],[]])),other=[]
- for(const s of Array.isArray(report.sections)?report.sections:[]){if(!s||typeof s.title!=='string'||typeof s.body!=='string'||!s.body.trim())continue;if(s.title===planTitle)continue;const k=s.title.startsWith('附表')?null:findDimension(s.title);if(k)map.get(k).push(s);else if(full||appendixTab(s.title)===tab)other.push(s)}
+ for(const s of Array.isArray(report.sections)?report.sections:[]){if(!s||typeof s.title!=='string'||typeof s.body!=='string'||!s.body.trim())continue;if(s.title===planTitle||(!full&&s.title===answerTitle))continue;const k=s.title.startsWith('附表')?null:findDimension(s.title);if(k)map.get(k).push(s);else if(full||appendixTab(s.title)===tab)other.push(s)}
  const covered=[...map.values()].filter(x=>x.length).length
  const quality=report.quality,qualityTitle=quality?.state==='partial'?'部分分析 · 待补齐':quality?.state==='review'?'结构核验通过 · 待复核':'历史报告 · 未按现行规范验收'
  const qualityBlock='<div class="ba-summary-card ba-gaps"><h3>'+e(qualityTitle)+'</h3><p>'+e(quality?quality.counts.complete+' 项标记完整 · '+quality.counts.partial+' 项部分 · '+quality.counts.missing+' 项缺失。'+(quality.reasons||[]).join('；')+'。业务结论仍待复核。':'旧报告保留原始内容，章节名称和数据完整性未通过现行 V1.0 验收。可重新发起分析生成新版本。')+'</p></div>'
@@ -319,8 +322,8 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  }
  if(tab===16)return show(context+qualityBlock+proof+otherBlock+links)
  if(tab===9){
-  const status='<div class="row"><a href="'+urlFor(16)+'">'+e(qualityTitle)+' · 已填写 '+covered+' / 15 项 · 查看证据 →</a><a class="ba-link" href="'+urlFor(9)+'&amp;view=full">完整报告</a></div>'
-  return show(context+status+summary+objective+dimensionsBlock+otherBlock+(!goals.length?taskBlock:''))
+  const status='<div class="row"><a href="'+urlFor(16)+'">'+e(qualityTitle)+' · 查看证据 →</a><a class="ba-link" href="'+urlFor(9)+'&amp;view=full">完整报告</a></div>'
+  return show(context+status+'<p class="ba-quiet">17 个分析维度 · 点击问题展开报告内容</p>'+table(map)+summary+objective+otherBlock+(!goals.length?taskBlock:''))
  }
  return show(context+(tab===12?trend:'')+dimensionsBlock+otherBlock+links)
 }

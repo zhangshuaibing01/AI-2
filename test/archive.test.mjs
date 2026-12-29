@@ -191,7 +191,12 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  report.run('r-current','request-current','a',1,'s1','B000000002','sku-a',JSON.stringify({stage:'测试成长期',state:'本期真实经营结论 <script>alert(1)</script>',next:'测试策略',gaps:'测试证据缺口',monthly:[{month:'2025-01',sales:33},{month:'2025-02',sales:0},{month:'2025-03',sales:null}],sections:[{title:'08 销量及异常归因',body:'销量分析测试结论\n\n| 日期 | 件数 |\n| --- | --- |\n| 2025-02-01 | 33 |'},{title:'13 利润及投入回收',body:'利润测试结果'},{title:'逐日异常表',body:'自定义补充分析'}]}))
  const overview=(await p04('&item=a&sku=sku-a')).body
  assert.match(overview,/本期真实经营结论/)
- assert.doesNotMatch(overview,/利润测试结果|销量分析测试结论/)
+ assert.equal((overview.match(/<th scope="row">/g)||[]).length,17)
+ assert.match(overview,/销量表现<[/]th>.*销量分析测试结论/s)
+ assert.match(overview,/盈利能力<[/]th>.*利润测试结果/s)
+ assert.match(overview,/暂无 Listing 素材分析/)
+ assert.match(overview,/本版报告没有执行复盘/)
+ assert.equal((pending.match(/<th scope="row">/g)||[]).length,17)
  for(const [tab,name] of [[11,'销量与转化'],[22,'流量分析'],[12,'市场与趋势'],[13,'商品竞争力'],[14,'关键词分析'],[21,'广告分析'],[15,'利润与库存'],[16,'数据与证据']]){
   const href=overview.match(new RegExp('href="(/workspace[?]tab='+tab+'&amp;product=[^"]+)"'))[1]
   const url=new URL(origin+href.replaceAll('&amp;','&'))
@@ -388,4 +393,16 @@ test('P18 manually fetches only active parent-scoped IDs, persists history and p
  assert.match(await view(),/暂无监控对象/)
  assert.equal((await action('refresh')).status,409)
  assert.equal(calls.length,3)
+})
+
+import {questionTable,answerTitle,questions} from '../src/operating_questions.mjs'
+test('17 questions keep capacity distinct from trend and only use documented reviews',()=>{
+ assert.equal(questions.map(x=>x[0]).join(','),'父子体结构,市场趋势,市场容量,市场竞争,市场份额,产品差异化,销量表现,流量结构,转化能力,关键词表现,广告表现,价格竞争力,盈利能力,评论与口碑,Listing质量,库存健康,历史运营表现')
+ const html=questionTable({sections:[{title:answerTitle,body:'02｜市场趋势｜趋势内容\n03｜市场容量｜容量内容\n15｜错误维度｜不应显示'},{title:'附表·执行复盘',body:'record-id｜1｜待验证｜复核内容｜跟进'}],e:String,prose:String,urlFor:String,pages:new Proxy({},{get:()=>({title:'测试'})})})
+ const rows=html.split('<tbody>')[1].split('<tr>')
+ assert.match(rows[2],/趋势内容/)
+ assert.doesNotMatch(rows[2],/容量内容/)
+ assert.match(rows[3],/容量内容/)
+ assert.match(rows[17],/复核内容/)
+ assert.doesNotMatch(html,/record-id|不应显示/)
 })

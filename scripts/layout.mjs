@@ -148,6 +148,12 @@ try {
   }
   if(frame.hasAttribute('data-topic')){
    const tab=frame.dataset.topic
+   if(tab==='9'){
+    const rows=d.querySelectorAll('.qa > table > tbody > tr')
+    if(rows.length!==17||d.querySelectorAll('.qa > table > thead th').length!==3)errors.push(w+' P04 table')
+    rows[6].querySelector('summary').click()
+    if(!rows[6].querySelector('details').open||d.querySelector('.qa').scrollWidth>d.querySelector('.qa').clientWidth+1)errors.push(w+' P04 table overflow')
+   }
    if(tab==='22'){
     if(!d.querySelector('.traffic svg')||!d.querySelector('.tf-cards')||!d.querySelector('[name="sessions"]'))errors.push(w+' missing traffic')
     for(const x of d.querySelectorAll('.traffic details'))x.open=true
@@ -160,7 +166,7 @@ try {
    }
    if(d.querySelectorAll('aside a').length!==20||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
    if(d.documentElement.scrollWidth>w||d.querySelector('form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
-   if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:3,11:2,22:1,12:3,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
+   if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:0,11:2,22:1,12:3,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
    continue
   }
   if(frame.hasAttribute('data-analysis')){
