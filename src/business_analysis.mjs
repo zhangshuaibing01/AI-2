@@ -30,7 +30,7 @@ export const reportPages={
  12:{title:'市场与趋势',ids:[3,4,5]},
  13:{title:'商品竞争力',ids:[6,7]},
  14:{title:'关键词分析',ids:[10]},
- 21:{title:'广告分析',ids:[12]},
+ 21:{title:'广告表现',ids:[12]},
  15:{title:'利润与库存',ids:[13,14]},
  16:{title:'数据与证据',ids:[]}
 }
@@ -410,7 +410,7 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  if(!raw&&tab===9)return show(context+'<p class="ba-quiet">等待分析结果 · 点击问题查看各项说明</p>'+table())
  if(!raw&&tab===30)return show(context+'<section class="ba-no-report"><h2>暂无销量表现报告</h2><p>发起经营分析后，可查看当前 SKU 的销量对比、月度趋势和异常原因。</p></section>')
  if(!raw&&tab===22)return show(context+'<section class="ba-no-report"><h2>暂无流量分析报告</h2><p>发起经营分析后，可在这里查看会话变化、自然与广告流量构成及逐日趋势。</p></section>')
- if(!raw&&(tab===14||tab===21))return show(context+'<section class="ba-no-report"><h2>暂无'+page.title+'报告</h2><p>'+(tab===14?'可先在关键词库维护该商品的关键词，再发起分析。':'发起经营分析后，这里会显示当前 SKU 的投放表现和建议。')+'</p></section>')
+ if(!raw&&(tab===14||tab===21))return show(context+'<section class="ba-no-report"><h2>暂无'+page.title+'报告</h2><p>'+(tab===14?'可先在关键词库维护该商品的关键词，再发起分析。':'发起经营分析后，可查看当前 SKU 的投放建议，并按活动、广告组或搜索词查找报告明细。')+'</p></section>')
  if(!raw)return show(context+'<section class="pending-report" data-block="W02"><div><h2>等待分析结果</h2><p>当前 SKU 暂无报告。完成一次 ChatGPT 分析后，各页面会显示同一份报告。</p></div><div class="outline">'+groups.map(([title,items])=>'<div><h3>'+e(title)+'</h3><p>'+items.map(x=>e(x[1])).join('<br>')+'</p></div>').join('')+'</div></section>')
  const map=new Map(dimensions.map(d=>[d[0],[]])),other=[]
  for(const s of Array.isArray(report.sections)?report.sections:[]){if(!s||typeof s.title!=='string'||typeof s.body!=='string'||!s.body.trim())continue;if(s.title===planTitle||s.title===roleTitle||(!full&&s.title===answerTitle))continue;const k=s.title.startsWith('附表')?null:findDimension(s.title);if(k)map.get(k).push(s);else if(full||appendixTab(s.title)===tab)other.push(s)}
@@ -468,6 +468,12 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  if(tab===22){
   const panel=await trafficPanel({db,owner,a,evidenceIds,q,selected,tab,e,stamp,urlFor})
   return show(context+panel+dimensionsBlock+otherBlock+links)
+ }
+ if(tab===21){
+  const adTasks=tasks.filter(t=>/广告|投放|竞价|否词|搜索词|ACOS|ROAS|CPC|campaign/i.test(t.title))
+  const actions=adTasks.length?'<section><div class="ba-head"><h2>广告相关任务</h2><a class="ba-link" href="'+urlFor(10)+'#list">跟进任务 →</a></div>'+adTasks.map(t=>'<details class="ba-dimension"><summary><span class="ba-row-title">'+e(t.title)+'</span><span class="ba-row-status">'+e(t.due)+'</span></summary><div class="ba-detail">'+prose(t.reason||'')+(t.criteria?'<h3>验收条件</h3>'+prose(t.criteria):'')+'</div></details>').join('')+'</section>':''
+  const details=otherBlock||'<section><h2>广告明细</h2><p class="ba-quiet">本版报告未附活动、广告组或搜索词明细，无法据此判断是否有投放。</p><a class="ba-link" href="'+urlFor(16)+'">查看数据与证据 →</a></section>'
+  return show(context+dimensionsBlock+details+actions+links)
  }
  if(tab===16)return show(context+qualityBlock+proof+otherBlock+links)
  if(tab===9){
