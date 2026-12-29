@@ -74,6 +74,10 @@ const style=`<style>
 .traffic .tf-share{display:grid;grid-template-columns:minmax(92px,1fr) 2fr 75px 90px;align-items:center;gap:12px;margin:12px 0}
 .tf-share span{text-align:right}.tf-share i{display:block;border-radius:6px;height:10px;background:#ebf0f3}
 .tf-share i i{background:#08776f}.traffic .ba-table-scroll{max-height:360px}.traffic th{position:sticky;top:0}
+.tf-breakdown{container-type:inline-size;margin:14px 0}
+.tf-breakdown svg{display:block;width:100%;height:auto;font-family:var(--font)}
+.tf-stack{display:none}
+@container(max-width:860px){.tf-wide{display:none}.tf-stack{display:block;max-width:480px;margin:auto}.tf-stack svg+svg{border-top:1px solid #e7edf1}}
 .traffic .tf-plot{margin-top:12px;background:linear-gradient(#f4f8fa,#fff);padding:12px;border-radius:10px}
 .traffic .tf-plot svg{display:block;width:100%;height:145px;overflow:visible}
 .traffic .tf-plot small{display:flex;justify-content:space-between}
@@ -140,7 +144,102 @@ function trend(rows){
  <tbody>${rows.map(r=>'<tr><td>'+r.date+'</td>'+series.map(([k])=>'<td>'+number(r[k])+'</td>').join('')+'</tr>').join('')}</tbody></table></div></details>`
 }
 
-function sourceBlock({t,id,label,daily,acquired},e,stamp){
+// Center the expanded slice on the right, facing its child pie.
+function trafficBreakdown(t,e){
+ const palette=[['#17ae69','#f5a914','#4784bb'],['#ffb400','#ef7534','#ff941b','#be6250'],['#8aa893','#76ba00','#ed6caf','#6b92c5','#9367b6']]
+ const titles=['流量构成','广告渠道','推荐来源']
+ const groups=[t.overview,t.ad,t.recommend]
+ const selected=(x,i)=>i===0?/广告|^ad(?:score)?$/i.test(x.name)||x.key==='ad':
+  i===1&&(/recSp/i.test(x.key)||/SP.*推荐|推荐.*SP|recommended SP/i.test(x.wholeName||x.name))
+ const tau=2*Math.PI
+ const coord=(r,a)=>[r*Math.cos(a),r*Math.sin(a)]
+ const wrap=name=>{
+  const words=String(name).trim().split(/\s+/)
+  if(/^[ -~]+$/.test(name)&&words.length>1&&words.every(w=>w.length<=15)){
+   const result=['']
+   for(const w of words){
+    const next=(result.at(-1)+' '+w).trim()
+    if(next.length>15)result.push(w)
+    else result[result.length-1]=next
+   }
+   if(result.length<=3)return result
+  }
+  const lines=['']
+  let width=0
+  for(const ch of String(name)){
+   const size=ch.charCodeAt(0)>127?1:0.56
+   if(width+size>8){lines.push('');width=0}
+   lines[lines.length-1]+=ch
+   width+=size
+  }
+  return lines.length>2?[lines[0],lines[1].slice(0,-1)+'…']:lines
+ }
+ const pies=groups.map((group,i)=>{
+  const rows=list(group).filter(x=>x?.name&&valid(x.ratio)&&x.ratio>0&&x.ratio<=1)
+  const sum=rows.reduce((a,x)=>a+x.ratio,0)
+  const parent=rows.find(x=>selected(x,i))
+  const radius=85-i*5
+  const empty=!sum||sum>1.005
+  const cx=222+444*i
+  const title='<text y="-130" text-anchor="middle" fill="#41596a" font-size="16" font-weight="600">'+titles[i]+'</text>'
+  if(empty){
+   const reason=sum?'占比合计异常':i===2&&t.mode==='dated'?'仅概览提供推荐明细':'暂无可用占比'
+   return {cx,radius,body:title+'<text text-anchor="middle" fill="#607584" font-size="15" y="5">'+reason+'</text>'}
+  }
+  const scale=sum>=.995?sum:1
+  if(i===2&&sum>=.995){
+   rows.sort((a,b)=>b.ratio-a.ratio)
+   rows.push(...rows.splice(1).reverse())
+  }
+  let angle=i===2?Math.PI/2:parent?-Math.PI*parent.ratio/scale:-Math.PI/2
+  const slices=[],labels=[]
+  if(parent)rows.unshift(...rows.splice(rows.indexOf(parent),1))
+  if(sum<.995)rows.push({name:'未细分',ratio:1-sum,unknown:true})
+  for(const [j,x] of rows.entries()){
+   const arc=tau*x.ratio/scale,mid=angle+arc/2
+   const color=x.unknown?'#dbe3ea':x===parent?palette[i][i===1?2:1]:
+    i===0&&/自然/.test(x.name)?palette[0][0]:
+    i===1&&/^SB.*常规/i.test(x.name)?palette[1][0]:
+    i===1&&/^SP.*常规/i.test(x.name)?palette[1][1]:
+    i===2&&sum>=.995?palette[2][(j===0?0:rows.length-j)%palette[2].length]:
+    palette[i][(j-Number(!!parent))%palette[i].length]
+   const start=coord(radius,angle),end=coord(radius,angle+arc)
+   const desc=e(x.name)+' '+percent(x.ratio)
+   const shape=arc>=tau-1e-8?'<circle r="'+radius+'"':'<path d="M0 0L'+start+'A'+radius+' '+radius+' 0 '+Number(arc>Math.PI)+' 1 '+end+'Z"'
+   slices.push(shape+' stroke="white" stroke-width="1.1" fill="'+color+'"><title>'+desc+'</title></'+(arc>=tau-1e-8?'circle':'path')+'>')
+   const [px,py]=coord(radius,mid)
+   labels.push({px,py,color,x,desc})
+   angle+=arc
+  }
+  const lines=[]
+  for(const side of [-1,1]){
+   const items=labels.filter(v=>side*v.px>=0&&!(side===-1&&v.px===0)).sort((a,b)=>a.py-b.py)
+   let prev=-136
+   for(const [k,v] of items.entries()){
+    const y=Math.min(100-54*(Math.min(4,items.length)-k-1),Math.max(prev+54,v.py*1.16))
+    prev=y
+    if(items.length>4&&k>=4)continue
+    const tx=side*104,parts=wrap(v.x.name)
+    if(items.length>3&&parts.length>2)parts.splice(1,2,parts[1]+'…')
+    lines.push('<path d="M'+v.px+' '+v.py+' L'+side*94+' '+y+' H'+side*101+'" stroke="'+v.color+'" fill="none"/>'+
+     '<text x="'+tx+'" text-anchor="'+(side===1?'start':'end')+'" font-size="14" fill="#193347"><title>'+v.desc+'</title>'+
+     parts.map((line,n)=>'<tspan x="'+tx+'" y="'+(y-3+16*(n-parts.length+1))+'">'+e(line)+'</tspan>').join('')+
+     '<tspan x="'+tx+'" y="'+(y+15)+'" font-weight="700">'+percent(v.x.ratio)+'</tspan></text>')
+   }
+  }
+  return {cx,radius,body:title+slices.join('')+lines.join(''),angle:parent?Math.min(Math.PI/2,Math.PI*parent.ratio/scale):0,ready:true}
+ })
+ const bridges=pies.slice(0,2).map((p,i)=>{
+  const child=pies[i+1]
+  if(!p.angle||!child.ready)return ''
+  const [x,y]=coord(p.radius,p.angle)
+  return '<polygon fill="#f0f3f5" points="'+[p.cx+x,-y,child.cx,-child.radius,child.cx,child.radius,p.cx+x,y].join(' ')+'"/>'
+ }).join('')
+ const diagram=(content,w,label)=>'<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="'+label+'" viewBox="0 -158 '+w+' 300">'+content+'</svg>'
+ return '<div class="tf-breakdown"><div class="tf-wide">'+diagram(bridges+pies.map(p=>'<g transform="translate('+p.cx+' 0)">'+p.body+'</g>').join(''),1332,'流量构成、广告渠道与推荐来源，具体占比见下方明细')+'</div><div class="tf-stack">'+pies.map((p,i)=>diagram('<g transform="translate(222 0)">'+p.body+'</g>',444,titles[i])).join('')+'</div></div>'
+}
+
+function sourceBlock({t,id,label,daily,acquired},e,stamp,structure=false){
  const bars=group=>list(group).filter(x=>x?.name).map(x=>{
   const ratio=valid(x.ratio)&&x.ratio<=1?x.ratio:null
   return '<div class="tf-share"><div>'+e(x.name)+'</div><i aria-hidden="true">'+(ratio===null?'':'<i style="width:'+100*ratio+'%"></i>')+'</i><span>'+percent(ratio)+'</span><span>'+number(x.score)+' 分</span></div>'
@@ -149,8 +248,10 @@ function sourceBlock({t,id,label,daily,acquired},e,stamp){
  return `<p>SIF · ASIN · ${e(label)} · #${id}</p>
  <p class="ba-quiet">采集于 ${e(stamp(acquired))} 北京时间${t.mode==='relative'?' · 截止日以 SIF 为准':''}</p>
  <div class="row" style="margin-top:16px"><h3>${t.mode==='relative'?'概览得分':'逐日合计'}　${number(t.total)} 分</h3><small>占比以所属上级渠道为基准</small></div>
+ ${structure?trafficBreakdown(t,e)+'<details><summary>渠道占比与流量分明细</summary>':''}
  ${bars(t.overview)||'<p>缺少完整的渠道构成。</p>'}
  ${detail('广告渠道细分',t.ad)}${detail('推荐来源细分',t.recommend)}
+ ${structure?'</details>':''}
  ${trend(daily)}
  <p class="ba-quiet">流量分衡量相对表现，不能换算为会话数。仅展示来源提供的渠道，未单列的站外流量无法推算。缺失值以 — 标记。</p>`
 }
@@ -163,6 +264,7 @@ export async function trafficPanel({db,owner,a,evidenceIds,q,selected,tab,e,stam
  const {visits,sources}=trafficData(records,a)
  const key=x=>x.id+'-'+(x.start||'sif')+(tab===31?'-'+x.end:'')
  const pick=(rows,name)=>rows.find(x=>key(x)===q.get(name))||rows[0]
+ if(tab===32)sources.sort((a,b)=>Number(!!list(b.t.recommend).length)-Number(!!list(a.t.recommend).length))
  const visit=pick(visits,'sessions'),source=pick(sources,'sif')
  const choose=(rows,name,current,other,second,title)=>{
   if(rows.length<2)return ''
@@ -173,7 +275,7 @@ export async function trafficPanel({db,owner,a,evidenceIds,q,selected,tab,e,stam
  }
  if(tab===31)return style+'<section class="traffic" id="tf-sessions"><div class="ba-head"><h2>会话与成交</h2>'+choose(visits,'sessions',visit,null,null,'转化')+'</div>'+conversionBlock(visit,visits,e)+'<div class="row">'+[[30,'销量表现'],[22,'流量分析'],[16,'查看证据']].map(([n,title])=>'<a class="ba-link" href="'+urlFor(n)+'">'+title+' →</a>').join('')+'</div></section>'
  if(tab===32){
-  const channels=source?sourceBlock(source,e,stamp):'<p>当前报告未关联可核实的 SIF 流量分。请在分析总览发起分析，补充当前 ASIN 的流量来源数据。</p>'
+  const channels=source?sourceBlock(source,e,stamp,true):'<p>当前报告未关联可核实的 SIF 流量分。请在分析总览发起分析，补充当前 ASIN 的流量来源数据。</p>'
   return style+`<section class="traffic" id="tf-sif"><div class="ba-head"><h2>渠道占比与趋势</h2>${choose(sources,'sif',source,'sessions',null,'流量分')}</div>
   ${channels}</section>
   <div class="row"><a class="ba-link" href="${urlFor(22)+(source?'&amp;sif='+key(source):'')}">查看实际会话与成交 →</a>

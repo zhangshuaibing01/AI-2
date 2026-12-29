@@ -66,3 +66,20 @@ test('traffic structure keeps report and source selection separate from actual s
  assert.doesNotMatch(html,/id="tf-sessions"/)
  assert.match(await panel(rows.slice(0,1),'',32),/未关联可核实的 SIF/)
 })
+
+test('structure connects ad and recommended SP slices only with matching child data',async()=>{
+ const item=(name,ratio)=>({name,ratio})
+ const overview={asin:a.asin,period:'近30天',mode:'relative',overview:[item('自然流量',.91),item('广告流量',.09)],ad:[item('SP(推荐)',.12),item('SB(常规)',.88)],recommend:[item('Customers frequently viewed',.33),item('<img>',.67)]}
+ const render=t=>panel([record(9,'period_traffic',t)],'',32)
+ const html=await render(overview)
+ assert.equal((html.match(/<polygon /g)||[]).length,2)
+ assert.match(html,/91%/)
+ assert.match(html,/12%/)
+ assert.match(html,/33%/)
+ assert.doesNotMatch(html,/<img>|NaN|Infinity/)
+ const partial=await render({...overview,recommend:[]})
+ assert.equal((partial.match(/<polygon /g)||[]).length,1)
+ assert.match(partial,/暂无可用占比/)
+ assert.match(await render({...overview,ad:[item('SP',.5)]}),/未细分/)
+ assert.match(await render({...overview,ad:[item('SP',.8),item('SB',.8)]}),/占比合计异常/)
+})
