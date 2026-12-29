@@ -115,6 +115,25 @@ try {
  const errors=[]
  for(const frame of document.querySelectorAll('iframe')){
   const d=frame.contentDocument, w=+frame.width, h=+frame.height
+  if(d.querySelector('aside a[aria-current]')){
+   const guide=d.querySelector('#ai-help'),launch=d.querySelector('#guide-launch')
+   if(!launch||!guide){errors.push(w+' missing help '+d.title);continue}
+   if(w===390||w===1440){
+    launch.click()
+    if(!guide.open||!['为什么有此页面','数据来源','判断依据'].every(t=>guide.textContent.includes(t))||guide.scrollWidth>guide.clientWidth)errors.push(w+' page help '+d.title)
+    guide.close()
+    const field=d.querySelector('label .field-guide,th .field-guide,dt .field-guide,.field-guide')
+    if(!field)errors.push(w+' no field help '+d.title)
+    else{
+     field.click()
+     if(!guide.open||!guide.textContent.includes('字段规则'))errors.push(w+' field help '+d.title)
+     guide.querySelector('.guide-home').click()
+     if(!guide.textContent.includes('为什么有此页面'))errors.push(w+' help return '+d.title)
+     guide.querySelector('.guide-close').click()
+     if(guide.open)errors.push(w+' help close '+d.title)
+    }
+   }
+  }
   if(frame.hasAttribute('data-annual')){
    if(d.querySelector('aside [aria-current=page]')?.textContent!=='年度目标计划'||d.documentElement.scrollWidth>w)errors.push(w+' P20 missing or overflow')
    if(frame.dataset.annual==='0'&&(d.querySelectorAll('.ap tbody tr').length!==12||d.querySelectorAll('.ap-cards b').length!==4))errors.push(w+' P20 missing month totals')

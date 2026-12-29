@@ -1,3 +1,4 @@
+import {pageHelp} from '../src/help.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {desk} from '../src/workbench.mjs'
@@ -20,7 +21,10 @@ test('reference is authenticated, read-only and covers every other main navigati
  const links=html.match(/<aside>.*?<\/aside>/)[0]
  const ids=[...links.matchAll(/href="\/workspace\?tab=(\d+)"/g)].map(x=>Number(x[1])).filter(t=>t!==26)
  assert.deepEqual([...new Set(targets(html))],ids)
- assert.doesNotMatch(html,/undefined|<script|method="post"/)
+ const nonce=html.match(/<script nonce="([^"]+)">/)[1]
+ const help=pageHelp(26,'数据对照表',nonce)
+ assert.ok(html.includes(help))
+ assert.doesNotMatch(html.replace(help,''),/undefined|<script|method="post"/)
  for(const row of html.matchAll(/<tr data-target="(\d+)">([\s\S]*?)<\/tr>/g)){
   assert.ok(row[2].includes('href="/workspace?tab='+row[1]+'"'))
   assert.equal((row[2].match(/<td data-label=/g)||[]).length,4)

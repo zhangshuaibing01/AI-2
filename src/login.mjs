@@ -49,6 +49,14 @@ section{display:grid;align-items:center;justify-items:center;padding:64px 9%;pos
 form{width:min(100%,400px);min-width:0}
 h1{font-size:clamp(32px,2.5vw,42px);letter-spacing:.02em;line-height:1.35;margin:0;font-weight:680}
 p{margin:10px 0 0;color:var(--muted)}
+.login-caption{display:flex;align-items:center;gap:4px;margin:26px 0 4px}
+.login-caption label{margin:0}
+.login-caption button{color:#086b63;min-width:36px;height:40px}
+.login-caption button:last-child{margin-left:auto;min-width:48px}
+#login-guide{width:min(420px,92vw);border:1px solid var(--line);border-radius:14px;padding:22px;color:var(--ink)}
+#login-guide::backdrop{background:#10273966}
+#login-guide button{margin-left:auto;color:#086b63}
+#login-guide h2{margin:0;font-size:20px}
 label{font-weight:600;display:block;margin:38px 0 9px;font-size:15px}
 .field,button,.note{display:flex;align-items:center}
 .field{height:56px;border-radius:var(--radius);border:1px solid var(--line);background:white;padding-left:16px;gap:12px;color:var(--muted)}
@@ -106,7 +114,8 @@ export function login(reply,status=200){
  const r=reply(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>登录 · AI-2 智能运营管理平台</title><style>${style}</style></head>
 <body><main><aside>${sea}<div class="brand">${symbol}AI-2</div><div class="copy"><h2>亚马逊运营工作台</h2><p>从市场洞察到商品诊断，跟进每一项运营任务。</p></div></aside>
 <section><form method="post" action="/login"><h1>欢迎回来</h1><p>登录 AI-2，继续管理你的商品。</p>
-<label for="password">管理员密码</label>
+<div class="login-caption"><label for="password">管理员密码</label><button type="button" aria-label="查看管理员密码规则" popovertarget="login-guide">？</button><button type="button" popovertarget="login-guide">帮助</button></div>
+<div id="login-guide" popover><h2>登录帮助</h2><p>登录用于保护店铺数据，仅已授权管理员可进入工作台。</p><p>数据来源 · AI-2 管理员账号和登录验证记录。</p><p>管理员密码需为 12 至 200 个字符。请核对大小写，使用已设置的密码。尝试次数过多时请等待 15 分钟再试。</p><button type="button" popovertarget="login-guide" popovertargetaction="hide">关闭</button></div>
 <div class="field">${lock}<input id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" minlength="12" maxlength="200" required aria-describedby="error caps" ${message?'aria-invalid="true"':''}><button type="button" id="toggle" hidden aria-label="显示密码" aria-pressed="false">${eye}</button></div>
 <div id="caps" role="status" hidden>大写锁定已开启</div><div role="alert" id="error" ${message?'':'hidden'}>${message}</div>
 <button class="enter" type="submit"><span>登录工作台</span>${arrow}</button>

@@ -1,6 +1,6 @@
 import {questions} from './operating_questions.mjs'
 
-const sources={
+export const sources={
  lx:'领星 MCP',sp:'亚马逊 SP-API',ads:'亚马逊 Ads API',sif:'SIF MCP',
  apify:'Apify',manual:'人工提供',local:'AI-2 记录',report:'ChatGPT 报告'
 }
@@ -62,7 +62,7 @@ const review=questions.map(([title,question,,tab],index)=>{
  const method=title==='父子体结构'?'报告与人工定位':title==='历史运营表现'?'执行反馈与复盘':'诊断取数'
  return {...entry(tab,title,question,keys+' report',method,fields,rule,tool),number:String(index+1).padStart(2,'0')}
 })
-const catalog=[...pages,...review]
+export const catalog=[...pages,...review]
 
 const style=`<style>
 .ref{--edge:#dce6eb;overflow-wrap:anywhere;container-type:inline-size}
