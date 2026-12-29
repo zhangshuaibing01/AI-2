@@ -16,7 +16,7 @@ const delta=(now,prior)=>{
 
 // Never supplement a report from a different report, an ASIN sibling or a later refresh.
 export function trafficData(records,a){
- const visits=[],sources=[]
+ const visits=[],sources=[],orders=new Map()
  for(const r of records){
   const s=icParse(r.scope_json,null),p=icParse(r.payload_json,null)
   if(!s||!p||s.admission_id!==a.id||Number(s.generation)!==a.generation||s.asin!==a.asin||
@@ -28,16 +28,19 @@ export function trafficData(records,a){
    if(!days||!valid(sessions)||w.start<window.start||w.end>window.end)return
    visits.push({id:r.id,label,start:w.start,end:w.end,days,sessions,units,...extra})
   }
-  if(r.dataset==='amazon_sales_traffic'&&s.sku===a.sku&&p.sku===a.sku&&p.asin===a.asin&&p.grain==='sku_period'){
+  if(r.dataset==='amazon_order_metrics'&&s.sku===a.sku&&p.sku===a.sku&&p.asin===a.asin&&p.complete===true){
+   const rows=list(p.rows),key=window.start+'/'+window.end
+   if(!orders.has(key)&&rows.length&&rows.every(x=>valid(x?.orders)))orders.set(key,{orders:rows.reduce((n,x)=>n+x.orders,0),orderId:r.id})
+  }else if(r.dataset==='amazon_sales_traffic'&&s.sku===a.sku&&p.sku===a.sku&&p.asin===a.asin&&p.grain==='sku_period'){
    const t=p.traffic
    add('亚马逊 · SKU',window,t?.sessions,p.sales?.units,{views:t?.pageViews,browser:t?.browserSessions,app:t?.mobileAppSessions})
   }else if(r.dataset==='msku_periods'&&s.sku===a.sku){
    for(const row of list(p.rows)){
     const c=row?.counts
-    if(row?.grain==='store/msku/period')add('领星 · SKU',row.window,c?.sessions_total,c?.volume,{clicks:c?.clicks})
+    if(row?.grain==='store/msku/period')add('领星 · SKU',row.window,c?.sessions_total,c?.volume,{clicks:c?.clicks,orders:c?.order_items})
    }
   }else if(['conversion','conversion_prior'].includes(r.dataset)){
-   add('领星 · 店铺 ASIN',window,p.sessions,p.units,{clicks:p.clicks})
+   add('领星 · 店铺 ASIN',window,p.sessions,p.units,{clicks:p.clicks,orders:p.orders})
   }else if(r.source==='sif'&&['period_traffic','live_sif_trend'].includes(r.dataset)){
    const t=r.dataset==='live_sif_trend'?p.rows?.[0]:p
    if(t?.asin!==a.asin)continue
@@ -51,6 +54,7 @@ export function trafficData(records,a){
   }
  }
  // Input is newest acquisition first. Prefer recent SKU windows to ASIN aggregates.
+ for(const v of visits)if(v.label==='亚马逊 · SKU')Object.assign(v,orders.get(v.start+'/'+v.end))
  visits.sort((x,y)=>Number(y.label.endsWith('SKU'))-Number(x.label.endsWith('SKU'))||
   y.end.localeCompare(x.end)||Number(y.days===7)-Number(x.days===7)||y.days-x.days)
  return {visits,sources}
@@ -75,6 +79,26 @@ const style=`<style>
 .traffic .tf-plot small{display:flex;justify-content:space-between}
 @media(max-width:650px){.traffic .tf-share{grid-template-columns:1fr auto auto;gap:6px 14px}.tf-share>i{grid-area:2/1/3/-1}}
 </style>`
+
+function conversionBlock(v,visits,e){
+ if(!v)return '<p>本版报告缺少有效会话数据，暂不能计算转化率。请在下次分析时补充同期会话、订单和销量。</p>'
+ const prev=visits.find(x=>x.label===v.label&&x.days===v.days&&x.end===iso(Date.parse(v.start)-day))
+ const ratio=(x,k,d='sessions')=>x?.[d]>0&&valid(x[k])?x[k]/x[d]:null
+ const rateCard=(title,k)=>{
+  const now=ratio(v,k),before=ratio(prev,k)
+  const diff=now===null||before===null?null:Number(((now-before)*100).toFixed(2))
+  const change=diff===null?'':diff===0?' · 持平':' · '+(diff>0?'+':'')+diff+' 个百分点'
+  return '<div><span>'+title+'</span><b>'+percent(now)+'</b><small>前期 '+percent(before)+change+'</small></div>'
+ }
+ const count=(title,k)=>'<div><span>'+title+'</span><b>'+number(v[k])+'</b><small>前期 '+number(prev?.[k])+'</small></div>'
+ const period=x=>e(x.start+' 至 '+x.end+' · #'+x.id+(x.orderId?' / 订单 #'+x.orderId:''))
+ return '<p>'+e(v.label)+' · '+v.days+' 天 · '+period(v)+'</p><p class="ba-quiet">'+(prev?'前期 '+period(prev):'缺少同来源、同范围的相邻等长前期')+'</p>'+
+ '<div class="tf-cards">'+rateCard('订单转化率','orders')+rateCard('件数转化率','units')+count('会话（次）','sessions')+count('订单（单）','orders')+count('销量（件）','units')+'</div>'+
+ (!v.sessions?'<p class="warn">本期会话为 0，无法计算转化率。</p>':'')+
+ (!valid(v.orders)?'<p>缺少同周期订单数，不能用销量或订单商品项代替订单数。</p>':'')+
+ '<p>每单件数　'+number(ratio(v,'units','orders'))+'　·　前期 '+number(ratio(prev,'units','orders'))+'</p>'+
+ '<details><summary>计算方式与市场对比条件</summary><p>订单转化率＝订单 ÷ 会话，件数转化率＝销量 ÷ 会话。两者走势不同时可核查每单件数。领星订单沿用其商品表现字段 order_items。</p><p>市场对比以本版诊断中同周期、同范围、同分母的基准为准。广告点击转化率和头部商品转化份额不能直接对比。</p></details>'
+}
 
 function visitBlock(v,visits){
  const end=Date.parse(v.start)-day
@@ -134,10 +158,10 @@ function sourceBlock({t,id,label,daily,acquired},e,stamp){
 export async function trafficPanel({db,owner,a,evidenceIds,q,selected,tab,e,stamp,urlFor}){
  const records=evidenceIds.length?await icAll(db,`SELECT id,dataset,source,scope_json,payload_json,period_start,period_end,acquired_at
  FROM mcp_permanent_history WHERE owner_id=? AND id IN (SELECT value FROM json_each(?))
- AND dataset IN ('amazon_sales_traffic','msku_periods','conversion','conversion_prior','live_sif_trend','period_traffic')
+ AND dataset IN ('amazon_order_metrics','amazon_sales_traffic','msku_periods','conversion','conversion_prior','live_sif_trend','period_traffic')
  ORDER BY acquired_at DESC,id DESC`,owner,JSON.stringify(evidenceIds)):[]
  const {visits,sources}=trafficData(records,a)
- const key=x=>x.id+'-'+(x.start||'sif')
+ const key=x=>x.id+'-'+(x.start||'sif')+(tab===31?'-'+x.end:'')
  const pick=(rows,name)=>rows.find(x=>key(x)===q.get(name))||rows[0]
  const visit=pick(visits,'sessions'),source=pick(sources,'sif')
  const choose=(rows,name,current,other,second,title)=>{
@@ -147,17 +171,10 @@ export async function trafficPanel({db,owner,a,evidenceIds,q,selected,tab,e,stam
   ${hidden('tab',tab)+hidden('item',a.id)+hidden('sku',a.sku)+hidden('version',selected.id)+(second?hidden(other,key(second)):'')}
   <select name="${name}" aria-label="${title}统计区间">${rows.map(x=>'<option value="'+key(x)+'" '+(current===x?'selected':'')+'>'+e(x.label+(x.start?' · '+x.days+' 天 · '+x.start+' 至 '+x.end:'')+' · #'+x.id)+'</option>').join('')}</select><button>切换</button></form>`
  }
- if(tab===32){
-  const channels=source?sourceBlock(source,e,stamp):'<p>当前报告未关联可核实的 SIF 流量分。请在分析总览发起分析，补充当前 ASIN 的流量来源数据。</p>'
-  return style+`<section class="traffic" id="tf-sif"><div class="ba-head"><h2>渠道占比与趋势</h2>${choose(sources,'sif',source,'sessions',null,'流量分')}</div>
-  ${channels}</section>
-  <div class="row"><a class="ba-link" href="${urlFor(22)+(source?'&amp;sif='+key(source):'')}">查看实际会话与成交 →</a>
-  <a class="ba-link" href="${urlFor(21)}">广告表现 →</a><a class="ba-link" href="${urlFor(16)}">查看证据 →</a>
-  <a class="ba-link" href="${urlFor(9)}">分析总览 →</a></div>`
- }
+ if(tab===31)return style+'<section class="traffic" id="tf-sessions"><div class="ba-head"><h2>会话与成交</h2>'+choose(visits,'sessions',visit,null,null,'转化')+'</div>'+conversionBlock(visit,visits,e)+'<div class="row">'+[[30,'销量表现'],[22,'流量分析'],[16,'查看证据']].map(([n,title])=>'<a class="ba-link" href="'+urlFor(n)+'">'+title+' →</a>').join('')+'</div></section>'
  return style+`<section class="traffic" id="tf-sessions"><div class="ba-head"><h2>访问与成交</h2>${choose(visits,'sessions',visit,'sif',source,'会话')}</div>
  ${visit?visitBlock(visit,visits):'<p>本报告未关联可核实的会话数。可从产品经营分析发起新分析，补充亚马逊或领星的会话数据。</p>'}</section>
  <section class="traffic" id="tf-sif"><div class="ba-head"><h2>流量来源与趋势</h2>${choose(sources,'sif',source,'sessions',visit,'流量分')}</div>
  ${source?sourceBlock(source,e,stamp):'<p>本报告未关联 SIF 流量数据，无法判断自然、广告或站外流量占比。</p>'}</section>
- <div class="row">${[[11,'销量与转化'],[14,'关键词分析'],[21,'广告分析'],[16,'查看证据'],[9,'前往经营分析']].map(([n,name])=>'<a class="ba-link" href="'+urlFor(n)+'">'+name+' →</a>').join('')}</div>`
+ <div class="row">${[[30,'销量表现'],[31,'转化能力'],[14,'关键词分析'],[21,'广告表现'],[16,'查看证据'],[9,'前往经营分析']].map(([n,name])=>'<a class="ba-link" href="'+urlFor(n)+'">'+name+' →</a>').join('')}</div>`
 }

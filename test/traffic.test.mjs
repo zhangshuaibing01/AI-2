@@ -39,15 +39,17 @@ test('SIF dated scores keep gaps and overview ratios stay scoped to their channe
  assert.doesNotMatch(other,/<img>|逐日明细/)
 })
 
-test('traffic structure keeps report and source selection separate from actual sessions',async()=>{
- const row={asin:a.asin,period:'近7天',mode:'relative',total:12,overview:[{name:'自然流量',ratio:0.75,score:9}]}
- const rows=[record(1,'conversion',{sessions:40}),record(2,'period_traffic',row),record(3,'period_traffic',{...row,period:'近30天'})]
- const html=await panel(rows,'sif=3-sif',32)
- assert.match(html,/渠道占比与趋势/)
- assert.match(html,/75%/)
- assert.match(html,/name="tab" value="32"/)
- assert.match(html,/name="version" value="report"/)
- assert.match(html,/value="3-sif" selected/)
- assert.doesNotMatch(html,/id="tf-sessions"/)
- assert.match(await panel(rows.slice(0,1),'',32),/未关联可核实的 SIF/)
+test('conversion pairs adjacent periods and only matches complete same-SKU Amazon orders',async()=>{
+ const prior={...record(2,'conversion_prior',{sessions:100,orders:8,units:10}),period_start:'2025-01-29',period_end:'2025-01-31'}
+ const current=record(1,'conversion',{sessions:100,orders:10,units:15})
+ const page=await panel([prior,current],'',31)
+ assert.match(page,/前期 8% · \+2 个百分点/)
+ assert.match(page,/前期 10% · \+5 个百分点/)
+ assert.match(await panel([record(4,'conversion',{sessions:0,orders:0})],'',31),/本期会话为 0/)
+ const sku={sku:a.sku,asin:a.asin}
+ const visits=record(6,'amazon_sales_traffic',{...sku,grain:'sku_period',traffic:{sessions:50},sales:{units:8,orderItems:7}})
+ const metric={...sku,complete:true,rows:[{orders:2},{orders:3}]}
+ const rows=[visits,record(7,'amazon_order_metrics',metric,{sku:'other'}),record(8,'amazon_order_metrics',{...metric,complete:false})]
+ assert.match(await panel(rows,'',31),/缺少同周期订单数/)
+ assert.match(await panel([...rows,record(9,'amazon_order_metrics',metric)],'',31),/订单转化率<\/span><b>10%/)
 })

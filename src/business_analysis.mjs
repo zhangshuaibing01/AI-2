@@ -19,7 +19,6 @@ const fmt=x=>Number(x).toLocaleString('zh-CN')
 const id=p=>JSON.stringify([p.id,p.generation,p.sku])
 // Independent top-level routes share one immutable, SKU-scoped report.
 export const reportPages={
- 32:{title:'流量结构',ids:[9]},
  29:{title:'产品差异化',ids:[6]},
  30:{title:'销量表现',ids:[8]},
  28:{title:'市场竞争',ids:[]},
@@ -27,6 +26,7 @@ export const reportPages={
  9:{title:'产品经营分析',ids:[1,2,15]},
  10:{title:'运营目标与任务'},
  11:{title:'销量与转化',ids:[8,11]},
+ 31:{title:'转化能力',ids:[11]},
  22:{title:'流量分析',ids:[9]},
  12:{title:'市场与趋势',ids:[3,4,5]},
  13:{title:'商品竞争力',ids:[6,7]},
@@ -42,8 +42,9 @@ function appendixTab(title){
  if(/广告|投放|搜索词|竞价|campaign|ad group/i.test(title))return 21
  if(/关键词|词库|词位|自然排名/.test(title))return 14
  if(/竞品|口碑|差评|价格/.test(title))return 13
+ if(/转化/.test(title))return 31
  if(/全年|年度|市场/.test(title))return 12
- if(/逐日异常|转化/.test(title))return 11
+ if(/逐日异常/.test(title))return 11
  if(/流量|会话|访问量|访客/.test(title))return 22
  if(/逐日|异常/.test(title))return 11
  return 16
@@ -410,12 +411,12 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  const table=map=>questionTable({sections:report.sections,map,e,prose,urlFor,pages:reportPages})
  if(!raw&&tab===9)return show(context+'<p class="ba-quiet">等待分析结果 · 点击问题查看各项说明</p>'+table())
  if(!raw&&tab===30)return show(context+'<section class="ba-no-report"><h2>暂无销量表现报告</h2><p>发起经营分析后，可查看当前 SKU 的销量对比、月度趋势和异常原因。</p></section>')
- if(!raw&&tab===32)return show(context+'<section class="ba-no-report"><h2>暂无流量结构数据</h2><p>发起经营分析并获取 SIF 流量数据后，可查看渠道占比和趋势。</p></section>')
+ if(!raw&&tab===31)return show(context+'<section class="ba-no-report"><h2>暂无转化能力报告</h2><p>发起经营分析后，可在这里查看会话、订单和销量，以及转化率与前期的差距。</p></section>')
  if(!raw&&tab===22)return show(context+'<section class="ba-no-report"><h2>暂无流量分析报告</h2><p>发起经营分析后，可在这里查看会话变化、自然与广告流量构成及逐日趋势。</p></section>')
  if(!raw&&(tab===14||tab===21))return show(context+'<section class="ba-no-report"><h2>暂无'+page.title+'报告</h2><p>'+(tab===14?'可先在关键词库维护该商品的关键词，再发起分析。':'发起经营分析后，可查看当前 SKU 的投放建议，并按活动、广告组或搜索词查找报告明细。')+'</p></section>')
  if(!raw)return show(context+'<section class="pending-report" data-block="W02"><div><h2>等待分析结果</h2><p>当前 SKU 暂无报告。完成一次 ChatGPT 分析后，各页面会显示同一份报告。</p></div><div class="outline">'+groups.map(([title,items])=>'<div><h3>'+e(title)+'</h3><p>'+items.map(x=>e(x[1])).join('<br>')+'</p></div>').join('')+'</div></section>')
  const map=new Map(dimensions.map(d=>[d[0],[]])),other=[]
- for(const s of Array.isArray(report.sections)?report.sections:[]){if(!s||typeof s.title!=='string'||typeof s.body!=='string'||!s.body.trim())continue;if(s.title===planTitle||s.title===roleTitle||(!full&&s.title===answerTitle))continue;const k=s.title.startsWith('附表')?null:findDimension(s.title);if(k)map.get(k).push(s);else if(full||appendixTab(s.title)===(tab===32?22:tab))other.push(s)}
+ for(const s of Array.isArray(report.sections)?report.sections:[]){if(!s||typeof s.title!=='string'||typeof s.body!=='string'||!s.body.trim())continue;if(s.title===planTitle||s.title===roleTitle||(!full&&s.title===answerTitle))continue;const k=s.title.startsWith('附表')?null:findDimension(s.title);if(k)map.get(k).push(s);else if(full||appendixTab(s.title)===tab)other.push(s)}
  const covered=[...map.values()].filter(x=>x.length).length
  const quality=report.quality,qualityTitle=quality?.state==='partial'?'部分分析 · 待补齐':quality?.state==='review'?'结构核验通过 · 待复核':'历史报告 · 未按现行规范验收'
  const qualityBlock='<div class="ba-summary-card ba-gaps"><h3>'+e(qualityTitle)+'</h3><p>'+e(quality?quality.counts.complete+' 项标记完整 · '+quality.counts.partial+' 项部分 · '+quality.counts.missing+' 项缺失。'+(quality.reasons||[]).join('；')+'。业务结论仍待复核。':'旧报告保留原始内容，章节名称和数据完整性未通过现行 V1.0 验收。可重新发起分析生成新版本。')+'</p></div>'
@@ -428,7 +429,7 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  }
  const detailBody=arr=>arr.map(s=>'<div>'+ (arr.length>1?'<h3>'+e(s.title)+'</h3>':'')+prose(s.body)+'</div>').join('')
  const visible=page.ids.map(n=>dimensions.find(x=>x[0]===String(n)))
- const rows=full?groups:[[({9:'阶段与风险',14:'需求与排名',22:'流量变化与行动建议',21:'投放表现与建议'})[tab]||page.title+'分析',visible]]
+ const rows=full?groups:[[({9:'阶段与风险',14:'需求与排名',31:'转化诊断与市场对比',22:'流量变化与行动建议',21:'投放表现与建议'})[tab]||page.title+'分析',visible]]
  const dimensionsBlock='<div data-block="W04">'+(full?'<div class="ba-head"><div><h2>分维度经营分析</h2><p class="ba-subtitle">六类十五项 · '+(raw?'已填写 '+covered+' / 15 项（填写不代表完成）':'等待分析结果')+'</p></div></div>':'')+'<div class="ba-analysis-grid" '+(full?'':'style="grid-template-columns:minmax(0,1fr)"')+'>'+rows.map(([group,ds])=>'<section class="ba-group"><div class="ba-group-title"><h2>'+e(group)+'</h2><span class="ba-count">'+ds.filter(d=>map.get(d[0]).length).length+' / '+ds.length+' 项</span></div>'+ds.map(([i,title])=>{const arr=map.get(i);return '<details class="ba-dimension" '+(!full&&tab!==9&&arr.length&&visible.find(d=>map.get(d[0]).length)?.[0]===i?'open':'')+'><summary><span class="ba-row-title">'+e(title)+(arr.length?'<span class="ba-preview">'+e(arr[0].body.match(/^判断与反证[：:] *(.+)/m)?.[1].slice(0,66)||preview(arr[0].body))+'</span>':'')+'</span><span class="ba-row-status '+(arr.length?'':'empty')+'">'+(arr.length?(arr[0].body.match(/^状态[：:] *(完整|部分|缺失)/)?.[1]||'查看详情'):raw?'未提供':'待分析')+'</span></summary><div class="ba-detail">'+(arr.length?detailBody(arr):'<p class="ba-quiet">没有已归档的本项分析内容。</p>')+'</div></details>'}).join('')+'</section>').join('')+'</div></div>'
  if(tab===30)return show(context+await salesPanel({db,owner,a,evidenceIds,selected,e,urlFor})+trend+dimensionsBlock)
  const focused=tab===14||tab===21
@@ -467,7 +468,7 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  if(full)return show(context+qualityBlock+summary+objective+trend+dimensionsBlock+otherBlock+taskBlock+proof)
  const sibling=tab===14?21:14
  const links='<div class="row">'+(focused?'<a class="ba-link" href="'+urlFor(sibling)+'">'+reportPages[sibling].title+' →</a>':'')+'<a class="ba-link" href="'+urlFor(9)+'&amp;view=full">完整报告</a><a class="ba-link" href="'+urlFor(10)+'">运营目标与任务 →</a></div>'
- if(tab===22||tab===32){
+ if(tab===22||tab===31){
   const panel=await trafficPanel({db,owner,a,evidenceIds,q,selected,tab,e,stamp,urlFor})
   return show(context+panel+dimensionsBlock+otherBlock+links)
  }
