@@ -514,7 +514,7 @@ export async function businessAnalysis({service,request,url,db,owner,reply,maste
  const links='<div class="row">'+(focused?'<a class="ba-link" href="'+urlFor(sibling)+'">'+reportPages[sibling].title+' →</a>':'')+'<a class="ba-link" href="'+urlFor(9)+'&amp;view=full">完整报告</a><a class="ba-link" href="'+urlFor(10)+'">运营目标与任务 →</a></div>'
  if(tab===22||tab===31||tab===32){
   const panel=await trafficPanel({db,owner,a,evidenceIds,q,selected,tab,e,stamp,urlFor})
-  return show(context+panel+dimensionsBlock+otherBlock+links)
+  return show(context+panel+(tab===32?'':dimensionsBlock)+otherBlock+links)
  }
  if(tab===21){
   const adTasks=tasks.filter(t=>/广告|投放|竞价|否词|搜索词|ACOS|ROAS|CPC|campaign/i.test(t.title))

@@ -263,6 +263,11 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  metrics(sample,9994)
  d.prepare("UPDATE chatgpt_analysis_reports SET evidence_json=? WHERE id='r-current'").run(JSON.stringify(ids))
  assert.match((await run("a",null,"&version=r-current",30)).body,/近 30 天销量.*近 90 天销量.*暂无逐日销量/s)
+ const structure=(await run('a',null,'&version=r-current',32)).body
+ assert.doesNotMatch(structure,/流量结构分析|测试流量结构结论/)
+ assert.match(structure,/tf-breakdown/)
+ assert.match(structure,/更新 SIF 流量/)
+ assert.match(structure,/fixture-source/)
  const traffic=(await run('a',null,'&version=r-current',22)).body
  assert.match(traffic,/测试流量结构结论/)
  assert.match(traffic,/fixture-source/)
