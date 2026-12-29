@@ -1,3 +1,4 @@
+import {concentration} from './concentration.mjs'
 import {pricePosition} from './price_position.mjs'
 import {icAll,icParse} from './integration_core.mjs'
 import {loadParentKeywords} from './p05_parent_keywords.mjs'
@@ -125,7 +126,7 @@ export async function comparisonRows({db,owner,a,products}){
  const available=selected.filter(r=>r.active&&r.fetched_at>0&&['success','partial'].includes(r.status)&&![parent,a.asin].includes(r.asin)&&(r.current.sifParentAsin||r.parent_asin)!==parent)
  return {parent,all,selected,available,archived,history}
 }
-export async function competition({db,owner,a,e,q,products}){
+export async function competition({db,owner,a,e,q,products,nonce}){
  const {parent,all,selected,available,archived,history}=await comparisonRows({db,owner,a,products})
  const words=await loadParentKeywords(db,owner,{connectionName:a.connection_name,customerId:a.customer_id,storeId:a.store_id,marketplaceId:a.marketplace_id,asin:parent,sku:a.parent_asin?'':a.sku})
  const kw=keywordStats(words,history)
@@ -159,6 +160,7 @@ export async function competition({db,owner,a,e,q,products}){
  ${await pricePosition(db,owner,a,rows,s.price,e)}
  ${s.prices?'':tip}
  </section>
+ ${concentration(rows,dates,nonce,(filter?rows:all).filter(r=>r.active&&(!r.status||['success','partial'].includes(r.status))).map(r=>r.asin))}
  <section><h2>垄断程度 · 头部集中度</h2><small>${termDate} · 父体关键词</small>
  <div class="mc-cards">${card('前三点击占比中位数',share(kw.click),kw.clicks,'词')+card('前三转化占比中位数',share(kw.conversion),kw.conversions,'词')}</div>
  ${kw.clicks?bar('前三商品获得至少一半点击的词',kw.dominant,kw.clicks):'<p>尚无前三商品点击占比。</p>'}
@@ -168,13 +170,10 @@ export async function competition({db,owner,a,e,q,products}){
  <small>${termDate} · 同周覆盖 ${kw.terms.length} / ${kw.total} 个父体词 · 按搜索量排序，不随竞品类目筛选</small>
  ${keywordTable?`<div class="mc-scroll" tabindex="0"><table><thead><tr><th>关键词</th><th>周搜索量</th><th>前三点击占比</th><th>前三转化占比</th><th>点击集中情况</th></tr></thead><tbody>${keywordTable}</tbody></table></div>`:'<p>请在关键词库更新搜索历史，获取每周搜索量与头部商品占比。</p>'}
  </section>
- <div class="mc-pair"><section><h2>品牌分布 · 前五名</h2><small>${sample}</small>
- ${s.brands.slice(0,5).map(b=>bar(b.name,b.count,s.known)).join('')||'<p>暂无可核实品牌。</p>'}
- <small>共 ${s.brands.length} 个品牌，按有品牌记录的 ASIN 数计算，不代表销量份额。</small></section>
  <section><h2>评价门槛</h2><small>${sample}</small>
  <div class="mc-cards">${card('评分中位数',fmt(s.rating),s.ratingCount)+card('评论数中位数',fmt(s.reviews),s.reviewCount)}</div>
  ${s.reviewCount?bar('评论数达到 1,000 条',rows.filter(r=>Number.isSafeInteger(r.current.reviews)&&r.current.reviews>=1000).length,s.reviewCount):''}
- <small>评论可能由同父体的多个变体共享，各 ASIN 的评论数不相加。</small></section></div>
+ <small>评论可能由同父体的多个变体共享，各 ASIN 的评论数不相加。</small></section>
  ${rows.length?`<section><details><summary>竞品明细 · ${rows.length} 个</summary><small>优先显示降价且排名上升的商品。排名仅与自身同类目上次记录比较，近月购买档位不作精确销量。</small>
  <div class="mc-scroll" tabindex="0"><table><thead><tr><th>竞品 ASIN</th><th>售价变化</th><th>评分 / 评论数</th><th>近月购买档位</th><th>BSR 排名</th><th>采集日期</th></tr></thead><tbody>${detail}</tbody></table></div></details>
  <details><summary>查看统计口径</summary>仅统计当前父体监控中的手动竞品。按采集时间选择竞品监控或最近一天的 SIF 采集记录，不混合补缺。价格样本至少 5 个且至少一半落在中位价上下 10% 时提示集中。关键词取有记录的最新一周，同周优先选覆盖更多的单一来源。缺失值显示为 —。</details></section>`:''}</div>`

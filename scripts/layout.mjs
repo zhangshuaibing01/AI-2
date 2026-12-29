@@ -47,7 +47,7 @@ try {
  for(const i of [1,2,5])assert.ok(archive.includes('data-block="W0'+i+'"'))
  assert.doesNotMatch(archive,/<section id="(?:keywords|competitors)"/)
  const archiveDoc=archive.replaceAll('&','&amp;').replaceAll('"','&quot;')
- const sample={price:14.99,rank:[{rank:23,category:'Example category'}],salesTier:'100+',reviews:256,rating:4.3}
+ const sample={brand:'Example',price:14.99,rank:[{rank:23,category:'Example category'}],salesTier:'100+',reviews:256,rating:4.3}
  const competitor={id:'comp',asin:'B012345670',title:'长标题测试竞品 '+'LONG'.repeat(40),brand:'Example',monitor_status:'active',watch_level:'focus',status:'success',profile_json:JSON.stringify(sample),previous_json:JSON.stringify({...sample,price:18}),fetched_at:1700000000,previous_at:1699000000}
  const monitorDB={prepare:sql=>sql.includes('previous_json')?{bind:()=>({all:()=>({results:[competitor]})})}:DB.prepare(sql)}
  const libraries=[]
@@ -198,6 +198,14 @@ try {
    }
    if(tab==='29'&&!d.querySelector('.diff'))errors.push(w+' missing differentiation page')
    if(tab==='28'){
+    const mix=d.querySelector('#mc-distribution')
+    if(!mix.querySelector('.graph rect')||!mix.querySelector('.graph polyline'))errors.push(w+' missing concentration graph')
+    mix.querySelector('.import').open=true
+    mix.querySelector('textarea').value=['月份','ASIN','卖家','上架日期','销量','销售额USD'].join(String.fromCharCode(9))+String.fromCharCode(10)+['2025-02','B012345670','Demo','2025-01-10','51','205'].join(String.fromCharCode(9))
+    mix.querySelector('.apply').click()
+    if(!mix.querySelector('.info').textContent.includes('Demo')||!mix.querySelector('.info').textContent.includes('51'))errors.push(w+' seller distribution')
+    mix.querySelector('[data-key="revenue"]').click()
+    if(!mix.querySelector('.info').textContent.includes('205.00'))errors.push(w+' revenue distribution')
     const map=d.querySelector('.price-map'),home=map.querySelector('.bin.home'),frame=map.querySelector('.viewport').getBoundingClientRect()
     if(!home?.querySelector('mark')||home.getBoundingClientRect().right>frame.right+1||!map.querySelector('svg')||!d.querySelector('.competition tbody tr'))errors.push(w+' price chart')
     if(map.querySelector('.band-detail,input')||d.querySelector('.competition').textContent.includes('价格分布与变化'))errors.push(w+' obsolete price detail')
