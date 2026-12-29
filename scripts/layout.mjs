@@ -218,6 +218,15 @@ try {
     if(nav.querySelector('[aria-current=page]')?.textContent!==title||d.querySelector('h1')?.textContent!==title||!d.querySelector('#'+kind)||d.querySelector('#'+other))errors.push(w+' wrong library '+library)
     if(d.querySelectorAll('.archive textarea').length!==1||d.querySelector('.archive textarea').getBoundingClientRect().height<44||!d.querySelector('.archive .family-item[aria-current=true]')||!d.querySelector('.archive-actions a[href*="tab=8&"]'))errors.push(w+' missing library tools '+library)
     if(d.querySelector('.sync-button,.dossier-index,.list-fold'))errors.push(w+' unrelated archive controls '+library)
+    if(library==='17'){
+     const group=d.querySelector('#kw-groups'),batch=d.querySelector('#kw-batch'),all=d.querySelector('[data-kw-all-words]')
+     if(!group||!batch||!all||group.open||batch.open||!d.querySelector('select[name=for_child]'))errors.push(w+' missing keyword scope controls')
+     if(group&&batch){group.open=true;batch.open=true}
+     if(all){all.click();if(![...d.querySelectorAll('[data-kw-word]')].every(x=>x.checked))errors.push(w+' keyword select all failed');all.click()}
+     const picker=group?.querySelector('[data-kw-picker]')
+     if(picker){picker.querySelector('[data-kw-all]').click();if(![...picker.querySelectorAll('input[type=checkbox]')].every(x=>x.checked))errors.push(w+' child select all failed')}
+    }
+
    }else{
     if(nav.querySelector('[aria-current=page]')?.textContent!=='商品档案'||d.querySelectorAll('[data-block]').length!==3)errors.push(w+' missing archive detail')
     const dossier=d.querySelector('[data-block=W05]'),basic=d.querySelector('[data-block=W02]')
@@ -228,7 +237,7 @@ try {
    if(d.documentElement.scrollWidth>w)errors.push(w+' archive/library overflow '+library)
    for(const el of d.querySelectorAll('.archive button,.archive textarea,.archive select,.archive input[type=search],.archive summary')){
     const r=el.getBoundingClientRect(),panel=el.closest('section')?.getBoundingClientRect()
-    if(r.height<44||panel&&(r.right>panel.right+1||r.left<panel.left-1))errors.push(w+' archive/library control clipped or too small: '+el.tagName+' '+el.textContent.slice(0,10))
+    if(el.getClientRects().length&&(r.height<44||panel&&(r.right>panel.right+1||r.left<panel.left-1)))errors.push(w+' archive/library control clipped or too small: '+el.tagName+' '+el.textContent.slice(0,10))
    }
    continue
   }

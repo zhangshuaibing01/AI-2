@@ -1,3 +1,5 @@
+import {loadKeywordScope,keywordMembers,memberDetails,changeKeywordScope,applicable} from './keyword_scope.mjs'
+import {keywordScopeStyle,groupPanel,keywordRow,bulkPanel,keywordScript} from './keyword_scope_view.mjs'
 import {monitorView,monitorAction} from './competitor_monitor.mjs'
 import {productDossier} from './product_dossier.mjs'
 import {latestArchiveSync,syncArchive,safeArchiveFacts} from './archive_sync.mjs'
@@ -89,6 +91,7 @@ const layout=`<style>
 .archive .pagination{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px;font-size:13px;color:var(--muted)}
 .archive .pagination nav{display:flex;gap:8px}.archive .empty{padding:20px 8px;text-align:center;color:var(--muted)}
 .archive .notice{padding:12px 16px;border-radius:10px;margin:10px 0 16px;background:#e7f4ee;color:#165940;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
+.archive .notice.failed{background:#fff1eb;color:#8b3021}
 .archive .empty-page{display:grid;place-items:center;min-height:240px;text-align:center;gap:8px}
 .archive .archive-note{font-size:13px;margin-top:12px}
 @media(max-width:1260px){.archive .lists{grid-template-columns:minmax(0,1fr)}}
@@ -113,7 +116,7 @@ export const libraryPages={
 }
 const libraryTab=kind=>Number(Object.keys(libraryPages).find(t=>libraryPages[t].kind===kind))||8
 
-export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,render,master,service,tab=8}){
+export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,render,master,service,tab=8,nonce=''}){
  const q=url.searchParams,post=request.method==='POST',query=text(q.get('find')).slice(0,100),library=libraryPages[tab],title=library?.title||'商品档案'
  // Old bookmarked list URLs and pre-deployment pagination/receipt links open the new page.
  if(!post&&tab===8&&!q.has('dossier')){
@@ -130,16 +133,21 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
  }
  const selected=q.has('item')?admitted.find(p=>p.id===q.get('item')):admitted.find(p=>matchedIds?.has(p.id))||(library&&query?null:admitted[0])
  if(q.has('item')&&!selected&&post)return reply('商品已取消准入或授权已变化，请重新选择。',403)
- const href=(changes={})=>'/workspace?'+new URLSearchParams({tab:String(tab),...(selected?{item:selected.id}:{}),...(query?{find:query}:{}),limit:String(limit),cpage:String(pageNumber(q.get('cpage'))),kpage:String(pageNumber(q.get('kpage'))),...changes})
+ const href=(changes={})=>'/workspace?'+new URLSearchParams({tab:String(tab),...(selected?{item:selected.id}:{}),...(query?{find:query}:{}),limit:String(limit),cpage:String(pageNumber(q.get('cpage'))),kpage:String(pageNumber(q.get('kpage'))),...(tab===17&&q.get('word_find')?{word_find:text(q.get('word_find')).slice(0,100)}:{}),...(tab===17&&q.get('for_child')?{for_child:text(q.get('for_child')).slice(0,10)}:{}),...changes})
  const notice=(message,anchor='',status='')=>redirect(href({tab:libraryTab(anchor.slice(1)),notice:message,notice_kind:anchor.slice(1),...(status?{notice_status:status}:{})})+anchor)
  const monitor=tab===23
  const monitorScope=()=>({db,owner,selected,keys:sharedKeys(owner,selected),condition:listCondition(listSpec.competitors),q,query})
  if(post){
   if(!selected)return reply('请先在商品准入中选择商品。',403)
-  const form=new URLSearchParams(await request.text()),kind=form.get('kind'),s=Object.hasOwn(listSpec,kind)?listSpec[kind]:null,op=form.get('op')
+  const form=new URLSearchParams(await request.text()),kind=form.get('kind'),s=Object.hasOwn(listSpec,kind)?listSpec[kind]:null,op=form.get('op')||(form.has('remove_id')?'remove':'')
   if(library&&kind!==library.kind)return reply('此页面不支持该操作，请在相应页面重试。',409)
   if(form.get('generation')!==String(selected.generation))return reply('商品准入版本已变化或操作无效，请刷新。',409)
   if(monitor)return monitorAction({...monitorScope(),form,master,reply,redirect})
+  if(tab===17&&kind==='keywords'&&['group-save','group-archive','scope-save','scope-exclude','scope-unexclude'].includes(op)){
+   const result=await changeKeywordScope({db,owner,selected,members:keywordMembers(admitted,selected),scopeSql,form})
+   return notice(result.message,'#keywords',result.ok?'success':'failed')
+  }
+
   if(kind==='basic'&&op==='sync'){
    const result=await syncArchive({db,owner,selected,scopeSql,master,service})
    return notice(result.note,'#basic',result.status)
@@ -192,10 +200,10 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
   const result=await db.prepare(sql+' WHERE '+listCondition(s)+' AND id IN (SELECT value FROM json_each(?)) RETURNING id').bind(...keys,JSON.stringify(ids)).all()
   return notice('已移除 '+result.results.length+' 项，历史记录仍保留。','#'+kind)
  }
- const feedback=kind=>q.get('notice')&&q.get('notice_kind')===kind?'<div class="'+(kind==='basic'?'sync-status '+(['success','partial','failed'].includes(q.get('notice_status'))?q.get('notice_status'):''):'notice')+'" role="status">'+E(q.get('notice'))+'</div>':''
+ const feedback=kind=>q.get('notice')&&q.get('notice_kind')===kind?'<div class="'+(kind==='basic'?'sync-status '+(['success','partial','failed'].includes(q.get('notice_status'))?q.get('notice_status'):''):'notice'+(q.get('notice_status')==='failed'?' failed':''))+'" role="status">'+E(q.get('notice'))+'</div>':''
  const sibling=selected&&(monitor||tab===18)?'<a class="subtle" href="'+E(href({tab:monitor?18:23}))+'">'+(monitor?'管理竞品库':'查看竞品监控')+'</a>':''
  const actions=selected?(library?'<a class="subtle" href="'+E(href({tab:8}))+'">查看商品档案</a>':'<a class="subtle" href="'+E(href({tab:17}))+'">关键词库</a><a class="subtle" href="'+E(href({tab:18}))+'">竞品库</a>'):''
- const head=layout+`<div class="archive" data-page="${library?.page||'P03'}"><header><div><h1>${title}</h1><p>${monitor?'对比最近两次有效记录，跟踪价格、排名和口碑变化。':library?'按店铺及父 ASIN 维护'+title+'，同一父体的子体共享。':'查看商品基础信息、分析报告及历史记录。'}</p></div><div class="archive-actions">${sibling}${actions}<a class="subtle" href="/workspace?tab=7">管理商品准入</a></div></header>`+(!monitor&&!q.get('notice_kind')&&q.get('notice')?'<div class="notice" role="status">'+E(q.get('notice'))+'</div>':'')
+ const head=layout+`<div class="archive" data-page="${library?.page||'P03'}"><header><div><h1>${title}</h1><p>${monitor?'对比最近两次有效记录，跟踪价格、排名和口碑变化。':tab===17?'按父体维护关键词，按分组或子体设置适用范围。':library?'按店铺及父 ASIN 维护'+title+'，同一父体的子体共享。':'查看商品基础信息、分析报告及历史记录。'}</p></div><div class="archive-actions">${sibling}${actions}<a class="subtle" href="/workspace?tab=7">管理商品准入</a></div></header>`+(!monitor&&!q.get('notice_kind')&&q.get('notice')?'<div class="notice" role="status">'+E(q.get('notice'))+'</div>':'')
  if(!selected)return render(head+`<section class="empty-page"><div><h2>${admitted.length?(library&&query&&!q.has('item')?'没有匹配的商品':'商品不可用'):'暂无已准入商品'}</h2><p>${admitted.length?(library&&query&&!q.has('item')?'未找到与搜索条件匹配的父体或独立商品。':'该商品未在当前有效准入范围内，请重新选择。'):'在商品准入中开启商品后，会自动出现在此处。'}</p><a class="btn" style="margin-top:14px" href="/workspace?tab=${admitted.length?tab:7}">${admitted.length?'重新选择商品':'前往商品准入'}</a></div></section></div>`)
  const shopGroups=new Map()
  for(const p of admitted){
@@ -205,7 +213,7 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
   if(!shop.families.has(fk))shop.families.set(fk,[])
   shop.families.get(fk).push(p)
  }
- const itemLink=p=>href({item:p.id,cpage:1,kpage:1})
+ const itemLink=p=>href({item:p.id,cpage:1,kpage:1,...(tab===17?{for_child:''}:{})})
  const familyCount=[...shopGroups.values()].reduce((n,shop)=>n+shop.families.size,0)
  const sidebar=`<section class="sidebar-card" data-block="W01"><div class="library-title"><strong>${library?'父体 / 独立商品':'已准入商品'}</strong><span class="archive-badge">${library?familyCount:admitted.length}</span></div><form class="search-form" action="/workspace" method="get"><input type="hidden" name="tab" value="${tab}"><input type="hidden" name="limit" value="${limit}"><input type="search" name="find" placeholder="搜索 ASIN / SKU / 标题" aria-label="搜索准入商品" value="${E(query)}" maxlength="100"><div class="search-actions"><button>搜索</button>${query?'<a class="subtle" href="/workspace?tab='+tab+'">清空</a>':''}</div></form>
  ${[...shopGroups.values()].map(shop=>{
@@ -222,6 +230,25 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
   }).join('')}</details>`
  }).join('')||'<p class="empty">没有匹配的档案。</p>'}</section>`
  const keys=sharedKeys(owner,selected)
+ const scopedKeywordCard=async()=>{
+  const state=await loadKeywordScope(db,owner,selected),members=await memberDetails(db,owner,keywordMembers(admitted,selected))
+  const term=text(q.get('word_find')).slice(0,100),child=members.find(m=>m.asin===q.get('for_child'))?.asin||''
+  const omitted=child?[...state.rules].filter(([id,rule])=>!applicable(rule,state.groups,child)).map(([id])=>id):[]
+  const condition=listCondition(listSpec.keywords)+" AND instr(lower(keyword),lower(?))>0 AND id NOT IN (SELECT value FROM json_each(?))"
+  const args=[...keys,term,JSON.stringify(omitted)]
+  const total=Number((await icOne(db,'SELECT count(*) total FROM kw_keywords WHERE '+condition,...args))?.total)||0
+  const pages=Math.max(1,Math.ceil(total/limit)),page=Math.min(pageNumber(q.get('kpage')),pages)
+  const entries=await icAll(db,'SELECT id,keyword value FROM kw_keywords WHERE '+condition+' ORDER BY created_at DESC,id LIMIT ? OFFSET ?',...args,limit,(page-1)*limit)
+  const hidden=(name,value)=>'<input type="hidden" name="'+name+'" value="'+E(value)+'">'
+  const formStart=op=>`<form method="post" action="${E(href())}">${hidden('kind','keywords')}${op?hidden('op',op):''}${hidden('generation',selected.generation)}`
+  const pager=(p,label)=>`<a class="subtle" href="${E(href({kpage:p})+'#keywords')}">${label}</a>`
+  return keywordScopeStyle()+`<section id="keywords" class="list-card" data-block="W04"><div class="list-heading"><div><h2>${selected.identity_type==='standalone'?'归属商品':'父 ASIN'}：${E(parentOf(selected))}</h2><small>${E(selected.store_name||'—')} · ${E(selected.connection_name)} · ${E(selected.site_code||'—')} · ${members.length} 个已准入商品</small></div><span class="fold-count">${total} <small>项</small></span></div><div class="fold-body">
+  ${feedback('keywords')}${formStart('add')}<label>输入关键词<textarea name="values" required maxlength="12000" placeholder="${E(listSpec.keywords.placeholder)}"></textarea></label><button>添加关键词</button><p class="hint">一次最多 50 项，自动去重。新增及原有未设置规则的词默认全部子体适用。</p></form>
+  ${groupPanel({state,members,selected,q,href})}
+  <form class="kw-filter" action="/workspace" method="get">${hidden('tab',17)}${hidden('item',selected.id)}${hidden('find',query)}<input type="search" name="word_find" value="${E(term)}" placeholder="搜索关键词" aria-label="搜索关键词"><select name="for_child" aria-label="查看指定子体适用关键词"><option value="">全部关键词</option>${members.map(m=>`<option value="${E(m.asin)}"${child===m.asin?' selected':''}>${E(m.asin)} · 适用关键词</option>`).join('')}</select><label for="limit-keywords" class="muted">每页</label><select id="limit-keywords" name="limit">${[20,50,100].map(n=>`<option value="${n}" ${n===limit?'selected':''}>${n} 项</option>`).join('')}</select><button class="quiet-button">应用</button></form>
+  <div class="list-items">${entries.length?`${formStart('')}${hidden('scope_version',state.version)}<div class="kw-table"><div class="kw-table-head"><input type="checkbox" id="kw-all-words" data-kw-all-words aria-label="全选本页关键词"><label for="kw-all-words">全选本页</label><span>适用范围</span><span>操作</span></div>${entries.map(w=>keywordRow({w,state,members,href,q})).join('')}</div><div class="batch-action"><button class="quiet-button" name="op" value="remove">移除选中</button><span data-kw-word-count style="font-size:13px;color:var(--muted)">勾选关键词后进行批量操作</span></div>${bulkPanel({state,members,entries,q})}</form>`:'<p class="empty">当前范围暂无关键词。</p>'}
+  ${pages>1?`<div class="pagination"><span>第 ${page} / ${pages} 页 · ${total} 项</span><nav aria-label="关键词库分页">${page>1?pager(page-1,'上一页'):''}${page<pages?pager(page+1,'下一页'):''}</nav></div>`:''}</div></div></section>`+keywordScript(nonce)
+ }
  const listCard=async(kind,code,pageParam)=>{
   const s=listSpec[kind],condition=listCondition(s)
   const n=await icOne(db,'SELECT count(*) total FROM '+s.table+' WHERE '+condition,...keys)
@@ -236,7 +263,7 @@ export async function archivePage({request,url,db,owner,reply,redirect,scopeSql,
   ${pages>1?`<div class="pagination"><span>第 ${page} / ${pages} 页 · ${total} 项</span><nav aria-label="${s.title}分页">${page>1?pager(page-1,'上一页'):''}${page<pages?pager(page+1,'下一页'):''}</nav></div>`:''}</div></div></section>`
  }
  if(library){
-  const list=monitor?await monitorView(monitorScope()):await listCard(library.kind,library.code,library.pageParam)
+  const list=monitor?await monitorView(monitorScope()):tab===17?await scopedKeywordCard():await listCard(library.kind,library.code,library.pageParam)
   return render(head+`<div class="archive-grid">${sidebar}<div class="archive-main">${list}</div></div></div>`,selected.id)
  }
  // The legacy archive detail is still reachable from both libraries and report history.

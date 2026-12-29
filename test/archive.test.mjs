@@ -452,3 +452,61 @@ test('family roles preserve suggestions, isolate shop and parent, and reject sta
  assert.match((await run('solo',null,'',27)).body,/当前没有父子体关系/)
  d.close()
 })
+
+test('P12 groups and batch applicability support dozens of children, exclusions, scope isolation and history',async()=>{
+ const {run,db,d,origin,add,parent}=fixture()
+ const family=['B000000002','B000000003']
+ for(let i=0;i<58;i++){const asin='K'+String(i).padStart(9,'0');add('kwchild'+i,asin,'s1',parent);family.push(asin)}
+ const post=(item,fields)=>run(item,[['kind','keywords'],['generation','1'],...Object.entries(fields).flatMap(([k,v])=>Array.isArray(v)?v.map(x=>[k,x]):[[k,String(v)]])],'',17)
+ const version=()=>d.prepare("SELECT COALESCE(MAX(id),0) v FROM p03_product_events WHERE connection_id='c' AND store_id='s1' AND subject_asin=? AND object_type IN ('keyword_scope_group','keyword_scope_rule')").get(parent).v
+ const save=(fields,item='a')=>post(item,{scope_version:version(),...fields})
+ const receipt=r=>new URL(origin+r.location).searchParams.get('notice')
+ const view=(item='a',query='')=>run(item,null,query,17)
+ const names=scope=>context(db,1,{id:scope.id,generation:1,connection_id:'c',connection_name:'fixture',customer_id:'user',store_id:'s1',marketplace_id:'ATVPDKIKX0DER',parent_asin:parent,asin:scope.asin},'sku-'+scope.id)
+ assert.match(receipt(await post('a',{op:'add',values:'common\nlighted\ndigital\npurple\nunknown'})),/已添加 5 项/)
+ assert.deepEqual((await names({id:'b',asin:family[1]})).keywords,['common','digital','lighted','purple','unknown'])
+ const ids=Object.fromEntries(d.prepare('SELECT keyword,id FROM kw_keywords').all().map(r=>[r.keyword,r.id]))
+ assert.match(receipt(await save({op:'group-save',group_name:'带灯款',member:family.slice(0,35)})),/35 个子体/)
+ const g=d.prepare("SELECT object_id id FROM p03_product_events WHERE object_type='keyword_scope_group' ORDER BY p03_product_events.id DESC LIMIT 1").get().id
+ assert.match(receipt(await save({op:'group-save',group_name:'计数款',member:family.slice(20,45)})),/25 个子体/)
+ const h=d.prepare("SELECT object_id id FROM p03_product_events WHERE object_type='keyword_scope_group' ORDER BY p03_product_events.id DESC LIMIT 1").get().id
+ assert.match(receipt(await save({op:'scope-save',ids:[ids.lighted,ids.digital],mode:'targeted',group:[g,h],include:[family[59]],exclude:[family[1]]})),/2 个关键词/)
+ assert.match(receipt(await save({op:'scope-save',ids:[ids.purple],mode:'targeted',include:family.slice(0,2)})),/1 个关键词/)
+ assert.match(receipt(await save({op:'scope-save',ids:[ids.unknown],mode:'none'})),/1 个关键词/)
+ assert.deepEqual((await names({id:'b',asin:family[1]})).keywords,['common','purple'])
+ assert.deepEqual((await names({id:'a',asin:family[0]})).keywords,['common','digital','lighted','purple'])
+ assert.deepEqual((await names({id:'b',asin:family[1]})).parent_keywords,['common','digital','lighted','purple','unknown'])
+ let screen=(await view()).body
+ assert.match(screen,/60 个已准入商品/);assert.match(screen,/分组 \+ 指定/);assert.match(screen,/45 \/ 60 个适用/);assert.match(screen,/父体通用/)
+ assert.match(screen,/全选本页关键词/);assert.match(screen,/归属设置/);assert.match(screen,/批量关联 \/ 排除子体/)
+ const one=(await view('a','&word='+ids.lighted)).body
+ assert.match(one,/归属设置 · lighted/);assert.match(one,/name="mode"/)
+ assert.match((await view('b','&for_child='+family[1])).body,/class="item-value">common/)
+ assert.doesNotMatch((await view('b','&for_child='+family[1])).body,/class="item-value">(?:lighted|digital|unknown)/)
+ // Newly admitted ASIN automatically receives common words, not static group selections.
+ add('newChild','K999999999','s1',parent)
+ assert.deepEqual((await names({id:'newChild',asin:'K999999999'})).keywords,['common'])
+ // Exclusion-only operation preserves the original all/group rule; stacking then reversal.
+ assert.match(receipt(await save({op:'scope-exclude',ids:[ids.common,ids.lighted],exclude:[family[0]]})),/2 个关键词/)
+ assert.deepEqual((await names({id:'a',asin:family[0]})).keywords,['digital','purple'])
+ assert.match(receipt(await save({op:'scope-unexclude',ids:[ids.common,ids.lighted],exclude:[family[0]]})),/2 个关键词/)
+ assert.deepEqual((await names({id:'a',asin:family[0]})).keywords,['common','digital','lighted','purple'])
+ // Same-parent group changes propagate; exclusions remain authoritative.
+ assert.match(receipt(await save({op:'group-save',group_id:g,group_name:'带灯款',member:family.slice(0,3)})),/3 个子体/)
+ const stale=version()-1
+ assert.match(receipt(await post('a',{op:'scope-save',scope_version:stale,ids:[ids.common],mode:'none'})),/规则已变化/)
+ const before=version()
+ assert.match(receipt(await save({op:'scope-save',ids:[ids.common],mode:'targeted',include:['B000000004']})),/有效分组或子体/)
+ assert.match(receipt(await save({op:'scope-save',ids:[ids.common],mode:'none'},'c')),/规则已变化|不属于当前父体/)
+ assert.match(receipt(await save({op:'scope-save',ids:[ids.common,'foreign'],mode:'none'})),/不属于当前父体/)
+ assert.equal(version(),before)
+ assert.match(receipt(await save({op:'group-archive',group_id:g})),/已归档分组/)
+ assert.match((await view()).body,/子体分组 · 1 组/)
+ assert.equal(d.prepare("SELECT count(*) n FROM kw_keywords WHERE archived=0").get().n,5)
+ const logs=d.prepare("SELECT count(*) n FROM p03_product_events WHERE object_type IN ('keyword_scope_rule','keyword_scope_group')").get().n
+ assert.ok(logs>=10)
+ const event=d.prepare("SELECT id FROM p03_product_events WHERE object_type='keyword_scope_rule' ORDER BY id LIMIT 1").get().id
+ assert.match((await run('b',null,'&dossier=actions&record=event%3A'+event)).body,/设置关键词适用范围|lighted|digital/)
+ assert.match((await run('c',null,'&dossier=actions&record=event%3A'+event)).body,/该记录不存在或不属于当前商品档案/)
+ d.close()
+})

@@ -7,8 +7,8 @@ test('versioned desk pages, manual inputs, task feedback and scope',async()=>{
  const d=new DatabaseSync(':memory:')
  d.exec(readFileSync('schema.sql','utf8').match(/CREATE TABLE ops_journal[^;]+;/)[0])
  d.exec(`CREATE TABLE market_competitors(owner_id,customer_id,store_id,connection_name,marketplace_id,self_asin,self_sku,monitor_status,source,asin);
- CREATE TABLE kw_keywords(owner_id,customer_id,store_id,connection_name,marketplace_id,asin,sku,archived,source,keyword);
- INSERT INTO kw_keywords VALUES(1,'customer','store','name','us','parent','',0,'manual','test keyword');
+ CREATE TABLE kw_keywords(id,owner_id,customer_id,store_id,connection_name,marketplace_id,asin,sku,archived,source,keyword);
+ INSERT INTO kw_keywords VALUES('kw1',1,'customer','store','name','us','parent','',0,'manual','test keyword');
  CREATE TABLE chatgpt_analysis_reports(id,admission_id,owner_id,generation,sku,report_json,created_at,period_start,period_end,evidence_json);
  CREATE TABLE mcp_permanent_history(id,owner_id,source,dataset,period_start,period_end);`)
  const a={id:'a',generation:1,customer_id:'customer',store_id:'store',connection_name:'name',marketplace_id:'us',parent_asin:'parent',sku:'s',asin:'child'}

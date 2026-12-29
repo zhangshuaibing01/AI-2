@@ -1,3 +1,4 @@
+import {filterApplicable} from './keyword_scope.mjs'
 import {SCOPE_SQL,selfArgs,isDateStr} from "./keywords_core.mjs";
 import {parentKeywordScope} from "./p05_parent_keywords.mjs";
 import {selectedAdmission} from "./p02_diagnosis.mjs";
@@ -16,9 +17,10 @@ function libraryScope(scope,product){
  return parentKeywordScope(scope,product)||(!product?.parentAsin?scope:null);
 }
 function scopeKey(ks){return JSON.stringify([ks.asin,ks.sku||""])}
-async function wordsFor(db,owner,ks){
+async function wordsFor(db,owner,ks,member,scope,product){
  if(!ks)return [];
- return all(db,"SELECT id,keyword FROM kw_keywords WHERE "+SCOPE_SQL+" AND archived=0 ORDER BY CASE value WHEN 'core' THEN 0 WHEN 'key' THEN 1 ELSE 2 END, created_at DESC,id",...selfArgs(owner,ks));
+ const words=await all(db,"SELECT id,keyword FROM kw_keywords WHERE "+SCOPE_SQL+" AND archived=0 ORDER BY CASE value WHEN 'core' THEN 0 WHEN 'key' THEN 1 ELSE 2 END, created_at DESC,id",...selfArgs(owner,ks));
+ return filterApplicable(db,owner,{...member,marketplace_id:scope.marketplaceId,parent_asin:product.parentAsin},words);
 }
 function positive(v){
  if(typeof v!=="number"&&!(typeof v==="string"&&/^\d+$/.test(v.trim())))return null;
@@ -120,7 +122,7 @@ export async function refreshKeywordRanks({db,owner,scope,product,member,master,
   const m=await selectedAdmission(db,owner,scope);return memberMatches(m,scope)&&m.id===member.id&&m.generation===member.generation&&(!product.parentAsin||m.parent_asin===product.parentAsin);
  };
  if(!await verify())return "当前ASIN授权已变化，请重新选择。";
- const words=await wordsFor(db,owner,ks);
+ const words=await wordsFor(db,owner,ks,member,scope,product);
  if(!words.length)return "请先在关键词库中录入关键词。";
  const old=await snapshot(db,owner,member,ks),stamp=Math.floor(now.getTime()/1000),cutoff=stamp-(force?60:600);
  if(old?.attempted_at>cutoff)return force?"近1分钟已尝试更新，保留已有结果，请稍后重试。":"近10分钟已尝试更新，保留已有结果，请稍后重试。";
@@ -159,7 +161,7 @@ export async function refreshKeywordRanks({db,owner,scope,product,member,master,
  if(after.length!==1||after[0].id!==conn.id)return "SIF 授权已变化，结果未发布。";
  // Only current entered word IDs may be written. Old valid rows survive a
  // failed/partial response and are labeled as previous observations.
- const live=await wordsFor(db,owner,ks),requested=new Map(words.map(w=>[w.id,phraseKey(w.keyword)])),previous=parse(old?.ranks_json),stored=new Map();
+ const live=await wordsFor(db,owner,ks,member,scope,product),requested=new Map(words.map(w=>[w.id,phraseKey(w.keyword)])),previous=parse(old?.ranks_json),stored=new Map();
  let updated=0,naturalRanks=0,spRanks=0,unknown=0,recognized=0;
  for(const w of live){
   const k=phraseKey(w.keyword),p=Object.hasOwn(previous,w.id)?previous[w.id]:null;

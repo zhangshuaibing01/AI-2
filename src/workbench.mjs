@@ -1,3 +1,4 @@
+import {filterApplicable} from './keyword_scope.mjs'
 import {dataReference} from './data_reference.mjs'
 import {saveRole} from './family_roles.mjs'
 import {annualPage} from './annual.mjs'
@@ -38,10 +39,11 @@ export async function context(db,owner,a,sku,feedbackOnly=false){
  const base='owner_id=? AND customer_id=? AND store_id=? AND connection_name=? AND marketplace_id=? AND '
  const [c,k,j,r]=await Promise.all([
  feedbackOnly?[]:rows(db,"SELECT DISTINCT asin FROM market_competitors WHERE "+base+"self_asin=? AND self_sku=? AND monitor_status='active' AND source='manual' ORDER BY asin",...args),
- feedbackOnly?[]:rows(db,"SELECT DISTINCT keyword FROM kw_keywords WHERE "+base+"asin=? AND sku=? AND archived=0 AND source='manual' ORDER BY keyword",...args),
+ feedbackOnly?[]:rows(db,"SELECT id,keyword FROM kw_keywords WHERE "+base+"asin=? AND (sku=? OR sku='') AND archived=0 AND source='manual' ORDER BY keyword",...args),
  rows(db,"SELECT * FROM ops_journal WHERE "+where+" ORDER BY id DESC",...key(owner,a,sku)),
  rows(db,"SELECT "+reportFields+" FROM chatgpt_analysis_reports WHERE "+where+" AND json_array_length(report_json,'$.tasks')>0 ORDER BY created_at DESC,id DESC",...key(owner,a,sku))])
- return assembleContext(j,r,c,k)
+ const childWords=await filterApplicable(db,owner,a,k)
+ return {...assembleContext(j,r,c,childWords),parent_keywords:[...new Set(k.map(w=>w.keyword))]}
 }
 function assembleContext(j,r,c=[],k=[]){
  const log=j.map(x=>({item:x.item,revision:x.revision,at:x.created_at,...JSON.parse(x.payload)}))
@@ -73,7 +75,7 @@ function assembleContext(j,r,c=[],k=[]){
   t.review=reviewLog.find(r=>r.item===t.item&&r.revision===t.revision)
   if(!t.review||t.review.decision==='待验证')pendingReviews.push({item:t.item,revision:t.revision,title:t.title})
  }
- return {plans,goals,reviewLog,pendingReviews:pendingReviews.sort((a,b)=>(reviewLog.find(r=>r.item===a.item&&r.revision===a.revision)?.at||0)-(reviewLog.find(r=>r.item===b.item&&r.revision===b.revision)?.at||0)).slice(0,10),competitors:c.map(x=>x.asin),keywords:k.map(x=>x.keyword),brief:latest('brief')||{},tasks:feedback,log}
+ return {plans,goals,reviewLog,pendingReviews:pendingReviews.sort((a,b)=>(reviewLog.find(r=>r.item===a.item&&r.revision===a.revision)?.at||0)-(reviewLog.find(r=>r.item===b.item&&r.revision===b.revision)?.at||0)).slice(0,10),competitors:c.map(x=>x.asin),keywords:[...new Set(k.map(x=>x.keyword))],brief:latest('brief')||{},tasks:feedback,log}
 }
 const tabs=['运营首页','产品档案','运营信息输入','经营分析','综合诊断','任务与记录','插件对接','商品准入','商品档案',]
 for(const [key,page] of Object.entries({...reportPages,...libraryPages}))tabs[key]=page.title
@@ -93,7 +95,7 @@ const baseNav=(tab,product,version,item)=>{
  if(!item&&product){try{item=JSON.parse(product)[0]}catch{/* use default selection */}}
  return '<aside><strong>'+symbol+'AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+navTabs.map(i=>'<a class="'+(tab===i?'active':'')+'" '+(tab===i?'aria-current="page"':'')+' href="/workspace?tab='+i+((i===8||libraryPages[i])&&item?'&amp;item='+encodeURIComponent(item):reportPages[i]&&product?'&amp;product='+encodeURIComponent(product)+(version?'&amp;version='+encodeURIComponent(version):''):'')+'">'+tabs[i]+'</a>').join('')+'</aside>'
 }
-const listProducts=(db,owner,scopeSql,requested)=>rows(db,`SELECT DISTINCT a.id,a.generation,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
+const listProducts=(db,owner,scopeSql,requested)=>rows(db,`SELECT DISTINCT a.id,a.generation,a.store_name,a.store_id,a.connection_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
  (SELECT max(created_at) FROM chatgpt_analysis_reports r WHERE r.admission_id=a.id AND r.generation=a.generation AND r.sku=k.sku AND r.owner_id=a.owner_id) recent`+scopeSql.replace(' WHERE a.ops_enabled',' JOIN ic_product_skus k ON k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND k.asin=d.asin WHERE a.ops_enabled')+' AND a.owner_id=? ORDER BY recent DESC,a.asin,k.sku'+([6,7].includes(requested)?' LIMIT 1':''),owner)
 const id=p=>JSON.stringify([p.id,p.generation,p.sku])
 export async function inspectCalendar(db,owner,scopeSql){
@@ -126,7 +128,14 @@ export async function desk({request,url,db,owner,reply,redirect,scopeSql,setting
    return response
   }})
  }
- if(requested===8||libraryPages[requested])return archivePage({request,url,db,owner,reply,redirect,scopeSql,master,service,tab:requested,render:(body,item)=>reply(html(tabs[requested],baseNav(requested,null,null,item)+'<main>'+body+'</main>'))})
+ if(requested===8||libraryPages[requested]){
+  const nonce=crypto.randomUUID()
+  return archivePage({request,url,db,owner,reply,redirect,scopeSql,master,service,nonce,tab:requested,render:(body,item)=>{
+   const response=reply(html(tabs[requested],baseNav(requested,null,null,item)+'<main>'+body+'</main>'))
+   if(requested===17&&response instanceof Response)response.headers.set('Content-Security-Policy',response.headers.get('Content-Security-Policy')+"; script-src 'nonce-"+nonce+"'")
+   return response
+  }})
+ }
  if(requested===20)return inspectionPage({request,q,db,owner,reply,redirect,deadlines:()=>inspectCalendar(db,owner,scopeSql),
   render:body=>reply(html(tabs[20],baseNav(20)+'<main>'+body+'</main>'))})
  const products=await listProducts(db,owner,scopeSql,requested)

@@ -1,3 +1,4 @@
+import {filterApplicable} from './keyword_scope.mjs'
 import {familyMembers} from './family_roles.mjs'
 import {checkReviews,pendingReports} from './stage_plan.mjs'
 import {diagnosisInstructions,diagnosisQuality,expectedMonths} from "./diagnosis_contract.mjs";
@@ -15,7 +16,9 @@ async function liveSif(db,env,deps,a,scope,b){
  if(!Object.hasOwn(liveTools,kind)||!Number.isSafeInteger(offset)||offset<0||offset>10000||b.confirm_refresh!==true||!requestId(b.request_id))return reply({ok:false,error:"invalid_live_request"},400);
  const tool=liveTools[kind],parent=a.parent_asin||a.asin;
  const binding=[OWNER,a.customer_id,a.store_id,a.connection_name,scope.marketplaceId,parent,a.parent_asin?"":scope.sku];
- const list=kind==="trend"?[]:kind==="profiles"?await all(db,"SELECT DISTINCT asin target FROM market_competitors WHERE owner_id=? AND customer_id=? AND store_id=? AND connection_name=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND monitor_status='active' AND source='manual' ORDER BY asin",...binding):await all(db,"SELECT DISTINCT keyword target FROM kw_keywords WHERE owner_id=? AND customer_id=? AND store_id=? AND connection_name=? AND marketplace_id=? AND asin=? AND sku=? AND archived=0 AND source='manual' ORDER BY keyword",...binding);
+ let list=kind==="trend"?[]:kind==="profiles"?await all(db,"SELECT DISTINCT asin target FROM market_competitors WHERE owner_id=? AND customer_id=? AND store_id=? AND connection_name=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND monitor_status='active' AND source='manual' ORDER BY asin",...binding):await all(db,"SELECT id,keyword target FROM kw_keywords WHERE owner_id=? AND customer_id=? AND store_id=? AND connection_name=? AND marketplace_id=? AND asin=? AND (sku=? OR sku='') AND archived=0 AND source='manual' ORDER BY keyword",...binding);
+ if(kind==='ranks')list=await filterApplicable(db,OWNER,a,list)
+ list=[...new Map(list.map(r=>[r.target,r])).values()]
  const limit=kind==="profiles"?20:kind==="demand"?10:100,targets=list.slice(offset,offset+limit).map(r=>r.target);
  if(kind!=="trend"&&!targets.length)return reply({ok:false,error:"no_manual_targets"},400);
  const conns=await all(db,`SELECT c.* FROM ic_connections c WHERE c.owner_id=? AND c.source_type='sif_mcp' AND c.config_status='enabled' AND c.auth_status='valid' AND c.conn_status='connected'
