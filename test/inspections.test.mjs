@@ -80,10 +80,31 @@ test('data request timeouts, partial and old requests, no request payload in res
  const {db,page,history}=setup()
  const insert=db.prepare(`INSERT INTO chatgpt_mcp_requests(owner_id,request_id,admission_id,generation,operation,args_json,state,started_at,result_json)
   VALUES(1,?,'test',1,?,'{}',?,unixepoch()-?,?)`)
- for(const [op,state,age,pending] of [['a','failed',5],['b','partial',10],['c','running',181],['d','running',500,true],['e','running',87000,true],['f','failed',90000]]){
+ for(const [op,state,age,pending] of [['a','failed',5],['b','partial',10],['c','running',181],['d','running',500,true],['ad_campaigns','running',87000,true],['f','failed',90000]]){
   insert.run(op,op,state,age,JSON.stringify({secret:'sensitive',amazonPending:pending}))
  }
  assert.equal((await page({action:'run',job:'requests',revision:0,token:crypto.randomUUID()})).status,303)
  assert.equal(history()[0].summary,'失败 1 · 部分完成 1 · 超时 2 · 完成 0 · 处理中 1')
  assert.doesNotMatch(JSON.stringify(history()),/sensitive/)
+ assert.match(history()[0].details,/广告活动 · 超时 1 次 · 最近发起于 .*Amazon 异步报表超过 24 小时未取回/)
+})
+
+test('history pagination, exact filters and manual runs while paused',async()=>{
+ const {db,page,tick,history}=setup()
+ db.exec(seed)
+ const plan={action:'plan',job:'deadlines',revision:1,hour:9,cadence:'off'}
+ assert.equal((await page(plan)).status,303)
+ await tick()
+ assert.equal(history().length,0)
+ for(let i=0;i<21;i++){
+  const r=await page({action:'run',job:'deadlines',revision:2,token:crypto.randomUUID()})
+  assert.equal(r.status,303)
+ }
+ const first=await (await page(null,'&job=deadlines&state=success&trigger_type=manual')).text()
+ assert.equal(first.match(/class="record"/g).length,20)
+ assert.match(first,/下一页/)
+ const second=await (await page(null,'&job=deadlines&state=success&trigger_type=manual&page=2')).text()
+ assert.equal(second.match(/class="record"/g).length,1)
+ assert.match(second,/执行编号 #1</)
+ assert.doesNotMatch(second,/下一页/)
 })

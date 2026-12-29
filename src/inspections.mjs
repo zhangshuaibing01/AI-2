@@ -21,20 +21,35 @@ export function checkDeadlines(events,at=now()){
   details:late.slice(0,20).map(x=>[x.due,labels[x.kind],x.p?.sku||'全局',x.title].join(' · ')).concat(late.length>20?['其余 '+(late.length-20)+' 项请前往运营日历核对。']:[])}
 }
 
+const operations=new Map(Object.entries({
+ daily_sales:'销量',conversion:'转化',ad_campaigns:'广告活动',profile:'商品资料',inventory:'库存',
+ traffic:'流量',competitor_profile:'竞品资料',parent_keywords:'父体关键词',keyword_ranks:'关键词排名',
+ sif_live_demand:'SIF 关键词需求',sif_live_profiles:'SIF 竞品资料',sif_live_ranks:'SIF 关键词排名',sif_live_trend:'SIF 关键词趋势'
+}))
+function requestDetail(g,label){
+ const name=operations.get(g.operation.replace(/_\d+$/,''))||g.operation
+ const time=bj(g.latest).slice(0,19).replace('T',' ')
+ const reason=g.outcome==='timeout'?(g.async_report?' · Amazon 异步报表超过 24 小时未取回':' · 超过 3 分钟未完成'):''
+ return [name,g.sku,label+' '+g.n+' 次','最近发起于 '+time].filter(Boolean).join(' · ')+reason
+}
+
 async function checkRequests(db,owner,t){
  // Match the two different timeouts in chatgpt_bridge, without exposing payloads or credentials.
- const groups=await allRows(db,`WITH checks AS (
-  SELECT operation,started_at,CASE WHEN state='running' AND started_at < ? -
-    CASE WHEN json_extract(result_json,'$.amazonPending') IS NULL THEN 180 ELSE 86400 END
-    THEN 'timeout' ELSE state END AS outcome
-  FROM chatgpt_mcp_requests WHERE owner_id=? AND (started_at>=? OR state='running'))
-  SELECT operation,outcome,count(*) n FROM checks WHERE started_at>=? OR outcome='timeout'
-  GROUP BY operation,outcome ORDER BY n DESC,operation,outcome`,t,owner,t-86400,t-86400)
+ const groups=await allRows(db,`WITH source AS (
+  SELECT operation,started_at,state,
+   CASE WHEN json_valid(args_json) THEN substr(json_extract(args_json,'$.sku'),1,128) END sku,
+   CASE WHEN json_valid(result_json) THEN json_extract(result_json,'$.amazonPending') IS NOT NULL ELSE 0 END async_report
+  FROM chatgpt_mcp_requests WHERE owner_id=? AND (started_at>=? OR state='running')
+ ), checks AS (
+  SELECT *,CASE WHEN state='running' AND started_at < ? - CASE WHEN async_report THEN 86400 ELSE 180 END
+    THEN 'timeout' ELSE state END AS outcome FROM source)
+  SELECT operation,sku,async_report,outcome,max(started_at) latest,count(*) n FROM checks WHERE started_at>=? OR outcome='timeout'
+  GROUP BY operation,sku,async_report,outcome ORDER BY n DESC,latest DESC,operation,outcome,sku`,owner,t-86400,t,t-86400)
  const names={failed:'失败',partial:'部分完成',timeout:'超时'}
  const counts={failed:0,partial:0,timeout:0,complete:0,running:0},details=[]
  for(const g of groups){
   counts[g.outcome]+=g.n
-  if(Object.hasOwn(names,g.outcome))details.push(g.operation+' · '+names[g.outcome]+' '+g.n+' 次')
+  if(Object.hasOwn(names,g.outcome))details.push(requestDetail(g,names[g.outcome]))
  }
  const {failed,partial,timeout,complete,running}=counts
  return {warning:details.length>0,summary:groups.length?
