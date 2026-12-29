@@ -250,7 +250,7 @@ function drawSearch(data){
 function marketPanels(report,plot){
  const capacity=/市场容量|市场规模|市场总销量|市场月销量|类目销量|竞品样本销量|样本总销量/
  const search=/搜索趋势|搜索量|搜索热度|搜索需求|周搜|月搜|关键词趋势|搜索频率|搜索指数/
- const buckets=[new Set(),new Set()]
+ const trends=new Set()
  for(const section of Array.isArray(report.sections)?report.sections:[]){
   if(typeof section?.title!=='string'||typeof section.body!=='string')continue
   const {title,body}=section
@@ -260,29 +260,22 @@ function marketPanels(report,plot){
    const rows=body.trim().split('\n').map(row=>tableCells(row.replaceAll('｜','|')))
    const header=rows[0]
    if(rows.length>1&&rows.every(row=>row.length===header.length)){
-    for(const [i,metric] of [capacity,search].entries()){
-     const cols=header.map((h,j)=>metric.test(h)||/年月|月份|日期|周期|时间|关键词|^月$|^周$/.test(h)?j:-1).filter(j=>j>=0)
-     if(header.some(h=>metric.test(h)))buckets[i].add(rows.map(row=>cols.map(j=>row[j]).join('｜')).join('\n'))
-     else if(metric.test(title)&&!header.some(h=>capacity.test(h)||search.test(h)||/利润|份额|竞争|广告/.test(h)))buckets[i].add(body)
-    }
+    const cols=header.map((h,j)=>search.test(h)||/年月|月份|日期|周期|时间|关键词|^月$|^周$/.test(h)?j:-1).filter(j=>j>=0)
+    if(header.some(h=>search.test(h)))trends.add(rows.map(row=>cols.map(j=>row[j]).join('｜')).join('\n'))
+    else if(search.test(title)&&!header.some(h=>capacity.test(h)||/利润|份额|竞争|广告/.test(h)))trends.add(body)
     continue
    }
   }
   const parts=body.split(/[；。\n]+|，(?=搜索量|市场容量|搜索趋势|市场规模)/)
   for(const part of parts){
    const line=part.trim()
-   if(!line)continue
-   const label=line
-   const cap=capacity.test(label),query=search.test(label)
-   if(cap||query)buckets[cap?0:1].add(line)
-   else if(!/市场趋势与容量/.test(title)&&capacity.test(title)!==search.test(title)&&!/竞争|份额|利润|排名|广告/.test(label))
-    buckets[capacity.test(title)?0:1].add(line)
+   if(!line||capacity.test(line))continue
+   if(search.test(line)||(!/市场趋势与容量/.test(title)&&!capacity.test(title)&&search.test(title)&&!/竞争|份额|利润|排名|广告/.test(line)))trends.add(line)
   }
  }
  const panel=(title,body)=>'<section class="market-panel"><h2>'+title+'</h2>'+body+'</section>'
- const details=(i,empty)=>buckets[i].size?[...buckets[i]].map(v=>v.includes('｜')?'<div style="overflow:auto;white-space:pre">'+e(v)+'</div>':prose(v)).join(''):'<p class="ba-quiet">'+empty+'</p>'
- return panel('市场容量',details(0,'暂无可识别的市场容量数据。'))+
-  panel('搜索趋势',plot+(buckets[1].size?'<details><summary>报告中的搜索趋势</summary>'+details(1,'')+'</details>':''))+
+ const details=[...trends].map(v=>v.includes('｜')?'<div style="overflow:auto;white-space:pre">'+e(v)+'</div>':prose(v)).join('')
+ return panel('搜索趋势',plot+(trends.size?'<details><summary>报告中的搜索趋势</summary>'+details+'</details>':''))+
   panel('销量趋势','<p class="ba-quiet">当前 SKU · 月销量</p>'+chart(report))
 }
 function chart(report){

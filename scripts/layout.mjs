@@ -210,7 +210,7 @@ try {
     menu.querySelector('summary').click()
    }
    if(d.documentElement.scrollWidth>w||d.querySelector(tab==='27'?'form[method=post]:not(.role-form)':'form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
-   if(tab==='12'&&([...d.querySelectorAll('.market-panel > h2')].map(h=>h.textContent).join('|')!=='市场容量|搜索趋势|销量趋势'||d.querySelectorAll('.market-panel .ba-chart-col').length!==12))errors.push(w+' wrong market panels or missing monthly sales')
+   if(tab==='12'&&([...d.querySelectorAll('.market-panel > h2')].map(h=>h.textContent).join('|')!=='搜索趋势|销量趋势'||d.querySelectorAll('.market-panel .ba-chart-col').length!==12))errors.push(w+' wrong market panels or missing monthly sales')
    if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:0,27:0,11:2,22:1,12:0,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
    continue
   }

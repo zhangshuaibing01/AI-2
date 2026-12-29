@@ -217,6 +217,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
   assert.equal(screen.includes('销量分析测试结论'),tab===11)
   assert.equal(screen.includes('自定义补充分析'),tab===11)
   assert.equal(screen.includes('测试证据缺口'),tab===16)
+  if(tab===12)assert.deepEqual([...screen.matchAll(/class="market-panel"><h2>([^<]+)/g)].map(m=>m[1]),['搜索趋势','销量趋势'])
   assert.equal(screen.includes('2025-02 0 件'),tab===12)
   assert.ok(screen.includes('name="tab" value="'+tab+'"'))
   assert.doesNotMatch(screen,/历史分析独有内容|其他店铺的秘密报告/)
