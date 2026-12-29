@@ -7,7 +7,7 @@ const a={id:'sample',generation:1,customer_id:'c',store_id:'s',connection_id:'p'
 const window={start:'2025-02-01',end:'2025-02-03'}
 const record=(id,dataset,payload,scope={})=>({id,dataset,source:dataset.startsWith('amazon')?'mixed':dataset==='conversion'?'lingxing':'sif',acquired_at:100,
  period_start:window.start,period_end:window.end,scope_json:JSON.stringify({...a,admission_id:a.id,...scope}),payload_json:JSON.stringify(payload)})
-const panel=(records,query='')=>trafficPanel({db:{prepare:()=>({bind:()=>({all:()=>({results:records})})})},a,owner:1,evidenceIds:records.map(r=>r.id),q:new URLSearchParams(query),selected:{id:'report'},tab:22,e:x=>String(x).replaceAll('<','&lt;'),stamp:String,urlFor:String})
+const panel=(records,query='',tab=22)=>trafficPanel({db:{prepare:()=>({bind:()=>({all:()=>({results:records})})})},a,owner:1,evidenceIds:records.map(r=>r.id),q:new URLSearchParams(query),selected:{id:'report'},tab,e:x=>String(x).replaceAll('<','&lt;'),stamp:String,urlFor:String})
 
 test('ASIN sessions and SKU sessions stay separate, zero sessions never yield a conversion rate',async()=>{
  const p={sku:a.sku,asin:a.asin,grain:'sku_period',traffic:{sessions:0,pageViews:10,mobileAppSessions:0},sales:{units:2}}
@@ -37,4 +37,17 @@ test('SIF dated scores keep gaps and overview ratios stay scoped to their channe
  assert.match(other,/100%<\/span>/)
  assert.match(other,/&lt;img>/)
  assert.doesNotMatch(other,/<img>|逐日明细/)
+})
+
+test('traffic structure keeps report and source selection separate from actual sessions',async()=>{
+ const row={asin:a.asin,period:'近7天',mode:'relative',total:12,overview:[{name:'自然流量',ratio:0.75,score:9}]}
+ const rows=[record(1,'conversion',{sessions:40}),record(2,'period_traffic',row),record(3,'period_traffic',{...row,period:'近30天'})]
+ const html=await panel(rows,'sif=3-sif',32)
+ assert.match(html,/渠道占比与趋势/)
+ assert.match(html,/75%/)
+ assert.match(html,/name="tab" value="32"/)
+ assert.match(html,/name="version" value="report"/)
+ assert.match(html,/value="3-sif" selected/)
+ assert.doesNotMatch(html,/id="tf-sessions"/)
+ assert.match(await panel(rows.slice(0,1),'',32),/未关联可核实的 SIF/)
 })
