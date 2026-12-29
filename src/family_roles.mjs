@@ -74,13 +74,11 @@ const style=`<style>
 .ba .family :is(th,td){text-align:left;padding:12px;vertical-align:top;border-bottom:1px solid #e4ebee}
 .ba .family th{color:#365468;background:#edf3f6;font-size:14px}
 .ba .family tr:last-child td{border-bottom:0}
-.ba .family .child{width:30%}.ba .family .manual{width:41%}
+.ba .family .child{width:30%}
 .ba .family td strong{font-size:15px}.ba .family small{display:block;margin-top:4px;color:#526875}
-.ba .family .role-value{color:#066961;font-weight:650}
 .ba .family form{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0}
 .ba .family input{min-width:0;width:100%;flex:1 1 130px;min-height:44px;font-size:16px}
-.ba .family button,.ba .family .generate{min-height:44px;padding:8px 12px;border-radius:8px;font-size:15px}
-.ba .family .generate{background:#096c64;color:white;display:inline-flex;align-items:center}
+.ba .family button{min-height:44px;padding:8px 12px;border-radius:8px;font-size:15px}
 .ba .family .reset{background:#eaf4f4;color:#155b56}
 
 @container (max-width:800px){
@@ -90,7 +88,7 @@ const style=`<style>
 .ba .family td:before{content:attr(data-label);display:block;font-size:13px;color:#526875;margin-bottom:3px}
 }
 </style>`
-export function familyTable({a,members,report,e,action,saved,target}){
+export function familyTable({a,members,report,e,action,saved}){
  if(!validParent(a))return '<p class="ba-quiet">独立商品 · '+e(a.asin)+'，当前没有父子体关系。</p>'
  const auto=recommendations(report.sections,a.parent_asin)
  const hidden=(name,v)=>'<input type="hidden" name="'+name+'" value="'+e(v)+'">'
@@ -104,9 +102,8 @@ export function familyTable({a,members,report,e,action,saved,target}){
   const taskLinks=m.skus.map(sku=>'<a class="ba-link" href="/workspace?tab=10&amp;product='+encodeURIComponent(JSON.stringify([m.id,m.generation,sku]))+'">'+e(sku)+' · 查看任务 →</a>').join(' ')
   return `<tr><td data-label="子 ASIN"><strong>${e(m.asin)}</strong> ${current?'<span class="tag">当前</span>':''}
   <small>${e(m.name)}</small><small>SKU　${e(m.skus.join('、')||'未记录')}</small></td>
-  <td data-label="ChatGPT 建议"><span class="role-value">${e(suggestion?.role||'待分析')}</span><small>${e(suggestion?.reason||'本版报告尚无该子体的定位建议。')}</small></td>
   <td data-label="当前运营定位"><div class="family-head"><strong>${e(manual||suggestion?.role||'待分析')}</strong><span class="tag">${manual?'人工':'自动'}</span></div>
-  <small>${e(p.channels?.join(' · ')||'待安排推广方式')}</small>
+  ${p.channels?.length?'<small>'+e(p.channels.join(' · '))+'</small>':''}
   ${p.goal?'<p>'+e(p.goal)+'</p>':''}${p.limit?'<small>限制　'+e(p.limit)+'</small>':''}
   ${p.start||p.end?'<small>'+e(dates)+'</small>':''}
   <details><summary>编辑规划</summary><form class="role-form" method="post" action="${action}">
@@ -117,9 +114,8 @@ export function familyTable({a,members,report,e,action,saved,target}){
   ${manual?'<button class="reset" name="mode" value="auto">恢复自动定位</button>':''}</form>${taskLinks}</details>
   ${saved===m.asin?'<small role="status">已保存 · '+(manual?'人工定位优先':'自动定位')+'</small>':''}</td></tr>`
  }).join('')
- return style+`<div class="family" id="family"><div class="row"><div class="family-head">父 ASIN <strong>${e(a.parent_asin)}</strong><span class="tag">已准入 ${members.length} 个子体</span></div>
- <a class="generate" target="_blank" rel="noopener noreferrer" href="${e(target)}">ChatGPT 自动生成定位 ↗</a></div>
- <div class="family-grid"><table aria-label="父子体运营定位"><thead><tr><th class="child" scope="col">子 ASIN / SKU</th><th scope="col">ChatGPT 建议与依据</th><th class="manual" scope="col">当前定位与阶段计划</th></tr></thead><tbody>${rows||'<tr><td colspan="3">暂无可核实的子体。</td></tr>'}</tbody></table></div>
+ return style+`<div class="family" id="family"><div class="row"><div class="family-head">父 ASIN <strong>${e(a.parent_asin)}</strong><span class="tag">已准入 ${members.length} 个子体</span></div></div>
+ <div class="family-grid"><table aria-label="父子体运营定位"><thead><tr><th class="child" scope="col">子 ASIN / SKU</th><th class="manual" scope="col">当前定位与阶段计划</th></tr></thead><tbody>${rows||'<tr><td colspan="2">暂无可核实的子体。</td></tr>'}</tbody></table></div>
  <datalist id="role-options">${['主推款','利润款','引流款','潜力款','补充款','清仓款','待验证'].map(x=>'<option value="'+x+'"></option>').join('')}</datalist>
- <small>自动生成会在 ChatGPT 中发起经营分析，发送后按需使用数据源额度。建议随报告版本展示，规划始终显示最新保存值。人工定位对当前子 ASIN 的所有 SKU 生效。</small></div>`
+ <small>规划始终显示最新保存值。人工定位对当前子 ASIN 的所有 SKU 生效。</small></div>`
 }
