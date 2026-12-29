@@ -192,7 +192,7 @@ function switcher(products,a,q,selected,raw,tab){
  <div class="pick-body"><form method="get" action="/workspace#switch"><input type="hidden" name="tab" value="${tab}"><input type="hidden" name="product" value="${e(id(a))}">${selected?'<input type="hidden" name="version" value="'+e(selected.id)+'">':''}<input type="search" name="find" value="${e(query)}" maxlength="160" placeholder="店铺、ASIN、SKU 或标题" aria-label="搜索已准入商品"><button>搜索</button>${query?'<a href="'+link(a)+'&amp;find=#switch">清除</a>':''}</form>
  <div class="pick-list">${list||'<p role="status">没有匹配的已准入商品，请更换搜索词。</p>'}</div></div></details>`
 }
-function launch(a,nonce,latest,check,rolesOnly=false,returnTab=9){
+function launch(a,nonce,latest,check,rolesOnly=false){
  const test='https://chatgpt.com/?q='+encodeURIComponent('请只调用 AI-2 MCP 的 ai2_list_products，确认能否读取准入商品，只回答成功与否和 SKU 数量。检查 ai2_save_analysis 和 ai2_analysis_history 是否在本对话工具中，不执行写入，不请求领星或 SIF。')
  const checked=check?.success===1
  const status=checked?'上次成功读取准入商品 · '+stamp(check.created_at)+' 北京时间':check?'上次读取准入商品失败 · '+stamp(check.created_at)+' 北京时间':'尚未收到读取准入商品的请求'
@@ -204,7 +204,7 @@ function launch(a,nonce,latest,check,rolesOnly=false,returnTab=9){
 使用本次真实证据 ID 和唯一 request_id 调用 ai2_save_analysis，随后用 ai2_analysis_history 按同一 request_id 核验，核对阶段目标及任务归属，再给出 P04 报告与 P05 任务链接。工具不可用、身份不符或缺少有效证据时停止并说明，禁止编造或声称已回填。`
  const target='https://chatgpt.com/?q='+encodeURIComponent(prompt.replace(diagnosisInstructions,'严格执行 ai2_operating_context 返回的 diagnosis_template，若未返回则停止并说明。'))
  if(rolesOnly)return 'https://chatgpt.com/?q='+encodeURIComponent('重点为当前父体每个已准入子ASIN生成运营定位，按 operating_context.family 逐个返回「附表·子体运营定位」，与人工定位分开。'+new URL(target).searchParams.get('q'))
- const newest='/workspace?tab='+returnTab+'&product='+encodeURIComponent(id(a))
+ const newest='/workspace?tab=9&product='+encodeURIComponent(id(a))
  return `<div class="launch">
  <details class="gateway-check" data-checked="${e(check?.id||0)}" ${checked?'':'open'}><summary>${e(status)}</summary>
  <p>发送前，请在 ChatGPT 输入框的「+」中选择 AI-2。这里显示账号的调用记录，不能确认新对话已加载工具。</p>
@@ -214,24 +214,30 @@ function launch(a,nonce,latest,check,rolesOnly=false,returnTab=9){
  <a class="latest" href="${e(newest)}" data-report="${e(latest)}">查看最新报告</a></div>
  <p>选中 AI-2 后再发送。实时取数会使用数据源额度。</p>
  <details><summary>未自动填入？复制分析指令</summary><textarea readonly aria-label="分析指令" rows="5">${e(prompt)}</textarea><button type="button" class="copy-analysis">复制指令</button><span role="status"></span></details></div>
- <script nonce="${nonce}">
+ ${watchReport(nonce)}`
+}
+function watchReport(nonce){
+ return `<script nonce="${nonce}">
  (()=>{
- const box=document.querySelector('.launch'),area=box.querySelector('textarea'),latest=box.querySelector('.latest')
+ const box=document.querySelector('.launch'),latest=document.querySelector('.launch .latest, .planning[data-report]')
+ if(box){
+ const area=box.querySelector('textarea')
  box.querySelector('button').onclick=async()=>{area.select();try{await navigator.clipboard.writeText(area.value);box.querySelector('[role=status]').textContent='已复制'}catch{box.querySelector('[role=status]').textContent='请手动复制已选文字'}}
+ }
  let pending=false,focusRoles=false
  document.addEventListener('click',event=>{
   if(event.target.closest('.family .generate')){pending=true;focusRoles=true}
  })
- box.querySelector('.probe').onclick=box.querySelector('.launch-gpt').onclick=()=>{pending=true}
+ if(box)box.querySelector('.probe').onclick=box.querySelector('.launch-gpt').onclick=()=>{pending=true}
  document.addEventListener('visibilitychange',async()=>{
  if(document.hidden||!pending)return
  try{
- const response=await fetch(latest.href,{cache:'no-store',redirect:'error'})
+ const response=await fetch(latest.href||latest.dataset.url,{cache:'no-store',redirect:'error'})
  if(!response.ok)return
  const doc=new DOMParser().parseFromString(await response.text(),'text/html')
- const next=doc.querySelector('.launch .latest')?.dataset.report
- if(next&&next!==latest.dataset.report)location.assign(latest.href+(focusRoles?'#family':''))
- else if(doc.querySelector('.gateway-check')?.dataset.checked!==box.querySelector('.gateway-check').dataset.checked&&doc.querySelector('.gateway-check'))location.reload()
+ const next=doc.querySelector('.launch .latest, .planning[data-report]')?.dataset.report
+ if(next&&next!==latest.dataset.report)location.assign((latest.href||latest.dataset.url)+(focusRoles?'#family':''))
+ else if(box&&doc.querySelector('.gateway-check')?.dataset.checked!==box.querySelector('.gateway-check').dataset.checked&&doc.querySelector('.gateway-check'))location.reload()
  }catch{}
  })
  })()
@@ -256,19 +262,20 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  const show=content=>render(base+content+'</div>',id(a),selected?.id)
  const urlFor=n=>e('/workspace?'+new URLSearchParams({tab:n,product:id(a),...(selected?{version:selected.id}:{})}))
  const versionPicker=versions.length>1?'<form class="ba-select ba-report-form" method="get" action="/workspace"><input type="hidden" name="tab" value="'+tab+'"><input type="hidden" name="product" value="'+e(id(a))+'"><div><label for="ba-version">历史报告</label><select id="ba-version" name="version">'+versions.map(v=>'<option value="'+e(v.id)+'" '+(v===selected?'selected':'')+'>'+e(stamp(v.created_at)+' · '+v.period_start+' — '+v.period_end)+'</option>').join('')+'</select></div><button>查看</button></form>':''
- const check=await icOne(db,"SELECT id,success,created_at FROM chatgpt_mcp_audit WHERE owner_id=? AND method='tools/call' AND tool_name='ai2_list_products' ORDER BY created_at DESC,id DESC LIMIT 1",owner)
- const inFlight=await pendingReports(db,owner,a,a.sku).catch(()=>[])
+ const check=tab===27?null:await icOne(db,"SELECT id,success,created_at FROM chatgpt_mcp_audit WHERE owner_id=? AND method='tools/call' AND tool_name='ai2_list_products' ORDER BY created_at DESC,id DESC LIMIT 1",owner)
+ const inFlight=tab===27?[]:await pendingReports(db,owner,a,a.sku).catch(()=>[])
  const context=`<section class="product-panel"  data-block="W01">
  ${switcher(products,a,q,selected,raw,tab)}
  <div class="ba-product-title">${e(a.product_name||'商品标题未同步')}</div>
  <dl><div><dt>店铺</dt><dd>${e(a.store_name)}</dd></div><div><dt>父 ASIN</dt><dd>${e(a.parent_asin&&a.parent_asin!==a.asin?a.parent_asin:'独立商品')}</dd></div><div><dt>当前 SKU</dt><dd>${e(a.sku)}</dd></div></dl>
- ${tab===27||tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check,false,tab)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
+ ${tab===27?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
  ${inFlight.map(x=>'<p class="ba-quiet">Amazon '+(x.operation==='ad_campaigns'?'广告':'销售流量')+'报表生成中 · '+e(x.start)+' 至 '+e(x.end)+'。发起 ChatGPT 分析时先查询原请求，归档数据不会自动改写。</p>').join('')}
- ${raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
+ ${tab!==27&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
  if(tab===27){
   const members=await familyMembers(db,owner,a)
-  const back='<a class="ba-link" href="'+urlFor(9)+'">← 返回商品经营分析</a>'
-  return show(context+back+familyTable({a,members,report,e,action:urlFor(27),saved:q.get('roleSaved'),target:launch(a,nonce,'',check,true)}))
+  const planning=familyTable({a,members,report,e,action:urlFor(27),saved:q.get('roleSaved'),target:launch(a,nonce,'',check,true)})
+  const newest='/workspace?tab=27&product='+encodeURIComponent(id(a))
+  return show(context+`<div class="planning" data-report="${e(versions[0]?.id||'')}" data-url="${e(newest)}">${planning}</div>`+watchReport(nonce))
  }
  const table=map=>questionTable({sections:report.sections,map,e,prose,urlFor,pages:reportPages})
  if(!raw&&tab===9)return show(context+'<p class="ba-quiet">等待分析结果 · 点击问题查看各项说明</p>'+table())

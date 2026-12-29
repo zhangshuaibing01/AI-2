@@ -440,6 +440,8 @@ test('family roles preserve suggestions, isolate shop and parent, and reject sta
  d.prepare("INSERT INTO chatgpt_analysis_reports(id,owner_id,request_id,admission_id,generation,connection_id,customer_id,store_id,asin,sku,period_start,period_end,report_json,evidence_json) VALUES('r',1,'req','a',1,'c','user','s1','B000000002','sku-a','2025-01-01','2025-02-01',?,'[]')").run(JSON.stringify({sections}))
  const screen=await page()
  assert.match((await run(null,null,extra,9)).body,/class="family-link" href="[^"]*tab=27[^"]*version=r"/)
+ assert.doesNotMatch(screen,/发起 ChatGPT 分析与检查连接|报表生成中|历史报告|class="report-strip"|返回商品经营分析|class="launch"/)
+ assert.match(screen,/ChatGPT 自动生成定位/)
  assert.match(screen,/测试依据/)
  assert.doesNotMatch(screen,/错误版本/)
  assert.match(screen,/主推 &lt;蓝色&gt;/)
