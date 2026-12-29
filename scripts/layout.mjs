@@ -46,9 +46,12 @@ try {
  for(const i of [1,2,5])assert.ok(archive.includes('data-block="W0'+i+'"'))
  assert.doesNotMatch(archive,/<section id="(?:keywords|competitors)"/)
  const archiveDoc=archive.replaceAll('&','&amp;').replaceAll('"','&quot;')
+ const sample={price:14.99,rank:[{rank:23,category:'Example category'}],salesTier:'100+',reviews:256,rating:4.3}
+ const competitor={id:'comp',asin:'B012345670',title:'长标题测试竞品 '+'LONG'.repeat(40),brand:'Example',monitor_status:'active',watch_level:'focus',status:'success',profile_json:JSON.stringify(sample),previous_json:JSON.stringify({...sample,price:18}),fetched_at:1700000000,previous_at:1699000000}
+ const monitorDB={prepare:sql=>sql.includes('previous_json')?{bind:()=>({all:()=>({results:[competitor]})})}:DB.prepare(sql)}
  const libraries=[]
- for(const tab of [17,18]){
-  const res=await worker.fetch(new Request('https://example.invalid/workspace?tab='+tab,{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
+ for(const tab of [17,18,23]){
+  const res=await worker.fetch(new Request('https://example.invalid/workspace?tab='+tab,{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB:monitorDB})
   assert.equal(res.status,200)
   libraries.push([tab,(await res.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')])
  }
@@ -127,7 +130,7 @@ try {
     filter.dispatchEvent(new frame.contentWindow.Event('input'))
     if(d.querySelectorAll('.report-tables tr:not([hidden]) td').length!==2)errors.push(w+' filter failed '+tab)
    }
-   if(d.querySelectorAll('aside a').length!==16||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
+   if(d.querySelectorAll('aside a').length!==17||d.querySelector('aside [aria-current=page]')?.textContent!==d.querySelector('h1')?.textContent)errors.push(w+' wrong navigation '+tab)
    if(d.documentElement.scrollWidth>w||d.querySelector('form[method=post]'))errors.push(w+' overflow or unsafe action '+tab)
    if(d.querySelectorAll('.ba-analysis-grid .ba-dimension').length!==({9:3,11:2,22:1,12:3,13:2,14:1,21:1,15:2,16:0})[tab])errors.push(w+' dimensions '+tab)
    continue
@@ -155,8 +158,10 @@ try {
   }
   if(frame.hasAttribute('data-archive')||frame.hasAttribute('data-library')){
    const library=frame.dataset.library,nav=d.querySelector('aside'),links=[...nav.querySelectorAll('a')].map(a=>a.textContent)
-   if(links.length!==16||links.includes('商品档案')||links[2]!=='关键词库'||links[3]!=='竞品库')errors.push(w+' wrong library navigation')
-   if(library){
+   if(links.length!==17||links[4]!=='竞品监控'||links.includes('商品档案')||links[2]!=='关键词库'||links[3]!=='竞品库')errors.push(w+' wrong library navigation')
+   if(library==='23'){
+    if(nav.querySelector('[aria-current=page]')?.textContent!=='竞品监控'||!d.querySelector('.mw-values')||!d.querySelector('.mw button[value=refresh]')||d.querySelector('textarea'))errors.push(w+' monitor layout')
+   }else if(library){
     const kind=library==='17'?'keywords':'competitors',other=library==='17'?'competitors':'keywords',title=library==='17'?'关键词库':'竞品库'
     if(nav.querySelector('[aria-current=page]')?.textContent!==title||d.querySelector('h1')?.textContent!==title||!d.querySelector('#'+kind)||d.querySelector('#'+other))errors.push(w+' wrong library '+library)
     if(d.querySelectorAll('.archive textarea').length!==1||d.querySelector('.archive textarea').getBoundingClientRect().height<44||!d.querySelector('.archive .family-item[aria-current=true]')||!d.querySelector('.archive-actions a[href*="tab=8&"]'))errors.push(w+' missing library tools '+library)

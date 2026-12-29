@@ -1,3 +1,5 @@
+import {manage} from '../src/manage.mjs'
+import {compareProfiles} from '../src/competitor_monitor.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
@@ -7,7 +9,8 @@ import {scopeSql} from '../src/p02_diagnosis.mjs'
 import {syncArchive} from '../src/archive_sync.mjs'
 import {catalogFacts} from '../src/catalog_facts.mjs'
 
-test('P12/P13 independent libraries share parent-scoped lists and retain P03 history',async()=>{
+function fixture(){
+ const master=Buffer.alloc(32,9).toString('base64')
  const d=new DatabaseSync(':memory:')
  d.exec(readFileSync('schema.sql','utf8'))
  d.exec("INSERT INTO admin(id) VALUES(1); INSERT INTO ic_connections(id,owner_id,source_type,remark_name,config_status,auth_status,conn_status,customer_bind) VALUES('c',1,'lingxing_mcp','fixture','enabled','valid','connected','user')")
@@ -26,15 +29,20 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  const origin='https://test.invalid'
  const run=(item,body,extra='',tab=8)=>{
   const url=new URL(origin+'/workspace?tab='+tab+(item?'&item='+item:'')+extra)
-  return desk({request:new Request(url,body?{method:'POST',headers:{origin},body:new URLSearchParams(body)}:{}),url,db,owner:1,reply:(s,n=200)=>({body:s,status:n}),redirect:location=>({status:303,location}),scopeSql})
+  return desk({request:new Request(url,body?{method:'POST',headers:{origin},body:new URLSearchParams(body)}:{}),url,db,master,owner:1,reply:(s,n=200)=>({body:s,status:n}),redirect:location=>({status:303,location}),scopeSql})
  }
+ return {run,db,d,master,origin,add,parent,other}
+}
+
+test('P12/P13 independent libraries share parent-scoped lists and retain P03 history',async()=>{
+ const {run,db,d,origin,add,parent,other}=fixture()
  const page=(await run('a')).body
  assert.match(page,/商品档案/)
  assert.match(page,/同步基础信息/)
  assert.doesNotMatch(page,/<section id="(?:competitors|keywords)"/)
  for(const i of [1,2,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
  const nav=page.match(/<aside>[\s\S]*?<\/aside>/)[0]
- assert.equal((nav.match(/<a /g)||[]).length,16)
+ assert.equal((nav.match(/<a /g)||[]).length,17)
  assert.match(nav,/>运营日历<\/a>.*?tab=20">巡检<\/a>/)
  assert.match(nav,/>商品准入<\/a>[\s\S]*?>关键词库<\/a>[\s\S]*?>竞品库<\/a>/)
  assert.doesNotMatch(nav,/>商品档案<\/a>/)
@@ -298,4 +306,71 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.doesNotMatch((await calendar({day,view:'period'})).body,/核对入仓|测试&lt;准备/)
 
  d.close()
+})
+
+test('P18 compares only like categories and suppresses failed, paused and missing data alerts',()=>{
+ const snapshot={status:'success',monitor_status:'active',fetched_at:1,profile_json:{price:10,rank:[{categoryId:'A',rank:30}]},previous_json:{price:12,rank:[{categoryId:'B',rank:45},{categoryId:'A',rank:35}]}}
+ assert.equal(compareProfiles(snapshot).bsr,5)
+ assert.equal(compareProfiles(snapshot).drop,true)
+ assert.equal(compareProfiles({...snapshot,previous_json:{rank:[{categoryId:'B',rank:45}]}}).bsr,null)
+ assert.equal(compareProfiles({...snapshot,profile_json:{}}).drop,false)
+ assert.equal(compareProfiles({...snapshot,status:'error'}).rise,false)
+ assert.equal(compareProfiles({...snapshot,monitor_status:'paused'}).drop,false)
+})
+
+test('P18 manually fetches only active parent-scoped IDs, persists history and preserves failed reads',async t=>{
+ const {run,db,d,master}=fixture()
+ t.after(()=>d.close())
+ const view=async(item='a',query='')=>(await run(item,null,query,23)).body
+ assert.match(await view(),/暂无监控对象/)
+ const asin='C123456789'
+ await run('a',{kind:'competitors',op:'add',values:asin,generation:'1'},'',18)
+ const {id}=d.prepare("SELECT id FROM market_competitors").get()
+ const action=(op,item='a',extra={})=>run(item,{kind:'monitor',op,id,parent:'B000000001',generation:'1',...extra},'',23)
+ assert.match(await view('b'),/C123456789/)
+ assert.doesNotMatch(await view('c'),/C123456789/)
+ assert.equal((await action('focus','c')).status,409)
+ assert.equal((await action('pause','a',{generation:'2'})).status,409)
+ assert.equal((await action('refresh','off')).status,403)
+ assert.equal((await action('refresh','c')).status,409)
+ assert.equal((await action('focus')).status,303)
+ assert.match(await view('b','&filter=focus'),/取消重点/)
+ assert.equal((await action('pause')).status,303)
+ assert.match(await view('a','&filter=paused'),/恢复监控/)
+ assert.equal((await action('refresh')).status,409)
+ assert.equal((await action('resume')).status,303)
+ assert.match(decodeURIComponent((await action('refresh')).location),/SIF.*未唯一授权/)
+ const calls=[]
+ t.mock.method(globalThis,'fetch',async(_,options)=>{
+  const {id,method,params}=JSON.parse(options.body)
+  let result={protocolVersion:'2025-06-18',capabilities:{tools:{}},tools:[{name:'market_get_asin_profile'}]}
+  if(method==='tools/call'){
+   calls.push(params)
+   const row={asin,title:'<script>unsafe</script>',brand:'Sample',price:calls.length===1?20:17.5,star_rating:4.5,rating_num:0,bsr_list:[{category_name:'Test',rank:calls.length===1?26:23}],bought_in_past_month:'100+',img:'https://m.media-amazon.com/example'}
+   result={content:[{type:'text',text:JSON.stringify({data:{country:'US',list:calls.length>2?[]:[row]}})}]}
+  }
+  return Response.json({jsonrpc:'2.0',id,result})
+ })
+ const body=new URLSearchParams({kind:'sif_mcp',op:'configure',label:'test',key:'sifmcp'+crypto.randomUUID()})
+ await manage(new Request('https://test.invalid/manage',{method:'POST',body}),db,1,master,x=>x,()=>'')
+ await action('refresh')
+ assert.match(await view(),/首次记录/)
+ await action('refresh','b')
+ const html=await view('a','&filter=drop&history='+id)
+ assert.match(html,/−\$2.50/)
+ assert.match(html,/上升 3 名/)
+ assert.match(html,/最近 10 次有效记录/)
+ assert.doesNotMatch(html,/<script>unsafe/)
+ assert.deepEqual(calls.map(x=>x.arguments.asins),[[asin],[asin]])
+ await action('refresh')
+ const failed=await view()
+ assert.match(failed,/更新失败/)
+ assert.match(failed,/\$17.50/)
+ assert.doesNotMatch(await view('a','&filter=rise'),/C123456789/)
+ assert.equal(d.prepare("SELECT COUNT(*) n FROM mcp_permanent_history WHERE dataset='competitor_profile'").get().n,2)
+ assert.equal(d.prepare("SELECT COUNT(*) n FROM p03_product_events WHERE object_type='competitor_refresh'").get().n,4)
+ await run('a',{kind:'competitors',op:'remove',generation:'1',remove_id:id},'',18)
+ assert.match(await view(),/暂无监控对象/)
+ assert.equal((await action('refresh')).status,409)
+ assert.equal(calls.length,3)
 })
