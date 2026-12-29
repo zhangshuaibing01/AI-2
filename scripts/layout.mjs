@@ -92,7 +92,7 @@ try {
   first:()=>({revision:1,payload:JSON.stringify({target:{units:12000,sales:35000000,profit:5600000},fixed:{},actual:{'2024-01-01':{units:210,sales:710000,profit:100000}}})})
  })}:DB.prepare(sql)}
  const annualDocs=[]
- for(const suffix of ['','&month=1&edit=actual']){
+ for(const suffix of ['','&month=1&edit=actual','&edit=targets']){
   const res=await worker.fetch(new Request('https://example.invalid/workspace?tab=25&year=2024'+suffix,{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB:annualDB})
   assert.equal(res.status,200)
   annualDocs.push((await res.text()).replaceAll('&','&amp;').replaceAll('"','&quot;'))
@@ -137,7 +137,13 @@ try {
   }
   if(frame.hasAttribute('data-annual')){
    if(d.querySelector('aside [aria-current=page]')?.textContent!=='年度目标计划'||d.documentElement.scrollWidth>w)errors.push(w+' P20 missing or overflow')
-   if(frame.dataset.annual==='0'&&(d.querySelectorAll('.ap tbody tr').length!==12||d.querySelectorAll('.ap-cards b').length!==4))errors.push(w+' P20 missing month totals')
+   if(frame.dataset.annual==='0'&&(d.querySelector('.ap-sheet')?.querySelectorAll('thead a').length!==12||d.querySelector('.ap-sheet')?.querySelectorAll('tbody tr').length!==8||d.querySelectorAll('.ap-cards b').length!==4))errors.push(w+' P20 missing month totals')
+   if(frame.dataset.annual==='2'&&d.querySelectorAll('.ap-sheet input').length!==48)errors.push(w+' P20 missing target or history fields')
+   if(frame.dataset.annual!=='1'){
+    const wrap=d.querySelector('.ap-scroll'),label=wrap.querySelector('tbody th'),left=label.getBoundingClientRect().left
+    wrap.scrollLeft=250
+    if(Math.abs(left-label.getBoundingClientRect().left)>1||wrap.scrollWidth<=wrap.clientWidth&&w<700)errors.push(w+' P20 row labels or mobile scroll')
+   }
    if(frame.dataset.annual==='1'&&d.querySelectorAll('.ap-entry input').length!==15)errors.push(w+' P20 missing actuals')
    continue
   }

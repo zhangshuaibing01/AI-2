@@ -105,3 +105,51 @@ test('P20 rounding near 100% margin preserves cents and caps each period',()=>{
   for(const part of data.months.flatMap(m=>m.parts))assert.ok(part.target.profit<=part.target.sales)
  }
 })
+
+test('P20 horizontal sheet compares the previous December and same-month sales without double counting',async()=>{
+ const y=2024,p={id:'A',generation:3,asin:'ASIN-A',sku:'SKU-A',product_name:'<sample>',store_name:'Test',connection_name:'Source'}
+ const prev=empty()
+ for(const r of calendar(y-1).months[0].parts)prev.actual[r.key]={units:7,sales:2000,profit:250}
+ prev.actual['2023-02-01']={units:8,sales:1000,profit:250}
+ prev.actual['2023-12-01']={units:77,sales:5000,profit:250}
+ const values=grid(calendar(y).months,{op:'targets','m1-units':15,'prior-m1':1,'prior-m2':0,'prior-m3':89})
+ assert.throws(()=>editPlan(y,empty(),new URLSearchParams({...values,'prior-m3':'-1'}),0,'2025-01-01'),PlanError)
+ const plan=editPlan(y,empty(),new URLSearchParams(values),0,'2025-01-01')
+ plan.actual['2024-01-01']={units:30,sales:3000,profit:-100}
+ const scope=JSON.stringify([p.id,p.generation,p.sku])
+ const db={prepare(sql){return {bind(...args){return {
+  all:()=>({results:[p]}),
+  first:()=>{
+   assert.match(sql,/ORDER BY revision DESC LIMIT 1/)
+   assert.deepEqual(args.slice(0,4),[1,'',0,'annual:'+scope])
+   assert.ok(['annual-2024','annual-2023'].includes(args[4]))
+   return {revision:1,payload:JSON.stringify(args[4]==='annual-2024'?plan:prev)}
+  }
+ }}}}}
+ async function page(extra){
+  const url=new URL('https://example.org/workspace?tab=25&year=2024&scope='+encodeURIComponent(scope)+extra)
+  return desk({url,request:new Request(url),db,owner:1,scopeSql:'',reply:body=>body})
+ }
+ const html=await page('')
+ assert.match(html,/&lt;sample&gt;.*ASIN-A.*SKU-A/)
+ assert.doesNotMatch(html,/<sample>/)
+ const matrix=html.split('class="ap-sheet">')[1].split('</table>')[0]
+ assert.equal((matrix.match(/scope="col"/g)||[]).length,15)
+ assert.ok(matrix.includes('上年12月'))
+ assert.equal((matrix.match(/&amp;month=/g)||[]).length,12)
+ const cells=name=>[...matrix.split('data-help="'+name+'"')[1].split('</tr>')[0].matchAll(/<td[^>]*>([^<]*)<\/td>/g)].map(m=>m[1])
+ assert.deepEqual(cells('2023已销量').slice(0,5),['—','42','0','89','—'])
+ assert.equal(cells('2023已销量').at(-1),'—')
+ assert.equal(cells('2024目标销量')[1],'15')
+ assert.equal(cells('2024目标销量').at(-1),'1,023')
+ assert.equal(cells('2024销量')[0],'77')
+ assert.equal(cells('2024销量').at(-1),'30')
+ assert.equal(cells('销量完成度')[1],'200.0%')
+ assert.equal(cells('利润率').at(-1),'-3.33%')
+ assert.ok(cells('利润完成度')[1].startsWith('-'))
+ const edit=await page('&edit=targets')
+ assert.doesNotMatch(edit,/name="prior-m1"/)
+ assert.match(edit,/name="prior-m2"[^>]*value="0"/)
+ assert.match(edit,/name="m1-units"[^>]*value="15"/)
+ assert.equal((edit.match(/name="m\d+-(units|sales|profit)"/g)||[]).length,36)
+})

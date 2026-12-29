@@ -1,4 +1,4 @@
-import {fields,names,metric,result,editPlan,schedule,PlanError} from './annual_plan.mjs'
+import {calendar,fields,names,metric,result,editPlan,schedule,PlanError} from './annual_plan.mjs'
 import {annualStyle} from './annual_style.mjs'
 
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
@@ -32,7 +32,7 @@ function input(name,k,v,placeholder='',required=false,signed=false){
 }
 function editor({plan,form,link}){
  const target=plan?.target
- return `<section class="ap-editor"><h2>${target?'调整':'设置'}年度目标</h2>
+ return `<section class="ap-editor" id="annual-setup"><h2>${target?'调整':'设置'}年度目标</h2>
  <p>填写全年销量、销售额，再选填利润或利润率中的一项。系统会计算另一项，并自动生成月度和周度目标。</p>
  ${form('plan')}<div class="ap-inputs">${['units','sales','profit','margin'].map(k=>`<label>${names[k]} · ${unit(k)}${input(k,k,target?.[k],k==='margin'&&target?fmt(metric(target,k),k):['margin','profit'].includes(k)?'二选一':'必填',k==='sales'||k==='units')}</label>`).join('')}</div>
  ${plan&&Object.keys(plan.fixed).length?'<label class="ap-reset"><input type="checkbox" name="reset" value="yes"> 取消全部月、周自定义目标，按天数重新分配。已录入的实际值保留。</label>':''}
@@ -40,7 +40,7 @@ function editor({plan,form,link}){
 }
 function gridEditor(ctx,rows,actual,month){
  const {plan,form,link,today}=ctx
- const title=actual?'录入周实际值':month?'调整周目标':'调整月目标'
+ const title=actual?'录入周实际值':'调整周目标'
  const data=actual?plan.actual:plan.fixed
  const eligible=rows.filter(r=>!actual||r.key<=today)
  const back=month?{month}:{}
@@ -53,17 +53,85 @@ function gridEditor(ctx,rows,actual,month){
  ${actual&&ctx.hints.has(r.key)?'<small class="ap-hint">本 ASIN 已存日销量合计 '+ctx.hints.get(r.key)+' 件，供核对</small>':''}</div>`).join('')}
  <div class="ap-actions"><button>${actual?'保存实际值':'保存分配'}</button>${link(back,'取消')}</div></form></section>`
 }
+// Only complete prior months qualify as a baseline. Manual comparisons belong
+// to this year's plan and never change the earlier year's journal.
+function monthlySheet(ctx,data,editing=false){
+ const {plan,year,today,previous,selected,form,link}=ctx
+ const months=data?.months??calendar(year).months
+ const last=previous?.months[11]
+ const now=Number(today.slice(0,4))===year?Number(today.slice(5,7)):0
+ const base=months.map(({m,key})=>{
+  const saved=previous?.months[m-1]
+  const complete=saved&&saved.filled===saved.count
+  const manual=plan?.priorUnits?.[key]
+  return {complete,manual,units:complete?saved.actual.units:manual??null}
+ })
+ const baseTotal=base.every(v=>v.units!=null)?base.reduce((s,v)=>s+v.units,0):null
+ const {p}=selected
+ const product=p?`<div class="ap-product"><strong title="${esc(p.product_name)}">${esc(p.product_name||p.sku)}</strong><span>ASIN　${esc(p.asin)}</span><span>SKU　${esc(p.sku)}</span></div>`:''
+ const field=(key,k,v,ph,label)=>`<label><span class="ap-sr">${label}</span>${input(key,k,v,ph)}</label>`
+ const cols=months.map(m=>{
+  const text=m.m+'月'
+  return `<th scope="col" class="${m.m===now?'ap-this':''}">${plan&&!editing?link({month:m.m},text):'<span>'+text+'</span>'}</th>`
+ }).join('')
+ const rows=[
+  ['baseline',(year-1)+'已销量','units','history'],
+  ['goal',year+'目标销量','units','target'],
+  ['real',year+'销量','units','actual'],
+  ['ratio','销量完成度','units','completion'],
+  ['goal','目标利润','profit','target'],
+  ['real','完成利润','profit','actual'],
+  ['margin','利润率','margin','actual'],
+  ['ratio','利润完成度','profit','completion']
+ ]
+ const more=[
+  ['goal','目标销售额','sales','target'],
+  ['real','实际销售额','sales','actual'],
+  ['margin','目标利润率','margin','target']
+ ]
+ function line([style,title,k,source]){
+  const history=source==='history'
+  const show=r=>{
+   if(!r?.target)return '—'
+   if(source==='completion')return rate(result(r,k).completion)
+   const v=metric(r[source],k)
+   return v!=null&&['profit','sales'].includes(k)&&v%100===0?(v/100).toLocaleString('zh-CN'):fmt(v,k)
+  }
+  const cells=months.map((r,i)=>{
+   const prior=base[i],editable=editing&&source==='target'&&k!=='margin'
+   let content=history?fmt(prior.units,k):show(r)
+   if(editable)content=field(r.key+'-'+k,k,plan.fixed[r.key]?.[k],raw(r.target[k],k),r.m+'月'+title)
+   else if(history&&editing&&!prior.complete)content=field('prior-'+r.key,k,prior.manual,'—',title+' '+r.m+'月')
+   const css=[r.m===now?'ap-this':'',!history&&source!=='target'&&r.filled&&r.filled<r.count?'ap-partial':'',
+    history&&!prior.complete&&prior.units!=null?'ap-manual':'',source==='completion'&&r.target?tone(result(r,k).completion):'',source==='actual'&&r.actual?.[k]<0?'loss':''].filter(Boolean).join(' ')
+   return `<td class="${css}">${content}</td>`
+  }).join('')
+  return `<tr class="ap-${style}"><th scope="row" data-help="${title}">${title}</th><td class="ap-ref">${history?'—':show(last)}</td>${cells}<td class="ap-sum">${history?fmt(baseTotal,k):show(data?.year)}</td></tr>`
+ }
+ const table=(list,caption)=>`<div class="ap-scroll" tabindex="0" role="region" aria-label="${caption}"><table class="ap-sheet">
+ <thead><tr><th scope="col"><span>标注</span></th><th scope="col" class="ap-ref"><span>上年12月</span></th>${cols}<th scope="col" class="ap-sum"><span>全年</span></th></tr></thead>
+ <tbody>${list.map(line).join('')}</tbody></table></div>`
+ const notes=[plan&&!editing?'点击月份查看周明细':'','上年12月仅作对照，不计入全年',
+  months.some(r=>r.filled&&r.filled<r.count)?'橙点表示仅填了部分周段':'',
+  base.some(r=>!r.complete&&r.units!=null)?'蓝点表示手动补录的上年销量':'',
+  last?.filled&&last.filled<last.count?'上年12月实际值仅含已填周段':''].filter(Boolean)
+ return `${product}${editing?form('targets')+'<p>固定目标请直接填入，留空则自动分配。浅色提示和全年合计为保存前的数值。上年销量可按月补录，完整周记录优先。</p>':''}
+ ${table(editing?[...rows,...more]:rows,'年度月度对照表')}
+ <small class="ap-legend">${notes.join('　·　')}。</small>
+ ${editing?'<div class="ap-actions"><button>保存月表</button>'+link({},'取消')+'</div></form>':plan?'<details><summary>销售额与目标利润率</summary>'+table(more,'销售额与目标利润率')+'</details>':''}`
+}
+
 function breakdown(ctx,rows,mode){
  const {today,link,plan}=ctx
- const monthly=mode==='months',weekly=mode==='weeks'
+ const weekly=mode==='weeks'
  return `<div class="ap-table" role="region" aria-label="目标与实际明细" tabindex="0"><table>
- <thead><tr><th>${monthly?'月份':'年度周次'}</th>${metrics.map(k=>'<th>'+names[k]+' <small>'+unit(k)+'</small></th>').join('')}<th>明细</th></tr></thead>
+ <thead><tr><th>年度周次</th>${metrics.map(k=>'<th>'+names[k]+' <small>'+unit(k)+'</small></th>').join('')}<th>明细</th></tr></thead>
  <tbody>${rows.map(r=>{
   const parts=r.parts||[r],now=current(parts,today)
-  const title=monthly?r.m+' 月':'第 '+r.n+' 周'
-  const dest=weekly?parts.map(p=>link({month:p.m},p.m+' 月')).join(' '):monthly?link({month:r.m},'查看周 →'):''
+  const title='第 '+r.n+' 周'
+  const dest=weekly?parts.map(p=>link({month:p.m},p.m+' 月')).join(' '):''
   const row=r.parts?r:{...r,filled:r.actual?1:0,count:1}
-  return `<tr class="${now?'ap-now':''}"><th scope="row">${title} ${now?'<em>当前</em>':''}<small>${monthly?r.days+' 天':period(parts)}</small>${fixedLabel(plan,r)}</th>
+  return `<tr class="${now?'ap-now':''}"><th scope="row">${title} ${now?'<em>当前</em>':''}<small>${period(parts)}</small>${fixedLabel(plan,r)}</th>
   ${metrics.map(k=>{
    const {actual,target,completion}=result(row,k)
    return `<td data-name="${names[k]}"><span>${fmt(actual,k)}</span><small>目标 ${fmt(target,k)}</small><span class="ap-rate ${tone(completion)}">${rate(completion)}</span></td>`
@@ -72,10 +140,12 @@ function breakdown(ctx,rows,mode){
 }
 function dashboard(ctx,view,month,edit){
  const {plan,year,link,today}=ctx
- if(!plan||edit==='plan')return editor(ctx)
+ if(edit==='plan')return editor(ctx)
+ if(!plan)return '<section class="ap-list"><div class="row"><h2>'+year+' 年度月表</h2><a class="btn" href="#annual-setup">设置年度目标</a></div><small>保存年度目标后，可编辑各月目标、补录上年销量并查看周明细。</small>'+monthlySheet(ctx,null)+'</section>'+editor(ctx)
  const data=schedule(year,plan),selected=data.months[month-1]
  const rows=selected?.parts??(view==='weeks'?data.weeks:data.months)
- if(edit==='targets'||edit==='actual')return gridEditor(ctx,selected?.parts??data.months,edit==='actual',month)
+ if(edit==='targets'&&!month)return '<section class="ap-list"><h2>编辑月度目标与上年销量</h2>'+monthlySheet(ctx,data,true)+'</section>'
+ if(edit==='targets'||edit==='actual')return gridEditor(ctx,selected.parts,edit==='actual',month)
  const row=selected||data.year
  const firstGap=data.months.flatMap(m=>m.parts).find(p=>!p.actual&&p.end<today)
  const activeMonth=month||Number(today.slice(5,7))
@@ -86,9 +156,8 @@ function dashboard(ctx,view,month,edit){
  ${cards(row)}
  ${!month&&firstGap?`<div class="ap-note">最早待补　${period([firstGap])}　${link({month:firstGap.m,edit:'actual'},'补录实际值 →')}</div>`:''}
  <section class="ap-list"><div class="row"><div class="ap-switch">${link({},'按月',mode==='months'?'chosen':'')}${link({view:'weeks'},'按周',mode==='weeks'?'chosen':'')}${month?'<span>'+month+' 月周明细</span>':''}</div>
- ${month?'<div class="ap-actions">'+(month>1?link({month:month-1},'上月'):'')+(month<12?link({month:month+1},'下月'):'')+link({month,edit:'targets'},'调整周目标')+'</div>':mode==='months'?link({edit:'targets'},'调整月目标'):'<small>进入月份可调整周目标和录入实际值</small>'}</div>
- <p>每项依次显示实际值、目标和完成度。周一至周日为一周，跨月周分段录入，按周查看时合并。</p>
- ${breakdown(ctx,rows,mode)}</section>`
+ ${month?'<div class="ap-actions">'+(month>1?link({month:month-1},'上月'):'')+(month<12?link({month:month+1},'下月'):'')+link({month,edit:'targets'},'调整周目标')+'</div>':mode==='months'?link({edit:'targets'},'编辑月表'):'<small>进入月份可调整周目标和录入实际值</small>'}</div>
+ ${mode==='months'?monthlySheet(ctx,data):'<p>每项依次显示实际值、目标和完成度。周一至周日为一周，跨月周分段录入，按周查看时合并。</p>'+breakdown(ctx,rows,mode)}</section>`
 }
 
 function scopes(products,id){
@@ -125,7 +194,8 @@ export async function annualPage({request,q,db,owner,products,id,reply,redirect,
  // Isolate annual documents from task and calendar events. One revision per scope/year.
  const keys=[owner,'',0,'annual:'+scope,'annual-'+year]
  const where='owner_id=? AND admission_id=? AND generation=? AND sku=? AND item=?'
- const record=await db.prepare('SELECT revision,payload FROM ops_journal WHERE '+where+' ORDER BY revision DESC LIMIT 1').bind(...keys).first()
+ const read=args=>db.prepare('SELECT revision,payload FROM ops_journal WHERE '+where+' ORDER BY revision DESC LIMIT 1').bind(...args).first()
+ const record=await read(keys)
  const revision=record?.revision||0,plan=record?JSON.parse(record.payload):null
  let error='',submitted
  if(request.method==='POST'){
@@ -145,7 +215,10 @@ export async function annualPage({request,q,db,owner,products,id,reply,redirect,
  }
  const form=op=>`<form method="post" action="${esc(url({edit:op,...(month?{month}:{})}))}">${hidden('revision',revision)}${hidden('op',op)}`
  const hints=selected.p&&edit==='actual'&&plan?await salesHints(db,owner,selected.p,schedule(year,plan).months[month-1].parts):new Map()
- let body=dashboard({plan,year,form,today,link,hints},view,month,edit)
+ const prior=!month&&year>1900&&edit!=='plan'&&(view==='months'||!plan||edit==='targets')
+  ?await read([...keys.slice(0,-1),'annual-'+(year-1)]):null
+ const previous=prior?schedule(year-1,JSON.parse(prior.payload)):null
+ let body=dashboard({plan,year,form,today,link,hints,previous,selected},view,month,edit)
  if(error)body=body.replace(/(<input name="([^"]+)" type="number"[^>]* value=")[^"]*"/g,(_,prefix,k)=>prefix+esc(submitted.get(k))+'"')
  return render(`<style>${annualStyle}</style><div class="ap" data-page="P20">
  <header><div><h1>年度目标计划</h1><small>${year} 年　/　${esc(selected.title)}　/　美元 · 件</small></div>

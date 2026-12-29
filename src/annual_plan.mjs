@@ -115,6 +115,13 @@ export function editPlan(year,plan,form,month,today){
   const actual=op==='actual',map=actual?next.actual:next.fixed
   for(const r of month?months[month-1].parts:months){
    if(actual&&r.key>today)continue
+   const priorKey='prior-'+r.key
+   if(!month&&form.has(priorKey)){
+    const units=value(form.get(priorKey),'units')
+    next.priorUnits??={}
+    if(units==null)delete next.priorUnits[r.key]
+    else next.priorUnits[r.key]=units
+   }
    const row={}
    for(const k of fields){
     const key=r.key+'-'+k
