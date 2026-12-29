@@ -15,7 +15,7 @@ test('P19 is first-level, chronological, and read-only without business DB acces
  assert.match(out.body,/href="#step-07">返回第 07 步/)
  assert.match(out.body,/独立知识库入口待建设/)
  assert.doesNotMatch(out.body,/<form|<script/)
- const knownTabs=new Set([6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23])
+ const knownTabs=new Set([6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,25])
  for(const [, , , links] of workflowSteps)for(const [tab] of links)assert.ok(knownTabs.has(tab))
  const post=await run(new Request(url,{method:'POST',headers:{origin:url.origin},body:new URLSearchParams({op:'execute'})}))
  assert.equal(post.status,405)
