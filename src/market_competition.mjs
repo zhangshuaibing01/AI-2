@@ -1,3 +1,4 @@
+import {pricePosition} from './price_position.mjs'
 import {icAll,icParse} from './integration_core.mjs'
 import {loadParentKeywords} from './p05_parent_keywords.mjs'
 import {isDateStr,normalizeKeyword} from './keywords_core.mjs'
@@ -155,17 +156,17 @@ export async function competition({db,owner,a,e,q,products}){
  const threshold=s.prices>=5?(s.bands[1]*2>=s.prices?'价格较集中':'价格较分散'):'样本不足 5 个'
  return style+`<div class="competition">
  ${choice}
- <div class="mc-pair">
  <section><h2>价格竞争</h2><small>${sample} · USD</small>
- ${s.prices?`<div class="mc-cards">${card('售价中位数',money(s.price),s.prices)+card('中位价附近',pct(s.bands[1],s.prices),s.prices)}</div>
+ ${await pricePosition(db,owner,a,rows,s.price,e)}
+ ${s.prices?`<details><summary>价格分布与变化 · ${threshold}</summary>
  ${['低于中位价 90%','中位价的 90%–110%','高于中位价 110%'].map((x,i)=>bar(x,s.bands[i],s.prices)).join('')}
- <div class="mc-note">${threshold}。${s.comparable?s.comparable+' 个有前次记录的竞品中，'+s.cuts+' 个降价，'+s.rising+' 个降价且同类目排名上升。':'暂无前次可比价格，无法判断降价趋势。'}</div>`:tip}
+ <div class="mc-note">${s.comparable?s.comparable+' 个有前次记录的竞品中，'+s.cuts+' 个降价，'+s.rising+' 个降价且同类目排名上升。':'暂无前次可比价格，无法判断降价趋势。'}</div></details>`:tip}
  </section>
  <section><h2>垄断程度 · 头部集中度</h2><small>${termDate} · 父体关键词</small>
  <div class="mc-cards">${card('前三点击占比中位数',share(kw.click),kw.clicks,'词')+card('前三转化占比中位数',share(kw.conversion),kw.conversions,'词')}</div>
  ${kw.clicks?bar('前三商品获得至少一半点击的词',kw.dominant,kw.clicks):'<p>尚无前三商品点击占比。</p>'}
  <div class="mc-note">按每个词的前三商品合计。不同词的前三商品可能不同，不能据此认定单一品牌垄断市场。</div>
- </section></div>
+ </section>
  <section><div class="mc-row"><h2>关键词竞争</h2>${termLink}</div>
  <small>${termDate} · 同周覆盖 ${kw.terms.length} / ${kw.total} 个父体词 · 按搜索量排序，不随竞品类目筛选</small>
  ${keywordTable?`<div class="mc-scroll" tabindex="0"><table><thead><tr><th>关键词</th><th>周搜索量</th><th>前三点击占比</th><th>前三转化占比</th><th>点击集中情况</th></tr></thead><tbody>${keywordTable}</tbody></table></div>`:'<p>请在关键词库更新搜索历史，获取每周搜索量与头部商品占比。</p>'}
