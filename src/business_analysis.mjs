@@ -1,3 +1,5 @@
+import {filterApplicable} from './keyword_scope.mjs'
+import {loadParentKeywords} from './p05_parent_keywords.mjs'
 import {familyTable,familyMembers,roleTitle} from './family_roles.mjs'
 import {questionTable,answerTitle} from './operating_questions.mjs'
 import {trafficPanel} from './traffic.mjs'
@@ -147,7 +149,105 @@ function prose(v){
 }
 const concise=v=>typeof v==='string'&&v.length>350?prose(v.slice(0,320)+'…')+'<details class="ba-evidence"><summary>查看完整结论</summary>'+prose(v)+'</details>':prose(v)
 const preview=s=>{const line=String(s??'').split('\n').map(x=>x.trim().replace(/^#+\s*|^[-*•]\s+/g,'')).find(x=>x&&!x.startsWith('|'));return line?(line.length>115?line.slice(0,115)+'…':line):'点击查看分析详情'}
-function marketPanels(report){
+async function searchTrend(db,owner,a,report,nonce){
+ const scope={connectionName:a.connection_name,customerId:a.customer_id,storeId:a.store_id,marketplaceId:a.marketplace_id,asin:a.parent_asin||a.asin,sku:a.parent_asin?'':a.sku}
+ const words=await filterApplicable(db,owner,a,await loadParentKeywords(db,owner,scope))
+ const series=new Map()
+ for(const w of words){
+  const points=icParse(w.history_json,[])
+  const week=Array.isArray(points)?points.filter(p=>/^\d{4}-\d\d-\d\d$/.test(p?.date)&&new Date(p.date).getUTCDay()===0&&Number.isSafeInteger(p.volume)&&p.volume>=0).map(p=>[p.date,p.volume]):[]
+  series.set(w.keyword.trim().toLowerCase(),{name:w.keyword,week,day:[],month:[]})
+ }
+ for(const s of Array.isArray(report.sections)?report.sections:[]){
+  if(typeof s?.body!=='string'||!s.body.includes('搜索量'))continue
+  const [header,...rows]=s.body.trim().split('\n').map(l=>tableCells(l.replaceAll('｜','|')))
+  const k=header.indexOf('关键词'),v=header.findIndex(h=>/^(日|月|每日|每月)?搜索量$/.test(h))
+  const d=header.findIndex(h=>/^(日期|月份|年月)$/.test(h))
+  if(Math.min(k,v,d)<0||/周搜索|周度|周趋势|广告/.test(s.title))continue
+  for(const row of rows){
+   const item=series.get(row[k]?.toLowerCase()),date=row[d],n=row[v]?.replaceAll(',','')
+   if(!item||!/^\d+$/.test(n)||!Number.isSafeInteger(+n))continue
+   if(/^\d{4}-(0[1-9]|1[012])$/.test(date))item.month.push([date,+n])
+   else if(/^\d{4}-\d\d-\d\d$/.test(date)&&Number.isFinite(Date.parse(date))&&new Date(date).toISOString().startsWith(date)&&!header[v].includes('月'))item.day.push([date,+n])
+  }
+ }
+ const data=[...series.values()].sort((a,b)=>Number(!!b.week.length)-Number(!!a.week.length))
+ return `<style>
+ #search-line .controls{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+ #search-line select{width:min(320px,100%);min-width:0;height:40px}
+ #search-line button{background:#f2f5fa;color:#54647a;border:0;padding:8px 17px;cursor:pointer}
+ #search-line button[aria-pressed=true]{background:#4769e0;color:white}
+ #search-line canvas{display:block;width:100%;height:208px;touch-action:pan-y}
+ </style><div id="search-line"><div class="controls"><select aria-label="搜索关键词">${data.map(w=>'<option>'+e(w.name)+'</option>').join('')||'<option>暂无适用关键词</option>'}</select><div><button type="button">日</button> <button type="button">周</button> <button type="button">月</button></div></div>
+ <p class="ba-quiet" id="search-source"></p><output aria-live="polite"></output><canvas tabindex="0" aria-label="搜索量折线图，左右方向键查看数据"></canvas></div>
+ <script nonce="${nonce}">(${drawSearch.toString()})(${JSON.stringify(data).replaceAll('<','\\u003c')})</script>`
+}
+function drawSearch(data){
+ const root=document.getElementById('search-line'),canvas=root.querySelector('canvas'),ctx=canvas.getContext('2d'),select=root.querySelector('select'),buttons=[...root.querySelectorAll('button')]
+ let mode=1,points=[],active=0
+ function update(){
+  buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===mode)))
+  const item=data[select.selectedIndex]||{day:[],week:[],month:[]}
+  let values=[item.day,item.week,item.month][mode],source=mode===1?'SIF · 关键词库最新周搜索量（周起始日）':'所选报告 · '+(mode?'月':'日')+'搜索量'
+  if(mode===2&&!values.length){
+   source='SIF · 按周起始日归月合计，仅展示周数据齐全的月份'
+   const weeks=new Map(item.week)
+   for(const m of new Set(item.week.map(([d])=>d.slice(0,7)))){
+    let total=0
+    for(let t=new Date(m+'-01');t.toISOString().startsWith(m);t.setUTCDate(t.getUTCDate()+1)){
+     if(t.getUTCDay()===0)total+=weeks.get(t.toISOString().slice(0,10))
+    }
+    if(Number.isFinite(total))values=values.concat([[m,total]])
+   }
+  }
+  root.querySelector('#search-source').textContent=source
+  const map=new Map(values),last=[...map.keys()].sort().pop()
+  points=[]
+  if(last){
+   const date=new Date(last)
+   for(let i=0;i<[30,52,12][mode];i++){
+    const key=date.toISOString().slice(0,mode===2?7:10)
+    points.unshift([key,map.get(key)])
+    if(mode===2)date.setUTCMonth(date.getUTCMonth()-1)
+    else date.setUTCDate(date.getUTCDate()-(mode?7:1))
+   }
+   while(points.length&&points[0][1]==null)points.shift()
+  }
+  active=points.length-1
+  canvas.style.display=points.length?'block':'none'
+  if(!points.length)root.querySelector('output').textContent=!data.length?'请先在关键词库关联关键词。':['暂无逐日搜索量。SIF 关键词历史仅提供周、月数据。','暂无周数据，请在关键词库更新搜索历史。','暂无月度数据或完整月份。'][mode]
+  paint()
+ }
+ function paint(){
+  if(!points.length)return
+  const w=canvas.clientWidth,r=window.devicePixelRatio||1
+  canvas.width=w*r;canvas.height=208*r;ctx.scale(r,r)
+  const nums=points.map(p=>p[1]).filter(Number.isFinite),lo=Math.min(...nums),hi=Math.max(...nums)
+  const x=i=>points.length===1?w/2:6+i*(w-12)/(points.length-1),y=v=>hi===lo?90:163-148*(v-lo)/(hi-lo)
+  ctx.fillStyle='#e9edf4'
+  for(const h of [32,88,144])ctx.fillRect(0,h,w,1)
+  ctx.strokeStyle='#6383f8';ctx.lineWidth=2.5;ctx.lineJoin='round';ctx.beginPath()
+  points.forEach(([,v],i)=>{if(v!=null){if(points[i-1]?.[1]==null)ctx.moveTo(x(i),y(v));else ctx.lineTo(x(i),y(v))}})
+  ctx.stroke()
+  points.forEach(([,v],i)=>{if(v!=null&&(active===i||points[i-1]?.[1]==null&&points[i+1]?.[1]==null)){ctx.fillStyle='#5276f1';ctx.beginPath();ctx.arc(x(i),y(v),4,0,Math.PI*2);ctx.fill()}})
+  ctx.fillStyle='#64748b';ctx.font='12px sans-serif'
+  const count=Math.min(points.length,Math.max(2,Math.floor(w/100)))
+  for(let j=0;j<count;j++){
+   const i=Math.round(j*(points.length-1)/Math.max(1,count-1))
+   ctx.textAlign=count===1?'center':j===0?'left':j===count-1?'right':'center'
+   ctx.fillText(points[i][0],x(i),196)
+  }
+  const [date,v]=points[active]
+  root.querySelector('output').textContent=date+'　'+(v==null?'数据缺失':v.toLocaleString('zh-CN')+' 次')
+ }
+ buttons.forEach((b,i)=>b.onclick=()=>{mode=i;update()})
+ select.onchange=update
+ canvas.onpointermove=ev=>{active=Math.max(0,Math.min(points.length-1,Math.round((ev.offsetX-6)*(points.length-1)/Math.max(1,canvas.clientWidth-12))));paint()}
+ canvas.onkeydown=ev=>{if(['ArrowLeft','ArrowRight'].includes(ev.key)){ev.preventDefault();active=Math.min(points.length-1,Math.max(0,active+(ev.key==='ArrowLeft'?-1:1)));paint()}}
+ new ResizeObserver(paint).observe(canvas)
+ update()
+}
+function marketPanels(report,plot){
  const capacity=/市场容量|市场规模|市场总销量|市场月销量|类目销量|竞品样本销量|样本总销量/
  const search=/搜索趋势|搜索量|搜索热度|搜索需求|周搜|月搜|关键词趋势|搜索频率|搜索指数/
  const buckets=[new Set(),new Set()]
@@ -182,7 +282,7 @@ function marketPanels(report){
  const panel=(title,body)=>'<section class="market-panel"><h2>'+title+'</h2>'+body+'</section>'
  const details=(i,empty)=>buckets[i].size?[...buckets[i]].map(v=>v.includes('｜')?'<div style="overflow:auto;white-space:pre">'+e(v)+'</div>':prose(v)).join(''):'<p class="ba-quiet">'+empty+'</p>'
  return panel('市场容量',details(0,'暂无可识别的市场容量数据。'))+
-  panel('搜索趋势',details(1,'暂无可识别的关键词搜索趋势数据。'))+
+  panel('搜索趋势',plot+(buckets[1].size?'<details><summary>报告中的搜索趋势</summary>'+details(1,'')+'</details>':''))+
   panel('销量趋势','<p class="ba-quiet">当前 SKU · 月销量</p>'+chart(report))
 }
 function chart(report){
@@ -309,7 +409,7 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  ${tab===27?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
  ${inFlight.map(x=>'<p class="ba-quiet">Amazon '+(x.operation==='ad_campaigns'?'广告':'销售流量')+'报表生成中 · '+e(x.start)+' 至 '+e(x.end)+'。发起 ChatGPT 分析时先查询原请求，归档数据不会自动改写。</p>').join('')}
  ${tab!==27&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
- if(tab===12)return show(context+marketPanels(report))
+ if(tab===12)return show(context+marketPanels(report,await searchTrend(db,owner,a,report,nonce)))
  if(tab===27){
   const members=await familyMembers(db,owner,a)
   const planning=familyTable({a,members,report,e,action:urlFor(27),saved:q.get('roleSaved'),target:launch(a,nonce,'',check,true)})
