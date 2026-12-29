@@ -1,3 +1,4 @@
+import {adPanel} from './ad_panel.mjs'
 import {keywordPerformance} from './keyword_performance.mjs'
 import {salesPanel} from './sales.mjs'
 import {differences} from './differences.mjs'
@@ -374,10 +375,17 @@ function watchReport(nonce){
  })()
  </script>`
 }
-export async function businessAnalysis({request,url,db,owner,reply,master,scopeSql,render,nonce,tab=9}){
+export async function businessAnalysis({service,request,url,db,owner,reply,master,scopeSql,render,nonce,tab=9}){
  const refresh=tab===34&&request.method==='POST'
  if(refresh&&(!url.searchParams.get('product')||new URLSearchParams(await request.text()).get('op')!=='refreshRanks'))return reply('请从关键词表现页更新指定商品。',400)
- if(!refresh&&request.method!=='GET')return reply('产品经营分析仅用于阅读已归档的分析结果。',405)
+ const adPost=tab===21&&request.method==='POST'
+ let update
+ if(adPost){
+  const form=new URLSearchParams(await request.text())
+  update=form.get('step')
+  if(!url.searchParams.get('product')||form.get('op')!=='adUpdate'||!['start','continue'].includes(update))return reply('请从广告表现页更新指定商品。',400)
+ }
+ if(!refresh&&!adPost&&request.method!=='GET')return reply('产品经营分析仅用于阅读已归档的分析结果。',405)
  const page=reportPages[tab],full=tab===9&&url.searchParams.get('view')==='full'
  const q=url.searchParams
  const products=await icAll(db,`SELECT DISTINCT a.id,a.generation,a.connection_id,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
@@ -397,11 +405,13 @@ export async function businessAnalysis({request,url,db,owner,reply,master,scopeS
  const versionPicker=versions.length>1?'<form class="ba-select ba-report-form" method="get" action="/workspace"><input type="hidden" name="tab" value="'+tab+'"><input type="hidden" name="product" value="'+e(id(a))+'"><div><label for="ba-version">历史报告</label><select id="ba-version" name="version">'+versions.map(v=>'<option value="'+e(v.id)+'" '+(v===selected?'selected':'')+'>'+e(stamp(v.created_at)+' · '+v.period_start+' — '+v.period_end)+'</option>').join('')+'</select></div><button>查看</button></form>':''
  const check=tab===34||tab===27||tab===28?null:await icOne(db,"SELECT id,success,created_at FROM chatgpt_mcp_audit WHERE owner_id=? AND method='tools/call' AND tool_name='ai2_list_products' ORDER BY created_at DESC,id DESC LIMIT 1",owner)
  const inFlight=tab===34||tab===27||tab===28?[]:await pendingReports(db,owner,a,a.sku).catch(()=>[])
+ const ad=tab===21?await adPanel({db,owner,a,master,service,q,nonce,e,stamp,urlFor,update}):''
+ if(adPost)return reply(JSON.stringify(ad),200,{'Content-Type':'application/json'})
  const context=`<section class="product-panel"  data-block="W01">
  ${switcher(products,a,q,selected,raw,tab)}
  <div class="ba-product-title">${e(a.product_name||'商品标题未同步')}</div>
  <dl><div><dt>店铺</dt><dd>${e(a.store_name)}</dd></div><div><dt>父 ASIN</dt><dd>${e(a.parent_asin&&a.parent_asin!==a.asin?a.parent_asin:'独立商品')}</dd></div><div><dt>当前 SKU</dt><dd>${e(a.sku)}</dd></div></dl>
- ${tab===34||tab===27||tab===28?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
+ ${tab===21||tab===34||tab===27||tab===28?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
  ${inFlight.map(x=>'<p class="ba-quiet">Amazon '+(x.operation==='ad_campaigns'?'广告':'销售流量')+'报表生成中 · '+e(x.start)+' 至 '+e(x.end)+'。发起 ChatGPT 分析时先查询原请求，归档数据不会自动改写。</p>').join('')}
  ${tab!==34&&tab!==27&&tab!==12&&tab!==28&&tab!==30&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
  if(tab===34)return show(context+await keywordPerformance({db,owner,a,master,refresh,e,stamp,nonce,urlFor}))
@@ -431,7 +441,8 @@ export async function businessAnalysis({request,url,db,owner,reply,master,scopeS
  if(!raw&&tab===31)return show(context+'<section class="ba-no-report"><h2>暂无转化能力报告</h2><p>发起经营分析后，可在这里查看会话、订单和销量，以及转化率与前期的差距。</p></section>')
  if(!raw&&tab===32)return show(context+'<section class="ba-no-report"><h2>暂无流量结构数据</h2><p>发起经营分析并获取 SIF 流量数据后，可查看渠道占比和趋势。</p></section>')
  if(!raw&&tab===22)return show(context+'<section class="ba-no-report"><h2>暂无流量分析报告</h2><p>发起经营分析后，可在这里查看会话变化、自然与广告流量构成及逐日趋势。</p></section>')
- if(!raw&&(tab===14||tab===21))return show(context+'<section class="ba-no-report"><h2>暂无'+page.title+'报告</h2><p>'+(tab===14?'可先在关键词库维护该商品的关键词，再发起分析。':'发起经营分析后，可查看当前 SKU 的投放建议，并按活动、广告组或搜索词查找报告明细。')+'</p></section>')
+ if(!raw&&tab===21)return show(context+ad)
+ if(!raw&&tab===14)return show(context+'<section class="ba-no-report"><h2>暂无'+page.title+'报告</h2><p>'+(tab===14?'可先在关键词库维护该商品的关键词，再发起分析。':'发起经营分析后，可查看当前 SKU 的投放建议，并按活动、广告组或搜索词查找报告明细。')+'</p></section>')
  if(!raw)return show(context+'<section class="pending-report" data-block="W02"><div><h2>等待分析结果</h2><p>当前 SKU 暂无报告。完成一次 ChatGPT 分析后，各页面会显示同一份报告。</p></div><div class="outline">'+groups.map(([title,items])=>'<div><h3>'+e(title)+'</h3><p>'+items.map(x=>e(x[1])).join('<br>')+'</p></div>').join('')+'</div></section>')
  const map=new Map(dimensions.map(d=>[d[0],[]])),other=[]
  for(const s of Array.isArray(report.sections)?report.sections:[]){if(!s||typeof s.title!=='string'||typeof s.body!=='string'||!s.body.trim())continue;if(s.title===planTitle||s.title===roleTitle||(!full&&s.title===answerTitle))continue;const k=s.title.startsWith('附表')?null:findDimension(s.title);if(k)map.get(k).push(s);else if(full||appendixTab(s.title)===(tab===32?22:tab))other.push(s)}
@@ -494,7 +505,7 @@ export async function businessAnalysis({request,url,db,owner,reply,master,scopeS
   const adTasks=tasks.filter(t=>/广告|投放|竞价|否词|搜索词|ACOS|ROAS|CPC|campaign/i.test(t.title))
   const actions=adTasks.length?'<section><div class="ba-head"><h2>广告相关任务</h2><a class="ba-link" href="'+urlFor(10)+'#list">跟进任务 →</a></div>'+adTasks.map(t=>'<details class="ba-dimension"><summary><span class="ba-row-title">'+e(t.title)+'</span><span class="ba-row-status">'+e(t.due)+'</span></summary><div class="ba-detail">'+prose(t.reason||'')+(t.criteria?'<h3>验收条件</h3>'+prose(t.criteria):'')+'</div></details>').join('')+'</section>':''
   const details=otherBlock||'<section><h2>广告明细</h2><p class="ba-quiet">本版报告未附活动、广告组或搜索词明细，无法据此判断是否有投放。</p><a class="ba-link" href="'+urlFor(16)+'">查看数据与证据 →</a></section>'
-  return show(context+dimensionsBlock+details+actions+links)
+  return show(context+ad+'<h2>所选诊断报告</h2>'+dimensionsBlock+details+actions+links)
  }
  if(tab===16)return show(context+qualityBlock+proof+otherBlock+links)
  if(tab===9){

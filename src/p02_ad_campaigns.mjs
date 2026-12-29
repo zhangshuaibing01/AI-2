@@ -12,7 +12,7 @@ const gid=r=>id(pick(r,["ad_group_id","adGroupId","group_id","groupId","adgroup_
 const pid=r=>id(pick(r,["profile_id","profileId","profileID","profileid"]));
 const asin=r=>nm(pick(r,["asin","ASIN","advertised_asin","advertisedAsin","ad_asin","adAsin"])).toUpperCase();
 const status=r=>nm(pick(r,["state","status","campaign_state","campaignState","ad_group_state","adGroupState","ad_group_status","campaign_status"])).toLowerCase();
-const stateDisabled=s=>["paused","archived","disabled","pause","archive"].includes(s);
+const stateDisabled=s=>["paused","archived","disabled","pause","archive","暂停","已暂停","已归档","归档"].includes(String(s).trim().toLowerCase());
 export function currentAdDiagnosticRows(campaigns=[]){
  return campaigns.filter(c=>!stateDisabled(c.state)).map(c=>{
   const groups=c.groups||[],included=groups.filter(g=>!stateDisabled(g.state));
@@ -26,7 +26,7 @@ function currentAdCoverageNote(rows){
 const exactCurrency=r=>{const v=pick(r,["currency_code","currencyCode","currency"]);return !v||["USD","$","US$"].includes(String(v).toUpperCase())};
 function metrics(r) {
  const spend=number(r,["spends","spend","cost","ad_spend","adSpend"]),sales=number(r,["sales","ad_sales","adSales","attributed_sales","attributedSales","sales_amount"]),orders=number(r,["orders","ad_orders","adOrders","attributed_orders","attributedOrders","purchases"]),clicks=number(r,["clicks","ad_clicks","adClicks"]);
- return {spend,sales,orders,clicks,acos:ratio(spend,sales),cvr:ratio(orders,clicks),cpa:ratio(spend,orders),cpc:ratio(spend,clicks)};
+ return {impressions:number(r,["impressions","impression","views","shows"]),spend,sales,orders,clicks,acos:ratio(spend,sales),cvr:ratio(orders,clicks),cpa:ratio(spend,orders),cpc:ratio(spend,clicks)};
 }
 export function adReportParams(schema,kind,{profile,campaign,productAsin,window,page=1}={}){
  const props=schema?.properties||{},args={};
@@ -43,11 +43,34 @@ export function adReportParams(schema,kind,{profile,campaign,productAsin,window,
   if(props.sort_field&&!set(["sort_field"],props.sort_field.enum?.includes("spends")?"spends":props.sort_field.enum?.includes("clicks")?"clicks":"spends"))return null;
   if(props.sort_type&&!set(["sort_type"],"desc"))return null;
  }
- const lenKey=["length","page_size","pageSize","limit"].find(k=>props[k]),pageKey=["page","page_no","pageNum","page_number"].find(k=>props[k]);
+ const lenKey=["length","page_size","pageSize","limit"].find(k=>props[k]),pageKey=["page","page_no","pageNum","page_number","page_num","pageNo"].find(k=>props[k]);
  if(lenKey)args[lenKey]=Math.min(1000,Number(props[lenKey].maximum)||1000);
  if(pageKey)args[pageKey]=page;
+ else if(props.offset&&lenKey)args.offset=(page-1)*args[lenKey];
  for(const k of schema?.required||[]){if(k in args)continue;const p=props[k];if(p?.default!==undefined&&["sort_field","sort_type","page","length","page_size","pageSize"].includes(k))args[k]=p.default;else return null}
  return args;
+}
+export async function readAdPages(schema,kind,opts,read){
+ const rows=[],seen=new Set();
+ let total=null;
+ for(let page=1;page<=100;page++){
+  const args=adReportParams(schema,kind,{...opts,page});
+  if(!args)throw Error(kind+":parameters");
+  const key=JSON.stringify(args);
+  if(seen.has(key))break;
+  seen.add(key);
+  let e;
+  try{e=await read(args)}catch(err){if(!rows.length)throw err;break}
+  const part=detailRows(e,kind),limit=args.length??args.page_size??args.pageSize??args.limit;
+  if(e.total!=null&&total===null)total=e.total;
+  const sig=JSON.stringify(part);
+  if(seen.has(sig))break;
+  seen.add(sig);
+  rows.push(...part);
+  if(!e.hasMore&&(total!==null?rows.length===total:!limit||part.length<limit))return {rows,complete:true};
+  if(!part.length||total!==null&&rows.length>total)break;
+ }
+ return {rows,complete:false};
 }
 export function detailRows(e,kind){
  if(kind==="shops")return e.rows;
@@ -123,14 +146,13 @@ export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},mast
    const f=await client.call("search",{toolId}),d=f?.data?.data??f?.data??{},s=typeof d.inputSchema==="string"?parse(d.inputSchema,{}):d.inputSchema||{};
    diagnostics[kind]={type:d.toolType,properties:Object.fromEntries(Object.entries(s.properties||{}).map(([k,p])=>[k,{type:p.type,items:p.items?.type,enum:p.enum,maximum:p.maximum,default:p.default}])),required:s.required||[]};if(d.toolType==="read")schemas[kind]=s;
   }catch{diagnostics[kind]={error:"schema_unavailable"}}}
-  const query=async(kind,opts={})=>{
+  const query=(kind,opts={})=>readAdPages(schemas[kind],kind,{window,...opts},async args=>{
    if(!schemas[kind]||!await authorized())throw Error(kind+":scope");
-   const args=adReportParams(schemas[kind],kind,{window,...opts});if(!args)throw Error(kind+":parameters");
+   
    const v=await client.call("action",{toolId:ids[kind],params:args}),e=envelope(v);diagnostics[kind].response=shape(v);
    if(!e)throw Error(kind+":response");
-   const limit=args.length??args.page_size??args.pageSize??args.limit;
-   const rows=detailRows(e,kind);return {rows,complete:!e.hasMore&&(e.total!==null?rows.length===e.total:!limit||rows.length<limit)};
-  };
+   return e;
+  });
   const shops=await query("shops"),profile=verifiedProfile(shops.rows,store);
   if(!profile)throw Error("未能唯一匹配当前领星广告授权店铺");
   const campaignResult=await query("campaign",{profile,productAsin:a.asin});
@@ -146,7 +168,7 @@ export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},mast
   const rows=campaignResult.rows.filter(v=>(!pid(v)||pid(v)===profile)&&(!asin(v)||asin(v)===a.asin));
   if(rows.length!==campaignResult.rows.length)throw Error("广告活动报告返回了非当前店铺或 ASIN 数据");
   const candidates=groupCandidates?.complete?new Set(groupCandidates.rows.map(cid)):null;
-  const selectedRows=candidates?rows.filter(x=>candidates.has(cid(x))):rows;
+  const selectedRows=rows; // ASIN-filtered campaign list can include campaigns with no group rows.
   const grouped=new Map();
   for(const x of selectedRows){const v=record(x,"campaign");if(!v)continue;const a=grouped.get(v.id);if(!a)grouped.set(v.id,[v]);else a.push(v)}
   // Duplicate campaign identities can occur in report segments; never aggregate or choose arbitrary metrics.
@@ -157,7 +179,7 @@ export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},mast
   if(groupCandidates){for(const c of campaigns){c.groups=groupCandidates.rows.filter(x=>cid(x)===c.id).map(x=>record(x,"group")).filter(Boolean).map(x=>({...x,belongs:true,exclusive:false}));c.detailNote="按 ASIN 筛选的广告组，待广告商品报告核验归属。"}}
 
   const prior=await one(db,"SELECT snapshot_json,fetched_at FROM p02_ad_campaign_diagnostics WHERE owner_id=? AND admission_id=? AND generation=? AND start_date=? AND end_date=?",...key);
-  const old=parse(prior?.snapshot_json,{}),resume=!freshOnly&&now.getTime()/1000-(prior?.fetched_at||0)<=600&&old.profile===profile&&old.campaigns?.some(c=>!c.detailComplete)&&old.campaigns?.every(c=>campaigns.some(v=>v.id===c.id));
+  const old=parse(prior?.snapshot_json,{}),resume=!freshOnly&&now.getTime()/1000-(prior?.fetched_at||0)<=600&&old.sku===sku&&old.profile===profile&&old.campaigns?.some(c=>!c.detailComplete)&&old.campaigns?.every(c=>campaigns.some(v=>v.id===c.id));
   const oldById=new Map(resume?old.campaigns.map(c=>[c.id,c]):[]);
   const skus=await all(db,"SELECT sku FROM ic_product_skus WHERE owner_id=? AND discovery_product_id=? AND asin=?",owner,a.discovery_product_id,a.asin);
   const ownSkus=new Set(skus.map(x=>x.sku));
@@ -171,10 +193,10 @@ export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},mast
     const sameGroups=!groupCandidates||([...discovered.keys()].every(id=>previous.has(id))&&(!groupCandidates.complete||[...previous.keys()].every(id=>discovered.has(id))));
     if(sameGroups){
      const groups=(prev.groups||[]).map(g=>{const fresh=discovered.get(g.id);return fresh?.state?{...g,state:fresh.state}:g});
-     campaigns[i]={...c,groups,exclusive:prev.exclusive,detailComplete:true,detailAttempted:true,detailAt:prev.detailAt||0};continue;
+     campaigns[i]={...c,groups,skuCoverage:prev.skuCoverage,exclusive:prev.exclusive,detailComplete:true,detailAttempted:true,detailAt:prev.detailAt||0};continue;
     }
    }
-   if(count++>=Math.max(0,Math.min(6,detailLimit))){if(prev?.detailAttempted)c.detailAttempted=true;continue}
+   if(count++>=Math.max(0,Math.min(6,detailLimit))){if(prev?.detailAttempted)campaigns[i]={...c,groups:prev.groups||c.groups,detailAttempted:true,detailAt:prev.detailAt,detailNote:prev.detailNote,skuCoverage:prev.skuCoverage};continue}
    c.detailAttempted=true;
    c.detailAt=Math.floor(now.getTime()/1000);
    try{
@@ -190,13 +212,14 @@ export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},mast
     c.detailNote=c.detailComplete?"":"商品归属或广告组报告不完整，暂不做整组调整。";
    }catch(err){c.detailNote="广告组 / 商品报告未取得或参数未通过核验。";diagnostics.group.detailFailure=String(err?.message||"").slice(0,80)}
   }
-  snapshot={profile,campaigns,complete:campaignResult.complete&&(!groupCandidates||groupCandidates.complete),window};
+  snapshot={profile,sku,campaigns,complete:!skipped&&campaignResult.complete&&(!groupCandidates||groupCandidates.complete),window};
   const activeCampaigns=currentAdDiagnosticRows(campaigns);
   note=campaigns.length?currentAdCoverageNote(activeCampaigns)+(campaignResult.complete&&(!groupCandidates||groupCandidates.complete)&&skipped===0?"":" 活动清单可能不完整。"):"领星当前筛选范围未返回广告活动；不等于无广告投放。";
  }catch(err){const known=String(err?.message||"");note=["领星广告店铺或币种未核实","未能唯一匹配当前领星广告授权店铺","广告活动报告返回了非当前店铺或 ASIN 数据","广告活动身份或币种不能核实"].includes(known)?known+"。":"领星广告活动数据未通过接口或范围核验；保留上次有效资料，请重试。";diagnostics.error=/^(shops|campaign|group|product):(scope|parameters|response)$/.test(known)?known:"read_failed"}
  if(await authorized()){
+  if(snapshot)result.remaining=currentAdDiagnosticRows(snapshot.campaigns).filter(c=>!c.detailAttempted).length;
   if(snapshot)await run(db,"UPDATE p02_ad_campaign_diagnostics SET snapshot_json=?,diagnostics_json=?,fetched_at=unixepoch(),note=?,lease_token='',lease_until=0"+where,JSON.stringify(snapshot),JSON.stringify(diagnostics),note,...key,token);
   else await run(db,"UPDATE p02_ad_campaign_diagnostics SET diagnostics_json=?,note=?,lease_token='',lease_until=0"+where,JSON.stringify(diagnostics),note,...key,token);
  }
- return result;
+ return {...result,ok:!!snapshot,note};
 }

@@ -149,7 +149,7 @@ export async function desk({request,url,db,owner,reply:send,redirect,scopeSql,se
  }
  if(post&&requested===27)return saveRole({request,url,db,owner,reply,redirect})
  if(reportPages[requested]&&requested!==10){
-  return businessAnalysis({request,url,db,owner,reply,master,scopeSql,nonce,tab:requested,render:(body,product,version)=>{
+  return businessAnalysis({service,request,url,db,owner,reply,master,scopeSql,nonce,tab:requested,render:(body,product,version)=>{
    const response=reply(html(tabs[requested],baseNav(requested,product,version)+body+'</main>'))
    return response
   }})
