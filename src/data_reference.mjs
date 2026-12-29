@@ -48,7 +48,7 @@ const criteria={
  '销量表现':['lx sp','SKU 销量、日均销量、前期销量、月度销量、异常归因','按同一来源比较最近有记录的 7 天、30 天与紧邻前期。缺日不累计，前期为零不计算增幅。月度数据取自所选报告。','msku_periods / amazon_order_metrics / amazon_sales_traffic'],
  '流量结构':['lx sp sif','实际会话、自然与广告流量分、广告点击、观察日期','实际会话与 SIF 流量分分开比较。广告分占比只描述估算结构，不能用点击量抵扣会话或据此推算站外流量。','conversion · ops_get_asin_traffic_trend'],
  '转化能力':['lx sp sif','同周期订单、销量、会话、市场基准及其分母','订单转化率＝订单 ÷ 会话，件数转化率＝销量 ÷ 会话。只有分母、范围和周期一致才可对标，广告点击转化另算。','conversion'],
- '关键词表现':['manual sif','父体有效词、搜索量、自然排名、SP 广告排名、观察日期','按同站点和同一 ASIN 分开核对自然与广告位。覆盖率＝有排名词数 ÷ 已有效观测词数，未查询不算未上榜。','market_get_asin_keyword_signals · market_get_keyword_history'],
+ '关键词表现':['manual sif','适用关键词、自然排名、SP 广告排名、观察日期','按同站点和同一 ASIN 分开核对自然与广告位。覆盖率＝有排名词数 ÷ 已有效观测词数，未查询不算未上榜。','market_get_asin_keyword_signals'],
  '广告表现':['lx ads','启用活动、花费、点击、归因订单、归因销售额、保本 ACOS','ACOS＝花费 ÷ 广告销售额。统一归因窗口，结合保本线和订单样本判断。零销售单列花费，不据此直接停投。','ad_campaigns · amazon_sp_advertised_product'],
  '价格竞争力':['lx sp sif','自家与竞品售价、优惠、件数、规格、采集日期','统一币种和规格，折算可比单价后与样本中位价比较。优惠未知时只比较标价，标价不能当成交价。','profile · market_get_asin_profile'],
  '盈利能力':['lx sp ads manual','净销售额、采购、头程、佣金、配送、仓储、退款及广告费','收入和费用去重后计算利润，利润率＝利润 ÷ 同口径销售额。区分预估费用与实际结算，成本不全不下盈利结论。','profile · amazon_fee_estimate'],
@@ -60,8 +60,8 @@ const criteria={
 
 const review=questions.map(([title,question,,tab],index)=>{
  const [keys,fields,rule,tool]=criteria[title]
- const method=title==='产品差异化'?'所选诊断报告与最近采集的竞品标题':title==='市场竞争'?'竞品与关键词采集记录':title==='父子体结构'?'报告与人工定位':title==='历史运营表现'?'执行反馈与复盘':'诊断取数'
- return {...entry(tab,title,question,title==='市场竞争'?keys:keys+' report',method,fields,rule,tool),number:String(index+1).padStart(2,'0')}
+ const method=title==='关键词表现'?'手动更新 · SIF 近 7 天':title==='产品差异化'?'所选诊断报告与最近采集的竞品标题':title==='市场竞争'?'竞品与关键词采集记录':title==='父子体结构'?'报告与人工定位':title==='历史运营表现'?'执行反馈与复盘':'诊断取数'
+ return {...entry(tab,title,question,['市场竞争','关键词表现'].includes(title)?keys:keys+' report',method,fields,rule,tool),number:String(index+1).padStart(2,'0')}
 })
 export const catalog=[...pages,...review]
 

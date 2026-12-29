@@ -19,7 +19,7 @@ function libraryScope(scope,product){
 function scopeKey(ks){return JSON.stringify([ks.asin,ks.sku||""])}
 async function wordsFor(db,owner,ks,member,scope,product){
  if(!ks)return [];
- const words=await all(db,"SELECT id,keyword FROM kw_keywords WHERE "+SCOPE_SQL+" AND archived=0 ORDER BY CASE value WHEN 'core' THEN 0 WHEN 'key' THEN 1 ELSE 2 END, created_at DESC,id",...selfArgs(owner,ks));
+ const words=await all(db,"SELECT id,keyword,value FROM kw_keywords WHERE "+SCOPE_SQL+" AND archived=0 ORDER BY CASE value WHEN 'core' THEN 0 WHEN 'key' THEN 1 ELSE 2 END, created_at DESC,id",...selfArgs(owner,ks));
  return filterApplicable(db,owner,{...member,marketplace_id:scope.marketplaceId,parent_asin:product.parentAsin},words);
 }
 function positive(v){
@@ -185,4 +185,16 @@ export async function refreshKeywordRanks({db,owner,scope,product,member,master,
  await db.prepare("UPDATE p02_keyword_rank_snapshot SET ranks_json=?,fetched_at=?,status=? WHERE owner_id=? AND admission_id=? AND generation=? AND keyword_scope=? AND attempted_at=?").bind(JSON.stringify(Object.fromEntries(stored)),recognized?stamp:old?.fetched_at||0,state,owner,member.id,member.generation,key,stamp).run();
  await recordRun(db,owner,{connectionId:conn.id,toolId:TOOL,customerId:scope.customerId,storeId:scope.storeId,featureKey:"p02.keyword_rank",status:state,durationMs:Date.now()-started,requestSummary:{asin:scope.asin,entered:words.length,pages},responseSummary:{matched:updated,naturalRanks,spRanks,unknown,recognized},validObjects:updated,expectedObjects:words.length,fieldsComplete:state==="success"?1:0}).catch(()=>{});
  return "SIF 关键词排名：本次匹配 "+updated+"/"+live.length+" 个录入词；自然排名 "+naturalRanks+"/"+live.length+"，SP广告排名 "+spRanks+"/"+live.length+"。"+(unknown?"存在 "+unknown+" 个排名字段未取得或格式待核对。":"")+(updated&&naturalRanks+spRanks===0?"本次未观测到有效排名。":"")+(failed?"部分查询失败，已保留有效历史。":cap?"已达到本次分页/额度上限。":"")+(updated<live.length?"未匹配不代表无排名。":"");
+}
+
+// Read the same scoped library and observation keys as the SIF refresh.
+export async function keywordObservations({db,owner,member,scope,product}){
+ const ks=libraryScope(scope,product)
+ const words=await wordsFor(db,owner,ks,member,scope,product)
+ const latest=words.length?await snapshot(db,owner,member,ks):null
+ const ranks=parse(latest?.ranks_json)
+ return {latest,words:words.map(w=>{
+  const row=Object.hasOwn(ranks,w.id)?ranks[w.id]:null
+  return {...w,row:row?.key===phraseKey(w.keyword)?row:null}
+ })}
 }

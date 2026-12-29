@@ -1,3 +1,4 @@
+import {keywordPerformance} from './keyword_performance.mjs'
 import {salesPanel} from './sales.mjs'
 import {differences} from './differences.mjs'
 import {purchaseSnapshots} from './purchase_snapshots.mjs'
@@ -19,6 +20,7 @@ const fmt=x=>Number(x).toLocaleString('zh-CN')
 const id=p=>JSON.stringify([p.id,p.generation,p.sku])
 // Independent top-level routes share one immutable, SKU-scoped report.
 export const reportPages={
+ 34:{title:'关键词表现',ids:[]},
  29:{title:'产品差异化',ids:[6]},
  30:{title:'销量表现',ids:[8]},
  28:{title:'市场竞争',ids:[]},
@@ -371,8 +373,10 @@ function watchReport(nonce){
  })()
  </script>`
 }
-export async function businessAnalysis({request,url,db,owner,reply,scopeSql,render,nonce,tab=9}){
- if(request.method!=='GET')return reply('产品经营分析仅用于阅读已归档的分析结果。',405)
+export async function businessAnalysis({request,url,db,owner,reply,master,scopeSql,render,nonce,tab=9}){
+ const refresh=tab===34&&request.method==='POST'
+ if(refresh&&(!url.searchParams.get('product')||new URLSearchParams(await request.text()).get('op')!=='refreshRanks'))return reply('请从关键词表现页更新指定商品。',400)
+ if(!refresh&&request.method!=='GET')return reply('产品经营分析仅用于阅读已归档的分析结果。',405)
  const page=reportPages[tab],full=tab===9&&url.searchParams.get('view')==='full'
  const q=url.searchParams
  const products=await icAll(db,`SELECT DISTINCT a.id,a.generation,a.connection_id,a.store_name,a.store_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
@@ -390,15 +394,16 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  const show=content=>render(base+content+'</div>',id(a),selected?.id)
  const urlFor=n=>e('/workspace?'+new URLSearchParams({tab:n,product:id(a),...(selected?{version:selected.id}:{})}))
  const versionPicker=versions.length>1?'<form class="ba-select ba-report-form" method="get" action="/workspace"><input type="hidden" name="tab" value="'+tab+'"><input type="hidden" name="product" value="'+e(id(a))+'"><div><label for="ba-version">历史报告</label><select id="ba-version" name="version">'+versions.map(v=>'<option value="'+e(v.id)+'" '+(v===selected?'selected':'')+'>'+e(stamp(v.created_at)+' · '+v.period_start+' — '+v.period_end)+'</option>').join('')+'</select></div><button>查看</button></form>':''
- const check=tab===27||tab===28?null:await icOne(db,"SELECT id,success,created_at FROM chatgpt_mcp_audit WHERE owner_id=? AND method='tools/call' AND tool_name='ai2_list_products' ORDER BY created_at DESC,id DESC LIMIT 1",owner)
- const inFlight=tab===27||tab===28?[]:await pendingReports(db,owner,a,a.sku).catch(()=>[])
+ const check=tab===34||tab===27||tab===28?null:await icOne(db,"SELECT id,success,created_at FROM chatgpt_mcp_audit WHERE owner_id=? AND method='tools/call' AND tool_name='ai2_list_products' ORDER BY created_at DESC,id DESC LIMIT 1",owner)
+ const inFlight=tab===34||tab===27||tab===28?[]:await pendingReports(db,owner,a,a.sku).catch(()=>[])
  const context=`<section class="product-panel"  data-block="W01">
  ${switcher(products,a,q,selected,raw,tab)}
  <div class="ba-product-title">${e(a.product_name||'商品标题未同步')}</div>
  <dl><div><dt>店铺</dt><dd>${e(a.store_name)}</dd></div><div><dt>父 ASIN</dt><dd>${e(a.parent_asin&&a.parent_asin!==a.asin?a.parent_asin:'独立商品')}</dd></div><div><dt>当前 SKU</dt><dd>${e(a.sku)}</dd></div></dl>
- ${tab===27||tab===28?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
+ ${tab===34||tab===27||tab===28?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
  ${inFlight.map(x=>'<p class="ba-quiet">Amazon '+(x.operation==='ad_campaigns'?'广告':'销售流量')+'报表生成中 · '+e(x.start)+' 至 '+e(x.end)+'。发起 ChatGPT 分析时先查询原请求，归档数据不会自动改写。</p>').join('')}
- ${tab!==27&&tab!==12&&tab!==28&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
+ ${tab!==34&&tab!==27&&tab!==12&&tab!==28&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
+ if(tab===34)return show(context+await keywordPerformance({db,owner,a,master,refresh,e,stamp,nonce,urlFor}))
  if(tab===29)return show(context+await differences({db,owner,a,e,products,report,urlFor,prose}))
  if(tab===28)return show(context+await competition({db,owner,a,e,q,products}))
  if(tab===12)return show(context+marketPanels(report,await searchTrend(db,owner,a,report,nonce),await purchaseSnapshots(db,owner,a,e)))
