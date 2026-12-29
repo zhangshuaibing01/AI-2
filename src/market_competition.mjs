@@ -1,4 +1,7 @@
-import {readRows} from './competitor_monitor.mjs'
+import {icAll,icParse} from './integration_core.mjs'
+import {loadParentKeywords} from './p05_parent_keywords.mjs'
+import {isDateStr,normalizeKeyword} from './keywords_core.mjs'
+import {readRows,compareProfiles} from './competitor_monitor.mjs'
 
 const fmt=n=>Number.isFinite(n)?n.toLocaleString('zh-CN'):'—'
 const money=n=>Number.isFinite(n)&&n>0?'$'+n.toFixed(2):'—'
@@ -30,12 +33,56 @@ export function competitionStats(rows){
  const cuts=comparable.filter(r=>r.drop)
  return {brands:[...brands.values()].sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name)),known,price,bands,prices:prices.length,reviews:median(reviews),reviewCount:reviews.length,rating:median(ratings),ratingCount:ratings.length,comparable:comparable.length,cuts:cuts.length,rising:cuts.filter(r=>r.rise).length}
 }
+// Both SIF feeds are parent-scoped. Never combine different collection days to fill gaps.
+export function competitionQuery(owner,a,products){
+ const parent=a.parent_asin||a.asin
+ const members=products.filter(p=>p.connection_id===a.connection_id&&p.customer_id===a.customer_id&&p.store_id===a.store_id&&p.marketplace_id===a.marketplace_id&&(p.parent_asin||p.asin)===parent)
+ const keys=members.map(p=>[p.id,p.generation,p.sku,p.asin])
+ return [`WITH scoped AS (
+ SELECT h.id,h.dataset,h.acquired_at,h.payload_json,date(h.acquired_at,'unixepoch','+8 hours') batch
+ FROM mcp_permanent_history h
+ WHERE h.owner_id=? AND h.source='sif' AND h.dataset IN ('live_sif_profiles','live_sif_demand')
+ AND json_extract(h.scope_json,'$.connection_id')=? AND json_extract(h.scope_json,'$.customer_id')=?
+ AND json_extract(h.scope_json,'$.store_id')=? AND json_extract(h.payload_json,'$.parent')=?
+ AND json_array(json_extract(h.scope_json,'$.admission_id'),json_extract(h.scope_json,'$.generation'),json_extract(h.scope_json,'$.sku'),json_extract(h.scope_json,'$.asin')) IN (SELECT value FROM json_each(?))
+ ) SELECT dataset,acquired_at,json_extract(payload_json,'$.rows') items FROM scoped
+ JOIN (SELECT dataset,max(batch) batch FROM scoped GROUP BY dataset) USING(dataset,batch)
+ ORDER BY acquired_at DESC,id DESC`,owner,a.connection_id,a.customer_id,a.store_id,parent,JSON.stringify(keys)]
+}
+const share=n=>Number.isFinite(n)?(n*100).toFixed(1)+'%':'—'
+const ratio=n=>Number.isFinite(n)&&n>=0&&n<=1
+export function keywordStats(words,history){
+ const allowed=new Set(words.map(w=>normalizeKeyword(w.keyword)).filter(Boolean))
+ const select=records=>{
+  const byDate=new Map()
+  for(const r of records){
+   const key=normalizeKeyword(r?.keyword)
+   if(!allowed.has(key)||!Array.isArray(r.points))continue
+   for(const p of r.points){
+    if(!isDateStr(p?.date)||new Date(p.date).getUTCDay()!==0)continue
+    const volume=Number.isSafeInteger(p.volume)&&p.volume>=0?p.volume:null
+    const click=ratio(p.clickShare)?p.clickShare:null,conversion=ratio(p.conversionShare)?p.conversionShare:null
+    if(volume===null&&click===null&&conversion===null)continue
+    if(!byDate.has(p.date))byDate.set(p.date,new Map())
+    const terms=byDate.get(p.date)
+    if(!terms.has(key))terms.set(key,{key,volume,click,conversion})
+   }
+  }
+  const date=[...byDate.keys()].sort().at(-1)||''
+  return {date,terms:[...(byDate.get(date)?.values()||[])].sort((a,b)=>(b.volume??-1)-(a.volume??-1))}
+ }
+ const library=select(words.map(w=>({keyword:w.keyword,points:icParse(w.history_json,[])})))
+ const saved=select(history)
+ const result=saved.date>library.date||saved.date===library.date&&saved.terms.length>library.terms.length?saved:library
+ const clicks=result.terms.map(t=>t.click).filter(ratio),conversions=result.terms.map(t=>t.conversion).filter(ratio)
+ return {...result,total:allowed.size,click:median(clicks),conversion:median(conversions),clicks:clicks.length,conversions:conversions.length,dominant:clicks.filter(x=>x>=.5).length}
+}
 const style=`<style>
 .ba .competition{container-type:inline-size;overflow-wrap:anywhere}
 .ba .competition section{padding:18px;margin:0 0 14px;border:1px solid #dce6eb;border-radius:14px;background:white;min-width:0}
 .ba .competition h2{font-size:18px;margin:0}
 .ba .competition .mc-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px}
-.ba .competition .mc-cards,.ba .competition .mc-pair{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:14px}
+.ba .competition .mc-cards,.ba .competition .mc-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}
 .ba .competition .mc-cards div{background:#f3f7fa;border-radius:10px;padding:12px}
 .ba .competition small{display:block;color:#526878;font-size:13px}
 .ba .competition strong{display:block;color:#143a50;font-size:22px;font-variant-numeric:tabular-nums}
@@ -46,7 +93,8 @@ const style=`<style>
 .ba .competition .mc-pair section+section b{background:#5077bb}
 .ba .competition .mc-note{background:#eaf6f4;color:#155d56;border-radius:9px;padding:10px 14px;margin-top:12px}
 .ba .competition select{width:min(100%,300px);font-size:16px;min-height:44px;min-width:0}
-.ba .competition .mc-scroll{overflow:auto;margin-top:12px}
+.ba .competition .mc-scroll{overflow:auto;margin-top:12px;max-height:370px}
+.ba .competition thead th{position:sticky;top:0;z-index:2}
 .ba .competition table{border-collapse:collapse;width:100%;white-space:nowrap;font-variant-numeric:tabular-nums}
 .ba .competition :is(td,th){padding:10px;text-align:right;border-bottom:1px solid #e5edf0}
 .ba .competition th{background:#f3f7fa}
@@ -54,10 +102,28 @@ const style=`<style>
 .ba .competition summary{cursor:pointer;min-height:44px;padding:10px 0;color:#08665e}
 @container(max-width:760px){.ba .competition .mc-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.ba .competition .mc-pair{display:block}.ba .competition section{padding:12px}.ba .competition strong{font-size:18px}}
 </style>`
-export async function competition({db,owner,a,e,q}){
+export async function competition({db,owner,a,e,q,products}){
  const parent=a.parent_asin||a.asin
  const all=await readRows({db,keys:[owner,a.connection_name,a.customer_id,a.store_id,a.marketplace_id,parent,''],condition:"owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND source='manual' AND monitor_status='active'"})
- const available=all.filter(r=>r.active&&r.fetched_at>0&&['success','partial'].includes(r.status)&&![parent,a.asin].includes(r.asin)&&(r.current.sifParentAsin||r.parent_asin)!==parent)
+ const words=await loadParentKeywords(db,owner,{connectionName:a.connection_name,customerId:a.customer_id,storeId:a.store_id,marketplaceId:a.marketplace_id,asin:parent,sku:a.parent_asin?'':a.sku})
+ const saved=a.marketplace_id==='ATVPDKIKX0DER'?await icAll(db,...competitionQuery(owner,a,products)):[]
+ const profiles=new Map(),history=[]
+ for(const batch of saved){
+  const items=icParse(batch.items,[])
+  if(!Array.isArray(items))continue
+  if(batch.dataset==='live_sif_demand')history.push(...items)
+  if(batch.dataset==='live_sif_profiles')for(const p of items){
+   if(p?.asin&&!profiles.has(p.asin))profiles.set(p.asin,{...p,at:batch.acquired_at})
+  }
+ }
+ const kw=keywordStats(words,history)
+ const candidates=all.filter(r=>r.active&&profiles.has(r.asin))
+ const archived=candidates.length>0&&Math.max(...candidates.map(r=>profiles.get(r.asin).at))>Math.max(0,...all.map(r=>r.attempted_at||r.fetched_at||0))
+ const selected=archived?candidates.map(r=>{
+  const p=profiles.get(r.asin)
+  return compareProfiles({...r,status:'success',fetched_at:p.at,profile_json:{...p,rank:p.bsr,sifParentAsin:p.parentAsin},previous_json:null,previous_at:null})
+ }):all
+ const available=selected.filter(r=>r.active&&r.fetched_at>0&&['success','partial'].includes(r.status)&&![parent,a.asin].includes(r.asin)&&(r.current.sifParentAsin||r.parent_asin)!==parent)
  const groups=new Map()
  for(const r of available){
   const key=category(r)
@@ -69,31 +135,45 @@ export async function competition({db,owner,a,e,q}){
  const rows=filter?available.filter(r=>category(r)===filter):available
  const times=rows.map(r=>r.fetched_at).sort((a,b)=>a-b)
  const dates=times.length?[...new Set([day(times[0]),day(times.at(-1))])].join(' 至 '):'暂无有效记录'
- const actions=[['管理竞品',18],['前往竞品监控更新 →',23]].map(([name,t])=>'<a class="ba-link" href="/workspace?tab='+t+'&amp;item='+encodeURIComponent(a.id)+'">'+name+'</a>').join('')
- const header=style+`<div class="competition"><section><div class="mc-row"><h2>竞争格局</h2><div class="mc-row">${actions}</div></div><p class="ba-quiet">SIF · 最近采集日期（北京时间）　${dates}　·　有效样本 ${available.length} / ${all.length} 个监控中 ASIN</p>`
- if(!rows.length)return header+'<p>'+(all.length?'暂无可用竞品数据，请在竞品监控中更新。':'请先在竞品库添加同类商品，并在竞品监控中更新数据。')+'</p></section></div>'
  const s=competitionStats(rows)
- const card=(label,value,n)=>'<div>'+label+'<strong>'+value+'</strong><small>有效样本 '+n+' 个</small></div>'
+ const card=(label,value,n,unit='个')=>'<div>'+label+'<strong>'+value+'</strong><small>有效样本 '+n+' '+unit+'</small></div>'
  const bar=(label,n,d)=>'<div class="mc-bar"><div class="mc-row"><span>'+e(label)+'</span><span>'+n+' 个 · '+pct(n,d)+'</span></div><i><b style="width:'+pct(n,d)+'"></b></i></div>'
- const insight=[]
- if(s.known>=5){
-  const first=s.brands[0],tied=s.brands.filter(b=>b.count===first.count).length
-  insight.push((tied===1?e(first.name)+' 的样本数最多':tied+' 个品牌并列第一，每个品牌')+'，占已知品牌样本的 '+pct(first.count,s.known)+'。')
- }
- if(s.prices>=5)insight.push('售价中位数上下 10% 内有 '+s.bands[1]+' 个竞品，占 '+pct(s.bands[1],s.prices)+'。'+(s.bands[1]*2>=s.prices?'至少一半样本集中在相近价位，优先对比规格与评价。':'价格分布较分散，先按规格筛选直接对手。'))
- else insight.push('有效价格不足 5 个，暂不判断价格是否集中。')
- if(s.reviewCount>=5&&s.reviews>0)insight.push('至少一半有评价数据的竞品已积累 '+fmt(Math.floor(s.reviews))+' 条以上评论。')
- if(s.comparable)insight.push('与各自前次采集相比，'+s.comparable+' 个可比竞品中有 '+s.cuts+' 个降价，其中 '+s.rising+' 个同类目排名上升。')
  const choice=groups.size?`<form class="mc-row" method="get" action="/workspace"><input type="hidden" name="tab" value="28"><input type="hidden" name="product" value="${e(JSON.stringify([a.id,a.generation,a.sku]))}">${q.has('version')?'<input type="hidden" name="version" value="'+e(q.get('version'))+'">':''}<select aria-label="BSR 类目" name="cat"><option value="">全部样本（${available.length}）</option>${[...groups].map(([k,g])=>'<option value="'+e(k)+'" '+(filter===k?'selected':'')+'>'+e(g.name)+'（'+g.count+'）</option>').join('')}</select><button>筛选</button></form>`:''
  const detail=rows.sort((a,b)=>Number(b.drop&&b.rise)-Number(a.drop&&a.rise)||Number(b.drop)-Number(a.drop)||a.asin.localeCompare(b.asin)).map(r=>{
   const p=r.current
-  return `<tr><td>${e(r.asin)}<small>${e(p.brand||'品牌未知')}</small></td><td>${money(p.price)}<small>${r.drop?'降价 '+money(-r.price):r.price>0?'涨价 '+money(r.price):r.price===0?'持平':'—'}</small></td><td>${fmt(p.rating)} / ${fmt(p.reviews)}</td><td>${e(p.salesTier||'—')}</td><td>${r.rank?'#'+fmt(r.rank.rank):'—'} ${r.bsr>0?'↑'+fmt(r.bsr):r.bsr<0?'↓'+fmt(-r.bsr):''}<small>${e(r.rank?.category||r.rank?.categoryId||'')}</small></td><td>${day(r.fetched_at)}<small>${r.previous_at?'前次 '+day(r.previous_at):'首次采集'}</small></td></tr>`
+  return `<tr><td>${e(r.asin)}<small>${e(p.brand||'品牌未知')}</small></td><td>${money(p.price)}<small>${r.drop?'降价 '+money(-r.price):r.price>0?'涨价 '+money(r.price):r.price===0?'持平':'—'}</small></td><td>${fmt(p.rating)} / ${fmt(p.reviews)}</td><td>${e(p.salesTier||'—')}</td><td>${r.rank?'#'+fmt(r.rank.rank):'—'} ${r.bsr>0?'↑'+fmt(r.bsr):r.bsr<0?'↓'+fmt(-r.bsr):''}<small>${e(r.rank?.category||r.rank?.categoryId||'')}</small></td><td>${day(r.fetched_at)}<small>${r.previous_at?'前次 '+day(r.previous_at):'无前次对照'}</small></td></tr>`
  }).join('')
- return header+choice+`<div class="mc-cards">${card('品牌数',s.brands.length||'—',s.known)+card('售价中位数',money(s.price),s.prices)+card('评分中位数',fmt(s.rating),s.ratingCount)+card('评论数中位数',fmt(s.reviews),s.reviewCount)}</div>
- <div class="mc-note">${insight.join(' ')}</div></section>
- <div class="mc-pair"><section><h2>品牌分布 · 前五名</h2><small>按已知品牌的 ASIN 数计算，不代表销量份额</small>${s.brands.slice(0,5).map(b=>bar(b.name,b.count,s.known)).join('')||'暂无品牌数据'}</section>
- <section><h2>价格分布</h2><small>以样本售价中位数为基准 · USD</small>${s.prices?['低于中位数 10% 以上','中位数 ±10%','高于中位数 10% 以上'].map((x,i)=>bar(x,s.bands[i],s.prices)).join(''):'暂无价格数据'}</section></div>
- <section><h2>竞品明细 · ${rows.length} 个</h2><small>优先显示降价且排名上升的商品。排名仅与自身同类目上次记录比较，近月购买档位不作精确销量。</small>
- <div class="mc-scroll" tabindex="0"><table><thead><tr><th>竞品 ASIN</th><th>售价变化</th><th>评分 / 评论数</th><th>近月购买档位</th><th>BSR 排名</th><th>采集日期</th></tr></thead><tbody>${detail}</tbody></table></div>
- <details><summary>查看统计口径</summary>按当前父体的手动竞品清单统计，每个 ASIN 单独计数，同品牌或同父体的多个变体可能提高样本占比。品牌分布展示前五名。过滤暂停、移除和最近更新失败的记录，缺失字段不计入对应指标。类目使用首个有效 BSR。不同商品的采集时间可能不同，降价和排名变化不能证明因果关系。</details></section></div>`
+ const sample=(archived?'SIF 采集记录':'SIF 竞品监控')+' · '+dates+' · '+rows.length+' 个 ASIN'
+ const termDate=kw.date?'SIF · '+kw.date+' 至 '+new Date(Date.parse(kw.date)+6*86400000).toISOString().slice(0,10):'暂无周记录'
+ const termLink='<a class="ba-link" href="/workspace?tab=17&amp;item='+encodeURIComponent(a.id)+'#keywords">维护关键词 →</a>'
+ const tip='<a class="ba-link" href="/workspace?tab='+ (all.length?23:18)+'&amp;item='+encodeURIComponent(a.id)+'">'+(all.length?'更新竞品资料':'添加竞品')+' →</a>'
+ const keywordTable=kw.terms.map(t=>`<tr><td>${e(t.key)}</td><td>${fmt(t.volume)}</td><td>${share(t.click)}</td><td>${share(t.conversion)}</td><td>${t.click===null?'待核实':t.click>=.5?'头部至少占半':'前三低于一半'}</td></tr>`).join('')
+ const threshold=s.prices>=5?(s.bands[1]*2>=s.prices?'价格较集中':'价格较分散'):'样本不足 5 个'
+ return style+`<div class="competition">
+ ${choice}
+ <div class="mc-pair">
+ <section><h2>价格竞争</h2><small>${sample} · USD</small>
+ ${s.prices?`<div class="mc-cards">${card('售价中位数',money(s.price),s.prices)+card('中位价附近',pct(s.bands[1],s.prices),s.prices)}</div>
+ ${['低于中位价 90%','中位价的 90%–110%','高于中位价 110%'].map((x,i)=>bar(x,s.bands[i],s.prices)).join('')}
+ <div class="mc-note">${threshold}。${s.comparable?s.comparable+' 个有前次记录的竞品中，'+s.cuts+' 个降价，'+s.rising+' 个降价且同类目排名上升。':'暂无前次可比价格，无法判断降价趋势。'}</div>`:tip}
+ </section>
+ <section><h2>垄断程度 · 头部集中度</h2><small>${termDate} · 父体关键词</small>
+ <div class="mc-cards">${card('前三点击占比中位数',share(kw.click),kw.clicks,'词')+card('前三转化占比中位数',share(kw.conversion),kw.conversions,'词')}</div>
+ ${kw.clicks?bar('前三商品获得至少一半点击的词',kw.dominant,kw.clicks):'<p>尚无前三商品点击占比。</p>'}
+ <div class="mc-note">按每个词的前三商品合计。不同词的前三商品可能不同，不能据此认定单一品牌垄断市场。</div>
+ </section></div>
+ <section><div class="mc-row"><h2>关键词竞争</h2>${termLink}</div>
+ <small>${termDate} · 同周覆盖 ${kw.terms.length} / ${kw.total} 个父体词 · 按搜索量排序，不随竞品类目筛选</small>
+ ${keywordTable?`<div class="mc-scroll" tabindex="0"><table><thead><tr><th>关键词</th><th>周搜索量</th><th>前三点击占比</th><th>前三转化占比</th><th>点击集中情况</th></tr></thead><tbody>${keywordTable}</tbody></table></div>`:'<p>请在关键词库更新搜索历史，获取每周搜索量与头部商品占比。</p>'}
+ </section>
+ <div class="mc-pair"><section><h2>品牌分布 · 前五名</h2><small>${sample}</small>
+ ${s.brands.slice(0,5).map(b=>bar(b.name,b.count,s.known)).join('')||'<p>暂无可核实品牌。</p>'}
+ <small>共 ${s.brands.length} 个品牌，按有品牌记录的 ASIN 数计算，不代表销量份额。</small></section>
+ <section><h2>评价门槛</h2><small>${sample}</small>
+ <div class="mc-cards">${card('评分中位数',fmt(s.rating),s.ratingCount)+card('评论数中位数',fmt(s.reviews),s.reviewCount)}</div>
+ ${s.reviewCount?bar('评论数达到 1,000 条',rows.filter(r=>Number.isSafeInteger(r.current.reviews)&&r.current.reviews>=1000).length,s.reviewCount):''}
+ <small>评论可能由同父体的多个变体共享，各 ASIN 的评论数不相加。</small></section></div>
+ ${rows.length?`<section><details><summary>竞品明细 · ${rows.length} 个</summary><small>优先显示降价且排名上升的商品。排名仅与自身同类目上次记录比较，近月购买档位不作精确销量。</small>
+ <div class="mc-scroll" tabindex="0"><table><thead><tr><th>竞品 ASIN</th><th>售价变化</th><th>评分 / 评论数</th><th>近月购买档位</th><th>BSR 排名</th><th>采集日期</th></tr></thead><tbody>${detail}</tbody></table></div></details>
+ <details><summary>查看统计口径</summary>仅统计当前父体监控中的手动竞品。按采集时间选择竞品监控或最近一天的 SIF 采集记录，不混合补缺。价格样本至少 5 个且至少一半落在中位价上下 10% 时提示集中。关键词取有记录的最新一周，同周优先选覆盖更多的单一来源。缺失值显示为 —。</details></section>`:''}</div>`
 }

@@ -42,7 +42,7 @@ const criteria={
  '父子体结构':['local manual lx sp','父 ASIN、已准入子 ASIN、SKU、定位、推广方式、目标、限制、起止日期、销量贡献、流量、单件贡献、可售库存','按同父体、同周期比较贡献。主推看销售贡献，利润款核对单件贡献，引流款核对流量。人工定位优先，证据不足待验证。','ai2_operating_context'],
  '市场趋势':['sif','核心词近 12 个月搜索量、月度峰谷及去年同期','固定词样本，结合环比和同比识别增长或萎缩。多期峰谷重复才支持季节性判断，单次峰值需排查促销。','market_get_keyword_history'],
  '市场容量':['sif manual','目标类目、去重竞品、月销量、样本覆盖范围、购买档位','同站点、同类商品逐月汇总可核实销量。只有档位时仅展示量级，样本覆盖不明时不能外推全市场。','market_get_asin_profile'],
- '市场竞争':['sif','品牌、同类目 BSR、价格、评分、评论数、近月购买档位','按已知品牌 ASIN 数统计品牌占比。有效售价至少 5 个时，若半数以上落在中位数上下 10% 内则提示价格集中。仅比较同类目 BSR 变化。','market_get_asin_profile'],
+ '市场竞争':['sif','品牌、同类目 BSR、价格、评分、评论数、近月购买档位、周搜索量、前三商品点击及转化占比','按已知品牌 ASIN 数统计品牌占比。有效售价至少 5 个时，若半数以上落在中位数上下 10% 内则提示价格集中。同周逐词统计前三商品点击和转化占比中位数，不推算品牌销量份额。','market_get_asin_profile / market_get_keyword_history'],
  '市场份额':['lx sp sif manual','自身销量、同站点同期市场销量、竞品样本范围','市场份额＝自身销量 ÷ 同期市场总销量。分母仅含自身与样本竞品时标为样本份额，无可比总量时不计算。'],
  '产品差异化':['lx sp sif apify manual','自家和竞品的规格、材质、件数、卖点、使用场景及详情素材','按相同用途与规格逐项比较，区分独有功能和描述差异。详情素材需另行核实，缺项不视为竞品缺少该功能。'],
  '销量表现':['lx sp','日销量、订单、会话、每单件数、价格与可售状态','比较近 7 天、30 天和各自前期。销量＝会话 × 每会话订单数 × 每单件数，按同一范围拆解并核查断货与调价。','daily_sales · conversion'],
@@ -60,7 +60,7 @@ const criteria={
 
 const review=questions.map(([title,question,,tab],index)=>{
  const [keys,fields,rule,tool]=criteria[title]
- const method=title==='市场竞争'?'竞品监控最近采集':title==='父子体结构'?'报告与人工定位':title==='历史运营表现'?'执行反馈与复盘':'诊断取数'
+ const method=title==='市场竞争'?'竞品与关键词采集记录':title==='父子体结构'?'报告与人工定位':title==='历史运营表现'?'执行反馈与复盘':'诊断取数'
  return {...entry(tab,title,question,title==='市场竞争'?keys:keys+' report',method,fields,rule,tool),number:String(index+1).padStart(2,'0')}
 })
 export const catalog=[...pages,...review]

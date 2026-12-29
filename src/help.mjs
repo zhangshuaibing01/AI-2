@@ -22,7 +22,7 @@ const purposes={
  24:'按操作顺序了解从授权到复盘的完整流程，以及每一步由谁完成。',
  25:'将年度目标分解到月和周，核对实际进展与剩余差距。',
  26:'查明每个经营问题需要哪些数据、从哪里取得、如何判断。',
- 28:'了解监控样本的品牌分布、价格集中程度与评价门槛，追踪降价且排名上升的直接对手。',
+ 28:'从价格、头部商品集中度、关键词、品牌和评价五个维度判断竞争压力。',
  27:'明确同一父体下每个子体的职责、推广方式、目标和限制，减少内部竞争。'
 }
 const legacy=[10,8,17,9,9,10]
@@ -85,6 +85,7 @@ function mount({id,purpose,rows}){
   [/目标指标|起始值|当前值|目标值|单位|统计口径|进展/,'起始值取计划开始时的基准，当前值按相同周期和单位更新。进度＝（当前值−起始值）÷（目标值−起始值），限制在 0–100%。'],
   [/任务|验收|操作|依据|执行前|执行后|结果|目标/,'写清操作对象、周期、目标值和验收条件。复盘时对比等长周期，记录实际动作及结果。'],
   [/年度周次|月份|计划年份|计划范围|手动调整|取消全部/,'按所选年份和范围单独规划，跨月周按月拆段。固定目标后，剩余额度按天数分配。'],
+  [/前三点击占比|前三转化占比|点击集中情况|垄断程度/,'逐词查看同一周前三商品的合计占比。点击占比达到 50% 表示头部至少获得一半点击，不能直接推断品牌垄断。'],
   [/BSR/,'只比较同类目排名。名次数值越小排名越靠前，类目不同不计算升降。'],
   [/档位/,'近月购买档位是页面展示的购买量级，不能当作精确销量或直接用于计算份额。'],
   [/评分|评论数/,'评分按五星制查看，评论数反映评价规模。比较同一商品的变化，差评原因需核对评论原文。'],
@@ -165,7 +166,7 @@ function mount({id,purpose,rows}){
   return el
  }
  // Keep the caption and icon in a single grid cell. Ignore option text and input values.
- for(const el of main.querySelectorAll('label,th:not([scope=row]),.qa th[scope=row],dt,legend,.metric>p,.tf-cards>div>span,.ap-cards .row>span,.ba-summary h3,.ba-row-title,.timing small,.kw-table-head>span,.kw-picker>h3,.patrol .columns>span,.totals a>span,.market-panel h2,.ba [data-block=W03] h2,.hub .cards h2,.wf-heading h2,.tf-share>div:first-child,[data-help]')){
+ for(const el of main.querySelectorAll('label,th:not([scope=row]),.qa th[scope=row],dt,legend,.metric>p,.tf-cards>div>span,.ap-cards .row>span,.ba-summary h3,.ba-row-title,.timing small,.kw-table-head>span,.kw-picker>h3,.patrol .columns>span,.totals a>span,.market-panel h2,.competition h2,.ba [data-block=W03] h2,.hub .cards h2,.wf-heading h2,.tf-share>div:first-child,[data-help]')){
   const text=Array.from(el.childNodes).find(n=>n.nodeType===3&&n.textContent.trim())
   const name=el.dataset.help||text?.textContent.trim()
   if(!name||name==='操作')continue
