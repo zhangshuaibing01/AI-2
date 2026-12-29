@@ -1,3 +1,4 @@
+import {differences} from './differences.mjs'
 import {purchaseSnapshots} from './purchase_snapshots.mjs'
 import {competition} from './market_competition.mjs'
 import {searchSeries} from './search_totals.mjs'
@@ -17,6 +18,7 @@ const fmt=x=>Number(x).toLocaleString('zh-CN')
 const id=p=>JSON.stringify([p.id,p.generation,p.sku])
 // Independent top-level routes share one immutable, SKU-scoped report.
 export const reportPages={
+ 29:{title:'产品差异化',ids:[6]},
  28:{title:'市场竞争',ids:[]},
  27:{title:'父子体运营规则',ids:[]},
  9:{title:'产品经营分析',ids:[1,2,15]},
@@ -393,6 +395,7 @@ export async function businessAnalysis({request,url,db,owner,reply,scopeSql,rend
  ${tab===27||tab===28?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
  ${inFlight.map(x=>'<p class="ba-quiet">Amazon '+(x.operation==='ad_campaigns'?'广告':'销售流量')+'报表生成中 · '+e(x.start)+' 至 '+e(x.end)+'。发起 ChatGPT 分析时先查询原请求，归档数据不会自动改写。</p>').join('')}
  ${tab!==27&&tab!==12&&tab!==28&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
+ if(tab===29)return show(context+await differences({db,owner,a,e,products,report,urlFor,prose}))
  if(tab===28)return show(context+await competition({db,owner,a,e,q,products}))
  if(tab===12)return show(context+marketPanels(report,await searchTrend(db,owner,a,report,nonce),await purchaseSnapshots(db,owner,a,e)))
  if(tab===27){

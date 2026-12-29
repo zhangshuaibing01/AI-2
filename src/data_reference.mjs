@@ -60,7 +60,7 @@ const criteria={
 
 const review=questions.map(([title,question,,tab],index)=>{
  const [keys,fields,rule,tool]=criteria[title]
- const method=title==='市场竞争'?'竞品与关键词采集记录':title==='父子体结构'?'报告与人工定位':title==='历史运营表现'?'执行反馈与复盘':'诊断取数'
+ const method=title==='产品差异化'?'所选诊断报告与最近采集的竞品标题':title==='市场竞争'?'竞品与关键词采集记录':title==='父子体结构'?'报告与人工定位':title==='历史运营表现'?'执行反馈与复盘':'诊断取数'
  return {...entry(tab,title,question,title==='市场竞争'?keys:keys+' report',method,fields,rule,tool),number:String(index+1).padStart(2,'0')}
 })
 export const catalog=[...pages,...review]

@@ -54,7 +54,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.doesNotMatch(page,/<section id="(?:competitors|keywords)"/)
  for(const i of [1,2,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
  const nav=page.match(/<aside>[\s\S]*?<\/aside>/)[0]
- assert.equal((nav.match(/<a /g)||[]).length,23)
+ assert.equal((nav.match(/<a /g)||[]).length,24)
  assert.match(nav,/tab=25">年度目标计划<\/a>.*?>运营目标与任务<\/a>/)
  assert.match(nav,/>AI-2流程<\/a>.*?>插件对接<\/a>/)
  assert.match(nav,/>运营日历<\/a>.*?tab=20">巡检<\/a>/)
@@ -63,10 +63,10 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.equal((nav.match(/aria-current="page"/g)||[]).length,1)
  assert.match(page,/产品经营分析/)
  assert.match(nav,/<details class="analysis-menu"><summary>产品经营分析<\/summary>/)
- for(const tab of [9,27,12,28]){
+ for(const tab of [9,27,12,28,29]){
   const screen=(await run('a',null,'',tab)).body
   const menu=screen.match(/<nav aria-label="产品经营分析".*?<\/nav>/)[0]
-  assert.match(menu,/分析总览.*父子体运营规则.*市场与趋势.*市场竞争/)
+  assert.match(menu,/分析总览.*父子体运营规则.*市场与趋势.*市场竞争.*产品差异化/)
   assert.ok(menu.includes('aria-current="page" href="/workspace?tab='+tab+'&amp;product='))
   assert.match(screen,/<aside>.*<details class="analysis-menu" open>.*<\/details>.*<\/aside>/)
   assert.doesNotMatch(screen.split("<main>")[1],/analysis-menu|analysis-nav/)
@@ -564,10 +564,13 @@ test('market dimensions render independently and use only current authorized fam
  const insert=d.prepare("INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,scope_json,payload_json) VALUES(1,'sif',?,'test',?,?,?)")
  const scope={customer_id:'user',store_id:'s1',connection_id:'c',admission_id:'a',generation:1,sku:'sku-a',asin:'B000000002'}
  const save=(kind,rows,time=1700000000,identity=scope)=>insert.run('live_sif_'+kind,time,JSON.stringify(identity),JSON.stringify({parent,rows}))
- save('profiles',[{asin:'C123456789',brand:'test <brand>',price:18.25,bsr:[{rank:21,category:'test'}]}])
+ save('profiles',[{asin:'C123456789',brand:'test <brand>',title:'Demo <rival> kit',price:18.25,bsr:[{rank:21,category:'test'}]}])
  save('profiles',[{asin:'C123456789',price:88.88}],1700100000,{...scope,generation:2})
  save('demand',[{keyword:'demo keyword',points:[{date:'2025-02-02',volume:200,clickShare:0.6,conversionShare:0},{date:'2025-01-26',volume:583}]},{keyword:'removed term',points:[{date:'2025-02-02',volume:250}]}])
  const html=await view('b')
+ const compare=async item=>(await run(item,null,'',29)).body
+ assert.match(await compare('b'),/Demo &lt;rival&gt; kit/)
+ assert.doesNotMatch(await compare('c'),/Demo &lt;rival/) 
  assert.match(html,/18\.25/)
  assert.match(html,/test &lt;brand&gt;/)
  assert.match(html,/demo keyword/)
@@ -577,6 +580,16 @@ test('market dimensions render independently and use only current authorized fam
  assert.doesNotMatch(await view('c'),/18\.25|demo keyword/)
  await run('a',{kind:'monitor',op:'pause',id:d.prepare('SELECT id FROM market_competitors').get().id,parent,generation:'1'},'',23)
  const paused=await view('a')
+ assert.doesNotMatch(await compare('a'),/Demo &lt;rival/)
  assert.doesNotMatch(paused,/18\.25/)
  assert.match(paused,/demo keyword/)
+})
+
+import {differenceAnswer} from '../src/differences.mjs'
+test('difference page prefers the scoped question and does not substitute price',()=>{
+ const price={title:'价格竞争力',body:'price'}
+ assert.equal(differenceAnswer([price]),undefined)
+ const combined={title:'价格与产品差异',body:'combined'}
+ assert.equal(differenceAnswer([combined]),'combined')
+ assert.equal(differenceAnswer([combined,{title:answerTitle,body:'06｜产品差异化｜kit｜verified'}]),'kit｜verified')
 })

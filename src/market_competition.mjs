@@ -102,10 +102,9 @@ const style=`<style>
 .ba .competition summary{cursor:pointer;min-height:44px;padding:10px 0;color:#08665e}
 @container(max-width:760px){.ba .competition .mc-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.ba .competition .mc-pair{display:block}.ba .competition section{padding:12px}.ba .competition strong{font-size:18px}}
 </style>`
-export async function competition({db,owner,a,e,q,products}){
+export async function comparisonRows({db,owner,a,products}){
  const parent=a.parent_asin||a.asin
  const all=await readRows({db,keys:[owner,a.connection_name,a.customer_id,a.store_id,a.marketplace_id,parent,''],condition:"owner_id=? AND connection_name=? AND customer_id=? AND store_id=? AND marketplace_id=? AND self_asin=? AND self_sku=? AND source='manual' AND monitor_status='active'"})
- const words=await loadParentKeywords(db,owner,{connectionName:a.connection_name,customerId:a.customer_id,storeId:a.store_id,marketplaceId:a.marketplace_id,asin:parent,sku:a.parent_asin?'':a.sku})
  const saved=a.marketplace_id==='ATVPDKIKX0DER'?await icAll(db,...competitionQuery(owner,a,products)):[]
  const profiles=new Map(),history=[]
  for(const batch of saved){
@@ -116,7 +115,6 @@ export async function competition({db,owner,a,e,q,products}){
    if(p?.asin&&!profiles.has(p.asin))profiles.set(p.asin,{...p,at:batch.acquired_at})
   }
  }
- const kw=keywordStats(words,history)
  const candidates=all.filter(r=>r.active&&profiles.has(r.asin))
  const archived=candidates.length>0&&Math.max(...candidates.map(r=>profiles.get(r.asin).at))>Math.max(0,...all.map(r=>r.attempted_at||r.fetched_at||0))
  const selected=archived?candidates.map(r=>{
@@ -124,6 +122,12 @@ export async function competition({db,owner,a,e,q,products}){
   return compareProfiles({...r,status:'success',fetched_at:p.at,profile_json:{...p,rank:p.bsr,sifParentAsin:p.parentAsin},previous_json:null,previous_at:null})
  }):all
  const available=selected.filter(r=>r.active&&r.fetched_at>0&&['success','partial'].includes(r.status)&&![parent,a.asin].includes(r.asin)&&(r.current.sifParentAsin||r.parent_asin)!==parent)
+ return {parent,all,selected,available,archived,history}
+}
+export async function competition({db,owner,a,e,q,products}){
+ const {parent,all,selected,available,archived,history}=await comparisonRows({db,owner,a,products})
+ const words=await loadParentKeywords(db,owner,{connectionName:a.connection_name,customerId:a.customer_id,storeId:a.store_id,marketplaceId:a.marketplace_id,asin:parent,sku:a.parent_asin?'':a.sku})
+ const kw=keywordStats(words,history)
  const groups=new Map()
  for(const r of available){
   const key=category(r)
