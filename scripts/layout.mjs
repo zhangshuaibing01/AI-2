@@ -225,9 +225,7 @@ try {
     if(!trigger)errors.push(w+' missing competition')
     else{
      trigger.click()
-     const fields=d.querySelectorAll('#kc article .inputs input')
-     ;[14,15,0,30,8,10,8,6].forEach((x,i)=>{fields[i].value=x;fields[i].dispatchEvent(new d.defaultView.Event('input'))})
-     if(!d.querySelector('#kc .combined').textContent.includes('36.4%')||!d.querySelector('#kc .total').textContent.includes('1980.00')||trigger.getAttribute('aria-expanded')!=='true')errors.push(w+' competition scenario')
+     if(d.querySelector('#kc input[type=number]')||!d.querySelector('#kc .advice')||!d.querySelector('#kc-table').textContent.includes('待接入数据')||trigger.getAttribute('aria-expanded')!=='true')errors.push(w+' keyword screening')
     }
    }
    if(tab==='34'){
