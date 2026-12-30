@@ -126,6 +126,28 @@ export async function comparisonRows({db,owner,a,products}){
  const available=selected.filter(r=>r.active&&r.fetched_at>0&&['success','partial'].includes(r.status)&&![parent,a.asin].includes(r.asin)&&(r.current.sifParentAsin||r.parent_asin)!==parent)
  return {parent,all,selected,available,archived,history}
 }
+function reviewCurve(rows,scope,e,tip){
+ const valid=new Map(rows.map(r=>[r.asin,r.current.reviews]))
+ const items=[...new Set(scope.map(r=>r.asin))].sort().map(asin=>({asin,n:valid.get(asin)}))
+ const known=items.filter(({n})=>Number.isSafeInteger(n)&&n>=0)
+ const missing=items.filter(({n})=>!Number.isSafeInteger(n)||n<0)
+ const note='<small>共 '+items.length+' 个竞品 · 有评论数 '+known.length+' 个 · 缺失 '+missing.length+' 个</small>'
+ const gaps=missing.length?'<details><summary>未取得评论数 · '+missing.length+' 个</summary><p style="overflow-wrap:anywhere">'+missing.map(r=>e(r.asin)).join('、')+'</p>'+tip+'</details>':''
+ if(!known.length)return note+'<p>暂无可绘制的评论数。</p>'+(gaps||tip)
+ const step=Math.max(1,Math.ceil(Math.max(...known.map(r=>r.n))/4))
+ const x=i=>(i+.5)*100/known.length+'%',y=n=>192-40*n/step
+ const grid=Array.from({length:5},(_,i)=>`<line x1="0" x2="100%" y1="${192-40*i}" y2="${192-40*i}" stroke="#e4ebf1"/><text x="-9" y="${196-40*i}" text-anchor="end">${fmt(i*step)}</text>`).join('')
+ const points=known.map(({asin,n},i)=>{
+  const label=e(asin+' · '+fmt(n)+' 条评论')
+  return `${i?'<line x1="'+x(i-1)+'" y1="'+y(known[i-1].n)+'" x2="'+x(i)+'" y2="'+y(n)+'" stroke="#597af2" stroke-width="2.4"/>':''}
+  <svg x="${x(i)}" width="1" height="300" style="overflow:visible"><g tabindex="0" aria-label="${label}"><title>${label}</title>
+  <circle cy="${y(n)}" r="4" fill="#597af2" stroke="white" stroke-width="1.5"/>
+  <text y="${y(n)-10}" text-anchor="middle" fill="#2146a1" font-weight="600">${fmt(n)}</text>
+  <text transform="translate(4 206) rotate(-65)" text-anchor="end">${e(asin)}</text></g></svg>`
+ }).join('')
+ const spacing=Math.max(36,fmt(4*step).length*8+8)
+ return note+`<div class="mc-scroll" tabindex="0" role="region" aria-label="各竞品评论数，可横向滚动"><div style="padding:0 12px 0 ${Math.max(44,spacing)}px;min-width:${known.length*spacing+spacing+24}px;box-sizing:border-box"><svg width="100%" height="300" style="display:block;overflow:visible;font-size:12px;fill:#516579" aria-label="横轴为竞品 ASIN，纵轴为评论数（条）">${grid}${points}</svg></div></div>`+gaps
+}
 export async function competition({db,owner,a,e,q,products,nonce}){
  const {parent,all,selected,available,archived,history}=await comparisonRows({db,owner,a,products})
  const words=await loadParentKeywords(db,owner,{connectionName:a.connection_name,customerId:a.customer_id,storeId:a.store_id,marketplaceId:a.marketplace_id,asin:parent,sku:a.parent_asin?'':a.sku})
@@ -141,9 +163,8 @@ export async function competition({db,owner,a,e,q,products,nonce}){
  const rows=filter?available.filter(r=>category(r)===filter):available
  const times=rows.map(r=>r.fetched_at).sort((a,b)=>a-b)
  const dates=times.length?[...new Set([day(times[0]),day(times.at(-1))])].join(' 至 '):'暂无有效记录'
+ const ownFamily=new Set(selected.filter(v=>v.current?.sifParentAsin===parent).map(v=>v.asin))
  const s=competitionStats(rows)
- const card=(label,value,n,unit='个')=>'<div>'+label+'<strong>'+value+'</strong><small>有效样本 '+n+' '+unit+'</small></div>'
- const bar=(label,n,d)=>'<div class="mc-bar"><div class="mc-row"><span>'+e(label)+'</span><span>'+n+' 个 · '+pct(n,d)+'</span></div><i><b style="width:'+pct(n,d)+'"></b></i></div>'
  const choice=groups.size?`<form class="mc-row" method="get" action="/workspace"><input type="hidden" name="tab" value="28"><input type="hidden" name="product" value="${e(JSON.stringify([a.id,a.generation,a.sku]))}">${q.has('version')?'<input type="hidden" name="version" value="'+e(q.get('version'))+'">':''}<select aria-label="BSR 类目" name="cat"><option value="">全部样本（${available.length}）</option>${[...groups].map(([k,g])=>'<option value="'+e(k)+'" '+(filter===k?'selected':'')+'>'+e(g.name)+'（'+g.count+'）</option>').join('')}</select><button>筛选</button></form>`:''
  const detail=rows.sort((a,b)=>Number(b.drop&&b.rise)-Number(a.drop&&a.rise)||Number(b.drop)-Number(a.drop)||a.asin.localeCompare(b.asin)).map(r=>{
   const p=r.current
@@ -165,9 +186,8 @@ export async function competition({db,owner,a,e,q,products,nonce}){
  <small>${termDate} · 同周覆盖 ${kw.terms.length} / ${kw.total} 个父体词 · 按搜索量排序，不随竞品类目筛选</small>
  ${keywordTable?`<div class="mc-scroll" tabindex="0"><table><thead><tr><th>关键词</th><th>周搜索量</th><th>前三点击占比</th><th>前三转化占比</th><th>点击集中情况</th></tr></thead><tbody>${keywordTable}</tbody></table></div>`:'<p>请在关键词库更新搜索历史，获取每周搜索量与头部商品占比。</p>'}
  </section>
- <section><h2>评价门槛</h2><small>${sample}</small>
- <div class="mc-cards">${card('评分中位数',fmt(s.rating),s.ratingCount)+card('评论数中位数',fmt(s.reviews),s.reviewCount)}</div>
- ${s.reviewCount?bar('评论数达到 1,000 条',rows.filter(r=>Number.isSafeInteger(r.current.reviews)&&r.current.reviews>=1000).length,s.reviewCount):''}
+ <section><h2>竞品评论数</h2><small>${archived?'SIF 采集记录':'SIF 竞品监控'} · ${dates} · 按 ASIN 排列</small>
+ ${reviewCurve(rows,filter?rows:all.filter(r=>r.active&&![parent,a.asin].includes(r.asin)&&(r.current?.sifParentAsin||r.parent_asin)!==parent&&!ownFamily.has(r.asin)),e,tip)}
  <small>评论可能由同父体的多个变体共享，各 ASIN 的评论数不相加。</small></section>
  ${rows.length?`<section><details><summary>竞品明细 · ${rows.length} 个</summary><small>优先显示降价且排名上升的商品。排名仅与自身同类目上次记录比较，近月购买档位不作精确销量。</small>
  <div class="mc-scroll" tabindex="0"><table><thead><tr><th>竞品 ASIN</th><th>售价变化</th><th>评分 / 评论数</th><th>近月购买档位</th><th>BSR 排名</th><th>采集日期</th></tr></thead><tbody>${detail}</tbody></table></div></details>
