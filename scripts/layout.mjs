@@ -195,6 +195,16 @@ try {
    }
    if(tab==='36'&&!d.querySelector('#profit'))errors.push(w+' missing profit panel')
    if(tab==='35'&&(!d.querySelector('#stock-health button')||!d.querySelector('#stock-health output')?.textContent.includes('29 件')))errors.push(w+' inventory planner')
+   if(tab==='37'){
+    const trigger=d.querySelector('#kc button[aria-controls]')
+    if(!trigger)errors.push(w+' missing competition')
+    else{
+     trigger.click()
+     const fields=d.querySelectorAll('#kc article .inputs input')
+     ;[14,15,0,30,8,10,8].forEach((x,i)=>{fields[i].value=x;fields[i].dispatchEvent(new d.defaultView.Event('input'))})
+     if(!d.querySelector('#kc .total').textContent.includes('1980.00')||trigger.getAttribute('aria-expanded')!=='true')errors.push(w+' competition scenario')
+    }
+   }
    if(tab==='34'){
     const filter=d.querySelector('#kw-state')
     if(!filter||!d.querySelector('#kw-update input[value="refreshRanks"]'))errors.push(w+' missing keyword performance')
