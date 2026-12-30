@@ -1,3 +1,4 @@
+import {salesPanel} from '../src/sales.mjs'
 // Render the local Worker response at exact CSS viewport sizes without credentials.
 import {mkdtempSync,writeFileSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -97,9 +98,17 @@ try {
   assert.equal(res.status,200)
   annualDocs.push((await res.text()).replaceAll('&','&amp;').replaceAll('"','&quot;'))
  }
+ const salesItem={id:'sales-demo',generation:1,connection_id:'demo',customer_id:'sample',store_id:'shop',sku:'example',asin:'example'}
+ const samples=Array.from({length:7},(_,i)=>{
+  const date='2025-12-'+(21+i)
+  return {dataset:'daily_sales',period_start:date,period_end:date,scope_json:JSON.stringify({...salesItem,sku:undefined,admission_id:salesItem.id}),payload_json:JSON.stringify({sales_date:date,units:i%2})}
+ })
+ const salesDb={prepare:()=>({bind:()=>({all:async()=>({results:samples})})})}
+ const dailyDoc=('<!doctype html><meta charset=utf-8>'+await salesPanel({db:salesDb,a:salesItem,owner:1,evidenceIds:[1],selected:{period_end:'2025-12-27'},q:new URLSearchParams(),urlFor:()=>'/'})).replaceAll('&','&amp;').replaceAll('"','&quot;')
  const page=join(directory,'check.html')
  writeFileSync(page,`<!doctype html><meta charset=utf-8><title>checking</title>
  ${sizes.map(([w,h])=>`<iframe width="${w}" height="${h}" srcdoc="${src}"></iframe>`).join('')}
+ ${sizes.map(([w,h])=>`<iframe data-daily width="${w}" height="${h}" srcdoc="${dailyDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-flow width="${w}" height="${h}" srcdoc="${flowDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-reference width="${w}" height="${h}" srcdoc="${refDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-admin width="${w}" height="${h}" srcdoc="${admin}"></iframe>`).join('')}
@@ -116,6 +125,22 @@ try {
  const errors=[]
  for(const frame of document.querySelectorAll('iframe')){
   const d=frame.contentDocument, w=+frame.width, h=+frame.height
+  if(frame.hasAttribute('data-daily')){
+   const plot=d.querySelector('.daily-scroll'),slider=d.querySelector('.daily-nav input')
+   if(!plot||!slider||plot.scrollLeft<=0||plot.querySelectorAll('[data-date]').length!==90||plot.querySelectorAll('circle').length!==7||d.documentElement.scrollWidth>w){
+    errors.push(w+' sales curve initial position or overflow')
+    continue
+   }
+   slider.value='0'
+   slider.dispatchEvent(new frame.contentWindow.Event('input'))
+   if(plot.scrollLeft!==0)errors.push(w+' sales slider start')
+   d.querySelector('.daily-nav button:last-child').click()
+   if(plot.scrollLeft!==66)errors.push(w+' sales single day step')
+   slider.value=slider.max
+   slider.dispatchEvent(new frame.contentWindow.Event('input'))
+   if(plot.scrollLeft+plot.clientWidth<plot.scrollWidth-1)errors.push(w+' sales slider end')
+   continue
+  }
   if(d.querySelector('aside a[aria-current]')){
    const guide=d.querySelector('#ai-help'),launch=d.querySelector('#guide-launch')
    if(!launch||!guide){errors.push(w+' missing help '+d.title);continue}
