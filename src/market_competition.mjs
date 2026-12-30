@@ -6,7 +6,6 @@ import {isDateStr,normalizeKeyword} from './keywords_core.mjs'
 import {readRows,compareProfiles} from './competitor_monitor.mjs'
 
 const fmt=n=>Number.isFinite(n)?n.toLocaleString('zh-CN'):'—'
-const money=n=>Number.isFinite(n)&&n>0?'$'+n.toFixed(2):'—'
 const pct=(n,d)=>d?(100*n/d).toFixed(1)+'%':'—'
 const day=t=>new Date(t*1000+28800000).toISOString().slice(0,10)
 function median(values){
@@ -165,10 +164,6 @@ export async function competition({db,owner,a,e,q,products,nonce}){
  const dates=times.length?[...new Set([day(times[0]),day(times.at(-1))])].join(' 至 '):'暂无有效记录'
  const s=competitionStats(rows)
  const choice=groups.size?`<form class="mc-row" method="get" action="/workspace"><input type="hidden" name="tab" value="28"><input type="hidden" name="product" value="${e(JSON.stringify([a.id,a.generation,a.sku]))}">${q.has('version')?'<input type="hidden" name="version" value="'+e(q.get('version'))+'">':''}<select aria-label="BSR 类目" name="cat"><option value="">全部样本（${available.length}）</option>${[...groups].map(([k,g])=>'<option value="'+e(k)+'" '+(filter===k?'selected':'')+'>'+e(g.name)+'（'+g.count+'）</option>').join('')}</select><button>筛选</button></form>`:''
- const detail=rows.sort((a,b)=>Number(b.drop&&b.rise)-Number(a.drop&&a.rise)||Number(b.drop)-Number(a.drop)||a.asin.localeCompare(b.asin)).map(r=>{
-  const p=r.current
-  return `<tr><td>${e(r.asin)}<small>${e(p.brand||'品牌未知')}</small></td><td>${money(p.price)}<small>${r.drop?'降价 '+money(-r.price):r.price>0?'涨价 '+money(r.price):r.price===0?'持平':'—'}</small></td><td>${fmt(p.rating)} / ${fmt(p.reviews)}</td><td>${e(p.salesTier||'—')}</td><td>${r.rank?'#'+fmt(r.rank.rank):'—'} ${r.bsr>0?'↑'+fmt(r.bsr):r.bsr<0?'↓'+fmt(-r.bsr):''}<small>${e(r.rank?.category||r.rank?.categoryId||'')}</small></td><td>${day(r.fetched_at)}<small>${r.previous_at?'前次 '+day(r.previous_at):'无前次对照'}</small></td></tr>`
- }).join('')
  const sample=(archived?'SIF 采集记录':'SIF 竞品监控')+' · '+dates+' · '+rows.length+' 个 ASIN'
  const termDate=kw.date?'SIF · '+kw.date+' 至 '+new Date(Date.parse(kw.date)+6*86400000).toISOString().slice(0,10):'暂无周记录'
  const termLink='<a class="ba-link" href="/workspace?tab=17&amp;item='+encodeURIComponent(a.id)+'#keywords">维护关键词 →</a>'
@@ -188,7 +183,5 @@ export async function competition({db,owner,a,e,q,products,nonce}){
  <section><h2>竞品评论数</h2><small>${archived?'SIF 采集记录':'SIF 竞品监控'} · ${dates} · 按 ASIN 排列</small>
  ${reviewCurve(rows,e,tip)}
  <small>评论可能由同父体的多个变体共享，各 ASIN 的评论数不相加。</small></section>
- ${rows.length?`<section><details><summary>竞品明细 · ${rows.length} 个</summary><small>优先显示降价且排名上升的商品。排名仅与自身同类目上次记录比较，近月购买档位不作精确销量。</small>
- <div class="mc-scroll" tabindex="0"><table><thead><tr><th>竞品 ASIN</th><th>售价变化</th><th>评分 / 评论数</th><th>近月购买档位</th><th>BSR 排名</th><th>采集日期</th></tr></thead><tbody>${detail}</tbody></table></div></details>
- <details><summary>查看统计口径</summary>仅统计当前父体监控中的手动竞品。按采集时间选择竞品监控或最近一天的 SIF 采集记录，不混合补缺。价格样本至少 5 个且至少一半落在中位价上下 10% 时提示集中。关键词取有记录的最新一周，同周优先选覆盖更多的单一来源。缺失值显示为 —。</details></section>`:''}</div>`
+ </div>`
 }

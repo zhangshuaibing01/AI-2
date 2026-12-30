@@ -413,8 +413,8 @@ test('P18 manually fetches only active parent-scoped IDs, persists history and p
  const html=await view('a','&filter=drop&history='+id)
  const competition=async item=>(await run(item,null,'',28)).body
  const sibling=await competition('b')
- assert.match(sibling,/降价且排名上升/)
- assert.match(sibling,/降价 \$2.50/)
+ assert.match(sibling,/\$17\.50/)
+ assert.doesNotMatch(sibling,/竞品明细|查看统计口径/)
  assert.match(sibling,/C123456789/)
  assert.doesNotMatch(await competition('c'),/C123456789/)
  assert.match(html,/−\$2.50/)
@@ -594,7 +594,8 @@ test('market dimensions render independently and use only current authorized fam
  const html=await view('b')
  const compare=async item=>(await run(item,null,'',29)).body
  assert.match(html,/18\.25/)
- assert.match(html,/test &lt;brand&gt;/)
+ assert.match(html,/test \\u003cbrand>/)
+ assert.doesNotMatch(html,/竞品明细|查看统计口径/)
  assert.match(html,/C123456789 · 42 条评论/)
  assert.doesNotMatch(html,/评分中位数|评论数中位数/)
  assert.match(html,/demo keyword/)

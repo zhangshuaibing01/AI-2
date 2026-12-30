@@ -216,7 +216,8 @@ try {
     mix.querySelector('[data-key="floor"]').click()
     if(!mix.querySelector('.info').textContent.includes('51'))errors.push(w+' purchase floor distribution')
     const map=d.querySelector('.price-map'),home=map.querySelector('.bin.home'),frame=map.querySelector('.viewport').getBoundingClientRect()
-    if(!home?.querySelector('mark')||home.getBoundingClientRect().right>frame.right+1||!map.querySelector('svg')||!d.querySelector('.competition tbody tr'))errors.push(w+' price chart')
+    if(!home?.querySelector('mark')||home.getBoundingClientRect().right>frame.right+1||!map.querySelector('svg'))errors.push(w+' price chart')
+    if([...d.querySelectorAll('.competition summary')].some(el=>/竞品明细|查看统计口径/.test(el.textContent)))errors.push(w+' obsolete market details')
     if(map.querySelector('.band-detail,input')||d.querySelector('.competition').textContent.includes('价格分布与变化'))errors.push(w+' obsolete price detail')
    }
    if(tab==='27'){
