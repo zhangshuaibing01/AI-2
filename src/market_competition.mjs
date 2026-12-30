@@ -126,9 +126,9 @@ export async function comparisonRows({db,owner,a,products}){
  const available=selected.filter(r=>r.active&&r.fetched_at>0&&['success','partial'].includes(r.status)&&![parent,a.asin].includes(r.asin)&&(r.current.sifParentAsin||r.parent_asin)!==parent)
  return {parent,all,selected,available,archived,history}
 }
-function reviewCurve(rows,scope,e,tip){
+function reviewCurve(rows,e,tip){
  const valid=new Map(rows.map(r=>[r.asin,r.current.reviews]))
- const items=[...new Set(scope.map(r=>r.asin))].sort().map(asin=>({asin,n:valid.get(asin)}))
+ const items=[...valid.keys()].sort().map(asin=>({asin,n:valid.get(asin)}))
  const known=items.filter(({n})=>Number.isSafeInteger(n)&&n>=0)
  const missing=items.filter(({n})=>!Number.isSafeInteger(n)||n<0)
  const note='<small>共 '+items.length+' 个竞品 · 有评论数 '+known.length+' 个 · 缺失 '+missing.length+' 个</small>'
@@ -163,7 +163,6 @@ export async function competition({db,owner,a,e,q,products,nonce}){
  const rows=filter?available.filter(r=>category(r)===filter):available
  const times=rows.map(r=>r.fetched_at).sort((a,b)=>a-b)
  const dates=times.length?[...new Set([day(times[0]),day(times.at(-1))])].join(' 至 '):'暂无有效记录'
- const ownFamily=new Set(selected.filter(v=>v.current?.sifParentAsin===parent).map(v=>v.asin))
  const s=competitionStats(rows)
  const choice=groups.size?`<form class="mc-row" method="get" action="/workspace"><input type="hidden" name="tab" value="28"><input type="hidden" name="product" value="${e(JSON.stringify([a.id,a.generation,a.sku]))}">${q.has('version')?'<input type="hidden" name="version" value="'+e(q.get('version'))+'">':''}<select aria-label="BSR 类目" name="cat"><option value="">全部样本（${available.length}）</option>${[...groups].map(([k,g])=>'<option value="'+e(k)+'" '+(filter===k?'selected':'')+'>'+e(g.name)+'（'+g.count+'）</option>').join('')}</select><button>筛选</button></form>`:''
  const detail=rows.sort((a,b)=>Number(b.drop&&b.rise)-Number(a.drop&&a.rise)||Number(b.drop)-Number(a.drop)||a.asin.localeCompare(b.asin)).map(r=>{
@@ -187,7 +186,7 @@ export async function competition({db,owner,a,e,q,products,nonce}){
  ${keywordTable?`<div class="mc-scroll" tabindex="0"><table><thead><tr><th>关键词</th><th>周搜索量</th><th>前三点击占比</th><th>前三转化占比</th><th>点击集中情况</th></tr></thead><tbody>${keywordTable}</tbody></table></div>`:'<p>请在关键词库更新搜索历史，获取每周搜索量与头部商品占比。</p>'}
  </section>
  <section><h2>竞品评论数</h2><small>${archived?'SIF 采集记录':'SIF 竞品监控'} · ${dates} · 按 ASIN 排列</small>
- ${reviewCurve(rows,filter?rows:all.filter(r=>r.active&&![parent,a.asin].includes(r.asin)&&(r.current?.sifParentAsin||r.parent_asin)!==parent&&!ownFamily.has(r.asin)),e,tip)}
+ ${reviewCurve(rows,e,tip)}
  <small>评论可能由同父体的多个变体共享，各 ASIN 的评论数不相加。</small></section>
  ${rows.length?`<section><details><summary>竞品明细 · ${rows.length} 个</summary><small>优先显示降价且排名上升的商品。排名仅与自身同类目上次记录比较，近月购买档位不作精确销量。</small>
  <div class="mc-scroll" tabindex="0"><table><thead><tr><th>竞品 ASIN</th><th>售价变化</th><th>评分 / 评论数</th><th>近月购买档位</th><th>BSR 排名</th><th>采集日期</th></tr></thead><tbody>${detail}</tbody></table></div></details>
