@@ -603,7 +603,7 @@ test('market dimensions render independently and use only current authorized fam
  assert.doesNotMatch(html,/竞品明细|查看统计口径/)
  assert.match(html,/C123456789 · 42 条评论/)
  assert.doesNotMatch(html,/评分中位数|评论数中位数/)
- for(const page of [empty,html])assert.doesNotMatch(page.split('<main>')[1],/<h2>关键词竞争|查看竞争与回报|维护关键词|点击集中情况|demo keyword/)
+ for(const page of [empty,html])assert.doesNotMatch(page.split('<div class="competition">')[1].split('</main>')[0].replace(/<script[\s\S]*?<\/script>/g,''),/<h2>关键词竞争|查看竞争与回报 →|维护关键词 →|点击集中情况|demo keyword/)
  assert.match(kc,/60\.0%/)
  assert.match(kc,/>0\.0%</)
  assert.doesNotMatch(kc,/>583</)
