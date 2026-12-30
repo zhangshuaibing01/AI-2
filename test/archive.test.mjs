@@ -582,19 +582,21 @@ test('market dimensions render independently and use only current authorized fam
  t.after(()=>d.close())
  const view=async item=>(await run(item,null,'',28)).body
  const empty=await view('b')
- for(const label of ['价格竞争','关键词竞争','评价门槛','品牌分布'])assert.ok(empty.includes(label))
+ for(const label of ['价格竞争','关键词竞争','竞品评论数','品牌分布'])assert.ok(empty.includes(label))
  assert.doesNotMatch(empty,/垄断程度|头部集中度|竞争格局|前往竞品监控更新|暂无可用竞品数据/)
  for(const [kind,values,tab] of [['keywords','demo keyword',17],['competitors','C123456789',18]])await run('a',{kind,op:'add',values,generation:'1'},'',tab)
  const insert=d.prepare("INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,scope_json,payload_json) VALUES(1,'sif',?,'test',?,?,?)")
  const scope={customer_id:'user',store_id:'s1',connection_id:'c',admission_id:'a',generation:1,sku:'sku-a',asin:'B000000002'}
  const save=(kind,rows,time=1700000000,identity=scope)=>insert.run('live_sif_'+kind,time,JSON.stringify(identity),JSON.stringify({parent,rows}))
- save('profiles',[{asin:'C123456789',brand:'test <brand>',title:'Demo <rival> kit',price:18.25,bsr:[{rank:21,category:'test'}]}])
+ save('profiles',[{asin:'C123456789',brand:'test <brand>',title:'Demo <rival> kit',reviews:42,price:18.25,bsr:[{rank:21,category:'test'}]}])
  save('profiles',[{asin:'C123456789',price:88.88}],1700100000,{...scope,generation:2})
  save('demand',[{keyword:'demo keyword',points:[{date:'2025-02-02',volume:200,clickShare:0.6,conversionShare:0},{date:'2025-01-26',volume:583}]},{keyword:'removed term',points:[{date:'2025-02-02',volume:250}]}])
  const html=await view('b')
  const compare=async item=>(await run(item,null,'',29)).body
  assert.match(html,/18\.25/)
  assert.match(html,/test &lt;brand&gt;/)
+ assert.match(html,/C123456789 · 42 条评论/)
+ assert.doesNotMatch(html,/评分中位数|评论数中位数/)
  assert.match(html,/demo keyword/)
  assert.match(html,/60\.0%/)
  assert.match(html,/0\.0%/)
