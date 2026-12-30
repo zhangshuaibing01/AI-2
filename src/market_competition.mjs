@@ -1,12 +1,10 @@
 import {concentration} from './concentration.mjs'
 import {pricePosition} from './price_position.mjs'
 import {icAll,icParse} from './integration_core.mjs'
-import {loadParentKeywords} from './p05_parent_keywords.mjs'
 import {isDateStr,normalizeKeyword} from './keywords_core.mjs'
 import {readRows,compareProfiles} from './competitor_monitor.mjs'
 
 const fmt=n=>Number.isFinite(n)?n.toLocaleString('zh-CN'):'—'
-const pct=(n,d)=>d?(100*n/d).toFixed(1)+'%':'—'
 const day=t=>new Date(t*1000+28800000).toISOString().slice(0,10)
 function median(values){
  const a=values.filter(Number.isFinite).sort((x,y)=>x-y)
@@ -50,7 +48,6 @@ export function competitionQuery(owner,a,products){
  JOIN (SELECT dataset,max(batch) batch FROM scoped GROUP BY dataset) USING(dataset,batch)
  ORDER BY acquired_at DESC,id DESC`,owner,a.connection_id,a.customer_id,a.store_id,parent,JSON.stringify(keys)]
 }
-const share=n=>Number.isFinite(n)?(n*100).toFixed(1)+'%':'—'
 const ratio=n=>Number.isFinite(n)&&n>=0&&n<=1
 export function keywordStats(words,history){
  const allowed=new Set(words.map(w=>normalizeKeyword(w.keyword)).filter(Boolean))
@@ -148,9 +145,7 @@ function reviewCurve(rows,e,tip){
  return note+`<div class="mc-scroll" tabindex="0" role="region" aria-label="各竞品评论数，可横向滚动"><div style="padding:0 12px 0 ${Math.max(44,spacing)}px;min-width:${known.length*spacing+spacing+24}px;box-sizing:border-box"><svg width="100%" height="300" style="display:block;overflow:visible;font-size:12px;fill:#516579" aria-label="横轴为竞品 ASIN，纵轴为评论数（条）">${grid}${points}</svg></div></div>`+gaps
 }
 export async function competition({db,owner,a,e,q,products,nonce}){
- const {parent,all,selected,available,archived,history}=await comparisonRows({db,owner,a,products})
- const words=await loadParentKeywords(db,owner,{connectionName:a.connection_name,customerId:a.customer_id,storeId:a.store_id,marketplaceId:a.marketplace_id,asin:parent,sku:a.parent_asin?'':a.sku})
- const kw=keywordStats(words,history)
+ const {all,available,archived}=await comparisonRows({db,owner,a,products})
  const groups=new Map()
  for(const r of available){
   const key=category(r)
@@ -165,10 +160,7 @@ export async function competition({db,owner,a,e,q,products,nonce}){
  const s=competitionStats(rows)
  const choice=groups.size?`<form class="mc-row" method="get" action="/workspace"><input type="hidden" name="tab" value="28"><input type="hidden" name="product" value="${e(JSON.stringify([a.id,a.generation,a.sku]))}">${q.has('version')?'<input type="hidden" name="version" value="'+e(q.get('version'))+'">':''}<select aria-label="BSR 类目" name="cat"><option value="">全部样本（${available.length}）</option>${[...groups].map(([k,g])=>'<option value="'+e(k)+'" '+(filter===k?'selected':'')+'>'+e(g.name)+'（'+g.count+'）</option>').join('')}</select><button>筛选</button></form>`:''
  const sample=(archived?'SIF 采集记录':'SIF 竞品监控')+' · '+dates+' · '+rows.length+' 个 ASIN'
- const termDate=kw.date?'SIF · '+kw.date+' 至 '+new Date(Date.parse(kw.date)+6*86400000).toISOString().slice(0,10):'暂无周记录'
- const termLink='<a class="ba-link" href="/workspace?tab=37&amp;product='+encodeURIComponent(JSON.stringify([a.id,a.generation,a.sku]))+'">查看竞争与回报 →</a>'+'<a class="ba-link" href="/workspace?tab=17&amp;item='+encodeURIComponent(a.id)+'#keywords">维护关键词 →</a>'
  const tip='<a class="ba-link" href="/workspace?tab='+ (all.length?23:18)+'&amp;item='+encodeURIComponent(a.id)+'">'+(all.length?'更新竞品资料':'添加竞品')+' →</a>'
- const keywordTable=kw.terms.map(t=>`<tr><td>${e(t.key)}</td><td>${fmt(t.volume)}</td><td>${share(t.click)}</td><td>${share(t.conversion)}</td><td>${t.click===null?'待核实':t.click>=.5?'头部至少占半':'前三低于一半'}</td></tr>`).join('')
  return style+`<div class="competition">
  ${choice}
  <section><h2>价格竞争</h2><small>${sample} · USD</small>
@@ -176,10 +168,6 @@ export async function competition({db,owner,a,e,q,products,nonce}){
  ${s.prices?'':tip}
  </section>
  ${concentration(rows,dates,nonce,(filter?rows:all).filter(r=>r.active&&(!r.status||['success','partial'].includes(r.status))).map(r=>r.asin))}
- <section><div class="mc-row"><h2>关键词竞争</h2>${termLink}</div>
- <small>${termDate} · 同周覆盖 ${kw.terms.length} / ${kw.total} 个父体词 · 按搜索量排序，不随竞品类目筛选</small>
- ${keywordTable?`<div class="mc-scroll" tabindex="0"><table><thead><tr><th>关键词</th><th>周搜索量</th><th>前三点击占比</th><th>前三转化占比</th><th>点击集中情况</th></tr></thead><tbody>${keywordTable}</tbody></table></div>`:'<p>请在关键词库更新搜索历史，获取每周搜索量与头部商品占比。</p>'}
- </section>
  <section><h2>竞品评论数</h2><small>${archived?'SIF 采集记录':'SIF 竞品监控'} · ${dates} · 按 ASIN 排列</small>
  ${reviewCurve(rows,e,tip)}
  <small>评论可能由同父体的多个变体共享，各 ASIN 的评论数不相加。</small></section>
