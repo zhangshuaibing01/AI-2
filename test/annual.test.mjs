@@ -153,3 +153,23 @@ test('P20 horizontal sheet compares the previous December and same-month sales w
  assert.match(edit,/name="m1-units"[^>]*value="15"/)
  assert.equal((edit.match(/name="m\d+-(units|sales|profit)"/g)||[]).length,36)
 })
+
+test('P20 filters limit parents and children to the selected store and preserve SKU links',async()=>{
+ const base={generation:1,connection_name:'C',customer_id:'U',marketplace_id:'US',store_id:'S',store_name:'shop',parent_asin:'P'}
+ const products=[{...base,id:'a',asin:'CHILD1',sku:'sku1'},{...base,id:'b',asin:'CHILD2',sku:'sku2',parent_asin:'Q'},{...base,id:'c',asin:'CHILD3',sku:'sku3',store_id:'T'}]
+ const db={prepare:()=>({bind:()=>({all:()=>({results:products}),first:()=>null})})}
+ const page=async scope=>{
+  const url=new URL('https://example.org/workspace?tab=25&year=2024&scope='+encodeURIComponent(JSON.stringify(scope)))
+  return desk({url,request:new Request(url),db,owner:1,scopeSql:'',reply:(s,status)=>status===403?status:s})
+ }
+ const parent=['parent','C','U','S','US','P']
+ const html=await page(parent)
+ assert.match(html,/CHILD1/)
+ assert.doesNotMatch(html,/CHILD2|CHILD3/)
+ assert.ok(html.includes(encodeURIComponent(JSON.stringify(['a',1,'sku1']))))
+ assert.equal(await page([...parent.slice(0,-1),'invalid']),403)
+ products.push({...products[0],sku:'sku4'})
+ const child=await page(['child','C','U','S','US','a',1,'CHILD1'])
+ assert.match(child,/sku4/)
+ assert.doesNotMatch(child,/sku3/)
+})

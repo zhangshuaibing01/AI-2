@@ -12,7 +12,6 @@ const rate=v=>v==null?'—':v.toFixed(1)+'%'
 const raw=(v,k)=>v==null?'':k==='units'?v:(v/100).toFixed(2)
 const unit=k=>k==='units'?'件':k==='margin'?'%':'USD'
 const hidden=(key,v)=>`<input type="hidden" name="${key}" value="${esc(v)}">`
-const option=(key,title,selected)=>`<option value="${esc(key)}" ${key===selected?'selected':''}>${esc(title)}</option>`
 const coverage=r=>!r.filled?'待录入':r.filled===r.count?'已填齐':`已填 ${r.filled}/${r.count} 段`
 const tone=p=>p==null?'':p>=100?'good':p<0?'loss':''
 const bar=p=>`<div class="ap-track" aria-hidden="true"><i style="width:${Math.max(0,Math.min(100,p??0))}%"></i></div>`
@@ -163,11 +162,33 @@ function dashboard(ctx,view,month,edit){
 function scopes(products,id){
  const list=new Map([['',{title:'全局计划'}]])
  for(const p of products){
-  const key=JSON.stringify(['store',p.connection_name,p.customer_id,p.store_id,p.marketplace_id])
-  list.set(key,{title:'店铺 · '+p.store_name+' / '+p.connection_name})
+  const path=[p.connection_name,p.customer_id,p.store_id,p.marketplace_id]
+  const store=JSON.stringify(['store',...path])
+  const parent=p.parent_asin?JSON.stringify(['parent',...path,p.parent_asin]):''
+  const child=JSON.stringify(['child',...path,p.id,p.generation,p.asin])
+  list.set(store,{level:'store',store,label:p.store_name+' / '+p.connection_name,title:'店铺 · '+p.store_name+' / '+p.connection_name})
+  if(parent)list.set(parent,{level:'parent',store,parent,label:p.parent_asin,title:p.store_name+' · 父 ASIN '+p.parent_asin})
+  if(!list.has(child))list.set(child,{level:'child',store,parent,child,label:p.asin+(parent?'':' · 独立商品'),title:p.store_name+' · 子 ASIN '+p.asin,skus:[]})
+  list.get(child).skus.push(id(p))
+  list.set(id(p),{level:'sku',store,parent,child,label:p.sku,title:[p.store_name,p.asin,p.sku,p.connection_name].join(' · '),p})
  }
- for(const p of products)list.set(id(p),{title:[p.store_name,p.asin,p.sku,p.connection_name].join(' · '),p})
  return list
+}
+function filters(options,scope,link){
+ const {store,parent,child,p}=options.get(scope)
+ const entries=[...options]
+ const menu=(title,current,base,items,empty)=>{
+  const choice=(key,label)=>link({scope:key},esc(label),key===current?'chosen':'')
+  return `<details name="annual-range"><summary><small>${title}</small><span>${esc(options.get(current)?.label||empty)}</span></summary><div>${choice(base,empty)}${items.map(([key,item])=>choice(item.skus?.length===1?item.skus[0]:key,item.label)).join('')}</div></details>`
+ }
+ const stores=entries.filter(([,v])=>v.level==='store')
+ const parents=entries.filter(([,v])=>v.level==='parent'&&v.store===store)
+ const children=entries.filter(([,v])=>v.level==='child'&&v.store===store&&(!parent||parent===v.parent))
+ const skus=entries.filter(([,v])=>v.level==='sku'&&v.child===child)
+ return '<section class="ap-filters">'+menu('店铺',store,'',stores,'全部店铺')+
+ menu('父 ASIN',parent,store||'',parents,store?'全部父 ASIN':'先选择店铺')+
+ menu('子 ASIN',child,parent||store||'',children,store?'全部子 ASIN':'先选择店铺')+
+ (skus.length>1?menu('SKU',p?scope:null,child,skus,'全部 SKU'):'')+'</section>'
 }
 async function salesHints(db,owner,p,parts){
  const hints=new Map()
@@ -223,7 +244,8 @@ export async function annualPage({request,q,db,owner,products,id,reply,redirect,
  return render(`<style>${annualStyle}</style><div class="ap" data-page="P20">
  <header><div><h1>年度目标计划</h1><small>${year} 年　/　${esc(selected.title)}　/　美元 · 件</small></div>
  <form action="/workspace" class="ap-picker">${hidden('tab',25)}<input aria-label="计划年份" type="number" min="1900" max="2199" required name="year" value="${year}">
- <select name="scope" aria-label="计划范围">${[...options].map(([key,s])=>option(key,s.title,scope)).join('')}</select><button>切换</button></form></header>
+ ${hidden('scope',scope)}<button>切换年份</button></form></header>
+ ${filters(options,scope,link)}
  ${error?'<div class="warn" role="alert">'+esc(error)+'</div>':revision&&q.get('saved')===String(revision)?'<div class="ap-note" role="status">已保存，目标和完成度已更新。</div>':''}
  ${body}
  <section class="ap-foot"><h2>计算口径</h2>

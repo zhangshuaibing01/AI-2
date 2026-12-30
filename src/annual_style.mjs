@@ -103,4 +103,14 @@ export const annualStyle=`
  .ap-scroll{scroll-padding-inline-start:118px}
  .ap-product strong{flex-basis:100%}
 }
+
+.ap-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:12px;padding:14px}
+.ap-filters details{position:relative;padding:0;min-width:0;border:0}
+.ap-filters summary{border:1px solid #cfdee5;border-radius:8px;padding:8px 30px 8px 12px;list-style:none;position:relative}
+.ap-filters summary:after{content:'⌄';position:absolute;right:12px;top:14px}
+.ap-filters summary span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ap-filters details[open] summary{border-color:var(--accent)}
+.ap-filters details div{position:absolute;top:100%;left:0;right:0;max-height:40vh;overflow:auto;z-index:5;background:white;border:1px solid #cedbe3;border-radius:8px;box-shadow:0 8px 24px #163e5426}
+.ap-filters details a{display:flex;justify-content:flex-start;padding:6px 12px}
+.ap-filters a:hover,.ap-filters .chosen{background:#e4f6f3}
 `
