@@ -166,7 +166,7 @@ export async function competition({db,owner,a,e,q,products,nonce}){
  const choice=groups.size?`<form class="mc-row" method="get" action="/workspace"><input type="hidden" name="tab" value="28"><input type="hidden" name="product" value="${e(JSON.stringify([a.id,a.generation,a.sku]))}">${q.has('version')?'<input type="hidden" name="version" value="'+e(q.get('version'))+'">':''}<select aria-label="BSR 类目" name="cat"><option value="">全部样本（${available.length}）</option>${[...groups].map(([k,g])=>'<option value="'+e(k)+'" '+(filter===k?'selected':'')+'>'+e(g.name)+'（'+g.count+'）</option>').join('')}</select><button>筛选</button></form>`:''
  const sample=(archived?'SIF 采集记录':'SIF 竞品监控')+' · '+dates+' · '+rows.length+' 个 ASIN'
  const termDate=kw.date?'SIF · '+kw.date+' 至 '+new Date(Date.parse(kw.date)+6*86400000).toISOString().slice(0,10):'暂无周记录'
- const termLink='<a class="ba-link" href="/workspace?tab=17&amp;item='+encodeURIComponent(a.id)+'#keywords">维护关键词 →</a>'
+ const termLink='<a class="ba-link" href="/workspace?tab=37&amp;product='+encodeURIComponent(JSON.stringify([a.id,a.generation,a.sku]))+'">查看竞争与回报 →</a>'+'<a class="ba-link" href="/workspace?tab=17&amp;item='+encodeURIComponent(a.id)+'#keywords">维护关键词 →</a>'
  const tip='<a class="ba-link" href="/workspace?tab='+ (all.length?23:18)+'&amp;item='+encodeURIComponent(a.id)+'">'+(all.length?'更新竞品资料':'添加竞品')+' →</a>'
  const keywordTable=kw.terms.map(t=>`<tr><td>${e(t.key)}</td><td>${fmt(t.volume)}</td><td>${share(t.click)}</td><td>${share(t.conversion)}</td><td>${t.click===null?'待核实':t.click>=.5?'头部至少占半':'前三低于一半'}</td></tr>`).join('')
  return style+`<div class="competition">

@@ -10,6 +10,7 @@ function entry(tab,title,question,keys,method,fields,rule,tool=''){
  return {tab,title,question,keys:keys.split(' '),method,fields,rule,tool}
 }
 const pages=[
+ entry(37,'竞争与回报','哪些关键词有获客成本优势？','sif manual local','关键词库更新、商品档案手填','搜索量、前三点击与转化份额、前十流量份额、榜内自然及 SP 商品数、CPC、CPA、每单净贡献、预估回报率','各词按最近有效记录展示。按总流量榜首批最多 20 条去重，渠道计数可重叠。单件广告前利润减去精准匹配 CPA 后除以 CPA。缺成本或 CPA 无效时不测算。','market_get_keyword_competition / market_assess_keyword_promotion / market_get_keyword_history'),
  entry(12,'样本月购买量下限','样本每月可确认的最低购买量是多少？','manual local','卖家精灵表格导入','月度快照、已确认子体、关系未确认的 ASIN、有效覆盖数','按查询 ASIN 去重，汇总过去一个月购买量档位下限。空白不计为零，跨月不累加。'),
  entry(24,'操作顺序','现在该做哪一步，谁负责？','local','内置流程','步骤、执行人、操作说明、关联页面','按步骤从接入到复盘。完成第 24 步后回到第 07 步重新诊断，流程图不跟踪实际进度。'),
  entry(6,'店铺授权','哪些连接可以用于商品同步和广告查询？','lx sp ads','手动验证','连接名称、授权结果、美国站卖家和广告账户','逐个核验连接。亚马逊卖家与广告权限分开判断，验证通过后还要单独同步商品。'),

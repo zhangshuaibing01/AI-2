@@ -54,7 +54,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.doesNotMatch(page,/<section id="(?:competitors|keywords)"/)
  for(const i of [1,2,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
  const nav=page.match(/<aside>[\s\S]*?<\/aside>/)[0]
- assert.equal((nav.match(/<a /g)||[]).length,30)
+ assert.equal((nav.match(/<a /g)||[]).length,31)
  assert.match(nav,/tab=35[^>]*>库存健康/)
  assert.match(nav,/tab=25">年度目标计划<\/a>.*?>运营目标与任务<\/a>/)
  assert.match(nav,/>AI-2流程<\/a>.*?>插件对接<\/a>/)
@@ -64,10 +64,10 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.equal((nav.match(/aria-current="page"/g)||[]).length,1)
  assert.match(page,/产品经营分析/)
  assert.match(nav,/<details class="analysis-menu"><summary>产品经营分析<\/summary>/)
- for(const tab of [9,27,12,28,29,30,31,34,21,32,36]){
+ for(const tab of [9,27,12,28,37,29,30,31,34,21,32,36]){
   const screen=(await run('a',null,'',tab)).body
   const menu=screen.match(/<nav aria-label="产品经营分析".*?<\/nav>/)[0]
-  assert.match(menu,/分析总览.*父子体运营规则.*市场与趋势.*市场竞争.*产品与内容竞争力.*销量表现.*流量结构/)
+  assert.match(menu,/分析总览.*父子体运营规则.*市场与趋势.*市场竞争.*关键词竞争.*产品与内容竞争力.*销量表现.*流量结构/)
   assert.ok(menu.includes('aria-current="page" href="/workspace?tab='+tab+'&amp;product='))
   assert.match(screen,/<aside>.*<details class="analysis-menu" open>.*<\/details>.*<\/aside>/)
   assert.doesNotMatch(screen.split("<main>")[1],/analysis-menu|analysis-nav/)
@@ -592,6 +592,11 @@ test('market dimensions render independently and use only current authorized fam
  save('profiles',[{asin:'C123456789',price:88.88}],1700100000,{...scope,generation:2})
  save('demand',[{keyword:'demo keyword',points:[{date:'2025-02-02',volume:200,clickShare:0.6,conversionShare:0},{date:'2025-01-26',volume:583}]},{keyword:'removed term',points:[{date:'2025-02-02',volume:250}]}])
  const html=await view('b')
+ const kc=(await run('b',null,'',37)).body
+ assert.match(kc,/demo keyword/)
+ assert.match(kc,/预估回报率/)
+ assert.doesNotMatch(kc,/removed term|>NaN<|>Infinity</)
+ assert.doesNotMatch((await run('c',null,'',37)).body,/demo keyword/)
  const compare=async item=>(await run(item,null,'',29)).body
  assert.match(html,/18\.25/)
  assert.match(html,/test \\u003cbrand>/)
@@ -698,4 +703,16 @@ test('P03 validates admission, SKU, amounts, unknowns, zeroes and losses',async(
  assert.match(page,/data-result="wProfit"[^>]*>—</)
  assert.equal((await run('a',{...data,revision:1,commission:97,promotion:0})).status,303)
  assert.match((await run('a')).body,/data-result="breakPrice"[^>]*>—</)
+})
+
+test('keyword competition keeps missing economics unknown and deduplicates ASINs',async()=>{
+ const {competitionRecord}=await import('../src/keyword_competition.mjs')
+ const p={asin:'C123456789',total_share:0.25,organic_share:0.1,sp_share:0}
+ const row=competitionRecord({top_competitors:[p,p]},15,10)
+ assert.equal(row.roi,0.5)
+ assert.equal(row.list.length,1)
+ assert.equal(row.top10,null)
+ assert.equal(competitionRecord({},null,2).roi,null)
+ assert.equal(competitionRecord({},10,0).roi,null)
+ assert.equal(competitionRecord({},5,10).roi,-0.5)
 })
