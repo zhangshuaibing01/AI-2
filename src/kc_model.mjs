@@ -7,8 +7,9 @@ export function midpoint(xs){
 export function evaluate(r,profiles,asin,sale){
  const {click,conversion,top10,list}=r
  const gap=[click,conversion].every(fraction)?conversion-click:null
- const difficulty=[click,conversion,top10].every(fraction)?Math.round(30*click+40*conversion+30*top10):null
- const peers=list.slice(0,10).filter(x=>x.asin!==asin).map(x=>profiles.get(x.asin)).filter(Boolean)
+ const partial=!fraction(top10)
+ const difficulty=gap===null?null:partial?Math.round(100*(3*click+4*conversion)/7):Math.round(30*click+40*conversion+30*top10)
+ const peers=list.slice(0,10).filter(x=>x.asin!==asin).map(x=>x.profile||profiles.get(x.asin)).filter(Boolean)
  const prices=peers.map(p=>p.price).filter(v=>finite(v)&&v>0)
  const price=midpoint(prices)
  const priceScore=prices.length>=3&&finite(sale)&&sale>0?Math.round(100*prices.reduce((s,x)=>s+(x===sale ? 0.5:x>sale?1:0),0)/prices.length):null
@@ -17,7 +18,7 @@ export function evaluate(r,profiles,asin,sale){
  const rankScore=pos>0?(pos<=3?100:pos<=10?85:pos<=20?65:pos<=50?40:20):null
  const strength=rankScore!==null&&priceScore!==null?Math.round((rankScore+3*priceScore)/4):null
  const cvr=r.m.cvr?.unit==='percent'&&finite(r.m.cvr.value)&&fraction(r.m.cvr.value/100)?r.m.cvr.value/100:null
- return {difficulty,gap,price,priceScore,rankScore,strength,pos,cvr,coverage:prices.length,
+ return {difficulty,partial,gap,price,priceScore,rankScore,strength,pos,cvr,coverage:prices.length,
  ratings:midpoint(peers.map(x=>x.rating)),reviews:midpoint(peers.map(x=>x.reviews))}
 }
 // Self-contained to share the exact formula with the nonce-protected browser preview.

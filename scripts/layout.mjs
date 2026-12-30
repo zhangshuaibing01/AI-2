@@ -201,8 +201,8 @@ try {
     else{
      trigger.click()
      const fields=d.querySelectorAll('#kc article .inputs input')
-     ;[14,15,0,30,8,10,8].forEach((x,i)=>{fields[i].value=x;fields[i].dispatchEvent(new d.defaultView.Event('input'))})
-     if(!d.querySelector('#kc .total').textContent.includes('1980.00')||trigger.getAttribute('aria-expanded')!=='true')errors.push(w+' competition scenario')
+     ;[14,15,0,30,8,10,8,6].forEach((x,i)=>{fields[i].value=x;fields[i].dispatchEvent(new d.defaultView.Event('input'))})
+     if(!d.querySelector('#kc .combined').textContent.includes('36.4%')||!d.querySelector('#kc .total').textContent.includes('1980.00')||trigger.getAttribute('aria-expanded')!=='true')errors.push(w+' competition scenario')
     }
    }
    if(tab==='34'){
