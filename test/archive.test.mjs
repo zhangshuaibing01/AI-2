@@ -179,6 +179,9 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.match((await run('b',null,'&dossier=data&record=data%3A'+h.lastInsertRowid)).body,/该记录不存在或不属于当前商品档案/)
  // P04 is read-only and displays only the selected current-generation SKU report.
  const p04=(query='',body)=>{const url=new URL(origin+'/workspace?tab=9'+query);return desk({request:new Request(url,body?{method:'POST',headers:{origin},body:new URLSearchParams(body)}:{}),url,db,owner:1,reply:(s,n=200)=>({body:s,status:n}),redirect:location=>({status:303,location}),scopeSql})}
+ const noReport=(await run('a',null,'',16)).body
+ assert.match(noReport,/<h1>数据库<\/h1>.*<h2>入库记录<\/h2>.*已入库的记录可独立查询/s)
+ assert.doesNotMatch(noReport,/旧数据历史独有内容|其他店铺的秘密报告/)
  const pending=(await p04('&item=a')).body
  assert.match(pending,/等待分析结果/)
  assert.match(pending,/尚未收到读取准入商品的请求/)
@@ -213,7 +216,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.match(overview,/暂无 Listing 素材分析/)
  assert.match(overview,/本版报告没有执行复盘/)
  assert.equal((pending.match(/<th scope="row">/g)||[]).length,17)
- for(const [tab,name] of [[11,'销量与转化'],[31,'转化能力'],[22,'流量分析'],[32,'流量结构'],[12,'市场与趋势'],[13,'商品竞争力'],[14,'关键词分析'],[21,'广告表现'],[36,'盈利能力'],[15,'利润与库存'],[16,'数据与证据']]){
+ for(const [tab,name] of [[11,'销量与转化'],[31,'转化能力'],[22,'流量分析'],[32,'流量结构'],[12,'市场与趋势'],[13,'商品竞争力'],[14,'关键词分析'],[21,'广告表现'],[36,'盈利能力'],[15,'利润与库存'],[16,'数据库']]){
   const href=overview.match(new RegExp('href="(/workspace[?]tab='+tab+'&amp;product=[^"]+)"'))[1]
   const url=new URL(origin+href.replaceAll('&amp;','&'))
   assert.equal(url.searchParams.get('version'),'r-current')
@@ -225,6 +228,7 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
   assert.equal(screen.includes('销量分析测试结论'),tab===11)
   assert.equal(screen.includes('自定义补充分析'),tab===11)
   assert.equal(screen.includes('测试证据缺口'),tab===16)
+  if(tab===16)assert.match(screen,/<h2>入库记录<\/h2>.*<h2>报告引用<\/h2>.*测试证据缺口/s)
   if(tab===12)assert.deepEqual([...screen.matchAll(/class="market-panel"><h2>([^<]+)/g)].map(m=>m[1]),['搜索趋势','销量趋势'])
   assert.equal(screen.includes('2025-02 0 件'),tab===12)
   assert.ok(screen.includes('name="tab" value="'+tab+'"'))

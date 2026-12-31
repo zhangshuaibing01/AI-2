@@ -15,7 +15,7 @@ function fixture(){
   assert.doesNotMatch(sql,/payload_json/)
   return {bind:(...args)=>({all:async()=>({results:sqlite.prepare(sql).all(...args)})})}
  }}
- const read=query=>databasePanel({db,owner:1,a,product:'a1',q:new URLSearchParams(query),e:v=>String(v).replaceAll('<','&lt;'),stamp:String})
+ const read=(query,version)=>databasePanel({db,owner:1,version,a,product:'a1',q:new URLSearchParams(query),e:v=>String(v).replaceAll('<','&lt;'),stamp:String})
  return {put,read}
 }
 test('database scopes metadata without requiring a report and excludes storage fragments',async()=>{
@@ -48,4 +48,15 @@ test('pagination, correct channel and safe metadata',async()=>{
  assert.doesNotMatch(html,/<script>|<small>#1</)
  assert.match(await read('source=ads&pg=2'),/<small>#1</)
  assert.doesNotMatch(await read('source=amazon'),/<small>#1</)
+})
+
+test('choosing a report keeps the same database counts and record IDs',async()=>{
+ const {put,read}=fixture()
+ put('sheet_original',{},1,'mixed')
+ put('daily_sales')
+ const extract=html=>html.match(/<div class="db-stats">.*?<\/div><\/div>|<small>#\d+<\/small>/gs)
+ const first=await read('','report-1'),second=await read('','report-2')
+ assert.match(second,/name="version" value="report-2"/)
+ assert.equal(extract(first).length,3)
+ assert.deepEqual(extract(first),extract(second))
 })
