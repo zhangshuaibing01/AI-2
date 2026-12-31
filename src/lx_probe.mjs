@@ -7,7 +7,7 @@ export async function probe({db,a,call,save,rows,asin,msku,sid,start,end,b,evide
  if(s.sku!==msku||!s.profile)throw Error('scope')
  const profile_id=Number(s.profile),S=Number(sid),camps=s.campaigns.filter(c=>c.state==='enabled'),sp=camps.find(c=>c.type==='sp'&&c.skuCoverage==='exclusive'),sb=camps.find(c=>c.type==='sb2')
  const report_date=start+' - '+end,ad={report_date,profile_ids:[profile_id],page:1,length:50,sort_field:'spends',sort_type:'desc'},dates={startDate:start,endDate:end},page={offset:0,length:20},range={start_date:start,end_date:end},period={date_start:start,date_end:end},base={summary_field:'msku',msku,sids:sid,turn_on_summary:'0',currency_code:'USD'},od={...dates,sids:sid,searchField:'asin',searchValue:asin,exactSearch:1,pageNo:1,pageSize:50,isMcfOrder:'0'},keyword='light up crochet hook'
- let orders,po,detail,reason,listing
+ let orders,po,detail,reason,listing,sd
  const sku=async()=>{
   listing??=await call(ids[37],await cfg(37))
   return rows(listing).find(x=>x.msku===msku&&x.asin===asin&&String(x.store_id)===sid)?.local_sku
@@ -19,6 +19,10 @@ export async function probe({db,a,call,save,rows,asin,msku,sid,start,end,b,evide
   if(i>=43&&i<=58){
    if([46,55,57].includes(i))return {profile_id:String(profile_id),report_date,length:20,page:1,asin:[asin],...(i===46?{sort_field:'spends',sort_type:'desc'}:{})}
    const campaigns=camps.filter(c=>c.type.startsWith(ids[i].slice(4,6))).map(c=>Number(c.id)).filter(Number.isSafeInteger)
+   if(!campaigns.length&&ids[i].startsWith('get_sd_')){
+    sd??=rows(await call(ids[4],{...ad,asin,length:200})).filter(x=>String(x.profile_id)===String(profile_id)&&String(x.sponsored_type||x.ad_sponsored_type).toLowerCase()==='sd'&&x.asin===asin)
+    campaigns.push(...sd.map(x=>Number(x.campaign_id)).filter(Number.isSafeInteger).slice(0,50))
+   }
    if(!campaigns.length)return null
    return {campaign_ids:campaigns,report_date:end,...([47,51,58].includes(i)?{agg_dimension:'target'}:[49,54].includes(i)?{agg_dimension:'ad'}:{})}
   }
@@ -61,7 +65,7 @@ export async function probe({db,a,call,save,rows,asin,msku,sid,start,end,b,evide
   case 31:return {...base,sids:[S]}
   case 32:{
    const args={...base,...period,date_type:'return'}
-   reason=find(await call('asin360_return_reason_distribution',args),'reason')
+   const dist=await call('asin360_return_reason_distribution',args);reason=rows(dist).find(x=>x.reason&&typeof x.reason==='string')?.reason||find(dist,'reason')
    return reason?{...args,reason}:null}
   case 33:case 34:return {...period,...base,sids:[sid]}
   case 36:return {...period,sids:sid,summary_field:'parent_asin',parent_asin:a.parent_asin,compare_type:'seller',sort_field:'sales_volume',turn_on_summary:'0'}
@@ -71,10 +75,10 @@ export async function probe({db,a,call,save,rows,asin,msku,sid,start,end,b,evide
   case 41:case 59:{
    po??=await call(ids[60],await cfg(60))
    const local=await sku();if(!local)return null
-   const sn=rows(po).find(x=>JSON.stringify(x).includes(asin)||JSON.stringify(x).includes(msku)||JSON.stringify(x).includes(local))?.order_sn
+   const sn=rows(po).find(x=>String(x.sid)===sid&&JSON.stringify(x).includes(local))?.order_sn
    return sn?(i===59?{order_sn:sn}:{search_field:'order_sn',search_value:sn}):null}
   case 42:return {...range,sids:sid,search_field:'msku',search_value:msku}
-  case 60:return await sku()?{...page,sid:[S],search_field:'sku',search_value:await sku()}:null
+  case 60:return await sku()?{...page,search_field:'sku',search_value:await sku()}:null
   case 61:case 62:return {...page,search_field:'asin',search_value:asin}
   case 63:case 64:return {...page,search_value:i===63?asin:keyword}
   case 65:return {storeIdList:[S],searchField:'asin',searchValue:asin}
@@ -96,7 +100,7 @@ export async function probe({db,a,call,save,rows,asin,msku,sid,start,end,b,evide
     if(i===19)orders=d
     if(i===21)detail=d
     if(i===60)po=d
-    const list=[d,d?.list,d?.rows,d?.records,d?.data,d?.reportList,d?.items,d?.data?.list,d?.data?.records].find(Array.isArray)
+    const list=[d,d?.list,d?.rows,d?.records,d?.data,d?.reportList,d?.items,d?.data?.list,d?.data?.records,d?.data?.data].find(Array.isArray)
     const body=list||[d],fields=new Set(),values=new Set()
     for(const row of body)for(const [k,v] of Object.entries(row||{}))if(/^[a-zA-Z_][a-zA-Z0-9_]{0,75}$/.test(k)){
      fields.add(k)
@@ -104,9 +108,11 @@ export async function probe({db,a,call,save,rows,asin,msku,sid,start,end,b,evide
     }
     item.state=list?list.length?'返回记录':'空列表':values.size?'返回对象':fields.size?'嵌套结构':'空响应'
     if(d?.code!=null&&d?.msg&&!list&&Object.keys(d).length<=6){item.state='业务响应 '+String(d.code).slice(0,10);item.error=String(d.msg).replace(/[a-zA-Z0-9_-]{10,}/g,'…').slice(0,90)}
+    if(i===27&&!list)item.total=d?.total
     if(d?.total===0&&!list)item.state='空列表'
     item.n=list?.length??null;item.fields=[...fields].slice(0,450);item.values=[...values].slice(0,450)
     item.outer=Array.isArray(d)?[]:Object.keys(d||{}).filter(k=>/^[a-zA-Z_]\w{0,60}$/.test(k)).slice(0,40)
+    if(i===30)item.daily=body.map(x=>[x.r_date,x.volume,x.order_items,x.amount,x.afn_fulfillable_quantity])
     if(i===19)item.lines=body.flatMap(x=>String(x.sid)!==sid?[]:(x.slist||[]).filter(y=>y.asin===asin&&y.sellerSku===msku).map(y=>({order_id:x.amazonOrderId,ordered_at:x.purchaseDateLocal,order_status:x.orderStatus,ordered_units:y.quantityOrdered,shipment:x.shipmentDate})))
     if([9,10,11,13,19,21,26,27,30,31,33,34,35,37,38,67,69].includes(i))item.sample=body.slice(0,50).map(x=>Object.fromEntries(Object.entries(x||{}).filter(([k,v])=>/^(asin|sellerSku|msku|seller_sku|status|listing_status|price|quantity|returnDateLocale|returnDate|reason|returnReason|disposition|returnStatus|purchaseDateLocal|shipmentDate|orderStatus|orderTotalAmount|beginDate|endDate|outStockDays|estimatedSalesQuantity|afn_fulfillable_quantity|afn_reserved_quantity|afn_unsellable_quantity|afn_inbound_receiving_quantity|grossProfit|grossRate|totalSalesQuantity|totalSalesAmount|date|stat_date|posted_date_locale|settlement_id|transaction_type|currency_code|amount|type|event_type|startDate|endDate|startTime|endTime|discount|couponId|promotionId|promotionStartTime|promotionEndTime|age|volume|sessions_total|page_views_total|buy_box_percentage|order_items)$/i.test(k)&&v!=null&&typeof v!=='object'&&String(v).length<90)))
    }
