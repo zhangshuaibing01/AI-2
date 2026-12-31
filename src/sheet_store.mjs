@@ -1,3 +1,7 @@
+import {sheetCoverage} from './sheet_coverage.mjs'
+import {logic,evidencePlan} from './decision_rules.mjs'
+import {expandRaw,research,goals} from './reuse.mjs'
+import {computeMore} from './more_metrics.mjs'
 import {deepViews} from './lx_views.mjs'
 import {originalMetrics} from './original_metrics.mjs'
 import {originalFiles,rawSheetAPI} from './raw_sheets.mjs'
@@ -268,7 +272,7 @@ async function read(db,owner,a,b){
  if(archived&&!observation?.linked?.length)return problem('当前商品无已固定的领星核验批次。')
  const lxOptions={ids:versionRefs??(archived?observation.linked:b.includeLx===false?[]:undefined)}
  let cutoff=null
- if(depth&&b.probeHistory===true&&!archived&&!b.version&&b.batches==null){
+ if(b.probeHistory===true&&b.includeLx!==false&&!archived&&!b.version&&b.batches==null){
   const last=await db.prepare("SELECT max(acquired_at) t FROM mcp_permanent_history WHERE owner_id=? AND dataset='lx_probe' AND source='lingxing' AND json_extract(scope_json,'$.admission_id')=? AND json_extract(scope_json,'$.generation')=? AND json_extract(scope_json,'$.sku')=? AND json_extract(scope_json,'$.connection_id')=?").bind(owner,a.id,a.generation,a.sku,a.connection_id).first()
   cutoff=last?.t
   if(!cutoff)return problem('所选商品暂无领星工具实测记录。')
@@ -299,7 +303,9 @@ async function read(db,owner,a,b){
  ids.push(...lxIds)
  const extraLx=!b.version&&!archived&&b.batches==null&&b.includeLx!==false?await deepViews(db,owner,a,cutoff):null
  const raw=!b.version&&!archived&&b.batches==null?await originalMetrics(db,owner,a):null
- const runId='v1-'+(await hash(json([...ids,...(raw?.used||[]),...(extraLx?.panels||[]).map(x=>x.note)]))).slice(0,16)
+ const register=!b.version&&!archived&&b.batches==null?await research(db,owner,a):[]
+ const plans=!b.version&&!archived&&b.batches==null&&a.connection_name?await goals(db,owner,a):[]
+ const runId='v1-'+(await hash(json([...ids,...plans.map(x=>x.evidence_id),...register.map(x=>x.evidence_id+'-'+x.list_version),...(raw?.decoded||[]).map(t=>'raw-'+t.id),...(extraLx?.panels||[]).map(x=>x.note)]))).slice(0,16)
  const context={asin:a.asin,store:a.store_id,sku:a.sku,marketplace:'US',runId,siblings}
  const results=analyzeSheets(data,context)
  // Never join an AI verdict to an unrelated selection or a rewritten input.
@@ -331,6 +337,10 @@ async function read(db,owner,a,b){
    }
   }
  }
+ if(raw)expandRaw(raw.decoded,data,a,new Set())
+ if(plans.length)(data.D04??=[]).push(...plans)
+ if(register.length)(data.D03??=[]).push(...register)
+ if(!b.version&&!archived&&b.batches==null)computeMore(data,results,context,ads,lx)
  if(depth){
   const pending=await pendingSheets(db,owner,a,true)
   const model=depthModel({data,results,context,files,pending,lx:lx.summary,ads,observation})
@@ -342,10 +352,15 @@ async function read(db,owner,a,b){
   if(raw)for(const p of raw.panels)model.panels[p.page].unshift(p)
   if(extraLx)for(const p of extraLx.panels)model.panels[p.page].unshift(p)
   if(lx.timePanels?.length)model.panels[40].unshift(...lx.timePanels)
+  evidencePlan(model)
   return ok({ok:true,archive:archived,cutoff,runId,...model})
  }
- if(b.focus)return ok({ok:true,data:{D30:data.D30.map(r=>r.evidence_id)},results:results.filter(x=>x.analysis_table_id===b.focus),runId,review})
- return ok({ok:true,data,history,results,runId,review,lx:lx.summary,compared,archive:archived,archiveDate:observation?.observed,originals:await originalFiles(db,owner,a),pending:b.version?[]:await pendingSheets(db,owner,a)})
+ if(b.focus){
+  const f=sheetCoverage(data,results,context).analysis.find(x=>x.id===b.focus)
+  const detail=(f?.fields||[]).map(y=>[y.key,y.label,y.level,y.present.join('、'),y.missing.join('、'),...logic[y.key]])
+  return ok({ok:true,detail,cutoff,data:{D30:data.D30.map(r=>r.evidence_id)},results:results.filter(x=>x.analysis_table_id===b.focus),runId,review})
+ }
+ return ok({ok:true,data,history,results,cutoff,runId,review,lx:lx.summary,compared,archive:archived,archiveDate:observation?.observed,originals:await originalFiles(db,owner,a),pending:b.version?[]:await pendingSheets(db,owner,a)})
 }
 export async function sheetAPI(request,db,owner,a){
  if(!a)return problem('请选择仍在准入范围的商品和 SKU。',403)

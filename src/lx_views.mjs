@@ -11,7 +11,7 @@ export async function deepViews(db,o,a,cutoff=null){
  AND json_extract(h.scope_json,'$.generation')=? AND json_extract(h.scope_json,'$.admission_id')=?
  AND h.id>q.baseline_id AND h.acquired_at>=q.started_at AND h.acquired_at<=q.completed_at AND h.acquired_at BETWEEN coalesce(?,unixepoch())-86400 AND coalesce(?,unixepoch()) ORDER BY h.id DESC LIMIT 220`
  const rows=(await db.prepare(sql).bind(o,a.id,a.generation,a.sku,a.connection_id,a.sku,a.asin,a.store_id,a.customer_id,a.generation,a.id,cutoff,cutoff).all()).results
- const panels=[],data={},seen=new Set(),metrics=[]
+ const panels=[],data={},seen=new Set(),metrics=[],outages=[]
  auditRows(rows,a,data,panels,metrics)
  for(const r of rows){
   if(r.dataset==="lx_probe"||seen.has(r.dataset))continue
@@ -49,6 +49,7 @@ export async function deepViews(db,o,a,cutoff=null){
    panel(40,'逐日 FBA 可售与销量','经营趋势的可售快照。与历史断货报告独立，日内缺货可能无法由快照反映。','日期|可售|预留|不可售|销量',series.map(x=>[x.r_date,x.afn_fulfillable_quantity,x.afn_reserved_quantity,x.afn_unsellable_quantity,x.volume]))
    for(const x of series)(data.D27??=[]).push({...base,child_asin:a.asin,seller_sku:a.sku,business_date:x.r_date,time_grain:'日',inventory_view:'FBA 经营趋势',available_units:x.afn_fulfillable_quantity,reserved_units:x.afn_reserved_quantity,unsellable_units:x.afn_unsellable_quantity})
   }
+  if(r.dataset==='lx_stockout_daily_history')for(const x of d.data.reportList||[])if(x.beginDate===x.endDate&&x.outStockDays>0)outages.push({base,r,x})
   if(r.dataset==='lx_stockout_daily_history')panel(40,'历史断货报告','领星模型估计。与同日可售快照不一致时，不能单独据此判定全天断货。','开始|结束|断货天数|估计损失件数|估计损失金额',(d.data.reportList||[]).map(x=>[x.beginDate,x.endDate,x.outStockDays,x.estimatedSalesQuantity,x.estimatedSalesAmountLost]))
   if(r.dataset==='lx_delivery'&&d.samples)panel(40,'订单配送承诺抽样','每个有订单的日期抽取一单。预计到达不代表实际签收，空白表示接口未给日期。','下单|最早送达|最晚送达|预计到达|发货',d.samples.map(x=>[x.ordered,x.earliest,x.latest,x.estimated,x.shipped]))
   if(r.dataset==='lx_search_terms'){
@@ -57,7 +58,7 @@ export async function deepViews(db,o,a,cutoff=null){
     const scope=x.coverage==='exclusive'?'SKU 独享':x.coverage==='shared'?'共享':'未拆分'
     const spend=asNum(x.spends),sales=asNum(x.sales)
     values.push([x.query,x.activity,x.ad_group_id,scope,x.clicks,spend,x.orders,sales,asNum(x.direct_sales),sales>0&&spend!=null?Math.round(10000*spend/sales)/100:null])
-    ;(data.D22??=[]).push({...base,...(scope==='SKU 独享'?{seller_sku:a.sku,child_asin:a.asin}:{}),currency_code:'USD',report_level:'搜索词 · '+scope,campaign_id:x.campaign_id,ad_group_id:x.ad_group_id,customer_search_term:x.query,match_type:x.match_type,impressions:asNum(x.impressions),clicks:asNum(x.clicks),spend,attributed_orders:asNum(x.orders),attributed_sales:sales,attribution_scope:'广告组搜索词，不能与活动合计相加'})
+    ;(data.D22??=[]).push({...base,...(scope==='SKU 独享'?{seller_sku:a.sku,child_asin:a.asin}:{}),currency_code:'USD',report_level:'搜索词 · '+scope,campaign_id:x.campaign_id,ad_group_id:x.ad_group_id,customer_search_term:x.query,match_type:x.match_type,impressions:asNum(x.impressions),clicks:asNum(x.clicks),spend,attributed_units:asNum(x.ad_units),attributed_orders:asNum(x.orders),attributed_sales:sales,attribution_scope:'广告组搜索词，不能与活动合计相加'})
    }
    const terms=[...new Set(d.list.filter(x=>x.coverage==='exclusive'&&x.query).map(x=>x.query))]
    if(terms.length)measured(metrics,{...r,id:ids},a,'10-08','真实搜索词',terms.length+' 个独享活动搜索词，详见关键词与推荐专栏')
@@ -70,6 +71,16 @@ export async function deepViews(db,o,a,cutoff=null){
    panel(40,'领星 MSKU 利润报表','美元。报表默认交易状态，含汇总项，禁止逐行相加。与下单口径和已放款口径分开。','科目|值|原字段',entries.map(([k,l])=>[l,v[k],k]))
    for(const [k,l] of entries)if(!['totalSalesQuantity','grossRate'].includes(k))(data.D25??=[]).push({...base,child_asin:a.asin,seller_sku:a.sku,transaction_type:'利润报表区间汇总 · 不累加',fee_type:l,signed_amount:v[k],currency_code:'USD',settlement_status:'默认交易范围'})
   }
+ }
+ for(const {base,r,x} of outages){
+  const snapshot=data.D27?.find(t=>t.business_date===x.beginDate&&t.period_start===r.start&&t.period_end===r.end&&t.available_units>0)
+  if(!snapshot)continue
+  const pair={...r,id:base.evidence_id+','+snapshot.evidence_id}
+  const issue=x.beginDate+' 断货报告 '+x.outStockDays+' 天，可售快照 '+snapshot.available_units+' 件'
+  ;(data.D30??=[]).push({...base,evidence_id:pair.id,report_type:'断货与日快照交叉核验',business_date:x.beginDate,raw_value:String(x.outStockDays),conflicting_values:issue,issue_code:'时点口径不一致',coverage_scope:'MSKU · 非全天结论'})
+  measured(metrics,pair,a,'01-09','冲突证据',issue)
+  measured(metrics,pair,a,'01-09','缺口对象','仓库与日内可售时段')
+  measured(metrics,pair,a,'01-09','补查顺序','先对齐仓库和时区，再查日内库存与配送可达性')
  }
  return {panels,data,metrics}
 }

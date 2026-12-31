@@ -109,7 +109,15 @@ function inspect(id,rows,ctx){
   if(!trusted(id,row,ctx)){skipped++;continue}
   const good=new Set()
   for(const [i,[key,,type]] of columns.entries()){
-   if(fieldOK(key,type,row[key])){fields[i].count++;good.add(key)}
+   if(fieldOK(key,type,row[key])){const f=fields[i]
+    f.count++
+    if(f.business){
+     const src=String(row.source_code||'标准报表')
+     if(!f.sources)f.sources=[]
+     if(!f.sources.includes(src))f.sources.push(src)
+     if(!f.example)f.example=[row.evidence_id||row.batch_id,row.source_locator].filter(Boolean).join(' · ')
+    }
+    good.add(key)}
   }
   let ok=true
   for(const [i,g] of groups.entries()){

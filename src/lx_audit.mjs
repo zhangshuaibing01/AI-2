@@ -9,13 +9,18 @@ export function auditRows(rows,a,data,panels,metrics){
   tests.set(t.tool,{...t,r})
  }
  if(!tests.size)return
- const list=[]
+ const list=[],inventory=[]
  for(const [tool,[name,dest]] of routes){
   const t=tests.get(tool)
   if(!t){list.push([tool,name,dest,'未调用']);continue}
   const {r}=t
   const label=t.state==='缺少匹配对象'?(tool.startsWith('get_sd')?'无匹配 SD 活动':'无关联采购单'):t.state==='业务响应 8002'?'无查看权限':t.state==='业务响应 0'?'查询异常':t.state
   list.push([tool,name,dest,label,t.n??'',t.values?.length??0,r.id,t.error||'',(t.values||[]).join('、')])
+  const retained=new Set((t.sample||[]).flatMap(v=>Object.keys(v)))
+  if(t.daily?.length)for(const key of ['r_date','volume','order_items','amount','afn_fulfillable_quantity'])retained.add(key)
+  const notKept=(t.values||[]).filter(k=>!retained.has(k))
+  const use=[0,1,3,4,5,21,31,33,34,37,39,66,67].includes(t.i)?'另有专项回执':t.lines?.length||t.daily?.length||[10,11,13].includes(t.i)&&retained.size?'部分已映射':!/^返回|嵌套/.test(label)?label:retained.size?'样本缺关联或粒度':'未保留业务行'
+  inventory.push([name,dest,use,retained.size,notKept.length,notKept.join('、'),r.id])
   const base={store_id:a.store_id,marketplace:'US',child_asin:a.asin,seller_sku:a.sku,source_code:'LX',source_locator:tool,batch_id:r.request_id,revision_id:r.request_id,evidence_id:String(r.id),quality_status:'部分',value_basis:'领星抽样 · 不累加'}
   ;(data.D30??=[]).push({...base,report_type:tool,coverage_scope:'只读实测 · '+label,record_count:t.n,report_version:'probe-'+r.id,source_header:t.fields?.join(',')||undefined,issue_code:/失败|无|异常|空/.test(label)?label:undefined})
   if(tool==='amazon_sales_order_list')for(const l of t.lines||[]){
@@ -48,7 +53,8 @@ export function auditRows(rows,a,data,panels,metrics){
   }
  }
  const blocked=list.filter(x=>x[3]==='无查看权限').length
- panels.push({page:39,id:'lxcheck',title:'领星只读工具实测',note:'已检查 '+tests.size+' 项，'+blocked+' 项权限不足。取样行数为接口返回量，含可能的合计行。字段名和空外层不计入固定表覆盖。无关联对象时不跨商品查询。',head:['工具','名称','候选表','实测结果','样本行','非空标量列','证据','说明','返回列'],rows:list})
+ panels.push({page:39,id:'retained',title:'领星回包利用情况',note:'仅检查最近的工具取样，不替代其他专项回执。只留字段名的列不能还原原值，下一次取数需按需保存。外层字段不等于有效明细。',head:['工具','候选表','利用情况','样本保留列','仅有名称','待补取列（不含独立订单行）','回执'],rows:inventory})
+ panels.unshift({page:39,id:'lxcheck',title:'领星只读工具实测',note:'已检查 '+tests.size+' 项，'+blocked+' 项权限不足。取样行数为接口返回量，含可能的合计行。字段名和空外层不计入固定表覆盖。无关联对象时不跨商品查询。',head:['工具','名称','候选表','实测结果','样本行','非空标量列','证据','说明','返回列'],rows:list})
 }
 export function measured(metrics,r,a,q,name,v,unit='',obj=a.sku){
  if(v==null||v===''||typeof v==='number'&&!Number.isFinite(v))return

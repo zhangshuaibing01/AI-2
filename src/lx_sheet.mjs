@@ -105,7 +105,7 @@ export async function lxSheets(db,owner,a,{ids}={}){
   }
  }
  out.timePanels=[]
- if(trends.length)out.timePanels.push({id:'pairedPeriods',title:'领星 · 7 天与 30 天经营对照',note:'店铺子 ASIN。转化按订单数除以会话，每组本期与前期来自同次刷新。重叠窗口不相加。',head:['窗口','开始','截止','会话','订单','件数','转化 %','销售额 $','广告费 $','证据'],rows:trends})
+ if(trends.length)out.timePanels.push({id:'pairedPeriods',title:'领星 · 7 天与 30 天经营对照',note:'店铺子 ASIN。商品项目率按订单商品项目数除以会话，不代表去重订单转化率，每组本期与前期来自同次刷新。重叠窗口不相加。',head:['窗口','开始','截止','会话','商品项目数','件数','商品项目率 %','销售额 $','广告费 $','证据'],rows:trends})
  for(const [id,title,items] of [['skuDays','领星 · SKU 每日销量',daily],['skuMonths','领星 · SKU 月销量',monthly]])if(items.length)out.timePanels.push({id,title,note:'仅当前 SKU。退货与下单可能跨期，不能直接计算同批退款率。',head:['开始','截止','件数','订单项目','FBA退款件数','证据'],rows:items.sort((a,b)=>a[0].localeCompare(b[0])),chart:{x:0,y:2}})
  const current=rows.find(r=>r.dataset==='conversion')
  if(current?.values.scopeGrain==='store/asin/period'){
@@ -181,7 +181,7 @@ export async function lxSheets(db,owner,a,{ids}={}){
   const snapshot=localDay.format(listing.at*1000)
   const parent=/^[A-Z0-9]{10}$/.test(v.parent_asin||'')?v.parent_asin:null
   if(parent&&parent!==a.asin&&(!a.parent_asin||a.parent_asin===parent)){
-   ;(data.D01??=[]).push({...b,admission_version:a.generation,parent_asin:parent,relation_type:'子体',
+   ;(data.D01??=[]).push({...b,connection_id:a.connection_id,admission_status:'准入',listing_status:v.status,admission_version:a.generation,parent_asin:parent,relation_type:'子体',
     business_date:snapshot,launch_evidence:day(v.listing_date)?'领星 listing_date · '+v.listing_date:undefined,source_timezone:'America/Los_Angeles'})
    tables.push('D01')
   }

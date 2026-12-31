@@ -97,14 +97,15 @@ export function sheetPanel({a,tab,nonce,e,product,version}){
 }
 function panelClient(url,key,version,ui){
  const box=document.getElementById('brief5'),btn=document.getElementById('open5')
- const {send,render}=ui(box)
+ const {send,render,table}=ui(box)
  btn.onclick=async()=>{
   if(!box.hidden){box.hidden=true;btn.textContent='查看 '+key+' 报表分析';return}
   box.hidden=false;btn.disabled=true;box.textContent='加载已选商品的报表…'
   try{
-   const r=await send(url,{op:'read',version,focus:key})
-   box.innerHTML='<p class="sub5">'+(version?'所选版本引用的上传批次':'按所选报表与近期领星记录计算')+' · '+r.data.D30.length+' 份证据</p><div></div>'
+   const r=await send(url,{op:'read',version,focus:key,probeHistory:new URLSearchParams(location.search).get("probe")==="1"})
+   box.innerHTML='<p class="sub5">'+(r.cutoff?'当前报表与领星历史实测':version?'所选版本引用的上传批次':'按所选报表与近期领星记录计算')+' · '+r.data.D30.length+' 份证据</p><div></div>'
    render(box.lastElementChild,r.results.filter(x=>x.analysis_table_id===key))
+   if(r.detail?.length)box.insertAdjacentHTML('beforeend','<details><summary>逐题看计算条件与缺口（'+r.detail.length+' 题）</summary>'+table(['题号','经营问题','程度','已算','缺少指标','计算逻辑','判断规则','证据条件'],r.detail)+'</details>')
   }catch(err){box.textContent=err.message}
   finally{btn.disabled=false;btn.textContent='收起报表分析'}
  }
@@ -197,7 +198,7 @@ function sheetClient(config,makeCodec,ui,inferOrigin){
   const lx=r.lx||[],pending=r.pending||[]
   const toggle=r.archiveDate?'<p><a href="'+url+(r.archive?'':'&amp;archive=1')+'">'+(r.archive?'切回近期领星':'查看 '+esc(r.archiveDate)+' 领星核验批次并下载固定表')+' →</a></p>':''
   $('lx').hidden=!lx.length&&!toggle
-  $('lx').innerHTML=toggle+(lx.length?'<h3>领星 MCP · '+lx.length+' 条已核验记录</h3><p class="sub5">'+(r.archive?'当前使用已固定的历史回执。':'仅关联近 24 小时内已读取的记录。')+'ASIN 与 SKU 分开对照，不叠加。'+(r.compared?'上传表已覆盖部分期间，对应领星经营数据只作对照。':'')+'</p>'+
+  $('lx').innerHTML=toggle+(lx.length?'<h3>领星 MCP · '+lx.length+' 条已核验记录</h3><p class="sub5">'+(r.cutoff?'当前使用领星历史实测回执。':r.archive?'当前使用已固定的历史回执。':'仅关联近 24 小时内已读取的记录。')+'ASIN 与 SKU 分开对照，不叠加。'+(r.compared?'上传表已覆盖部分期间，对应领星经营数据只作对照。':'')+'</p>'+
     table(['口径','期间或快照时间（北京）','已读取数据','证据'],lx.map(x=>[x.label+' · '+x.scope,x.start?x.start+' 至 '+x.end:new Date(x.at*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}),x.metrics.map(([name,value,unit])=>name+' '+value+' '+unit).join('　'),'#'+x.id])):'')
   const originals=r.originals||[]
   $('pending').hidden=!originals.length
@@ -447,7 +448,7 @@ function sheetClient(config,makeCodec,ui,inferOrigin){
   busy(true);$('stateRun').textContent='正在核对批次…'
   try{
    const archive=new URLSearchParams(location.search).get('archive')==='1'
-   const r=await send(url,{op:'read',batches,archive})
+   const r=await send(url,{op:'read',batches,archive,probeHistory:new URLSearchParams(location.search).get('probe')==='1'})
    if(archive)for(const el of root.querySelectorAll('a[href*="tab=39"],a[href*="tab=40"],a[href*="tab=41"],a[href*="tab=42"]')){
     const href=new URL(el.href);href.searchParams.set('archive','1');el.href=href.href
    }

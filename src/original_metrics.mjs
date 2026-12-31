@@ -7,11 +7,12 @@ export async function originalMetrics(db,o,a){
   const k=f.name+'|'+t.name
   if(seen.has(k))continue
   seen.add(k)
-  if(/查关键词竞价|流量时光机|查流量结构|查推荐专栏|产品时光机|关键词转化率|查广告asinAdKwView|销量趋势Sales/.test(f.name)&&t.columns>1)tabs.push({...t,file:f.name,origin:f.origin})
+  if(t.parts>0)tabs.push({...t,file:f.name,origin:f.origin})
  }
  if(!tabs.length)return null
  const prefixes=tabs.map(t=>'raw:'+t.upload+':'+t.tab+':')
- const records=(await db.prepare("SELECT entity_key k,payload_json v FROM mcp_permanent_history WHERE owner_id=? AND source='mixed' AND dataset='sheet_raw_page' AND json_extract(scope_json,'$.admission_id')=? AND json_extract(scope_json,'$.generation')=? AND json_extract(scope_json,'$.sku')=? AND json_extract(scope_json,'$.customer_id')=? AND json_extract(scope_json,'$.store_id')=? AND rtrim(entity_key,'0123456789') IN (SELECT value FROM json_each(?))").bind(o,a.id,a.generation,a.sku,a.customer_id,a.store_id,JSON.stringify(prefixes)).all()).results
+ const records=[]
+ for(let i=0;i<prefixes.length;i+=5)records.push(...(await db.prepare("SELECT entity_key k,payload_json v FROM mcp_permanent_history WHERE owner_id=? AND source='mixed' AND dataset='sheet_raw_page' AND json_extract(scope_json,'$.admission_id')=? AND json_extract(scope_json,'$.generation')=? AND json_extract(scope_json,'$.sku')=? AND json_extract(scope_json,'$.customer_id')=? AND json_extract(scope_json,'$.store_id')=? AND rtrim(entity_key,'0123456789') IN (SELECT value FROM json_each(?))").bind(o,a.id,a.generation,a.sku,a.customer_id,a.store_id,JSON.stringify(prefixes.slice(i,i+5))).all()).results)
  const map=new Map(records.map(r=>[r.k,JSON.parse(r.v).data]))
  const decoded=[]
  for(const [i,t] of tabs.entries()){
@@ -20,7 +21,14 @@ export async function originalMetrics(db,o,a){
   const tab=JSON.parse(raw)
   if(tab.name===t.name&&tab.rows.length===t.rows)decoded.push({...t,rows:tab.rows})
  }
- return deriveOriginals(decoded,a,files)
+ const result=deriveOriginals(decoded,a,files)
+ const audit=files.flatMap(f=>f.tabs.map(t=>{
+  const r=decoded.find(x=>x.id===t.id),h=r?.rows[0]||[],s=r?.rows[1]||[]
+  const reason=!r?'同名旧版本或分片不全':/^notes?$/i.test(t.name)?'说明页':h[0]==='词语'?'词根统计，不能替代完整搜索词':/分年对比/.test(t.name)||h[5]==='年销量'||h[0]==='月份'?'年度或同源汇总，防重复':s[12]==='ABA Top3集中度-点击'?'D14 竞争集中度':s[8]==='子体近30天销量'?'D16 规格，销量档位不当件数':h[1]==='Buybox价格($)'?'D08 报价与 D17 评分':h[2]==='关联ASIN'?'D12、D16、D20 关联样本':h[5]==='日销量'||/变体对比/.test(t.name)?'D13 销量估计':result.used.includes(String(t.id))?'已匹配原表扩展规则':'标准批次或候选样本，按证据核对'
+  return [f.name,t.name,t.id,r?.rows.length??null,reason]
+ }))
+ result.panels.push({page:39,id:'rawUse',title:'原始工作表用途',note:'工作表行数含表头与说明。重复的年度、月度与变体汇总不叠加。',head:['文件','工作表','原表编号','还原行数','处理方式'],rows:audit})
+ return {...result,decoded}
 }
 export function deriveOriginals(tabs,a,files=[]){
  const data={},metrics=[],panels=[],used=new Set()
@@ -46,7 +54,7 @@ export function deriveOriginals(tabs,a,files=[]){
   if(s[4]==='总流量得分'&&s[5]==='总流量占比'&&r.slice(2).some(x=>x[1]===a.asin)){
    const rows=[]
    r.slice(2).forEach((x,i)=>{if(!/^[A-Z0-9]{10}$/.test(x[1]))return
-    add('D20',i+3,{child_asin:x[1],channel:'全部',traffic_score:num(x[4]),reported_share:num(x[5]),share_base_scope:'变体样本',time_grain:'导出窗口'})
+    add('D20',i+3,{child_asin:x[1],channel:'全部',channel_level:1,detail_coverage:'变体',traffic_score:num(x[4]),reported_share:num(x[5]),share_base_scope:'变体样本',time_grain:'导出窗口'})
     rows.push([x[1],x[3],num(x[4]),pct(num(x[5])),pct(num(x[6])),pct(num(x[7])),id])
     if(x[1]===a.asin&&num(x[6])!=null&&num(x[7])!=null)metric('11-02','自然与广告占比',pct(num(x[6]))+'% / '+pct(num(x[7]))+'%',h[0],a.asin)
    })
@@ -66,7 +74,7 @@ export function deriveOriginals(tabs,a,files=[]){
   if(h[0]==='日期'&&h[1]?.includes('周搜索量')){
    const word=h[1].split('的')[0],rows=[]
    r.slice(1).forEach((x,i)=>{const day=x[0]?.replace(/^周:/,'');if(!/^\d{4}-\d\d-\d\d$/.test(day)||num(x[1])==null)return
-    add('D10',i+2,{query_raw:word,query_norm:word.toLowerCase(),period_type:'周',business_date:day,time_grain:'周',search_volume:num(x[1]),volume_basis:'SIF 周搜索量'})
+    add('D10',i+2,{query_raw:word,query_norm:word.toLowerCase(),period_type:'周',business_date:day,time_grain:'周',search_volume:num(x[1]),market_scope:'美国站',volume_basis:'SIF 周搜索量'})
     rows.push([day,num(x[1]),num(x[2]),num(x[3]),x[4],id])})
    rows.sort((a,b)=>a[0].localeCompare(b[0]))
    block(40,'weeklyQuery',word+' · 周搜索趋势','主词量与词根量分列，存在重叠。','周标签|主词搜索量|ABA排名|词根量|节日|证据',rows,{x:0,y:1})
@@ -76,7 +84,7 @@ export function deriveOriginals(tabs,a,files=[]){
   if(s[7]==='点击转化率'||h[6]==='点击转化率'){
    const sif=s[7]==='点击转化率',j=sif?1:0,rows=[]
    r.slice(j+1).forEach((x,i)=>{if(!x[j])return
-    add('D14',i+j+2,{query_raw:x[j],week_label:t.file,market_click_cvr:num(x[j+6]),suggested_bid:num(x[j+8]),market_cpa:num(x[j+11]),top3_click_share:sif?num(x[23]):null,top3_conversion_share:sif?num(x[24]):null})
+    add('D14',i+j+2,{query_raw:x[j],time_grain:sif?"导出窗口":"周",currency_code:!sif&&h[8]?.includes("($)")?"USD":null,market_click_cvr:num(x[j+6]),suggested_bid:num(x[j+8]),market_cpa:num(x[j+11]),top3_click_share:sif?num(x[23]):null,top3_conversion_share:sif?num(x[24]):null})
     if(sif)for(const [k,n] of [[23,'前三点击集中度'],[24,'前三转化集中度']])metric('05-03',n,num(x[k]),'SIF 导出窗口',x[j],'比例')
     rows.push([x[j],num(x[j+2]),pct(num(x[j+6])),num(x[j+8]),num(x[j+11]),id])})
    block(42,'cost'+id,(sif?'SIF':'卖家精灵')+' · 市场获客成本 #'+id,t.file+'。市场估计不替代本品广告实绩。','词|搜索量|点击转化 %|建议竞价 $|市场CPA $|证据',rows)
@@ -92,7 +100,7 @@ export function deriveOriginals(tabs,a,files=[]){
    block(42,'bids'+id,'竞价策略与匹配方式 #'+id,'市场参考区间，不是店铺已执行出价。','关键词|策略与匹配|最低 $|推荐 $|最高 $|证据',rows)
   }
   if(target&&s[1]==='广告搜索词'){
-   r.slice(2).forEach((x,i)=>{if(x[1])add('D20',i+3,{channel:'SP',channel_level:'Listing 广告搜索词',referral_placement:x[1],reported_share:num(x[3]),share_base_scope:'Listing SP广告流量'})})
+   r.slice(2).forEach((x,i)=>{if(x[1])add('D20',i+3,{channel:'SP',channel_level:2,parent_channel:'广告',detail_coverage:x[1],reported_share:num(x[3]),share_base_scope:'Listing SP广告流量'})})
    block(42,'adTerms'+id,'Listing 广告搜索词 #'+id,'外部观察到的 SP 展示，不能据此判定单词盈利。','词|贡献 %|份额 %|活动数|组数|变体数|市场点击转化 %|证据',r.slice(2).map(x=>[x[1],pct(num(x[3])),pct(num(x[4])),num(x[5]),num(x[6]),num(x[7]),pct(num(x[8])),id]))
    used.add(id)
   }

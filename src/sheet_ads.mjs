@@ -36,7 +36,7 @@ export async function sheetAds(db,owner,a,{ids}={}){
  AND json_type(h.payload_json,'$.campaigns')='array'
  AND ${ids?'h.id IN (SELECT value FROM json_each(?))':'h.acquired_at>=unixepoch()-86400 AND q.completed_at>=unixepoch()-86400'}
  ORDER BY h.acquired_at DESC,h.id DESC LIMIT 1)
- SELECT s.id,s.start,s.end,s.at,json_extract(s.payload_json,'$.profile') profile,CASE WHEN x.type='object' THEN json_remove(x.value,'$.groups') END item
+ SELECT s.id,s.start,s.end,s.at,json_extract(s.payload_json,'$.profile') profile,CASE WHEN x.type='object' THEN x.value END item
  FROM selected s LEFT JOIN json_each(s.payload_json,'$.campaigns') x ON x.type='object'`
  const {results}=await db.prepare(query).bind(owner,a.id,a.generation,a.asin,a.store_id,a.customer_id,a.connection_id,a.sku,
   ...(ids?[JSON.stringify(ids)]:[])).all()
@@ -55,7 +55,8 @@ export async function sheetAds(db,owner,a,{ids}={}){
    continue
   }
   const detailComplete=c.detailComplete===true
-  unique.set(key,{id:key,name:text(c.name,220)||key,type:text(c.type,60),
+  const detail=detailComplete&&Array.isArray(c.groups)?c.groups.filter(g=>g&&g.belongs===true&&/^\d+$/.test(g.id)&&['enabled','active'].includes(g.state)).map(g=>({id:String(g.id),bid:money(g.bid),exclusive:g.exclusive===true&&g.skuCoverage==='exclusive',shared:g.skuCoverage==='shared',spend:money(g.spend),clicks:count(g.clicks),orders:count(g.orders),sales:money(g.sales),impressions:count(g.impressions)})):[]
+  unique.set(key,{detail,budget:money(c.budget),cycle:text(c.budgetType,32),over:c.overBudget===true,id:key,name:text(c.name,220)||key,type:text(c.type,60),
    spend:money(c.spend),sales:money(c.sales),orders:count(c.orders),clicks:count(c.clicks),impressions:count(c.impressions),
    skuCoverage:detailComplete&&['exclusive','shared','other'].includes(c.skuCoverage)?c.skuCoverage:'unknown',
    exclusive:detailComplete&&c.exclusive===true,detailComplete})

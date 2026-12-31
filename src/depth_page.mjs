@@ -136,10 +136,13 @@ function client(cfg,codec){
   else if(m.observation)body.append(div('div','notice','截图转录 #'+esc(m.observation.id)+' 与补充样例只供对照，不计入店铺实绩或固定表完成率。'+(!c.lx?' 当前无近期回执，可切换至领星核验批次。':'')))
   if(cfg.tab===39){
    const total=d.reduce((n,x)=>n+x.fieldTotal,0),hit=d.reduce((n,x)=>n+x.fieldHits,0)
-   const full=f.flatMap(x=>x.fields).filter(x=>x.level==='指标齐备').length
-   body.append(div('p','notice','业务字段 '+hit+' / '+total+'（'+(100*hit/total).toFixed(1)+'%）　·　指标齐备 '+full+' 题　·　部分可分析 '+(q-full)+' 题　·　无已算指标 '+(133-q)+' 题。样本有值不等于全期齐备，未算出指标不代表数据源缺失。'))
+   const all=f.flatMap(x=>x.fields),nums=all.reduce((a,x)=>a+x.count,0),expected=all.reduce((a,x)=>a+x.total,0)
+   const full=all.filter(x=>x.level==='指标齐备').length
+   body.append(div('p','notice','业务字段 '+hit+' / '+total+'（'+(100*hit/total).toFixed(1)+'%）　·　已算指标 '+nums+' / '+expected+'　·　指标齐备 '+full+' 题　·　部分可分析 '+(q-full)+' 题　·　无已算指标 '+(133-q)+' 题。样本有值不等于全期齐备，未算出指标不代表数据源缺失。'))
   }
   if(m.cutoff)note.textContent=cfg.asin+' · 当前报表 + 实测历史（截至 '+new Date(m.cutoff*1000).toISOString().slice(0,10)+' UTC 前 24 小时）'
+  if(m.cutoff&&cfg.tab===39)body.append(div('a','btn','<span>按实测批次下载固定表 →</span>'))
+  if(m.cutoff&&cfg.tab===39)body.children[body.children.length-1].href=link(38,false)+'&probe=1'
   const blocks=m.panels[cfg.tab].map(grid)
   if(cfg.tab===39)blocks.splice(1,0,matrix(d,false),matrix(f,true))
   if(cfg.tab===39)blocks.push(grid({id:'inputMap',title:'逐题证据与缺项',note:'主用和分支表按题列示。空表不一定是必需项，指标齐备也需检查是否同一对象与期间。',head:['题号','程度','题目','已算指标','缺少指标','主用及分支表','无业务值的表'],rows:f.flatMap(t=>t.fields.map(x=>[x.key,x.level,x.label,x.present.join('、'),x.missing.join('、'),x.inputs.join('、'),x.empty.join('、')]))}))
