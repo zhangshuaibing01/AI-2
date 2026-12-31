@@ -113,4 +113,12 @@ export const annualStyle=`
 .ap-filters details div{position:absolute;top:100%;left:0;right:0;max-height:40vh;overflow:auto;z-index:5;background:white;border:1px solid #cedbe3;border-radius:8px;box-shadow:0 8px 24px #163e5426}
 .ap-filters details a{display:flex;justify-content:flex-start;padding:6px 12px}
 .ap-filters a:hover,.ap-filters .chosen{background:#e4f6f3}
+.ap-entrypoint{border-left:4px solid var(--accent)}
+.ap-factgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:10px;margin:14px 0}
+.ap-factgrid>div{background:#f1f6f9;padding:14px;border-radius:10px}
+.ap-factgrid>div:first-child{background:#e3f6f1}
+.ap-season{display:grid;grid-template-columns:repeat(12,minmax(54px,1fr));overflow:auto;gap:4px;padding:10px 0;text-align:center}
+.ap-season>div>div{height:94px;display:flex;align-items:end;justify-content:center;margin:6px 0;background:linear-gradient(transparent 49%,#edf2f6 50%,transparent 51%)}
+.ap-season i{background:#13847a;width:54%;max-width:44px;border-radius:4px 4px 0 0}
+.ap-facts summary{font-weight:600;line-height:2;min-height:44px}
 `

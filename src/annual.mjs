@@ -1,3 +1,6 @@
+import {buildDraft} from './annual_data.mjs'
+import {signature,adopt} from './annual_model.mjs'
+import {preview,suggestionEntry} from './annual_preview.mjs'
 import {calendar,fields,names,metric,result,editPlan,schedule,PlanError} from './annual_plan.mjs'
 import {annualStyle} from './annual_style.mjs'
 
@@ -218,12 +221,23 @@ export async function annualPage({request,q,db,owner,products,id,reply,redirect,
  const read=args=>db.prepare('SELECT revision,payload FROM ops_journal WHERE '+where+' ORDER BY revision DESC LIMIT 1').bind(...args).first()
  const record=await read(keys)
  const revision=record?.revision||0,plan=record?JSON.parse(record.payload):null
+ let draft,token
+ if(edit==='suggest'){
+  if(month)return fail('请从年度范围生成草案。',400)
+  const marketDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles'}).format(new Date())
+  draft=await buildDraft({db,owner,products,options,scope,year,today:marketDay,id})
+  token=await signature({draft,owner,scope,revision,marketDay})
+ }
  let error='',submitted
  if(request.method==='POST'){
   submitted=new URLSearchParams(await request.text())
   if(submitted.get('revision')!==String(revision))return fail('计划已在其他页面更新，请重新打开后再提交。',409)
   try{
-   const next=editPlan(year,plan,submitted,month,today)
+   const op=submitted.get('op')
+   if(op==='suggest'&&(!draft||submitted.get('accept')!=='yes'))return fail('请预览并确认草案。',400)
+   if(draft&&(op!=='suggest'||submitted.get('token')!==token))return fail('数据或准入范围已变化，请重新测算。',409)
+   const next=draft?adopt(draft,plan,today,token):editPlan(year,plan,submitted,month,today)
+   if(!draft&&next.basis&&op!=='actual')next.basis.edited=true
    const saved=await db.prepare(`INSERT OR IGNORE INTO ops_journal(owner_id,admission_id,generation,sku,item,revision,payload)
     SELECT ?,?,?,?,?,?,? WHERE ?=COALESCE((SELECT MAX(revision) FROM ops_journal WHERE ${where}),0)`)
     .bind(...keys,revision+1,JSON.stringify(next),revision,...keys).run()
@@ -236,10 +250,10 @@ export async function annualPage({request,q,db,owner,products,id,reply,redirect,
  }
  const form=op=>`<form method="post" action="${esc(url({edit:op,...(month?{month}:{})}))}">${hidden('revision',revision)}${hidden('op',op)}`
  const hints=selected.p&&edit==='actual'&&plan?await salesHints(db,owner,selected.p,schedule(year,plan).months[month-1].parts):new Map()
- const prior=!month&&year>1900&&edit!=='plan'&&(view==='months'||!plan||edit==='targets')
+ const prior=!draft&&!month&&year>1900&&edit!=='plan'&&(view==='months'||!plan||edit==='targets')
   ?await read([...keys.slice(0,-1),'annual-'+(year-1)]):null
  const previous=prior?schedule(year-1,JSON.parse(prior.payload)):null
- let body=dashboard({plan,year,form,today,link,hints,previous,selected},view,month,edit)
+ let body=draft?preview({draft,token,plan,today,form,link}):dashboard({plan,year,form,today,link,hints,previous,selected},view,month,edit)
  if(error)body=body.replace(/(<input name="([^"]+)" type="number"[^>]* value=")[^"]*"/g,(_,prefix,k)=>prefix+esc(submitted.get(k))+'"')
  return render(`<style>${annualStyle}</style><div class="ap" data-page="P20">
  <header><div><h1>年度目标计划</h1><small>${year} 年　/　${esc(selected.title)}　/　美元 · 件</small></div>
@@ -247,6 +261,7 @@ export async function annualPage({request,q,db,owner,products,id,reply,redirect,
  ${hidden('scope',scope)}<button>切换年份</button></form></header>
  ${filters(options,scope,link)}
  ${error?'<div class="warn" role="alert">'+esc(error)+'</div>':revision&&q.get('saved')===String(revision)?'<div class="ap-note" role="status">已保存，目标和完成度已更新。</div>':''}
+ ${!edit&&!month&&view==='months'?suggestionEntry(plan,link):''}
  ${body}
  <section class="ap-foot"><h2>计算口径</h2>
  <p>各范围独立制定和填报，不互相累加。默认按天数分配，金额精确到分，销量精确到件。年初和年末只计当年日期。</p>

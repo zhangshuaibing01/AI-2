@@ -101,6 +101,21 @@ try {
   assert.equal(res.status,200)
   annualDocs.push((await res.text()).replaceAll('&','&amp;').replaceAll('"','&quot;'))
  }
+ // Exercise the actual draft route with a rolling twelve-month fixture.
+ const clock=new Date(),recent=Array.from({length:12},(_,i)=>({
+  month:new Date(Date.UTC(clock.getUTCFullYear(),clock.getUTCMonth()-12+i,1)).toISOString().slice(0,7),sales:60+i
+ }))
+ const draftDB={prepare:sql=>{
+  if(sql.includes('FROM sessions')||sql.startsWith('SELECT DISTINCT a.id'))return DB.prepare(sql)
+  const inputs={purchase:7,packing:0,freight:0,fx:7,sale:15,commission:10,returns:0,promotion:1,delivery:1,storage:1,extra:0}
+  return {bind:()=>({all:()=>({results:[]}),first:()=>sql.includes("item='unit-profit'")?{revision:1,payload:JSON.stringify({asin:ar.asin,inputs})}:
+   sql.startsWith('SELECT id,report_json,evidence_json,period_end')?{id:'test',report_json:JSON.stringify({monthly:recent}),period_end:recent.at(-1).month+'-28',evidence_json:'[]'}:null})}
+ }}
+ const proposed=await worker.fetch(new Request('https://example.invalid/workspace?tab=25&edit=suggest',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB:draftDB})
+ assert.equal(proposed.status,200)
+ const budget=await proposed.text()
+ assert.match(budget,/确认采用草案/)
+ annualDocs.push(budget.replaceAll('&','&amp;').replaceAll('"','&quot;'))
  const salesItem={id:'sales-demo',generation:1,connection_id:'demo',customer_id:'sample',store_id:'shop',sku:'example',asin:'example'}
  const samples=Array.from({length:7},(_,i)=>{
   const date='2025-12-'+(21+i)
@@ -167,6 +182,7 @@ try {
   if(frame.hasAttribute('data-annual')){
    if(d.querySelector('aside [aria-current=page]')?.textContent!=='年度目标计划'||d.documentElement.scrollWidth>w)errors.push(w+' P20 view '+frame.dataset.annual+' missing or overflow '+d.documentElement.scrollWidth)
    if(frame.dataset.annual==='0'&&(d.querySelector('.ap-sheet')?.querySelectorAll('thead a').length!==12||d.querySelector('.ap-sheet')?.querySelectorAll('tbody tr').length!==8||d.querySelectorAll('.ap-cards b').length!==4))errors.push(w+' P20 missing month totals')
+   if(frame.dataset.annual==='3'&&(d.querySelectorAll('.ap-season i').length!==12||!d.querySelector('input[name=accept]')))errors.push(w+' P20 draft missing')
    if(frame.dataset.annual==='2'&&d.querySelectorAll('.ap-sheet input').length!==48)errors.push(w+' P20 missing target or history fields')
    if(frame.dataset.annual!=='1'){
     const wrap=d.querySelector('.ap-scroll'),label=wrap.querySelector('tbody th'),left=label.getBoundingClientRect().left
