@@ -1,3 +1,5 @@
+import {sheetAPI} from './sheet_store.mjs'
+import {sheetPage} from './sheet_ui.mjs'
 import {pageHelp} from './help.mjs'
 import {filterApplicable} from './keyword_scope.mjs'
 import {dataReference} from './data_reference.mjs'
@@ -86,7 +88,8 @@ tabs[24]='AI-2流程'
 tabs[25]='年度目标计划'
 tabs[26]='数据对照表'
 const analysisTabs=[9,27,12,28,37,29,30,31,34,21,32,36,35]
-const navTabs=[24,26,6,7,8,...Object.keys(libraryPages).map(Number),9,25,10,19,20,11,22,13,14,15,16]
+tabs[38]='报表上传与分析'
+const navTabs=[24,26,6,7,8,...Object.keys(libraryPages).map(Number),38,9,25,10,19,20,11,22,13,14,15,16]
 const css=`${theme}
 *{box-sizing:border-box}body{margin:0;background:#f3f6f9;color:var(--ink);font:15px/1.65 var(--font)}a{text-decoration:none;color:#08776f}main{margin-left:222px;padding:30px clamp(18px,3vw,54px);max-width:1560px}aside{position:fixed;inset:0 auto 0 0;width:222px;padding:26px 17px;background:#102739;color:white;overflow:auto}strong{font-size:19px}aside strong{display:flex;align-items:center;gap:8px;margin:0 8px 36px}aside a{display:block;color:#b9cbd7;padding:12px 16px;border-radius:8px;margin:5px 0}aside a:hover,.active{background:#20505b;color:white}aside .nav-divider{border-top:1px solid #355060;margin:15px 10px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{margin-bottom:20px}h1,h2,h3,p{margin:0 0 10px}h1{font-size:26px}h2{font-size:18px}h3{font-size:15px}small,.muted{color:var(--muted);font-size:13px}section,article{background:white;border:1px solid #dfe7ed;border-radius:13px;padding:22px;margin-bottom:16px;min-width:0;overflow-wrap:anywhere}article{background:linear-gradient(115deg,#11334a,#12645f);color:white;border:0;padding:28px}article small{color:#a9e5da}article p{font-size:16px;max-width:82ch}article a{color:white}b{display:block;font-size:26px;color:#123c53}.grid,.stats{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr))}.stats{grid-template-columns:repeat(4,minmax(0,1fr))}.stats a{background:white;border:1px solid #dfe7ed;padding:16px;border-radius:12px;margin-bottom:16px}button,.btn{display:inline-block;border:0;border-radius:7px;background:var(--accent);color:white;cursor:pointer;padding:9px 16px;font:inherit}button:hover,.btn:hover{background:#115551}form{margin:8px 0}input,select,textarea{max-width:100%;border:1px solid #cedbe3;padding:9px;font:inherit;border-radius:7px;background:white;color:inherit}textarea{width:100%;display:block;margin:6px 0 12px;min-height:95px}select{max-width:min(430px,65vw)}.tag{display:inline-block;margin:3px 4px 3px 0;background:#eaf5f3;color:#176b64;padding:3px 9px;border-radius:6px;font-size:13px}.line,details{padding:13px 0;border-top:1px solid #e6edf2}.body{white-space:pre-wrap;line-height:1.9}summary{cursor:pointer;color:#136961}.bar{display:grid;grid-template-columns:80px 1fr 60px;align-items:center;margin:8px 0}.bar i{background:#2ba795;height:12px;border-radius:3px}.warn{background:#fff5de;color:#855621;padding:12px;border-radius:8px;margin:10px 0}
 @media(max-width:960px){aside{overflow-x:auto;position:static;width:auto;padding:10px;white-space:nowrap}aside a{scroll-snap-align:start}aside{scroll-snap-type:x proximity;scrollbar-width:thin}aside strong,aside a{display:inline-flex;vertical-align:middle;min-height:44px;margin:0;padding:8px}aside .nav-divider{display:inline-block;border:0;border-left:1px solid #355060;height:28px;vertical-align:middle;margin:0 5px}main{margin:0;padding:16px}.stats{grid-template-columns:1fr 1fr;gap:8px}.grid{display:block}section,article{padding:16px}.stats a{margin-bottom:8px}}
@@ -108,7 +111,7 @@ const layout=(title,content,help)=>`<!doctype html><html lang="zh-CN"><meta char
 const baseNav=(tab,product,version,item)=>{
  if(!item&&product){try{item=JSON.parse(product)[0]}catch{/* use default selection */}}
  const top=analysisTabs.includes(tab)?9:tab
- const href=i=>'/workspace?tab='+i+((i===8||libraryPages[i])&&item?'&amp;item='+encodeURIComponent(item):reportPages[i]&&product?'&amp;product='+encodeURIComponent(product)+(version?'&amp;version='+encodeURIComponent(version):''):'')
+ const href=i=>'/workspace?tab='+i+((i===8||libraryPages[i])&&item?'&amp;item='+encodeURIComponent(item):(reportPages[i]||i===38)&&product?'&amp;product='+encodeURIComponent(product)+(version?'&amp;version='+encodeURIComponent(version):''):'')
  const link=(i,selected,label)=>'<a class="'+(selected?'active':'')+'" '+(selected?'aria-current="page"':'')+' href="'+href(i)+'">'+label+'</a>'
  const group='<details class="analysis-menu"'+(top===9?' open':'')+'><summary>'+tabs[9]+'</summary><nav aria-label="产品经营分析">'+analysisTabs.map(i=>link(i,tab===i,i===9?'分析总览':tabs[i])).join('')+'</nav></details>'
  return '<aside><strong>'+symbol+'AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+navTabs.map(i=>i===9?group:link(i,tab===i,tabs[i])).join('')+'</aside><main>'
@@ -127,11 +130,18 @@ export async function desk({request,url,db,owner,reply:send,redirect,scopeSql,se
   const response=send(body,...args)
   if(response instanceof Response && typeof body==='string' && body.startsWith('<!doctype html>')){
    const csp=response.headers.get('Content-Security-Policy')
-   if(csp)response.headers.set('Content-Security-Policy',csp+"; script-src 'nonce-"+nonce+"'"+(reportPages[requested]&&requested!==10?"; connect-src 'self'":""))
+   if(csp)response.headers.set('Content-Security-Policy',csp+"; script-src 'nonce-"+nonce+"'"+((reportPages[requested]||requested===38)&&requested!==10?"; connect-src 'self'":""))
   }
   return response
  }
  const q=url.searchParams,post=request.method==='POST',requested=Number(q.get('tab'))||0
+ if(requested===38){
+  if(post&&request.headers.get('Origin')!==url.origin)return reply('请求来源无效',403)
+  const list=await listProducts(db,owner,scopeSql,38)
+  const a=list.find(p=>id(p)===q.get('product'))
+  if(post)return sheetAPI(request,db,owner,a)
+  return reply(html(tabs[38],baseNav(38,a?id(a):null)+sheetPage({list,a:a||(!q.has('product')?list[0]:null),id,e,nonce})+'</main>'))
+ }
  if(post&&(request.headers.get('Origin')!==url.origin||!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')))return reply('请求来源无效',403)
  if(requested===26){
   if(!['GET','HEAD'].includes(request.method))return reply('数据对照表为只读页面。',405)

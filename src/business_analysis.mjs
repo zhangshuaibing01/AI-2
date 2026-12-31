@@ -1,3 +1,4 @@
+import {sheetPanel} from './sheet_ui.mjs';
 import {keywordCompetition} from './keyword_competition.mjs'
 import {profitPanel} from './profitability.mjs'
 import {inventoryPanel,updateInventory} from './inventory_health.mjs'
@@ -436,6 +437,7 @@ export async function businessAnalysis({service,request,url,db,owner,reply,maste
  if(adPost)return reply(JSON.stringify(ad),200,{'Content-Type':'application/json'})
  const context=`<section class="product-panel"  data-block="W01">
  ${switcher(products,a,q,selected,raw,tab)}
+ ${sheetPanel({a,tab,nonce,e,product:id(a),version:q.get("version")})}
  <div class="ba-product-title">${e(a.product_name||'商品标题未同步')}</div>
  <dl><div><dt>店铺</dt><dd>${e(a.store_name)}</dd></div><div><dt>父 ASIN</dt><dd>${e(a.parent_asin&&a.parent_asin!==a.asin?a.parent_asin:'独立商品')}</dd></div><div><dt>当前 SKU</dt><dd>${e(a.sku)}</dd></div></dl>
  ${tab===21||tab===32||tab===34||tab===27||tab===28||tab===37||tab===35||tab===29?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}

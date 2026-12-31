@@ -1,0 +1,346 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {DatabaseSync} from 'node:sqlite'
+import {readFileSync} from 'node:fs'
+import {createHash, randomBytes} from 'node:crypto'
+import worker from '../src/worker.mjs'
+import {dispatchTool} from '../gateway/worker.mjs'
+import {diagnosisTitles,expectedMonths} from '../src/diagnosis_contract.mjs'
+
+const origin='https://workspace.example.test'
+const a={id:'a',generation:2,asin:'B012345678',sku:'sku'}
+const start='2026-01-01', end='2026-01-02'
+
+// Keep the session, product list, permanent evidence and report entirely in memory.
+// The only stand-ins are D1's statement API and the local Worker service binding.
+function fixture(t) {
+  const d=new DatabaseSync(':memory:')
+  t.after(()=>d.close())
+  d.exec(readFileSync(new URL('../schema.sql',import.meta.url),'utf8'))
+  d.exec(`
+    INSERT INTO admin(id) VALUES(1);
+    INSERT INTO ic_connections(id,owner_id,source_type,remark_name,auth_status,config_status)
+      VALUES('c',1,'amazon_api','Fixture','valid','enabled');
+    INSERT INTO ic_stores(id,owner_id,customer_id,connection_id,store_key,name)
+      VALUES('s',1,'u','c','s','Fixture US');
+    INSERT INTO ic_discovered_products(id,owner_id,connection_id,product_identity_id,customer_id,store_key,asin,parent_asin,identity_type,identity_verified)
+      VALUES('p',1,'c','item','u','s','B012345678','B012345679','child',1);
+    INSERT INTO ic_product_admissions(id,owner_id,product_identity_id,discovery_product_id,connection_id,connection_name,customer_id,store_id,asin,generation,identity_verified,ops_enabled)
+      VALUES('a',1,'item','p','c','Fixture','u','s','B012345678',2,1,1);
+    INSERT INTO ic_product_skus(id,owner_id,discovery_product_id,asin,sku)
+      VALUES('k',1,'p','B012345678','sku');
+  `)
+  const token=randomBytes(32).toString('hex')
+  d.prepare('INSERT INTO sessions VALUES(?,1,unixepoch()+3600)').run(createHash('sha256').update(token).digest('hex'))
+  const cookie='__Host-ai2_session='+token
+  const DB={prepare(sql){
+    const stmt=d.prepare(sql)
+    return {bind(...args){return {
+      first:()=>stmt.get(...args) ?? null,
+      all:()=>({results:stmt.all(...args)}),
+      run:()=>{
+        const r=stmt.run(...args)
+        return {success:true,meta:{...r,last_row_id:r.lastInsertRowid}}
+      }
+    }}}
+  }}
+  const env={DB,MCP_GATEWAY_SECRET:crypto.randomUUID()}
+  const gateway={MCP_GATEWAY_SECRET:env.MCP_GATEWAY_SECRET,AI2:{fetch:req=>worker.fetch(req,env,{})}}
+  const call=async(name,options={})=>(await dispatchTool('ai2_'+name,{admission_id:a.id,sku:a.sku,...options},gateway)).structuredContent
+  const post=(body,sku=a.sku,headers={})=>{
+    const query=new URLSearchParams({tab:38,product:JSON.stringify([a.id,a.generation,sku])})
+    return worker.fetch(new Request(origin+'/workspace?'+query,{
+      method:'POST',headers:{'Content-Type':'application/json',Origin:origin,Cookie:cookie,...headers},body:JSON.stringify(body)
+    }),env,{})
+  }
+  const send=async(body,sku)=>{
+    const response=await post(body,sku)
+    const raw=await response.text()
+    assert.equal(response.status,200,raw.slice(0,500))
+    const result=JSON.parse(raw)
+    assert.equal(result.ok,true,result.error)
+    return result
+  }
+  const page=url=>worker.fetch(new Request(url,{headers:{Cookie:cookie}}),env,{})
+  return {d,call,post,send,page}
+}
+
+function files() {
+  const params={op:'save',dateFrom:start,dateTo:end,sheetName:'数据',confirmed:true}
+  const orders=[['amazon-order-id','order-item-id','asin','sku','purchase-date','order-status','item-status','quantity']]
+  const traffic=[['Date','(Child) ASIN','Sessions - Total','Units Ordered']]
+  for (const [day,count,units,sessions] of [[start,4,2,100],[end,5,3,200]]) {
+    for(let i=1;i<=count;i++) orders.push([day+'-'+i,'0001',a.asin,a.sku,day,'Shipped','Shipped',String(units)])
+    traffic.push([day,a.asin,String(sessions),String(units*count)])
+  }
+  return [
+    {...params,code:'A02a',table:'D06',sourceName:'test.csv',rows:orders},
+    {...params,code:'A03a',table:'D07',sourceName:'traffic.csv',rows:traffic}
+  ]
+}
+
+function reportFor(state) {
+  return {stage:'测试期，生命周期待核',state,next:'核对下一完整周期',gaps:'缺少全年、库存和费用证据',
+    sections:diagnosisTitles.map(title=>({title,body:'状态：部分\n业务问题：测试\n数据与对照：'+state+'\n判断与反证：还需核实\n经营影响：暂不扩大\n动作与复核：继续核验\n来源与缺口：两份测试报表'})).concat({title:'附表·阶段运营目标',body:'复核访问变化｜两日观测｜下期对平｜2026-01-02｜口径不合则停止｜1'}),
+    monthly:expectedMonths(end).map(month=>({month,sales:null})),
+    tasks:[{title:'验证流量变化',priority:'P0',due:end,reason:'销量分解仅覆盖两天',criteria:'完整期间对账'}]}
+}
+
+test('sheet upload → D06/D07 → F07 → scoped MCP evidence → saved report → matching P04 version', async t=>{
+  const {d,call,post,send,page}=fixture(t)
+  const [orders,traffic]=files()
+  const count=()=>d.prepare("SELECT count(*) n FROM mcp_permanent_history WHERE dataset='sheet_upload'").get().n
+  assert.equal((await post(orders,a.sku,{Origin:'https://other.example.test'})).status,403)
+  assert.equal((await post(orders,a.sku,{Cookie:''})).status,303)
+  assert.equal(count(),0)
+
+  const preview=await send({...orders,op:'preview',confirmed:false})
+  assert.equal(preview.count,9)
+  assert.equal(count(),0)
+  assert.equal((await post({...orders,confirmed:false})).status,400)
+  const first=await send(orders)
+  const second=await send(traffic)
+  const ids=[first.id,second.id]
+  assert.ok(ids.every(id=>Number.isSafeInteger(id)&&id>0))
+  assert.notEqual(first.id,second.id)
+  assert.equal(count(),2)
+  const again=await send(orders)
+  assert.equal(again.id,first.id)
+  assert.equal(again.duplicate,true)
+  assert.equal(count(),2)
+
+  const {data,results}=await send({op:'read'})
+  assert.equal(data.D06.length,9)
+  assert.equal(data.D07.length,2)
+  assert.equal(data.D30.length,2)
+  assert.deepEqual(data.D30.map(r=>+r.evidence_id).sort((a,b)=>a-b),ids)
+  const metrics=results.filter(r=>r.analysis_table_id==='F07'&&r.question_id==='07-04')
+  const metric=name=>metrics.find(x=>x.metric_name===name)
+  for (const [name,value] of [['访问影响件数',8],['转化影响件数',-6],['每单购买量影响件数',5],['差额残差',0]]) {
+    const row=metric(name)
+    assert.ok(row && row.answer_status==='已支持' && Math.abs(row.value_numeric-value)<1e-8,name)
+  }
+  const leader=metric('主导因素')
+  assert.equal(leader.value_text,'访问')
+  assert.equal(leader.current_window,end)
+  assert.equal(leader.comparison_window,start)
+
+  const context=await call('operating_context')
+  assert.equal(context.uploaded_tables.dataset,'sheet_upload')
+  assert.deepEqual(context.uploaded_tables.batches.flatMap(b=>b.ids).sort((a,b)=>a-b),ids)
+  const query={dataset:'sheet_upload',start,end}
+  const evidence=await call('product_evidence',query)
+  assert.equal(evidence.ok,true)
+  assert.deepEqual(evidence.evidence.map(e=>e.id).sort((a,b)=>a-b),ids)
+  for (const id of ids) {
+    const detail=await call('evidence_detail',{id})
+    assert.equal(detail.ok,true)
+    assert.equal(detail.id,id)
+    assert.equal(detail.dataset,'sheet_upload')
+    assert.equal(detail.code,id===first.id?'A02a':'A03a')
+    assert.equal(detail.rows.length,id===first.id?9:2)
+  }
+  const window1=await call('evidence_detail',{id:first.id,offset:0,limit:4})
+  assert.equal(window1.next_offset,4)
+  const window2=await call('evidence_detail',{id:first.id,offset:window1.next_offset,limit:5})
+  assert.equal(window2.next_offset,null)
+  assert.equal(new Set([...window1.rows,...window2.rows].map(r=>r.order_id)).size,9)
+  const state='合成样本主导因素为'+leader.value_text+'，仅做流程测试'
+  const request_id='test_sheet_flow_'+crypto.randomUUID()
+  const save={request_id,start,end,evidence_ids:ids,report:reportFor(state)}
+  save.report.sections.push({title:'附表·固定分析',
+    body:['07-04','主导因素',leader.value_text,'','访问增加','两日件数对账通过','复核后续会话',ids.join('、')].join('|')})
+  const saved=await call('save_analysis',save)
+  assert.equal(saved.ok,true,JSON.stringify(saved.details || saved.error))
+  assert.equal(saved.quality.state,'partial')
+  assert.ok(!saved.quality.reasons.includes('缺少自身经营证据'))
+  const history=await call('analysis_history',{request_id})
+  assert.equal(history.reports[0].id,saved.id)
+  assert.deepEqual(history.reports[0].evidence_ids,ids)
+  assert.equal(history.reports[0].report.state,state)
+  assert.equal(history.url,saved.url)
+  const url=new URL(saved.url)
+  assert.equal(url.searchParams.get('version'),saved.id)
+  assert.equal(url.searchParams.get('tab'),'9')
+  const p04=await page(url)
+  assert.equal(p04.status,200)
+  const html=await p04.text()
+  assert.match(html,/data-page="P04"/)
+  assert.ok(html.includes(state))
+  const reviewed=await send({op:'read'})
+  assert.equal(reviewed.review.id,saved.id)
+  assert.equal(reviewed.review.count,1)
+  const linked=reviewed.results.filter(r=>r.analysis_run_id===saved.id)
+  assert.equal(linked.length,1)
+  assert.equal(linked[0].question_id,'07-04')
+  assert.equal(linked[0].value_text,leader.value_text)
+
+  // Do not reuse a joint order and traffic conclusion for just one input.
+  const subset=await send({op:'read',batches:[first.batch]})
+  assert.equal(subset.review,null)
+  assert.ok(!subset.results.some(r=>r.analysis_run_id===saved.id || r.question_id==='07-04'))
+  const newTraffic=structuredClone(traffic)
+  newTraffic.rows[2][2]='160'
+  const replacement=await send(newTraffic)
+  const revised=await send({op:'read'})
+  assert.equal(revised.review,null)
+  const scoped=await call('operating_context')
+  assert.deepEqual(scoped.uploaded_tables.batches.flatMap(b=>b.ids).sort((a,b)=>a-b),[first.id,replacement.id])
+  assert.equal(revised.data.D07.find(r=>r.business_date===end).sessions,160)
+  assert.equal((await post({op:'read',batches:[first.batch,second.batch,replacement.batch]})).status,400)
+  const historical=await send({op:'read',batches:[second.batch,first.batch]})
+  assert.equal(historical.review.id,saved.id)
+  assert.equal(historical.data.D07.find(r=>r.business_date===end).sessions,200)
+  assert.equal(historical.runId,reviewed.runId)
+  assert.notEqual(revised.runId,historical.runId)
+
+  // A second valid SKU on the same admitted child cannot retrieve or cite this upload.
+  d.exec("INSERT INTO ic_product_skus(id,owner_id,discovery_product_id,asin,sku) VALUES('sibling',1,'p','B012345678','other')")
+  const isolated=await send({op:'read'},'other')
+  assert.equal(isolated.data.D06?.length??0,0)
+  assert.equal(isolated.data.D07?.length??0,0)
+  assert.equal(isolated.results.length,0)
+  assert.equal((await call('operating_context',{sku:'other'})).uploaded_tables,undefined)
+  assert.deepEqual((await call('product_evidence',{...query,sku:'other'})).evidence,[])
+  assert.equal((await call('evidence_detail',{sku:'other',id:first.id})).ok,false)
+  assert.equal((await call('save_analysis',{...save,sku:'other',request_id:request_id+'_other'})).ok,false)
+  assert.deepEqual((await call('analysis_history',{sku:'other'})).reports,[])
+})
+
+test('listing, competitor and two reverse lookups stay isolated by product, source, observation date and revision',async t=>{
+  const {send,post,call}=fixture(t)
+  const rival='B012345680'
+  const upload=(code,table,rows,date=end)=>send({
+    op:'save',dateFrom:date,dateTo:date,sheetName:'商品',sourceName:code+'.xlsx',confirmed:true,code,table,rows})
+  const listing=await upload('A01a','D01',[
+    ['seller-sku','asin1','status'],[a.sku,a.asin,'Active'],['other',a.asin,'Active']])
+  const competition=await upload('E02a','D12',[
+    ['ASIN','品牌','价格($)','月购买量'],[a.asin,'self','10','300+'],[rival,'fixture','12.50','50+']])
+  const ranks=(code,rank,date=end)=>upload(code,'D15',[
+    ['关键词','ASIN','自然排名','SP广告排名','排名日期'],
+    ['sample term',rival,'1','1',date],['sample term',a.asin,String(rank),'3',date]],date)
+  const sprite=await ranks('E05a',5),sif=await ranks('S03a',8)
+  const initial=await send({op:'read'})
+  assert.deepEqual(initial.data.D01.map(r=>r.seller_sku),[a.sku])
+  assert.deepEqual(initial.data.D12.map(r=>r.child_asin),[rival])
+  const floor=initial.results.find(r=>r.question_id==='03-02' && r.metric_name==='观察日下限')
+  assert.equal(floor.value_numeric,50)
+  assert.equal(floor.value_basis,'下限')
+  assert.equal(initial.data.D15.length,2)
+  assert.ok(initial.data.D15.every(r=>r.child_asin===a.asin && r.query_raw==='sample term'))
+  const rankValues=result=>Object.fromEntries(result.results
+    .filter(r=>r.question_id==='09-02' && r.metric_name==='最近页码与名次')
+    .map(r=>[r.detail_key.split(' ')[0],r.value_numeric]))
+  assert.deepEqual(rankValues(initial),{E05a:5,S03a:8})
+  for (const item of [listing,competition,sprite,sif]) {
+    const detail=await call('evidence_detail',{id:item.id})
+    assert.equal(detail.batch,item.batch)
+    assert.equal(detail.rows.length,1)
+  }
+
+  // A revision supersedes only the matching source and overlapping period.
+  const updated=await ranks('E05a',2)
+  const prior=await ranks('E05a',11,start)
+  const current=await send({op:'read'})
+  assert.deepEqual(rankValues(current),{E05a:2,S03a:8})
+  assert.deepEqual(current.data.D15.map(r=>r.organic_rank).sort((x,y)=>x-y),[2,8,11])
+  assert.equal(current.history.find(r=>r.batch===sprite.batch).selected,false)
+  assert.equal(current.history.find(r=>r.batch===sif.batch).selected,true)
+  const previous=await send({op:'read',batches:[sprite.batch,sif.batch]})
+  assert.deepEqual(rankValues(previous),{E05a:5,S03a:8})
+  assert.equal(previous.data.D30.length,2)
+  assert.equal((await post({op:'read',batches:[updated.batch,sprite.batch]})).status,400)
+  assert.equal((await post({op:'read',batches:['absent']})).status,409)
+  const old=await call('product_evidence',{dataset:'sheet_upload',start,end:start})
+  assert.deepEqual(old.evidence.map(r=>r.id),[prior.id])
+  assert.equal((await call('evidence_detail',{id:sprite.id})).rows[0].organic_rank,5)
+})
+
+
+// Chrome on the delivery runner drives the real file controls. Only a loopback
+// server backed by the disposable SQLite fixture is reachable by this test.
+import {createServer} from 'node:http'
+import {spawn,spawnSync} from 'node:child_process'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {installSheetCodec} from '../src/codec.mjs'
+const chrome=process.env.CHROME_BIN||'google-chrome'
+const chromeReady=spawnSync(chrome,['--version']).status===0
+async function verifySheetPage(factory){
+ const $=name=>document.getElementById(name+'5')
+ const wait=async(predicate,label)=>{
+  for(let i=0;i<200;i++){
+   if(predicate())return
+   await new Promise(resolve=>setTimeout(resolve,40))
+  }
+  throw Error('Timed out at '+label+' '+$('state').textContent+' '+$('stateRun').textContent)
+ }
+ try{
+  await wait(()=>$('stateRun').textContent==='已更新','first paint')
+  const codec=factory()
+  const rows=[['amazon-order-id','order-item-id','asin','sku','purchase-date','order-status','quantity'],['001','0001','B012345678','sku','2026-01-01','Shipped','3']]
+  const data=new DataTransfer()
+  data.items.add(new File([codec.buildXlsx([{name:'订单',rows}])],'mock.xlsx'))
+  $('code').value='A02a';$('code').dispatchEvent(new Event('change'))
+  $('start').value=$('end').value='2026-01-01'
+  $('file').files=data.files
+  $('file').dispatchEvent(new Event('change'))
+  await wait(()=>!$('preview').disabled,'file')
+  $('preview').click()
+  await wait(()=>!$('previewBox').hidden,'preview')
+  if(!$('sample').textContent.includes('001'))throw Error('order not displayed')
+  $('confirm').click();$('save').click()
+  await wait(()=>$('history').textContent.includes('mock.xlsx')&&$('summary').textContent.includes('1 个批次'),'save')
+  $('f').value='F07';$('f').dispatchEvent(new Event('change'))
+  if(!$('panel').textContent.includes('周期总件数'))throw Error('F07 not rendered')
+  let blob
+  URL.createObjectURL=b=>{blob=b;return 'blob:mock'}
+  HTMLAnchorElement.prototype.click=()=>{}
+  for(const [id,tag,name] of [['data','D06','001'],['results','F07','周期总件数']]){
+   blob=null;$(id).click()
+   const tabs=await codec.readFile(new File([blob],id+'.xlsx'))
+   if(!tabs.find(t=>t.name.startsWith(tag))?.rows.some(r=>r.includes(name)))throw Error('failed '+tag+' download')
+  }
+  if(!$('task').value.includes('evidence_ids'))throw Error('no analysis prompt')
+  await fetch('/done',{method:'POST',body:'passed'})
+ }catch(e){await fetch('/done',{method:'POST',body:String(e.message).slice(0,400)})}
+}
+test('Chrome · upload XLSX, preview, confirm, read F07, download D and F, re-open both',
+ {skip:!chromeReady,timeout:45000},async t=>{
+ const {page,post}=fixture(t)
+ const dir=mkdtempSync(join(tmpdir(),'ai2-sheets-'))
+ let done
+ const outcome=new Promise(resolve=>{done=resolve})
+ const server=createServer(async(req,res)=>{
+  try{
+   const u=new URL(req.url,origin)
+   if(u.pathname==='/favicon.ico'){res.writeHead(204);return res.end()}
+   let body=''
+   for await(const chunk of req)body+=chunk.toString()
+   if(u.pathname==='/done'){res.end('ok');done(body);return}
+   if(u.pathname!=='/workspace'){res.writeHead(404);return res.end()}
+   const r=req.method==='POST'?await post(JSON.parse(body)):await page(u)
+   let html=await r.text()
+   if(req.method==='GET'){
+    const nonce=html.match(/<script nonce="([^"]+)"/)?.[1]
+    html=html.replace('</body>','<script nonce="'+nonce+'">('+verifySheetPage+')('+installSheetCodec+')</script></body>')
+   }
+   res.writeHead(r.status,Object.fromEntries(r.headers))
+   res.end(html)
+  }catch(err){done(String(err));res.end()}
+ })
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+ const proc=spawn(chrome,['--headless','--disable-gpu','--no-first-run','--disable-background-networking','--user-data-dir='+dir,...(process.env.CHROME_NO_SANDBOX?['--no-sandbox']:[]),'http://127.0.0.1:'+server.address().port+'/workspace?tab=38'],{stdio:'ignore'})
+ let timer
+ try{
+  proc.once('exit',code=>done('Unexpected browser exit '+code))
+  timer=setTimeout(()=>done('No response from browser'),35000)
+  assert.equal(await outcome,'passed')
+ }finally{
+  clearTimeout(timer)
+  server.closeAllConnections();server.close()
+  if(proc.exitCode==null){const end=new Promise(resolve=>proc.once('exit',resolve));proc.kill();await end}
+  rmSync(dir,{force:true,recursive:true,maxRetries:3})
+ }
+})

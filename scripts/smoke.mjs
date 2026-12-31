@@ -10,6 +10,9 @@ assert.deepEqual(await session.json(), {authenticated:false});
 assert.equal((await get("/workspace")).status,303)
 const entry=await get("/login");assert.equal(entry.status,200);assert.match(await entry.text(),/登录工作台/)
 if(process.env.POST_DEPLOY){
+ const upload=await get('/workspace?tab=38')
+ assert.equal(upload.status,303)
+ assert.equal(upload.headers.get('location'),'/login')
  assert.match(await (await get("/")).text(),/V2\.1/)
  for(const path of ["/knowledge","/tasks","/integrations","/products/overview","/ai"])assert.equal((await get(path)).status,404)
 }

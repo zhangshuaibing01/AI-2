@@ -272,7 +272,7 @@ try {
     filter.dispatchEvent(new frame.contentWindow.Event('input'))
     if(d.querySelectorAll('.report-tables tr:not([hidden]) td').length!==2)errors.push(w+' filter failed '+tab)
    }
-   if(d.querySelectorAll('aside a').length!==31||d.querySelector('aside [aria-current=page]')?.textContent!==(tab==='9'?'分析总览':d.querySelector('h1')?.textContent))errors.push(w+' wrong navigation '+tab)
+   if(d.querySelectorAll('aside a').length!==32||!d.querySelector('aside a[href*="tab=38"]')||d.querySelector('aside [aria-current=page]')?.textContent!==(tab==='9'?'分析总览':d.querySelector('h1')?.textContent))errors.push(w+' wrong navigation '+tab)
    const menu=d.querySelector('aside details.analysis-menu'),inside=['9','27','12','28','37','29','30','31','34','21','32','36','35'].includes(tab)
    if(!menu||menu.open!==inside||d.querySelector('main .analysis-menu,main .analysis-nav')||menu.querySelectorAll('a').length!==13||inside&&!menu.querySelector('[aria-current=page][href*="tab='+tab+'"]'))errors.push(w+' sidebar analysis menu '+tab)
    else{
@@ -320,7 +320,7 @@ try {
   }
   if(frame.hasAttribute('data-archive')||frame.hasAttribute('data-library')){
    const library=frame.dataset.library,nav=d.querySelector('aside'),links=[...nav.querySelectorAll('a')].map(a=>a.textContent)
-   if(links.length!==31||links.slice(0,8).join('|')!=='AI-2流程|数据对照表|插件对接|商品准入|商品档案|关键词库|竞品库|竞品监控')errors.push(w+' wrong library navigation')
+   if(links.length!==32||links.slice(0,9).join('|')!=='AI-2流程|数据对照表|插件对接|商品准入|商品档案|关键词库|竞品库|竞品监控|报表上传与分析')errors.push(w+' wrong library navigation')
    if(library==='23'){
     if(nav.querySelector('[aria-current=page]')?.textContent!=='竞品监控'||!d.querySelector('.mw-values')||!d.querySelector('.mw button[value=refresh]')||d.querySelector('textarea'))errors.push(w+' monitor layout')
    }else if(library){

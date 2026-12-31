@@ -48,15 +48,18 @@ export function diagnosisQuality(report,end,evidence=[]){
  if(!parsePlan(planBody(report),report.tasks).length)errors.push('阶段运营目标缺失或格式错误。核对六列、日期及每项任务的唯一归属。');
  const missingMonths=(report.monthly||[]).filter(m=>m.sales===null).length;
  const sources=[...new Set(evidence.map(r=>r.source))];
- const hasOwn=sources.includes('lingxing')||sources.includes('amazon')||sources.includes('sp_api')||evidence.some(r=>r.dataset==='amazon_order_metrics');
+ const uploads=evidence.filter(x=>x.dataset==='sheet_upload').map(r=>{try{return JSON.parse(r.scope_json)||{}}catch{return {}}})
+ const uploaded=(source,tables)=>uploads.some(x=>x.count>0&&source.test(x.code)&&tables.includes(x.table))
+ const sheetSales=uploaded(/^A0[23]a$/,['D06','D07'])
+ const hasOwn=sheetSales||sources.includes('lingxing')||sources.includes('amazon')||sources.includes('sp_api')||evidence.some(r=>r.dataset==='amazon_order_metrics');
  const datasets=new Set(evidence.map(r=>r.dataset));
- const hasMarket=sources.includes('sif');
- const hasFees=datasets.has('fees')||datasets.has('amazon_fee_estimate'),hasAds=datasets.has('ad_campaigns')||datasets.has('amazon_sp_advertised_product'),hasOwnSales=datasets.has('msku_periods')||datasets.has('daily_sales')||datasets.has('conversion')||datasets.has('amazon_order_metrics');
+ const hasMarket=uploaded(/^[ES]/,['D10','D11','D12','D13','D14','D15','D20'])||sources.includes('sif');
+ const hasFees=uploaded(/^A16/,['D25'])||datasets.has('fees')||datasets.has('amazon_fee_estimate'),hasAds=uploaded(/^A1[123]/,['D22'])||datasets.has('ad_campaigns')||datasets.has('amazon_sp_advertised_product'),hasOwnSales=sheetSales||datasets.has('msku_periods')||datasets.has('daily_sales')||datasets.has('conversion')||datasets.has('amazon_order_metrics');
  const reasons=[];
  if(counts.partial||counts.missing)reasons.push('存在部分或缺失的分析维度');
  if(missingMonths)reasons.push('月度销量缺失 '+missingMonths+'/12');
  if(!hasOwn||!hasOwnSales)reasons.push('缺少自身经营证据');
- if(!hasMarket)reasons.push('缺少SIF市场证据');
+ if(!hasMarket)reasons.push(uploads.length?'市场数据待核':'缺少SIF市场证据');
  if(!hasFees)reasons.push('缺少费用证据');
  if(!hasAds)reasons.push('缺少广告活动证据');
  if(reasons.length&&!report.gaps?.trim())errors.push('存在数据缺口，必须在 gaps 中说明其决策影响');

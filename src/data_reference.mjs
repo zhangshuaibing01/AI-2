@@ -10,6 +10,7 @@ function entry(tab,title,question,keys,method,fields,rule,tool=''){
  return {tab,title,question,keys:keys.split(' '),method,fields,rule,tool}
 }
 const pages=[
+ entry(38,'上传与核验','原始报表对应哪张固定表，哪些字段还要复核？','manual local report','亚马逊后台、卖家精灵、SIF 的文件和单列的内部资料','准入版本、SKU、实际表头、业务周期、清洗状态、批次、证据编号','先预览再确认。相同报表重叠期间只选一版。未识别的字段保留待核，分析结果按题号和批次追溯。'),
  entry(37,'推广关键词筛选','新接入的产品值得优先推广哪些词？','sif manual local','关键词库、竞品、标题、排名、商品档案','适用范围、标题匹配、周搜索量、集中度、CPA、直接预估回报率','按推广周对齐需求，以相关性和保本线初筛，结合竞争难度及趋势分级。缺利润仅列候选。','market_get_keyword_competition / market_assess_keyword_promotion / market_get_keyword_history / market_get_asin_keyword_signals'),
  entry(12,'样本月购买量下限','样本每月可确认的最低购买量是多少？','manual local','卖家精灵表格导入','月度快照、已确认子体、关系未确认的 ASIN、有效覆盖数','按查询 ASIN 去重，汇总过去一个月购买量档位下限。空白不计为零，跨月不累加。'),
  entry(24,'操作顺序','现在该做哪一步，谁负责？','local','内置流程','步骤、执行人、操作说明、关联页面','按步骤从接入到复盘。完成第 24 步后回到第 07 步重新诊断，流程图不跟踪实际进度。'),
