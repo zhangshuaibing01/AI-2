@@ -279,7 +279,7 @@ async function verifySheetPage(factory){
    if(predicate())return
    await new Promise(resolve=>setTimeout(resolve,40))
   }
-  throw Error('Timed out at '+label+' '+$('state').textContent+' '+$('stateRun').textContent)
+  throw Error('Timed out at '+label+' '+$('state').textContent+' '+$('stateRun').textContent+' '+$('queue').textContent.slice(-230))
  }
  try{
   await wait(()=>$('stateRun').textContent==='已更新','first paint')
@@ -335,7 +335,9 @@ async function verifySheetPage(factory){
   await wait(()=>!$('batchFields').disabled&&$('batchSave').textContent.includes('（3）'),'mixed preview')
   if(!$('state').textContent.includes('待处理 1 份'))throw Error('missing error')
   $('source').querySelector('button[value=A]').click()
-  $('drop').dispatchEvent(new DragEvent('drop',{dataTransfer:data,bubbles:true,cancelable:true}))
+  const dropped=new DataTransfer()
+  dropped.items.add(new File([codec.buildXlsx([{name:'订单',rows}])],'copy.xlsx'))
+  $('drop').dispatchEvent(new DragEvent('drop',{dataTransfer:dropped,bubbles:true,cancelable:true}))
   await wait(()=>!$('batchFields').disabled&&$('batchSave').textContent.includes('（4）'),'append')
   if(!$('batchSave').disabled)throw Error('missing confirmation')
   $('batchConfirm').click();$('batchSave').click()
