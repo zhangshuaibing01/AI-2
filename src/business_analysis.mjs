@@ -1,3 +1,5 @@
+import {visualFrame,reportView} from './visual_ui.mjs'
+import {topics} from './visual_model.mjs'
 import {databasePanel} from './database.mjs'
 import {sheetPanel} from './sheet_ui.mjs';
 import {keywordCompetition} from './keyword_competition.mjs'
@@ -436,14 +438,18 @@ export async function businessAnalysis({service,request,url,db,owner,reply,maste
  const inFlight=tab===16||tab===32||tab===34||tab===27||tab===28||tab===37||tab===35||tab===29?[]:await pendingReports(db,owner,a,a.sku).catch(()=>[])
  const ad=tab===21?await adPanel({db,owner,a,master,service,q,nonce,e,stamp,urlFor,update}):''
  if(adPost)return reply(JSON.stringify(ad),200,{'Content-Type':'application/json'})
+ const framed=!full&&Object.hasOwn(topics,tab)
+ const historical=selected&&selected.id!==versions[0]?.id?selected.id:null
+ const panel=framed?visualFrame({tab,product:id(a),nonce,version:historical,probe:q.get('probe')==='1',answer:reportView(tab,report,selected,urlFor,findDimension)}):''
  const context=`<section class="product-panel"  data-block="W01">
  ${switcher(products,a,q,selected,raw,tab)}
- ${sheetPanel({a,tab,nonce,e,product:id(a),version:q.get("version")})}
  <div class="ba-product-title">${e(a.product_name||'商品标题未同步')}</div>
  <dl><div><dt>店铺</dt><dd>${e(a.store_name)}</dd></div><div><dt>父 ASIN</dt><dd>${e(a.parent_asin&&a.parent_asin!==a.asin?a.parent_asin:'独立商品')}</dd></div><div><dt>当前 SKU</dt><dd>${e(a.sku)}</dd></div></dl>
+ ${framed?'<details class="vs-tools"><summary>报表与分析工具</summary>':''}
+ ${sheetPanel({a,tab,nonce,e,product:id(a),version:framed?historical:q.get("version")})}
  ${tab===16||tab===21||tab===32||tab===34||tab===27||tab===28||tab===37||tab===35||tab===29?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
  ${inFlight.map(x=>'<p class="ba-quiet">Amazon '+(x.operation==='ad_campaigns'?'广告':'销售流量')+'报表生成中 · '+e(x.start)+' 至 '+e(x.end)+'。发起 ChatGPT 分析时先查询原请求，归档数据不会自动改写。</p>').join('')}
- ${tab!==16&&tab!==34&&tab!==27&&tab!==12&&tab!==28&&tab!==37&&tab!==29&&tab!==30&&tab!==35&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
+ ${tab!==16&&tab!==34&&tab!==27&&tab!==12&&tab!==28&&tab!==37&&tab!==29&&tab!==30&&tab!==35&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}${framed?'</details>':''}</section>`+panel
  const inventory=tab===16?await databasePanel({db,owner,a,product:id(a),version:selected?.id,q,e,stamp,datasets}):''
  if(tab===16&&!raw)return show(context+inventory+'<section><h2>报告引用</h2><p>当前 SKU 尚无诊断报告，已入库的记录可独立查询。</p></section>')
  if(tab===37)return show(context+await keywordCompetition({db,owner,a,products,e,stamp,nonce,urlFor}))
@@ -470,7 +476,7 @@ export async function businessAnalysis({service,request,url,db,owner,reply,maste
   return show(context+`<div class="planning" data-report="${e(versions[0]?.id||'')}" data-url="${e(newest)}">${planning}</div>`+watchReport(nonce))
  }
  const table=map=>questionTable({sections:report.sections,map,e,prose,urlFor,pages:reportPages})
- if(!raw&&tab===9)return show(context+'<p class="ba-quiet">等待分析结果 · 点击问题查看各项说明</p>'+table())
+ if(!raw&&tab===9)return show(context+'<details class="vs-more"><summary>等待分析结果 · 17 个经营维度</summary>'+table()+'</details>')
  if(!raw&&tab===36)return show(context+'<section class="ba-no-report"><h2>暂无盈利能力报告</h2><p>请发起经营分析，核对销售额、销量和利润口径后查看利润率与单件利润。</p></section>')
  if(!raw&&tab===30)return show(context+'<section class="ba-no-report"><h2>暂无销量表现报告</h2><p>发起经营分析后，可查看每日销量曲线、近 30 天和近 90 天销量及异常原因。</p></section>')
  if(!raw&&tab===31)return show(context+'<section class="ba-no-report"><h2>暂无转化能力报告</h2><p>发起经营分析后，可在这里查看会话、订单和销量，以及转化率与前期的差距。</p></section>')
@@ -549,7 +555,7 @@ export async function businessAnalysis({service,request,url,db,owner,reply,maste
  }
  if(tab===9){
   const status='<div class="row"><a href="'+urlFor(16)+'">'+e(qualityTitle)+' · 查看证据 →</a><a class="ba-link" href="'+urlFor(9)+'&amp;view=full">完整报告</a></div>'
-  return show(context+status+'<p class="ba-quiet">17 个分析维度 · 点击问题展开报告内容</p>'+table(map)+summary+objective+otherBlock+(!goals.length?taskBlock:''))
+  return show(context+'<details class="vs-more"><summary>17 个经营维度 · 展开完整解读</summary>'+table(map)+summary+status+'</details>'+objective+'<details class="vs-more"><summary>报告附表与任务</summary>'+otherBlock+(!goals.length?taskBlock:'')+'</details>')
  }
  return show(context+dimensionsBlock+otherBlock+links)
 }

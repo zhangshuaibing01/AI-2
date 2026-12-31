@@ -363,6 +363,10 @@ async function verifyDepth(factory){
   const button=document.getElementById('dxexport')
   for(let i=0;i<150&&button?.disabled;i++)await new Promise(ok=>setTimeout(ok,30))
   if(!button||button.disabled||document.querySelectorAll('.stats6 .stat').length!==4||!document.querySelector('#questions details'))throw Error('depth page '+tab+' '+document.getElementById('dxnote')?.textContent)
+  const visual=document.querySelector('[data-visual="'+tab+'"]')
+  if(visual?.querySelectorAll('.vs-mode:not([hidden]) .vs-card').length!==3)throw Error('visual slots '+tab)
+  visual.querySelector('[data-slot]').click()
+  if(visual.querySelector('.vs-trace').hidden)throw Error('visual trace '+tab)
   if(tab===39){
    if(document.querySelectorAll('#coverage details').length!==26||document.querySelectorAll('#answers details').length!==13)throw Error('coverage layout')
    let blob
@@ -376,6 +380,21 @@ async function verifyDepth(factory){
   const menu=document.querySelector('aside .analysis-menu[open]')
   if(!menu?.querySelector('a[aria-current="page"][href*="tab='+tab+'"]')||document.querySelector('main nav'))throw Error('duplicate or missing navigation '+tab)
   if(tab<42){menu.querySelector('a[href*="tab='+(tab+1)+'"]').click();return}
+  location.assign('/workspace?tab=9')
+ }catch(e){await fetch('/done',{method:'POST',body:String(e.message).slice(0,400)})}
+}
+async function verifyOverview(){
+ try{
+  const root=document.getElementById('vs-main')
+  for(let i=0;i<150&&!root.querySelector('[data-mode]');i++)await new Promise(ok=>setTimeout(ok,30))
+  if(root.querySelectorAll('.vs-q').length!==11)throw Error('visual questions '+root.textContent.slice(0,100))
+  document.querySelector('[data-aim="2"]').click()
+  if(!root.querySelector('.vs-mode:not([hidden])').textContent.includes('自身销量'))throw Error('stage evidence')
+  root.querySelector('[data-mode="1"]').click()
+  if(root.querySelector('[data-mode="1"]').getAttribute('aria-pressed')!=='true')throw Error('period switch')
+  root.querySelector('.vs-list summary').click()
+  root.querySelector('.vs-q summary').click()
+  if(!root.querySelector('.vs-q[open] .vs-qbody'))throw Error('question details')
   await fetch('/done',{method:'POST',body:'passed'})
  }catch(e){await fetch('/done',{method:'POST',body:String(e.message).slice(0,400)})}
 }
@@ -397,7 +416,7 @@ test('Chrome · mixed batch, drag, dedup, automatic XLSX ingest and assessment, 
    let html=await r.text()
    if(req.method==='GET'){
     const nonce=html.match(/<script nonce="([^"]+)"/)?.[1]
-    html=html.replace('</body>','<script nonce="'+nonce+'">('+(u.searchParams.get('tab')==='38'?verifySheetPage:verifyDepth)+')('+installSheetCodec+')</script></body>')
+    html=html.replace('</body>','<script nonce="'+nonce+'">('+(u.searchParams.get('tab')==='38'?verifySheetPage:u.searchParams.get('tab')==='9'?verifyOverview:verifyDepth)+')('+installSheetCodec+')</script></body>')
    }
    res.writeHead(r.status,Object.fromEntries(r.headers))
    res.end(html)

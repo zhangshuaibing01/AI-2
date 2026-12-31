@@ -1,3 +1,4 @@
+import {visualFrame} from './visual_ui.mjs'
 import {installSheetCodec} from './codec.mjs'
 const js=v=>JSON.stringify(v).replaceAll('<','\\u003c').replaceAll('>','\\u003e').replaceAll('&','\\u0026')
 export const depthTabs={39:'数据覆盖与缺口',40:'运营时光机',41:'父子体与关联竞争',42:'关键词与推荐专栏'}
@@ -27,6 +28,10 @@ const styles='<style>'+ `
 .dx .col i{width:65%;max-width:46px;background:#13897f;border-radius:4px 4px 0 0;margin:5px 0}.dx .col em{font-style:normal;white-space:nowrap;background:white}
 .dx .col i.flag{background:#cc853c}.dx .col i.off{background:#bcc9ce}.dx .col b{font-size:12px}
 .dx .jump{display:flex;flex-wrap:wrap;gap:8px 14px;padding:5px 0}.dx .jump a{font-size:13px}
+.dx details.dx-fold{padding:0;background:white;border:1px solid #dbe5eb;border-radius:10px;margin:9px 0;overflow:hidden;scroll-margin-top:10px}
+.dx .dx-fold>summary{padding:12px 16px;min-height:48px;list-style:none;cursor:pointer;font-size:16px;color:#173c50;font-weight:600;display:flex;align-items:center;gap:8px}
+.dx .dx-fold>summary>*{flex:1;margin:0}.dx .dx-fold>summary h2{font-size:16px}.dx .dx-fold>summary:after{content:'⌄';margin-left:auto;font-size:16px}.dx .dx-fold[open]>summary:after{transform:rotate(180deg)}
+.dx .dx-fold>.block{margin:0;border:0;box-shadow:none;padding-top:6px}
 .dx .error{color:#ad3828}.dx .search{min-width:170px;max-width:100%}.dx .meta{padding:10px 0}
 @media(max-width:820px){.dx .stats6{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.dx .stat,.dx .block{padding:13px}.dx .stat b{font-size:22px}.dx h1{font-size:21px}.dx .track{display:none}.dx .line{gap:6px}.dx summary{gap:7px}.dx select{width:100%}.dx .dxbar{gap:8px}}
 `+'</style>'
@@ -37,7 +42,7 @@ export function depthPage({tab,list,a,id,e,nonce,archive=false}){
  if(!a)return top+'<p>请先选择已准入商品。</p></div>'
  return top+'<div class="dxbar meta"><div id="dxnote" role="status">正在核对已保存的证据…</div>'+
  '<div class="line"><button id="dxhistory">回看领星实测</button><button id="dxreload">重新核对</button><button class="go" id="dxexport" disabled>下载扩展分析 Excel</button></div></div>'+
- '<div id="dxbody"></div></div><script nonce="'+nonce+'">('+client.toString()+')('+js({product:id(a),asin:a.asin,tab,archive})+','+installSheetCodec.toString()+')</script>'
+ visualFrame({tab,product:id(a),nonce})+'<div id="dxbody"></div></div><script nonce="'+nonce+'">('+client.toString()+')('+js({product:id(a),asin:a.asin,tab,archive})+','+installSheetCodec.toString()+')</script>'
 }
 function client(cfg,codec){
  const $=id=>document.getElementById(id),body=$('dxbody'),note=$('dxnote'),download=$('dxexport'),reload=$('dxreload')
@@ -120,6 +125,7 @@ function client(cfg,codec){
   input.oninput=choice.onchange=render;render();node.append(list);return node
  }
  function show(m){
+  if(m.visual)$('vs-main').innerHTML=m.visual
   const scope=m.active||m.coverage,c=m.counts,d=scope.data,f=scope.analysis,eligible=f.reduce((n,x)=>n+x.total,0),q=f.reduce((n,x)=>n+x.covered,0)
   const has=d.filter(x=>x.rows).length,valid=d.filter(x=>x.valid).length
   const dat={
@@ -156,7 +162,17 @@ function client(cfg,codec){
   const contents=div('details','block','<summary>本页目录</summary>')
   contents.append(links)
   body.append(contents,...blocks)
-  if(location.hash)$(location.hash.slice(1))?.scrollIntoView()
+  for(const block of blocks){
+   const title=block.firstElementChild
+   const box=div('details','dx-fold',''),summary=div('summary','','')
+   block.replaceWith(box)
+   box.id=block.id;block.removeAttribute('id')
+   // Keep each table's search and pagination in the original DOM.
+   if(title.classList.contains('dxbar')&&title.querySelector('input'))summary.textContent=title.querySelector('h2').textContent
+   else summary.append(title)
+   box.append(summary,block)
+  }
+  reveal()
   download.onclick=()=>{
    try{
     const sheets=[{name:'核验口径',rows:[['商品','SKU','报表批次','领星范围','截图观察'],[cfg.asin,JSON.parse(cfg.product)[2],m.runId,m.cutoff?'历史实测 UTC '+new Date(m.cutoff*1000).toISOString():cfg.archive?'已固定的历史回执':'近期回执',m.observation?.id||'无']]}]
@@ -171,16 +187,32 @@ function client(cfg,codec){
   }
   download.disabled=false
  }
+ function reveal(){
+  if(!location.hash)return
+  const node=$(location.hash.slice(1))
+  if(node?.classList.contains('dx-fold')){
+   node.open=true
+   node.scrollIntoView()
+  }
+ }
+ window.addEventListener('hashchange',reveal)
+ document.addEventListener('click',ev=>{
+  const target=ev.target.closest('a[href^="#"]')
+  if(target&&target.hash===location.hash)reveal()
+ })
+ const frame=$('vs-main'),placeholder=frame.innerHTML
  async function load(probeHistory=false){
+  frame.innerHTML=placeholder
+  $('dxhistory').disabled=true
   download.disabled=reload.disabled=true;note.textContent='正在读取已保存的证据…';body.replaceChildren()
   try{
-   const response=await fetch(link(38,false),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'depth',archive:!probeHistory&&cfg.archive,probeHistory})})
+   const response=await fetch(link(38,false),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'depth',visualTab:cfg.tab,archive:!probeHistory&&cfg.archive,probeHistory})})
    if(!response.headers.get('content-type')?.includes('application/json'))throw Error('登录已过期，请重新登录。')
    const model=await response.json()
    if(!model.ok)throw Error(model.error||'读取失败')
    show(model)
-  }catch(e){note.textContent=e.message;body.append(div('a','btn','打开最新核验页面'));body.lastChild.href=link(39,false)}
-  finally{reload.disabled=false}
+  }catch(e){frame.querySelector('[role=status]').textContent='数据不可用';note.textContent=e.message;body.append(div('a','btn','打开最新核验页面'));body.lastChild.href=link(39,false)}
+  finally{reload.disabled=false;$('dxhistory').disabled=false}
  }
  $('dxhistory').onclick=()=>load(true);reload.onclick=()=>load();load(new URLSearchParams(location.search).get('probe')==='1')
 }

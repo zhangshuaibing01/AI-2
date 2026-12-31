@@ -1,3 +1,5 @@
+import {visualHTML} from './visual_ui.mjs'
+import {topics} from './visual_model.mjs'
 import {contentReceipts,stageCoverage,intakePanels,offQuestions} from './intake.mjs'
 import {sheetCoverage} from './sheet_coverage.mjs'
 import {logic,evidencePlan} from './decision_rules.mjs'
@@ -360,6 +362,12 @@ async function read(db,owner,a,b){
   model.panels[39].unshift(...intake.F06,...intake.F01)
   model.panels[41].unshift(...intake.F03)
   model.panels[39].push(...intake.F13)
+  // Return only the selected page, using the very same scoped rows as the workbook.
+  if(Number.isInteger(b.visualTab)&&Object.hasOwn(topics,b.visualTab)){
+   const visual=visualHTML({...model,cutoff,archive:archived},b.visualTab,a,results,{version:b.version})
+   if(b.visualTab<39)return ok({ok:true,runId,visual})
+   model.visual=visual
+  }
   return ok({ok:true,archive:archived,cutoff,runId,...model})
  }
  if(b.focus){
