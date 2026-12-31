@@ -6,7 +6,7 @@ const take=(v,n=500)=>typeof v==='string'||typeof v==='number'?String(v).slice(0
 export function inspectContent(tool,d,{asin,sid,msku}){
  const list=[d,d?.list,d?.records,d?.rows,d?.data].find(Array.isArray)
  const fields=o=>Object.keys(o||{}).filter(k=>/^[a-zA-Z_][a-zA-Z0-9_]{0,65}$/.test(k)).slice(0,160)
- const report={tool,outer:fields(Array.isArray(d)?null:d),returned:list?.length??null,total:Number.isSafeInteger(d?.total)?d.total:null,fields:fields(list?.[0]),items:[]}
+ const report={tool,code:take(d?.code,16),outer:fields(Array.isArray(d)?null:d),returned:list?.length??null,total:Number.isSafeInteger(d?.total)?d.total:null,fields:fields(list?.[0]),items:[]}
  if(!list)return report
  for(const r of list){
   if(!r||typeof r!=='object')continue
@@ -20,9 +20,12 @@ export function inspectContent(tool,d,{asin,sid,msku}){
    report.items.push({body,day:/^\d{4}-\d\d-\d\d$/.test(date)?date:null,star:star>0&&star<=5?star:null})
   }else if(tool==='sales_aplus_content_list'){
    const asins=r.asinList??r.asin_list??r.asins??r.asin
-   const matched=Array.isArray(asins)?asins.some(x=>(x?.asin??x)===asin):String(asins||'').split(/[,\s]+/).includes(asin)
+   const matched=Array.isArray(asins)?asins.some(x=>(x?.asin??x)===asin):String(asins||r.asinUrl||'').split(/[^A-Z0-9]+/).includes(asin)
    if(asins!=null&&!matched)continue
-   report.items.push({matched,status:take(r.status),name:take(r.name),content:take(first(r,['contentText','descriptionText','content_text']),8000)})
+   const value=r.content??first(r,['contentText','descriptionText','content_text'])
+   const raw=typeof value==='string'?value:JSON.stringify(value??null)
+   const content=raw==='null'||!raw.trim()?undefined:raw.slice(0,32000)
+   report.items.push({matched,linkCount:take(r.asinNum),updated:take(r.lastUpdateTime??r.updateTime),status:take(r.statusName??r.status),badge:take(r.badgeName),name:take(r.name),content,contentLength:content?raw.length:0})
   }else if(tool==='erp_listing'||tool==='amazon_publish_draft_list'){
    if(String(store)!==sid||r.msku!==msku||r.asin&&r.asin!==asin||tool==='erp_listing'&&r.asin!==asin)continue
    const bullets=r.bullet_point??r.bullet_points??r.bulletPoints
@@ -44,7 +47,7 @@ export async function readContent(call,save,scope,mode){
  for(const [tool,args] of Object.entries(queries)){
   if(mode!=='lx_content'&&mode!=='lx_content_'+tool)continue
   try{checks.push(inspectContent(tool,await call(tool,args),scope))}
-  catch{checks.push({tool,failed:true,items:[]})}
+  catch(e){checks.push({tool,failed:true,stage:['tool','scope','network','timeout','auth','protocol'].includes(e.message)?e.message:'unknown',items:[]})}
  }
  if(!checks.length)throw Error('target')
  await save('lx_content',{checks})
