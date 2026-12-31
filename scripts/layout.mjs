@@ -80,7 +80,10 @@ try {
  const inspectionDB={prepare:sql=>sql.includes('inspection_')?{bind:()=>({
   first:()=>inspectionRun,all:()=>({results:sql.startsWith('SELECT * FROM inspection_runs')?[inspectionRun]:[]})
  })}:DB.prepare(sql)}
- const patrol=await worker.fetch(new Request('https://example.invalid/workspace?tab=20',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB:inspectionDB})
+ const catalogResponse=await worker.fetch(new Request('https://example.invalid/workspace?tab=20',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB:inspectionDB})
+ assert.equal(catalogResponse.status,200)
+ const inspectionCatalogDoc=(await catalogResponse.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
+ const patrol=await worker.fetch(new Request('https://example.invalid/workspace?tab=20&view=runs',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB:inspectionDB})
  assert.equal(patrol.status,200)
  const patrolDoc=(await patrol.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
  const refResponse=await worker.fetch(new Request('https://example.invalid/workspace?tab=26',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
@@ -119,6 +122,7 @@ try {
  ${sizes.map(([w,h])=>`<iframe data-analysis width="${w}" height="${h}" srcdoc="${analysisDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-goals width="${w}" height="${h}" srcdoc="${goalDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-calendar width="${w}" height="${h}" srcdoc="${calendarDoc}"></iframe>`).join('')}
+ ${sizes.map(([w,h])=>`<iframe data-inspection-catalog width="${w}" height="${h}" srcdoc="${inspectionCatalogDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-patrol width="${w}" height="${h}" srcdoc="${patrolDoc}"></iframe>`).join('')}
  ${annualDocs.flatMap((doc,i)=>sizes.map(([w,h])=>`<iframe data-annual="${i}" width="${w}" height="${h}" srcdoc="${doc}"></iframe>`)).join('')}
  <script>window.onload=()=>{
@@ -186,6 +190,18 @@ try {
    if(steps.some((s,i)=>s.id!=='step-'+String(i+1).padStart(2,'0')))errors.push(w+' P19 wrong step order')
    if(steps.some(s=>s.getBoundingClientRect().width<150)||[...d.querySelectorAll('.wf-links a')].some(a=>a.getBoundingClientRect().height<44))errors.push(w+' P19 controls clipped')
    if(!d.querySelector('.wf-return a[href="#step-07"]'))errors.push(w+' P19 loop missing')
+   continue
+  }
+  if(frame.hasAttribute('data-inspection-catalog')){
+   const tasks=d.querySelectorAll('[data-task]')
+   if(tasks.length!==55||d.querySelectorAll('.ic-block').length!==10||!d.querySelector('.ic-tabs a[href*="view=runs"]')||d.querySelector('form[method=post]'))errors.push(w+' inspection catalog')
+   if(d.documentElement.scrollWidth>w)errors.push(w+' inspection catalog overflow')
+   for(const t of tasks)t.open=true
+   if(d.documentElement.scrollWidth>w)errors.push(w+' expanded inspection overflow')
+   for(const el of d.querySelectorAll('.ic-catalog input:not([type=hidden]),.ic-catalog select,.ic-catalog button,.ic-catalog summary,.ic-counts a')){
+    const r=el.getBoundingClientRect()
+    if(r.height<44||r.right>w+1||r.left<0)errors.push(w+' clipped catalog '+el.tagName)
+   }
    continue
   }
   if(frame.hasAttribute('data-patrol')){

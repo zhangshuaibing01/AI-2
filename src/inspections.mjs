@@ -1,5 +1,5 @@
 import {allRows} from './keywords_core.mjs'
-import {inspectionView} from './inspection_view.mjs'
+import {inspectionView,inspectionTaskView} from './inspection_view.mjs'
 
 const jobs={
  deadlines:{name:'运营事项逾期',description:'检查日历中未完成的任务、目标、复核和节点。',href:'/workspace?tab=19&view=late#agenda',link:'查看逾期事项'},
@@ -122,7 +122,7 @@ async function submit({db,owner,request,reply,redirect,deadlines}){
   if(!/^[a-f0-9-]{36}$/.test(token))return fail('无效的执行编号。')
   const ok=await execute(db,{owner_id:owner,job,revision},deadlines,token)
   if(!ok)return fail('任务正在执行、已提交或计划已更新，请刷新后核对。',409)
-  return redirect(base+'&job='+job+'&latest=1#history')
+  return redirect(base+'&view=runs&job='+job+'&latest=1#history')
  }
  const cadence=f.get('cadence'),hour=Number(f.get('hour'))
  if(action!=='plan'||!['off','daily','hourly'].includes(cadence)||!/^([0-9]|1[0-9]|2[0-3])$/.test(f.get('hour')))return fail('请选择有效的执行频率和时间。')
@@ -130,12 +130,15 @@ async function submit({db,owner,request,reply,redirect,deadlines}){
   SELECT ?,?,?,?,?,? WHERE ?=COALESCE((SELECT max(revision) FROM inspection_plans WHERE owner_id=? AND job=?),0)`,
   owner,job,revision+1,cadence,hour,nextSlot(cadence,hour,now()),revision,owner,job)
  if(!saved.meta.changes)return fail('计划已变更，请刷新后重新设置。',409)
- return redirect(base+'&saved='+job)
+ return redirect(base+'&view=runs&saved='+job)
 }
 
 export async function inspectionPage(args){
  const {db,owner,q,request,render}=args
  if(request.method==='POST')return submit(args)
+ // Keep pre-catalog history links and form redirects working.
+ const runs=q.get('view')==='runs'||['job','state','trigger_type','saved','latest','page'].some(k=>q.has(k))
+ if(!runs)return render(inspectionTaskView(q))
  const plans=await allRows(db,current+' AND p.owner_id=?',owner)
  const cards=await Promise.all(Object.entries(jobs).map(async ([job,info])=>{
   const p=plans.find(x=>x.job===job)||{revision:0,cadence:'off',hour:9}

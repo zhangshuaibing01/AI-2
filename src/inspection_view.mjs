@@ -1,3 +1,4 @@
+import {inspectionCatalog,inspectionNav,catalogStyle} from './inspection_catalog.mjs'
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const fmt=t=>t==null?'—':new Date((t+28800)*1000).toISOString().slice(0,19).replace('T',' ')
 const pad=n=>String(n).padStart(2,'0')+':00'
@@ -41,21 +42,28 @@ function row(r,job,open){
  <a href="${esc(job.href)}">${job.link} →</a></div></details>`
 }
 
+export function inspectionTaskView(q){
+ return `<div class="patrol" data-page="P15">${styles}${catalogStyle}
+ <header><div><h1>巡检</h1><small>查看每项任务所需数据和接口覆盖情况。清单尚未排期，原有两项检查的计划和记录单独保留。</small></div></header>
+ ${inspectionNav(false)}${inspectionCatalog(q)}</div>`
+}
+
 export function inspectionView({cards,history,filters,page,jobs,q,at}){
  const saved=cards.find(p=>q.get('saved')===p.job)
- const link=n=>esc('/workspace?'+new URLSearchParams({tab:20,...filters,page:n})+'#history')
+ const link=n=>esc('/workspace?'+new URLSearchParams({tab:20,view:"runs",...filters,page:n})+'#history')
  const jobNames=Object.fromEntries(cards.map(p=>[p.job,p.name]))
- const refresh=esc('/workspace?'+new URLSearchParams({tab:20,...filters,page}))
- return `<div class="patrol" data-page="P15">${styles}
+ const refresh=esc('/workspace?'+new URLSearchParams({tab:20,view:"runs",...filters,page}))
+ return `<div class="patrol" data-page="P15">${styles}${catalogStyle}
  <header><div><h1>巡检</h1><small>北京时间 · ${fmt(at)} 更新</small></div><a class="refresh" href="${refresh}">刷新结果</a></header>
+ ${inspectionNav(true)}
  ${saved?'<p class="notice" role="status">'+saved.name+'的执行计划已保存。</p>':''}
  <div class="grid">${cards.map(p=>card(p,at)).join('')}</div>
  <section id="history"><div class="row"><h2>执行记录</h2><small>展开记录查看明细和耗时</small></div>
- <form class="filter" action="/workspace" method="get"><input type="hidden" name="tab" value="20">
+ <form class="filter" action="/workspace" method="get"><input type="hidden" name="tab" value="20"><input type="hidden" name="view" value="runs">
  <select name="job" aria-label="巡检任务">${options({'':'全部任务',...jobNames},filters.job)}</select>
  <select name="trigger_type" aria-label="执行方式">${options({'':'全部方式',...triggers},filters.trigger_type)}</select>
  <select name="state" aria-label="执行结果">${options({'':'全部结果',...statuses},filters.state)}</select>
- <button>筛选</button><a href="${base}#history">重置</a></form>
+ <button>筛选</button><a href="${base}&amp;view=runs#history">重置</a></form>
  ${history.length?`<div class="columns"><span>开始时间</span><span>任务与方式</span><span>执行结果</span><span>结果摘要</span></div>
  ${history.slice(0,20).map((r,i)=>row(r,jobs[r.job],!i&&q.get('latest')==='1')).join('')}`:
  '<p class="empty">'+(page>1||Object.values(filters).some(Boolean)?'没有符合条件的记录，请调整筛选条件。':'暂无执行记录。首次巡检结束后，结果将保存在这里。')+'</p>'}

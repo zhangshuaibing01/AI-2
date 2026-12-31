@@ -41,7 +41,7 @@ test('authenticated manual run, replay protection, filters and paused plan',asyn
  const post={action:'run',job:'deadlines',revision:0,token:crypto.randomUUID()}
  assert.equal((await page(post,'','https://other.invalid')).status,403)
  assert.equal((await page({...post,job:'__proto__'})).status,400)
- assert.match(await (await page()).text(),/暂无执行记录/)
+ assert.match(await (await page(null,'&view=runs')).text(),/暂无执行记录/)
  assert.equal(history().length,0)
  db.exec(`INSERT INTO ops_journal(owner_id,admission_id,generation,sku,item,revision,payload)
  VALUES(1,'',0,'','calendar-test',1,'{"kind":"calendar","due":"2020-01-01","title":"<test>","status":"计划中"}')`)
@@ -56,7 +56,7 @@ test('authenticated manual run, replay protection, filters and paused plan',asyn
  assert.equal((await page({...plan,revision:1,cadence:'off'})).status,303)
  await tick()
  assert.equal(history().length,1)
- assert.match(await (await page()).text(),/已暂停/)
+ assert.match(await (await page(null,'&view=runs')).text(),/已暂停/)
 })
 test('one automatic execution per slot, including parallel ticks, keeps manual history',async()=>{
  const {db,tick,page,history}=setup()
@@ -65,7 +65,7 @@ test('one automatic execution per slot, including parallel ticks, keeps manual h
  await Promise.all([tick(),tick()])
  await tick()
  assert.deepEqual(history().map(r=>[r.trigger_type,r.state]),[['manual','success'],['scheduled','success']])
- assert.match(await (await page()).text(),/每天 09:00/)
+ assert.match(await (await page(null,'&view=runs')).text(),/每天 09:00/)
 })
 test('failed and interrupted runs remain visible, retry succeeds',async()=>{
  const {db,DB,page,history}=setup()
@@ -107,4 +107,39 @@ test('history pagination, exact filters and manual runs while paused',async()=>{
  assert.equal(second.match(/class="record"/g).length,1)
  assert.match(second,/执行编号 #1</)
  assert.doesNotMatch(second,/下一页/)
+})
+
+test('P15 defaults to the read-only 55 task catalog, no job or run is created',async()=>{
+ const {db,page,history}=setup()
+ const doc=await (await page()).text()
+ assert.match(doc,/巡检任务 · 55/)
+ assert.match(doc,/tab=20&amp;view=runs/)
+ assert.doesNotMatch(doc,/method="post"|name="hour"|name="cadence"|undefined/)
+ assert.equal((doc.match(/class="ic-block"/g)||[]).length,10)
+ const rows=[...doc.matchAll(/<details data-task="(X\d+)" data-capacity="([ABCD])"[^>]*>([\s\S]*?)<\/details>/g)]
+ assert.deepEqual(rows.map(m=>m[1]),Array.from({length:55},(_,i)=>'X'+String(i+1).padStart(2,'0')))
+ assert.deepEqual([...'ABCD'].map(k=>rows.filter(m=>m[2]===k).length),[11,8,22,14])
+ for(const [,id,cap,row] of rows){
+  for(const key of ['数据需求','数据来源','当前可用范围','接口与判断依据','执行频率 · 待确定','执行时间 · 待确定'])assert.ok(row.includes(key),id+' '+key)
+  assert.equal(row.includes('待接入数据'),['C','D'].includes(cap),id)
+ }
+ for(const action of ['run','plan']){
+  assert.equal((await page({action,job:'X01',revision:0,token:crypto.randomUUID(),hour:7,cadence:'daily'})).status,400)
+ }
+ assert.equal(db.prepare('SELECT count(*) n FROM inspection_plans').get().n,0)
+ assert.equal(history().length,0)
+ assert.equal((await worker.fetch(new Request('https://example.invalid/workspace?tab=20'),{})).status,303)
+})
+test('P15 filters by capability, category, task and interface, preserves old execution links',async()=>{
+ const {page}=setup()
+ const get=async q=>(await page(null,q)).text()
+ assert.match(await get('&group=广告&cap=D'),/显示 2 \/ 55 项/)
+ assert.match(await get('&cap=C&find=购物车'),/data-task="X02"/)
+ assert.match(await get('&find=ad_campaign_keyword_report'),/id="X21" open/)
+ assert.match(await get('&find=x55'),/显示 1 \/ 55 项/)
+ const unsafe=await get('&find='+encodeURIComponent('"><svg onload=alert(1)>'))
+ assert.match(unsafe,/没有符合条件的巡检任务/)
+ assert.doesNotMatch(unsafe,/<svg onload/)
+ assert.match(await get('&job=requests&latest=1'),/id="history"/)
+ assert.match(await get('&saved=deadlines'),/执行计划已保存/)
 })
