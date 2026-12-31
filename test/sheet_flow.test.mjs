@@ -324,10 +324,29 @@ async function verifySheetPage(factory){
   $('file').dispatchEvent(new Event('change'))
   await wait(()=>$('state').textContent.includes('关键词反查表')&&$('tab').value==='1','SIF preview')
   if(!$('sample').textContent.includes('basket'))throw Error('keyword not detected')
+  if(!$('file').multiple)throw Error('multi-select disabled')
+  const many=new DataTransfer()
+  many.items.add(reverse.files[0])
+  many.items.add(new File(['bad'],'bad.xlsx'))
+  many.items.add(reverse.files[0])
+  many.items.add(new File(['关键词,自然排名\nterm,7'],'more.csv'))
+  $('file').files=many.files
+  $('file').dispatchEvent(new Event('change'))
+  await wait(()=>!$('batchFields').disabled&&$('batchSave').textContent.includes('（3）'),'mixed preview')
+  if(!$('state').textContent.includes('待处理 1 份'))throw Error('missing error')
+  $('source').querySelector('button[value=A]').click()
+  $('drop').dispatchEvent(new DragEvent('drop',{dataTransfer:data,bubbles:true,cancelable:true}))
+  await wait(()=>!$('batchFields').disabled&&$('batchSave').textContent.includes('（4）'),'append')
+  if(!$('batchSave').disabled)throw Error('missing confirmation')
+  $('batchConfirm').click();$('batchSave').click()
+  await wait(()=>!$('batchFields').disabled&&$('history').textContent.includes('more.csv'),'batch commit')
+  if(!$('state').textContent.includes('已保存 2 份')||!$('state').textContent.includes('重复 2 份'))throw Error($('state').textContent)
+  $('clearBatch').click()
+  if(!$('batch').hidden)throw Error('queue not cleared')
   await fetch('/done',{method:'POST',body:'passed'})
  }catch(e){await fetch('/done',{method:'POST',body:String(e.message).slice(0,400)})}
 }
-test('Chrome · upload XLSX, preview, confirm, read F07, download D and F, re-open both',
+test('Chrome · mixed batch, drag, dedup, upload XLSX, preview, confirm, read F07, download D and F, re-open both',
  {skip:!chromeReady,timeout:45000},async t=>{
  const {page,post}=fixture(t)
  const dir=mkdtempSync(join(tmpdir(),'ai2-sheets-'))

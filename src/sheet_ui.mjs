@@ -44,6 +44,10 @@ const styles=`<style>
 .ai2s .catalogRow5 .ask5{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;background:#e3f4ef;color:#02675e;width:23px;height:23px;min-height:23px;vertical-align:middle;margin-left:7px;border:1px solid #95c5ba;padding:0}
 .ai2s #route5{position:fixed;z-index:2000;max-width:min(360px,calc(100vw - 28px));color:white;background:#163748;padding:12px 15px;border-radius:9px;box-shadow:0 5px 24px #0a233522;line-height:1.65;font-size:14px;pointer-events:none}
 @media(max-width:650px){.ai2s .catalogRow5{grid-template-columns:26px minmax(0,1fr) 78px;gap:5px;padding:8px 0}.ai2s .catalogRow5>:nth-child(3){grid-column:2;font-size:12px;color:#526c78}.ai2s .catalogRow5>:nth-child(4){grid-column:3;grid-row:1/3;padding:6px}.ai2s .catalogHead5>:nth-child(3){display:none}}
+.ai2s #batchFields5{border:0;padding:0;margin:0;min-width:0}
+.ai2s .batchItem5{border-bottom:1px solid var(--line);padding:12px 2px;overflow-wrap:anywhere}
+.ai2s #queue5{max-height:55vh;overflow:auto;padding:0 10px;border:1px solid var(--line);border-radius:9px}
+.ai2s #state5,.ai2s #fileName5{overflow-wrap:anywhere}
 </style>`
 
 function resultsUI(root) {
@@ -111,12 +115,12 @@ export function sheetPage({list,a,id,e,nonce}){
  return head+picker+`
  <div class="card5" id="upload5">
   <div class="hero5"><h2>1　上传原始报表</h2><span class="flag5">自动识别报表与字段</span></div>
-  <p class="sub5">文件从哪里下载的？选择来源后，直接上传原文件即可。</p>
+  <p class="sub5">文件从哪里下载的？选择来源后，可一次上传多份原始报表。不同来源可分批追加。</p>
   <div class="tabs5" id="source5" role="group" aria-label="文件来源"></div>
   <div class="drop5" id="drop5">
-   <input hidden type="file" id="file5" accept=".xlsx,.csv,.tsv,.txt">
-   <button type="button" id="pick5" class="strong5"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 16V3m-6 6 6-6 6 6M3 15v6h18v-6"/></svg>点击上传</button>
-   <strong id="fileName5">也可将文件拖到这里</strong>
+   <input hidden multiple type="file" id="file5" accept=".xlsx,.csv,.tsv,.txt">
+   <button type="button" id="pick5" class="strong5"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 16V3m-6 6 6-6 6 6M3 15v6h18v-6"/></svg>选择文件（可多选）</button>
+   <strong id="fileName5">也可将多个文件拖到这里</strong>
    <span class="sub5">XLSX、CSV、TSV、TXT · 单个文件不超过 20 MB</span>
   </div>
   <div class="sub5">请保留原始表头并移除买家个人信息。系统只保存标准业务字段和来源记录。</div>
@@ -124,6 +128,13 @@ export function sheetPage({list,a,id,e,nonce}){
    <label>下载位置<input id="note5" maxlength="180" placeholder="例如 SIF → 竞品调研 → 反查流量词"></label>
   </details>
   <div id="state5" role="status" aria-live="polite"></div>
+  <div id="batch5" hidden><fieldset id="batchFields5">
+   <p class="sub5">每个文件导入一张工作表。展开可调整来源、工作表和日期，修改后点击重新识别。上方来源用于新文件和未选来源的文件。</p>
+   <div id="queue5"></div>
+   <p class="sub5">只保存已勾选的文件。重复批次自动跳过。同来源同表的期间重叠或未注明时，默认分析最新批次，历史仍可查看。</p>
+   <label><input type="checkbox" id="batchConfirm5"> 已核对所选文件的来源、商品和数据范围</label>
+   <div class="line5"><button type="button" class="strong5" disabled id="batchSave5">批量保存并分析</button><button type="button" id="clearBatch5">清空列表</button></div>
+  </fieldset></div>
   <div id="tabsBox5" hidden><label>文件中有多张工作表，已优先打开匹配度较高的页签，可切换查看<select id="tab5"></select></label></div>
   <div id="unknown5" hidden>
    <p class="sub5">可补充下载位置后再识别，或复制下方内容给 ChatGPT 核对。发送前请检查是否含敏感信息。</p>
@@ -198,7 +209,11 @@ function sheetClient(config,makeCodec,ui){
   $('source').querySelectorAll('button').forEach(btn=>btn.setAttribute('aria-pressed',String(btn.value===prefix)))
  }
  $('source').innerHTML=choices.map(([k,n])=>'<button type="button" value="'+k+'" aria-pressed="false">'+n+'</button>').join('')
- $('source').onclick=e=>{if(e.target.value&&!saving){channel(e.target.value);identify()}}
+ $('source').onclick=e=>{if(e.target.value&&!saving){channel(e.target.value)
+   if(!queue.length)return identify()
+   const pending=queue.filter(x=>!x.origin)
+   for(const x of pending){x.origin=origin;x.note=$('note').value.trim()}
+   processBatch(pending)}}
  $('target').onchange=()=>location.assign('/workspace?tab=38&product='+encodeURIComponent($('target').value))
  const tip=$('route')
  function closeTip(){tip.hidden=true}
@@ -241,13 +256,145 @@ function sheetClient(config,makeCodec,ui){
   if(b.hasAttribute('data-upload'))openFile(+b.dataset.upload)
  }
  $('pick').onclick=()=>openFile()
- $('file').onchange=()=>loadFile($('file').files[0],shortcut)
+ $('file').onchange=()=>acceptFiles($('file').files,shortcut)
  $('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('over5')}
  $('drop').ondragleave=()=>$('drop').classList.remove('over5')
  $('drop').ondrop=e=>{
   e.preventDefault();$('drop').classList.remove('over5')
-  if(e.dataTransfer.files.length!==1)return message('请一次上传一个文件。',true)
-  loadFile(e.dataTransfer.files[0],null)
+  acceptFiles(e.dataTransfer.files,null)
+ }
+ const queue=[]
+ const ready=()=>queue.filter(x=>x.ready&&!x.done&&x.include)
+ function counts(){
+  const n=ready().length
+  $('batchSave').textContent='批量保存并分析（'+n+'）'
+  $('batchSave').disabled=saving||!n||!$('batchConfirm').checked
+  $('batch').hidden=!queue.length
+  $('fileName').textContent=queue.length?'共 '+queue.length+' 份文件，可继续追加':'也可将多个文件拖到这里'
+  if(!queue.length)return message('')
+  const saved=queue.filter(x=>x.done&&!x.duplicate).length
+  const dup=queue.filter(x=>x.duplicate).length
+  const bad=queue.filter(x=>!x.done&&!x.ready).length
+  message('已选 '+n+' 份　·　待处理 '+bad+' 份　·　已保存 '+saved+' 份　·　重复 '+dup+' 份',!!bad)
+ }
+ function draw(x){
+  const r=x.result,el=x.el
+  const desc=r?titleOf(r.code)+' · '+r.count+' 行'+(x.dateFrom?' · '+x.dateFrom+' 至 '+x.dateTo:''):''
+  const open=el.querySelector('details')?.open
+  el.innerHTML='<div class="hero5"><label><input type="checkbox" aria-label="加入保存" '+(x.ready&&!x.done?(x.include?'checked':''):'disabled')+'> <b>'+esc(x.f.name)+'</b>　'+esc(originOf(x.origin)||'未选来源')+'</label><span class="flag5 '+(!x.ready&&!x.done?'amber5':'')+'">'+esc(x.status)+'</span></div>'+
+   (desc?'<p class="sub5">'+esc(desc)+(x.names?.length>1?' · '+esc(x.names[x.tab]):'')+'</p>':'')
+  if(x.done)return
+  el.innerHTML+='<details '+(open?'open':'')+'><summary>查看预览与调整</summary><div class="box5">'+
+   '<label>来源<select name="origin">'+options([['','请选择'],...choices])+'</select></label>'+
+   '<label>下载位置（选填）<input name="note" maxlength="180"></label>'+
+   (x.names?.length>1?'<label>工作表<select name="tab">'+options(x.names.map((v,i)=>[i,v]))+'</select></label>':'')+
+   '<label>起始业务日<input type="date" name="dateFrom"></label><label>截止业务日<input type="date" name="dateTo"></label></div>'+
+   '<div class="line5"><button type="button">重新识别</button><button type="button">移出列表</button></div><div class="sampleBatch5"></div></details>'
+  const check=el.querySelector('input')
+  check.onchange=()=>{x.include=check.checked;$('batchConfirm').checked=false;counts()}
+  const fields=Array.from(el.querySelectorAll('[name]'))
+  for(const c of fields){
+   c.value=x[c.name]??''
+   c.oninput=()=>{
+    if(c.name==='origin'||c.name==='tab'){
+     for(const z of fields)if(z.name.startsWith('date')||c.name==='origin'&&z.name==='note')z.value=''
+    }
+    x.ready=false;check.disabled=true;check.checked=false
+    el.querySelector('.flag5').textContent='修改后请重新识别'
+    $('batchConfirm').checked=false;counts()
+   }
+  }
+  const [retry,remove]=el.querySelectorAll('button')
+  retry.onclick=()=>{
+   const prev=x.origin
+   for(const c of fields)x[c.name]=c.value.trim()
+   if(x.origin!==prev)x.tab=null
+   processBatch([x])
+  }
+  remove.onclick=()=>{queue.splice(queue.indexOf(x),1);el.remove();$('batchConfirm').checked=false;counts()}
+  const detail=el.querySelector('details')
+  detail.ontoggle=()=>{
+   const sample=el.querySelector('.sampleBatch5')
+   if(!r||!sample)return
+   const keys=Object.keys(r.mapping),labels=Object.fromEntries(dFields[r.table].map(([k,v])=>[k,v]))
+   sample.innerHTML=detail.open?'<p class="sub5">'+esc(r.signals.join('、'))+'</p>'+table(keys.map(k=>labels[k]||k),r.preview.map(row=>keys.map(k=>row[k]))):''
+  }
+  if(r?.issues.length)el.querySelector('details').insertAdjacentHTML('beforebegin','<p class="sub5">'+esc(r.issues.join('。'))+'</p>')
+ }
+ // Keep only File handles and preview metadata between passes.
+ async function handleItem(x,commit){
+  const {origin,note,dateFrom,dateTo}=x
+  if(!origin)throw Error('请在上方选择来源')
+  const meta={origin,note,sourceName:x.f.name}
+  const tabs=(await readFile(x.f)).filter(s=>s.rows.some(row=>row.some(c=>String(c??'').trim())))
+  if(!tabs.length)throw Error('未找到数据')
+  if(!commit){
+   x.names=tabs.map(t=>t.name)
+   if(x.tab==null&&tabs.length>1){
+    const scan=await send(url,{...meta,op:'scan',tabs:tabs.map(t=>({name:t.name,rows:t.rows.slice(0,65)}))})
+    x.tab=scan.tabs.reduce((best,t,i)=>(t.score||0)>(scan.tabs[best].score||0)?i:best,0)
+   }
+   x.tab??=0
+  }
+  const s=tabs[x.tab]
+  if(!s||s.name!==x.names[x.tab])throw Error('工作表已变动，请重新选择文件')
+  const body={...meta,dateFrom,dateTo,sheetName:s.name,rows:s.rows}
+  if(commit){
+   const r=await send(url,{...body,op:'save',confirmed:true})
+   x.done=true;x.duplicate=r.duplicate;x.status=r.duplicate?'重复，已跳过':'已保存'
+   return
+  }
+  const r=await send(url,{...body,op:'preview'})
+  if(!r.matched)throw Error(r.reason||'无法识别，请核对来源和下载位置')
+  x.result=r;x.dateFrom=r.dateFrom;x.dateTo=r.dateTo
+  if(!r.count)throw Error('没有当前商品的有效行')
+  if(['D06','D07'].includes(r.table)&&!(r.dateFrom&&r.dateTo))throw Error('请补充报告期间')
+  x.ready=true;x.status=r.issues.length?'可保存 · 请核对提示':'可保存'
+ }
+ async function processBatch(items,commit=false){
+  if(saving||!items.length)return
+  saving=true;$('batchConfirm').checked=false
+  $('batchFields').disabled=$('target').form.querySelector('button').disabled=$('target').disabled=$('pick').disabled=$('note').disabled=true
+  $('source').querySelectorAll('button').forEach(b=>b.disabled=true)
+  counts()
+  try{
+   for(const [i,x] of items.entries()){
+    message((commit?'正在保存 ':'正在识别 ')+(i+1)+' / '+items.length+'　'+x.f.name)
+    if(!commit){x.ready=false;x.result=null}
+    try{await handleItem(x,commit)}
+    catch(err){x.status=err.message||'处理失败，请重试';x.ready=false}
+    draw(x)
+   }
+   if(commit)await run()
+  }finally{
+   saving=false
+   $('batchFields').disabled=$('target').form.querySelector('button').disabled=$('target').disabled=$('pick').disabled=$('note').disabled=false
+   $('source').querySelectorAll('button').forEach(b=>b.disabled=false)
+   counts()
+  }
+ }
+ $('batchConfirm').onchange=counts
+ $('batchSave').onclick=()=>{if($('batchConfirm').checked)processBatch(ready(),true)}
+ $('clearBatch').onclick=()=>{
+  queue.length=0;$('queue').replaceChildren();$('batchConfirm').checked=false;counts()
+ }
+ function acceptFiles(files,index){
+  if(saving||!files.length)return
+  if(files.length===1&&!queue.length)return loadFile(files[0],index)
+  reading++;reset();sheets=[];file=null
+  if(index!=null){
+   channel(reportGuide[index][0][0]);$('note').value=''
+   $('guide').open=false;$('upload').scrollIntoView({block:'start'})
+  }
+  const incoming=Array.from(files,f=>{
+   const el=document.createElement('div')
+   el.className='batchItem5';el.textContent=f.name
+   $('queue').append(el)
+   return {el,f,origin,note:$('note').value.trim(),dateFrom:'',dateTo:'',include:true}
+  })
+  queue.push(...incoming)
+  $('note').value=''
+  processBatch(incoming)
  }
  async function loadFile(f,index){
   if(!f||saving)return
@@ -288,7 +435,7 @@ function sheetClient(config,makeCodec,ui){
  }
  $('retry').onclick=()=>identify()
  $('tab').onchange=()=>{reset();$('tabsBox').hidden=false;preview()}
- $('note').oninput=()=>{reset();timer=setTimeout(identify,600)}
+ $('note').oninput=()=>{if(queue.length)return;reset();timer=setTimeout(identify,600)}
  for(const k of ['start','end'])$(k).onchange=()=>{
   reset(false)
   if($('start').value&&$('end').value)preview()
@@ -340,7 +487,7 @@ function sheetClient(config,makeCodec,ui){
   try{
    const r=await send(url,{op:'save',confirmed:true,...latest})
    if(n===epoch){
-    reset();sheets=[];file=null;$('file').value='';$('note').value='';$('fileName').textContent='也可将文件拖到这里'
+    reset();sheets=[];file=null;$('file').value='';$('note').value='';$('fileName').textContent='也可将多个文件拖到这里'
     message((r.duplicate?'相同批次已存在，未重复计入。':'已保存 '+r.count+' 行。')+'证据编号 '+r.ids.join('、')+'。')
    }
    await run()
@@ -419,7 +566,7 @@ function sheetClient(config,makeCodec,ui){
    if(n!==runEpoch)return
    $('stateRun').textContent=err.message
    $('run').disabled=$('latest').disabled=false
-   if(!$('history').querySelector('input'))try{paintHistory((await send(url,{op:'history'})).history)}catch{}
+   try{const h=await send(url,{op:'history'});if(n===runEpoch)paintHistory(h.history)}catch{}
   }
  }
  $('history').onchange=()=>{$('stateRun').textContent='批次已变更，请重新分析。';for(const k of ['data','results','copy'])$(k).disabled=true}
