@@ -54,7 +54,7 @@ export function diagnosisQuality(report,end,evidence=[]){
  const hasOwn=sheetSales||sources.includes('lingxing')||sources.includes('amazon')||sources.includes('sp_api')||evidence.some(r=>r.dataset==='amazon_order_metrics');
  const datasets=new Set(evidence.map(r=>r.dataset));
  const hasMarket=uploaded(/^[ES]/,['D10','D11','D12','D13','D14','D15','D20'])||sources.includes('sif');
- const hasFees=uploaded(/^A16/,['D25'])||datasets.has('fees')||datasets.has('amazon_fee_estimate'),hasAds=uploaded(/^A1[123]/,['D22'])||datasets.has('ad_campaigns')||datasets.has('amazon_sp_advertised_product'),hasOwnSales=sheetSales||datasets.has('msku_periods')||datasets.has('daily_sales')||datasets.has('conversion')||datasets.has('amazon_order_metrics');
+ const hasFees=(datasets.has('lx_settlement_fee_breakdown')&&datasets.has('lx_settlement_profit_summary'))||uploaded(/^A16/,['D25'])||datasets.has('fees')||datasets.has('amazon_fee_estimate'),hasAds=uploaded(/^A1[123]/,['D22'])||datasets.has('ad_campaigns')||datasets.has('amazon_sp_advertised_product'),hasOwnSales=sheetSales||datasets.has('msku_periods')||datasets.has('daily_sales')||datasets.has('conversion')||datasets.has('amazon_order_metrics');
  const reasons=[];
  if(counts.partial||counts.missing)reasons.push('存在部分或缺失的分析维度');
  if(missingMonths)reasons.push('月度销量缺失 '+missingMonths+'/12');
