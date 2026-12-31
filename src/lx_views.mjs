@@ -1,5 +1,6 @@
+import {auditRows,measured} from './lx_audit.mjs'
 // Only combine pages of one receipt. Never aggregate overlapping reports.
-export async function deepViews(db,o,a){
+export async function deepViews(db,o,a,cutoff=null){
  const sql=`SELECT h.dataset,h.id,h.payload_json,q.request_id,h.period_start start,h.period_end end
  FROM chatgpt_mcp_requests q JOIN json_each(q.result_json,'$.evidence') e
  JOIN mcp_permanent_history h ON h.id=json_extract(e.value,'$.id') AND h.owner_id=q.owner_id
@@ -8,11 +9,12 @@ export async function deepViews(db,o,a){
  AND json_extract(h.scope_json,'$.connection_id')=? AND json_extract(h.scope_json,'$.sku')=? AND json_extract(h.scope_json,'$.asin')=?
  AND json_extract(h.scope_json,'$.store_id')=? AND json_extract(h.scope_json,'$.customer_id')=?
  AND json_extract(h.scope_json,'$.generation')=? AND json_extract(h.scope_json,'$.admission_id')=?
- AND h.acquired_at>=unixepoch()-86400 ORDER BY h.id DESC LIMIT 150`
- const rows=(await db.prepare(sql).bind(o,a.id,a.generation,a.sku,a.connection_id,a.sku,a.asin,a.store_id,a.customer_id,a.generation,a.id).all()).results
- const panels=[],data={},seen=new Set()
+ AND h.id>q.baseline_id AND h.acquired_at>=q.started_at AND h.acquired_at<=q.completed_at AND h.acquired_at BETWEEN coalesce(?,unixepoch())-86400 AND coalesce(?,unixepoch()) ORDER BY h.id DESC LIMIT 220`
+ const rows=(await db.prepare(sql).bind(o,a.id,a.generation,a.sku,a.connection_id,a.sku,a.asin,a.store_id,a.customer_id,a.generation,a.id,cutoff,cutoff).all()).results
+ const panels=[],data={},seen=new Set(),metrics=[]
+ auditRows(rows,a,data,panels,metrics)
  for(const r of rows){
-  if(seen.has(r.dataset))continue
+  if(r.dataset==="lx_probe"||seen.has(r.dataset))continue
   seen.add(r.dataset)
   const parts=rows.filter(x=>x.dataset===r.dataset&&x.request_id===r.request_id).reverse()
   const fields=parts.map(x=>JSON.parse(x.payload_json))
@@ -25,12 +27,25 @@ export async function deepViews(db,o,a){
    const v=d.data
    const labels={totalSalesQuantity:'结算件数',totalSalesAmount:'结算销售额',grossProfit:'结算毛利',grossRate:'毛利率（小数）',cgPrice:'采购成本',cgTransportCosts:'头程成本',cgOtherCostsTotal:'其他成本',platformFee:'平台费',fbaDeliveryFee:'配送费',totalAdsCost:'广告费',totalStorageFee:'仓储费',totalSalesRefunds:'销售退款',promotionFee:'促销费'}
    const entries=Object.entries(labels).filter(([k])=>Number.isFinite(v[k]))
+   if(Number.isFinite(v.grossProfit)){
+    const add=(q,n,x,u)=>measured(metrics,r,a,q,n,x,u)
+    add('12-01','核算层级','店铺 MSKU')
+    add('12-01','币种与期间','USD · '+period)
+    add('12-01','已覆盖费项',entries.slice(4).map(x=>x[1]).join('、'))
+    add('12-01','可确认利润类型','ASIN360 结算毛利，非到账净利')
+    add('12-02','利润总额',v.grossProfit,'USD · 结算毛利')
+    if(Number.isFinite(v.grossRate))add('12-02','利润率',v.grossRate,'比例 · 结算毛利率')
+    if(v.totalSalesQuantity>0)add('12-02','单件利润',Math.round(v.grossProfit*100/v.totalSalesQuantity)/100,'USD/件 · 结算毛利')
+    add('12-08','结算利润',v.grossProfit,'USD · 结算毛利')
+   }
    panel(40,'ASIN360 · 结算毛利','领星结算日期，当前 MSKU，美元。与下单件数、到账现金分开，费用不可重复相加。','指标|值|原字段',entries.map(([k,l])=>[l,v[k],k]))
    for(const [k,l] of entries)if(!['totalSalesQuantity','grossRate'].includes(k))(data.D25??=[]).push({...base,child_asin:a.asin,seller_sku:a.sku,transaction_type:'结算区间汇总 · 不累加',fee_type:l,signed_amount:v[k],currency_code:'USD',settlement_status:'ASIN360 结算利润'})
   }
   if(r.dataset==='lx_settlement_fee_breakdown')panel(40,'结算费用构成','仅列非零金额和原始字段，部分明细包含在上级合计中。','领星字段|原值',Object.entries(d.data).filter(([k,v])=>Number.isFinite(v)&&v!==0))
   if(r.dataset==='lx_overview'){
    const series=d.rows.filter(x=>x.r_date>=r.start&&x.r_date<=r.end&&Number.isFinite(x.afn_fulfillable_quantity))
+   const end=series.find(x=>x.r_date===r.end)
+   if(end)measured(metrics,r,a,'13-03','日末可售余额',end.afn_fulfillable_quantity,'件 · 期末趋势快照')
    panel(40,'逐日 FBA 可售与销量','经营趋势的可售快照。与历史断货报告独立，日内缺货可能无法由快照反映。','日期|可售|预留|不可售|销量',series.map(x=>[x.r_date,x.afn_fulfillable_quantity,x.afn_reserved_quantity,x.afn_unsellable_quantity,x.volume]))
    for(const x of series)(data.D27??=[]).push({...base,child_asin:a.asin,seller_sku:a.sku,business_date:x.r_date,time_grain:'日',inventory_view:'FBA 经营趋势',available_units:x.afn_fulfillable_quantity,reserved_units:x.afn_reserved_quantity,unsellable_units:x.afn_unsellable_quantity})
   }
@@ -44,6 +59,8 @@ export async function deepViews(db,o,a){
     values.push([x.query,x.activity,x.ad_group_id,scope,x.clicks,spend,x.orders,sales,asNum(x.direct_sales),sales>0&&spend!=null?Math.round(10000*spend/sales)/100:null])
     ;(data.D22??=[]).push({...base,...(scope==='SKU 独享'?{seller_sku:a.sku,child_asin:a.asin}:{}),currency_code:'USD',report_level:'搜索词 · '+scope,campaign_id:x.campaign_id,ad_group_id:x.ad_group_id,customer_search_term:x.query,match_type:x.match_type,impressions:asNum(x.impressions),clicks:asNum(x.clicks),spend,attributed_orders:asNum(x.orders),attributed_sales:sales,attribution_scope:'广告组搜索词，不能与活动合计相加'})
    }
+   const terms=[...new Set(d.list.filter(x=>x.coverage==='exclusive'&&x.query).map(x=>x.query))]
+   if(terms.length)measured(metrics,{...r,id:ids},a,'10-08','真实搜索词',terms.length+' 个独享活动搜索词，详见关键词与推荐专栏')
    panel(42,'领星 · 实际广告搜索词','仅启用活动，按花费降序。共享活动不能整体归给本品。销售额扣广告费仍需扣除商品与履约成本。'+(d.complete?'':'数据分页未结束。'),'搜索词|活动|组ID|归属|点击|花费 $|订单|归因销售 $|直接销售 $|ACOS %',values.sort((a,b)=>b[5]-a[5]))
   }
   if(r.dataset==='lx_finance'){
@@ -54,5 +71,5 @@ export async function deepViews(db,o,a){
    for(const [k,l] of entries)if(!['totalSalesQuantity','grossRate'].includes(k))(data.D25??=[]).push({...base,child_asin:a.asin,seller_sku:a.sku,transaction_type:'利润报表区间汇总 · 不累加',fee_type:l,signed_amount:v[k],currency_code:'USD',settlement_status:'默认交易范围'})
   }
  }
- return {panels,data}
+ return {panels,data,metrics}
 }

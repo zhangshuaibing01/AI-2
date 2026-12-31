@@ -36,7 +36,7 @@ export function depthPage({tab,list,a,id,e,nonce,archive=false}){
   '<form action="/workspace" method="get" class="line"><input type="hidden" name="tab" value="'+tab+'"><select aria-label="选择商品" name="product">'+opts+'</select><button>切换</button></form></div>'
  if(!a)return top+'<p>请先选择已准入商品。</p></div>'
  return top+'<div class="dxbar meta"><div id="dxnote" role="status">正在核对已保存的证据…</div>'+
- '<div class="line"><button id="dxreload">重新核对</button><button class="go" id="dxexport" disabled>下载扩展分析 Excel</button></div></div>'+
+ '<div class="line"><button id="dxhistory">回看领星实测</button><button id="dxreload">重新核对</button><button class="go" id="dxexport" disabled>下载扩展分析 Excel</button></div></div>'+
  '<div id="dxbody"></div></div><script nonce="'+nonce+'">('+client.toString()+')('+js({product:id(a),asin:a.asin,tab,archive})+','+installSheetCodec.toString()+')</script>'
 }
 function client(cfg,codec){
@@ -98,7 +98,7 @@ function client(cfg,codec){
  }
  function matrix(all,analysis){
   const node=div('section','block','<div class="dxbar"><h2>'+(analysis?'13 张分析表 · 逐题核对':'30 张数据表 · 逐字段核对')+'</h2><div class="line"><input class="search" type="search" placeholder="搜索表名、字段或题目" aria-label="查找固定表"><select aria-label="覆盖情况"><option>全部</option><option>有内容</option><option>有缺口</option></select></div></div>'+
-    '<p>'+(analysis?'进度为至少有一个指标的题数。展开查看完整问题及其缺失指标。':'进度为命中关键字段组的比例。齐备行数要求这些条件在同一行成立。')+'</p>')
+    '<p>'+(analysis?'进度为至少有一个指标的题数。展开查看完整问题及其缺失指标。':'进度按有有效值的业务字段数计算。22 个公共列单列，不进分母。关键组齐备要求同一行通过校验。')+'</p>')
   node.id=analysis?'answers':'coverage'
   const list=div('div','',''),input=node.querySelector('input'),choice=node.querySelector('select')
   const selector=d=>analysis?d.covered:d.valid
@@ -109,9 +109,9 @@ function client(cfg,codec){
     if(choice.selectedIndex===1&&!d.rows||choice.selectedIndex===2&&!(d.gaps.length||!selector(d)))continue
     const fields=d.fields.filter(f=>!value||(f.key+f.label).toLowerCase().includes(value))
     if(!fields.length&&!(d.id+d.name).toLowerCase().includes(value))continue
-    const summary='<summary><b>'+esc(d.id+'　'+d.name)+'</b><div class="track"><i style="width:'+Math.round(100*d.covered/d.total)+'%"></i></div><span>'+d.covered+' / '+d.total+(analysis?' 题':' 组')+'</span><span class="chip'+(!selector(d)||d.gaps.length?' dim':'')+'">'+esc(d.status)+'</span></summary>'
+    const summary='<summary><b>'+esc(d.id+'　'+d.name)+'</b><div class="track"><i style="width:'+(analysis?Math.round(100*d.covered/d.total):d.rate)+'%"></i></div><span>'+(analysis?d.covered+' / '+d.total+' 题':d.fieldHits+' / '+d.fieldTotal+' · '+d.rate+'%')+'</span><span class="chip'+(!selector(d)||d.gaps.length?' dim':'')+'">'+esc(d.status)+'</span></summary>'
     const block=div('details','',summary+'<p>'+esc(analysis?d.valid+' 行有依据的指标':d.valid+' / '+d.rows+' 行关键条件齐备')+'　'+esc(d.source)+'</p><p>'+esc(d.gaps.join('、')||'关键条件已满足，仍需检查代表性。')+'</p>')
-    block.ontoggle=()=>{if(block.open&&!block.querySelector('table'))block.insertAdjacentHTML('beforeend',table(['编号',analysis?'经营问题':'字段',analysis?'已有指标 / 预期':'有效值 / 总行数','待补项'],(fields.length?fields:d.fields).map(f=>[f.key,f.label,f.count+' / '+f.total,analysis?f.missing.join('、'):f.count?'':'缺有效值'])))}
+    block.ontoggle=()=>{if(block.open&&!block.querySelector('table'))block.insertAdjacentHTML('beforeend',table(['编号',analysis?'经营问题':'字段',analysis?'已有指标 / 预期':'有效值 / 总行数','待补项'],(fields.length?fields:d.fields).map(f=>[f.key,analysis?f.level+' · '+f.label:(f.business?'':'公共 · ')+f.label,f.count+' / '+f.total,analysis?f.missing.join('、'):f.count?'':'缺有效值'])))}
     if(value)block.open=true
     list.append(block)
    }
@@ -123,8 +123,8 @@ function client(cfg,codec){
   const c=m.counts,d=m.coverage.data,f=m.coverage.analysis,q=f.reduce((n,x)=>n+x.covered,0)
   const has=d.filter(x=>x.rows).length,valid=d.filter(x=>x.valid).length
   const dat={
-   39:[['报表与资料',c.files,c.standard+' 份标准化 · '+c.other+' 份补充'],['领星证据',c.lx,'含日记录及活动凭证'],['有记录的数据表',has+' / 30',valid+' 张至少一行关键项齐备'],['有指标的问题',q+' / 133',f.filter(x=>x.covered).length+' / 13 个板块有指标']],
-   40:[['月度观察',c.months,'第三方估算记录'],['逐日实绩',c.days+' 天','不推算缺失日'],['启用活动',c.active,'活动级指标'],['归属已核',c.checked,'含共享活动']],
+   39:[['上传原件',c.originals||c.files,c.originals?c.tabs+' 张工作表 · '+c.files+' 条处理记录':'标准及补充记录'],['领星证据',c.lx,'含日记录及活动凭证'],['有记录的数据表',has+' / 30',valid+' 张至少一行关键项齐备'],['有指标的问题',q+' / 133',f.filter(x=>x.covered).length+' / 13 个板块有指标']],
+   40:[['月度观察',c.months,'第三方估算记录'],['ASIN 逐日实绩',c.days+' 天','不推算缺失日'],['启用活动',c.active,'活动级指标'],['归属已核',c.checked,'含共享活动']],
    41:[['结构样本',c.children,'按 ASIN 区分'],['两渠道交集',c.candidates+c.inside,'搜索竞争与关联展示'],['交集中同父',c.inside,'从外部候选中隔离'],['优先比对',c.candidates,'仍需核实规格与用途']],
    42:[['合并关键词',c.words,'反查词去重'],['共同覆盖',c.common,'两平台均有记录'],['独有词合计',c.words-c.common,'分别核实搜索深度'],['专栏观察',m.panels[42].find(x=>x.id==='placement').rows.length,'含截图可读行']]
   }
@@ -134,8 +134,15 @@ function client(cfg,codec){
   note.innerHTML=esc(cfg.asin)+' · 最新有效报表 + '+(cfg.archive?'已固定的领星证据（历史）':'近 24 小时领星回执')+'　'+filed
   if(!c.files&&!c.lx)body.append(div('p','notice','当前 SKU 没有匹配的报表或领星证据。请核对所选 SKU，或从上传页导入。'))
   else if(m.observation)body.append(div('div','notice','截图转录 #'+esc(m.observation.id)+' 与补充样例只供对照，不计入店铺实绩或固定表完成率。'+(!c.lx?' 当前无近期回执，可切换至领星核验批次。':'')))
+  if(cfg.tab===39){
+   const total=d.reduce((n,x)=>n+x.fieldTotal,0),hit=d.reduce((n,x)=>n+x.fieldHits,0)
+   const full=f.flatMap(x=>x.fields).filter(x=>x.level==='指标齐备').length
+   body.append(div('p','notice','业务字段 '+hit+' / '+total+'（'+(100*hit/total).toFixed(1)+'%）　·　指标齐备 '+full+' 题　·　部分可分析 '+(q-full)+' 题　·　无已算指标 '+(133-q)+' 题。样本有值不等于全期齐备，未算出指标不代表数据源缺失。'))
+  }
+  if(m.cutoff)note.textContent=cfg.asin+' · 当前报表 + 实测历史（截至 '+new Date(m.cutoff*1000).toISOString().slice(0,10)+' UTC 前 24 小时）'
   const blocks=m.panels[cfg.tab].map(grid)
   if(cfg.tab===39)blocks.splice(1,0,matrix(d,false),matrix(f,true))
+  if(cfg.tab===39)blocks.push(grid({id:'inputMap',title:'逐题证据与缺项',note:'主用和分支表按题列示。空表不一定是必需项，指标齐备也需检查是否同一对象与期间。',head:['题号','程度','题目','已算指标','缺少指标','主用及分支表','无业务值的表'],rows:f.flatMap(t=>t.fields.map(x=>[x.key,x.level,x.label,x.present.join('、'),x.missing.join('、'),x.inputs.join('、'),x.empty.join('、')]))}))
   const rules=m.rules.rows.filter(r=>cfg.tab===39||r[1]===cfg.tab)
   const hints=div('section','block','<h2>经营问题与建议</h2><p>'+esc(m.rules.note)+'</p>');hints.id='questions'
   for(const [code,tab,key,name,rule,result,gap,action] of rules){
@@ -149,7 +156,9 @@ function client(cfg,codec){
   if(location.hash)$(location.hash.slice(1))?.scrollIntoView()
   download.onclick=()=>{
    try{
-    const sheets=[{name:'核验口径',rows:[['商品','SKU','报表批次','领星范围','截图观察'],[cfg.asin,JSON.parse(cfg.product)[2],m.runId,cfg.archive?'已固定的历史回执':'近期回执',m.observation?.id||'无']]}]
+    const sheets=[{name:'核验口径',rows:[['商品','SKU','报表批次','领星范围','截图观察'],[cfg.asin,JSON.parse(cfg.product)[2],m.runId,m.cutoff?'历史实测 UTC '+new Date(m.cutoff*1000).toISOString():cfg.archive?'已固定的历史回执':'近期回执',m.observation?.id||'无']]}]
+    sheets.push({name:'业务字段覆盖率',rows:[['表号','名称','有值业务列','业务列总数','覆盖率 %','关键组齐备行','缺少业务列'],...d.map(x=>[x.id,x.name,x.fieldHits,x.fieldTotal,x.rate,x.valid,x.fields.filter(y=>y.business&&!y.count).map(y=>y.label).join('、')])]})
+    sheets.push({name:'逐题可分析程度',rows:[['分析表','题号','经营问题','程度','实际指标数','应有指标数','未算出指标','已算指标','主用及分支表','无业务值的表'],...f.flatMap(x=>x.fields.map(y=>[x.id,y.key,y.label,y.level,y.count,y.total,y.missing.join('、'),y.present.join('、'),y.inputs.join('、'),y.empty.join('、')]))]})
     for(const [name,set] of [['数据表字段',d],['分析表逐题',f]])sheets.push({name,rows:[['表号','名称','状态','总行数','可用行数','编号','字段或经营问题','有效数','总数','缺口','核验来源'],...set.flatMap(v=>v.fields.map(x=>[v.id,v.name,v.status,v.rows,v.valid,x.key,x.label,x.count,x.total,x.missing?.join('、')??v.gaps.join('、'),v.source]))]})
     const panels=[m.rules,...Object.values(m.panels).flat()]
     sheets.push({name:'各表口径',rows:[['表名','依据与限制'],...panels.map(p=>[p.title,p.note])]})
@@ -159,10 +168,10 @@ function client(cfg,codec){
   }
   download.disabled=false
  }
- async function load(){
+ async function load(probeHistory=false){
   download.disabled=reload.disabled=true;note.textContent='正在读取已保存的证据…';body.replaceChildren()
   try{
-   const response=await fetch(link(38,false),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'depth',archive:cfg.archive})})
+   const response=await fetch(link(38,false),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'depth',archive:!probeHistory&&cfg.archive,probeHistory})})
    if(!response.headers.get('content-type')?.includes('application/json'))throw Error('登录已过期，请重新登录。')
    const model=await response.json()
    if(!model.ok)throw Error(model.error||'读取失败')
@@ -170,5 +179,5 @@ function client(cfg,codec){
   }catch(e){note.textContent=e.message;body.append(div('a','btn','打开最新核验页面'));body.lastChild.href=link(39,false)}
   finally{reload.disabled=false}
  }
- reload.onclick=load;load()
+ $('dxhistory').onclick=()=>load(true);reload.onclick=()=>load();load(new URLSearchParams(location.search).get('probe')==='1')
 }

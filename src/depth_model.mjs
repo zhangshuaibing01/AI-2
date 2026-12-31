@@ -196,7 +196,7 @@ export function depthModel({data,results,context:ctx,files,pending,lx,ads,observ
  const all=[...files,...pending],list=audit(files,pending),f=familyScores(all,o,ctx.asin),k=keywords(data,ctx),c=candidates(data,files,ctx)
  const metrics=compareLx(lx),cur=lx.find(r=>r.dataset==='conversion'),pre=lx.find(r=>r.dataset==='conversion_prior')
  const m=monthly(all,o,ctx.asin),seasons=season(m)
- const d=(data.D07||[]).filter(r=>r.source_code==='LX'&&r.business_date&&num(r.ordered_units)).map(r=>[r.business_date,r.ordered_units,r.evidence_id]).sort((a,b)=>a[0].localeCompare(b[0]))
+ const d=(data.D07||[]).filter(r=>r.source_code==='LX'&&r.report_level!=='MSKU'&&r.business_date&&num(r.ordered_units)).map(r=>[r.business_date,r.ordered_units,r.evidence_id]).sort((a,b)=>a[0].localeCompare(b[0]))
  const changes=eventWindows(data,d),ranks=transitions(all,ctx.asin)
  const enabled=ads?.campaigns||[],checked=enabled.filter(x=>x.detailComplete),dedicated=checked.filter(x=>x.exclusive)
  const sources=lx.flatMap(r=>r.metrics.map(([n,v,u])=>[r.id,r.label,r.start,r.end,r.scope,n,v,u]))

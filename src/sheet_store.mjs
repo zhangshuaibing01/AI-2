@@ -267,6 +267,14 @@ async function read(db,owner,a,b){
  const archived=!b.version&&b.archive===true
  if(archived&&!observation?.linked?.length)return problem('当前商品无已固定的领星核验批次。')
  const lxOptions={ids:versionRefs??(archived?observation.linked:b.includeLx===false?[]:undefined)}
+ let cutoff=null
+ if(depth&&b.probeHistory===true&&!archived&&!b.version&&b.batches==null){
+  const last=await db.prepare("SELECT max(acquired_at) t FROM mcp_permanent_history WHERE owner_id=? AND dataset='lx_probe' AND source='lingxing' AND json_extract(scope_json,'$.admission_id')=? AND json_extract(scope_json,'$.generation')=? AND json_extract(scope_json,'$.sku')=? AND json_extract(scope_json,'$.connection_id')=?").bind(owner,a.id,a.generation,a.sku,a.connection_id).first()
+  cutoff=last?.t
+  if(!cutoff)return problem('所选商品暂无领星工具实测记录。')
+  const hist=await query(db,"SELECT DISTINCT h.id FROM chatgpt_mcp_requests q JOIN json_each(q.result_json,'$.evidence') e JOIN mcp_permanent_history h ON h.id=json_extract(e.value,'$.id') AND h.owner_id=q.owner_id WHERE q.owner_id=? AND q.admission_id=? AND q.generation=? AND json_extract(q.args_json,'$.sku')=? AND h.dataset IN ('ad_campaigns','conversion','conversion_prior','msku_periods','listing','daily_sales') AND h.acquired_at BETWEEN ? AND ? ORDER BY h.id DESC LIMIT 120",owner,a.id,a.generation,a.sku,cutoff-86400,cutoff)
+  lxOptions.ids=hist.map(x=>x.id)
+ }
  const lx=await lxSheets(db,owner,a,lxOptions)
  const ads=await sheetAds(db,owner,a,lxOptions)
  addCampaignEvidence(lx,ads,a)
@@ -289,7 +297,7 @@ async function read(db,owner,a,b){
   }
  }
  ids.push(...lxIds)
- const extraLx=!b.version&&!archived&&b.batches==null&&b.includeLx!==false?await deepViews(db,owner,a):null
+ const extraLx=!b.version&&!archived&&b.batches==null&&b.includeLx!==false?await deepViews(db,owner,a,cutoff):null
  const raw=!b.version&&!archived&&b.batches==null?await originalMetrics(db,owner,a):null
  const runId='v1-'+(await hash(json([...ids,...(raw?.used||[]),...(extraLx?.panels||[]).map(x=>x.note)]))).slice(0,16)
  const context={asin:a.asin,store:a.store_id,sku:a.sku,marketplace:'US',runId,siblings}
@@ -309,6 +317,7 @@ async function read(db,owner,a,b){
   break
  }
  if(extraLx)for(const [d,rows] of Object.entries(extraLx.data))(data[d]??=[]).push(...rows)
+ if(extraLx)results.push(...extraLx.metrics.map(x=>({...x,analysis_run_id:runId})))
  if(raw){
   for(const [d,rows] of Object.entries(raw.data))(data[d]??=[]).push(...rows)
   results.push(...raw.metrics.map(x=>({...x,analysis_run_id:runId})))
@@ -325,10 +334,15 @@ async function read(db,owner,a,b){
  if(depth){
   const pending=await pendingSheets(db,owner,a,true)
   const model=depthModel({data,results,context,files,pending,lx:lx.summary,ads,observation})
+  if(raw){
+   const originals=raw.panels.find(p=>p.id==='originals')?.rows||[]
+   model.counts.originals=new Set(originals.map(x=>x[0])).size
+   model.counts.tabs=originals.length
+  }
   if(raw)for(const p of raw.panels)model.panels[p.page].unshift(p)
   if(extraLx)for(const p of extraLx.panels)model.panels[p.page].unshift(p)
   if(lx.timePanels?.length)model.panels[40].unshift(...lx.timePanels)
-  return ok({ok:true,archive:archived,runId,...model})
+  return ok({ok:true,archive:archived,cutoff,runId,...model})
  }
  if(b.focus)return ok({ok:true,data:{D30:data.D30.map(r=>r.evidence_id)},results:results.filter(x=>x.analysis_table_id===b.focus),runId,review})
  return ok({ok:true,data,history,results,runId,review,lx:lx.summary,compared,archive:archived,archiveDate:observation?.observed,originals:await originalFiles(db,owner,a),pending:b.version?[]:await pendingSheets(db,owner,a)})

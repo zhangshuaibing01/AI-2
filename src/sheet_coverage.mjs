@@ -1,3 +1,4 @@
+const requiredTables={"01-01": ["D01", "D30"], "01-02": ["D01", "D06", "D08", "D09", "D10", "D03"], "01-03": ["D03", "D06", "D08", "D10", "D13"], "01-04": ["D06", "D22", "D24", "D25", "D27", "D28", "D29"], "01-05": ["D06", "D07", "D08", "D22", "D24", "D25", "D03"], "01-06": ["D04", "D06", "D22", "D24", "D25", "D26", "D27", "D29"], "01-07": ["D04", "D05", "D30"], "01-08": ["D06", "D07", "D08", "D10", "D22", "D30", "D03"], "01-09": ["D01", "D30"], "01-10": ["D04", "D05", "D30"], "01-11": ["D01", "D02", "D06", "D22", "D24", "D25"], "02-01": ["D01"], "02-02": ["D01", "D06", "D07", "D22", "D24", "D25"], "02-03": ["D02", "D06", "D07", "D08", "D22", "D24", "D25", "D27"], "02-04": ["D02", "D04", "D06", "D22", "D24", "D25"], "02-05": ["D02", "D06", "D09", "D22", "D24", "D25", "D27"], "02-06": ["D04", "D08", "D09", "D24", "D27", "D29", "D06", "D28"], "02-07": ["D01", "D05", "D06", "D22", "D24", "D25"], "02-08": ["D05", "D06", "D22", "D23", "D24", "D25", "D02"], "02-09": ["D03", "D06", "D21", "D22", "D24", "D25"], "02-10": ["D02", "D06", "D24", "D27", "D28", "D29"], "03-01": ["D02", "D03", "D12"], "03-02": ["D03", "D11", "D13", "D12"], "03-03": ["D03", "D10"], "03-04": ["D03", "D10"], "03-05": ["D03", "D10", "D13", "D12"], "03-06": ["D03", "D06", "D10"], "03-07": ["D03", "D06", "D13"], "03-08": ["D03", "D06", "D11", "D13"], "03-09": ["D03", "D10", "D13"], "03-10": ["D04", "D06", "D10", "D27", "D28", "D29"], "03-11": ["D03", "D10", "D13"], "04-01": ["D02", "D03", "D12"], "04-02": ["D02", "D03", "D08", "D12"], "04-03": ["D02", "D08", "D12"], "04-04": ["D03", "D12"], "04-05": ["D03", "D12"], "04-06": ["D03", "D08", "D12", "D17"], "04-07": ["D02", "D03", "D08", "D12", "D17"], "04-08": ["D03", "D06", "D13"], "04-09": ["D06", "D08", "D12", "D24", "D27"], "04-10": ["D02", "D03", "D10", "D12"], "05-01": ["D02", "D03", "D16", "D15"], "05-02": ["D03", "D10", "D14"], "05-03": ["D03", "D14"], "05-04": ["D02", "D03", "D12", "D15"], "05-05": ["D02", "D03", "D08", "D12", "D15"], "05-06": ["D03", "D08", "D14", "D24"], "05-07": ["D03", "D08", "D14", "D24"], "05-08": ["D05", "D06", "D22", "D24", "D25"], "05-09": ["D02", "D03", "D08", "D10", "D12", "D14", "D15", "D24"], "05-10": ["D05", "D06", "D15", "D22", "D24", "D25"], "05-11": ["D02", "D03", "D08", "D14", "D15", "D24", "D27"], "06-01": ["D02", "D03", "D12"], "06-02": ["D02", "D17"], "06-03": ["D03", "D17"], "06-04": ["D17"], "06-05": ["D06", "D17", "D18"], "06-06": ["D02", "D16"], "06-07": ["D02", "D16"], "06-08": ["D01", "D02", "D16"], "06-09": ["D02", "D16"], "06-10": ["D02", "D05", "D06", "D16", "D18"], "07-01": ["D06", "D08"], "07-02": ["D06", "D08"], "07-03": ["D06", "D08", "D09"], "07-04": ["D06", "D07"], "07-05": ["D06"], "07-06": ["D06", "D08"], "07-07": ["D01", "D06"], "07-08": ["D06", "D08", "D09"], "07-09": ["D06", "D08"], "07-10": ["D06", "D07", "D08", "D10", "D03"], "08-01": ["D06", "D07"], "08-02": ["D06", "D07"], "08-03": ["D06", "D07"], "08-04": ["D06", "D07", "D11"], "08-05": ["D19"], "08-06": ["D06", "D07", "D08"], "08-07": ["D06", "D07", "D16", "D17"], "08-08": ["D08", "D19"], "08-09": ["D06", "D07"], "09-01": ["D03", "D15"], "09-02": ["D03", "D15"], "09-03": ["D03", "D15"], "09-04": ["D03", "D15"], "09-05": ["D15"], "09-06": ["D10", "D15", "D19"], "09-07": ["D15", "D19", "D22"], "09-08": ["D02", "D03", "D15", "D08"], "09-09": ["D05", "D15", "D22"], "10-01": ["D21"], "10-02": ["D21", "D22"], "10-03": ["D21", "D22"], "10-04": ["D21", "D22"], "10-05": ["D21", "D22", "D24"], "10-06": ["D21", "D22"], "10-07": ["D21", "D22", "D24"], "10-08": ["D21", "D22"], "10-09": ["D21", "D22", "D24"], "10-10": ["D21", "D22", "D03"], "10-11": ["D05", "D06", "D21", "D22", "D24"], "10-12": ["D21", "D22", "D04"], "11-01": ["D07"], "11-02": ["D20", "D19"], "11-03": ["D20", "D19"], "11-04": ["D20", "D19"], "11-05": ["D20", "D19"], "11-06": ["D09", "D19"], "11-07": ["D05", "D06", "D07", "D22"], "11-08": ["D19"], "11-09": ["D07", "D08"], "12-01": ["D06", "D24"], "12-02": ["D06", "D24"], "12-03": ["D06", "D22", "D24", "D25"], "12-04": ["D06", "D22", "D24", "D25"], "12-05": ["D06", "D24"], "12-06": ["D06", "D22", "D24", "D25", "D26"], "12-07": ["D06", "D22", "D24", "D25"], "12-08": ["D06", "D24", "D25"], "12-09": ["D06", "D09", "D24"], "12-10": ["D06", "D24", "D26", "D27"], "13-01": ["D27", "D28"], "13-02": ["D06", "D08", "D03"], "13-03": ["D06", "D08", "D27", "D28", "D29"], "13-04": ["D06", "D08", "D27", "D28", "D29"], "13-05": ["D06", "D08", "D27", "D28", "D29"], "13-06": ["D06", "D08", "D27", "D28", "D29"], "13-07": ["D06", "D08", "D27", "D29"], "13-08": ["D06", "D08", "D24", "D27", "D28", "D29"], "13-09": ["D01", "D02", "D06", "D08", "D27", "D28", "D29"], "13-10": ["D06", "D08", "D24", "D27", "D28", "D29"], "13-11": ["D06", "D08", "D24", "D27", "D29"]}
 import {dFields,dNames,fNames,questionList} from './sheet_config.mjs'
 
 // Minimum evidence groups, not a completeness claim about the whole workbook.
@@ -100,7 +101,7 @@ function inspect(id,rows,ctx){
  const [spec,source]=rules[id], groups=spec.split(' ').map(token=>token.split('|').map(alt=>alt.split('+')))
  const wanted=new Set(groups.flat(2))
  const columns=dFields[id].filter(([key],i)=>i>=22||wanted.has(key))
- const fields=columns.map(([key,label])=>({key,label,count:0,total:rows.length}))
+ const fields=columns.map(([key,label])=>({key,label,count:0,total:rows.length,business:dFields[id].slice(22).some(x=>x[0]===key)}))
  const labels=Object.fromEntries(columns)
  const groupHits=groups.map(()=>0)
  let valid=0,skipped=0,conflicts=0,partial=0
@@ -127,7 +128,8 @@ function inspect(id,rows,ctx){
  if(conflicts)gaps.push(conflicts+' 行时间、口径或数值不一致')
  if(partial)gaps.push(partial+' 行其他原列待核')
  if(covered===groups.length&&valid<rows.length-skipped-conflicts)gaps.push('部分关键项未在同一行齐备')
- return {id,name:dNames[id],status:!rows.length?'待补充':valid===rows.length&&!partial?'关键项齐备':
+ const business=fields.filter(f=>f.business),hits=business.filter(f=>f.count).length
+ return {fieldHits:hits,fieldTotal:business.length,rate:Math.round(1000*hits/business.length)/10,id,name:dNames[id],status:!rows.length?'待补充':valid===rows.length&&!partial?'关键项齐备':
    valid?'部分覆盖':covered?'字段待补齐':'无可用行',rows:rows.length,valid,total:groups.length,covered,gaps,source,fields}
 }
 function answers(id,report,data){
@@ -144,6 +146,12 @@ function answers(id,report,data){
   valid++
  }
  const fields=questions.map(([key,,label,,names])=>({key,label,count:seen.get(key).size,total:names.length,missing:names.filter(n=>!seen.get(key).has(n))}))
+ for(const f of fields){
+  f.level=!f.count?'无已算指标':f.missing.length?'部分可分析':'指标齐备'
+  f.inputs=requiredTables[f.key]||[]
+  f.empty=f.inputs.filter(id=>!data.find(x=>x.id===id)?.fieldHits)
+  f.present=metrics.get(f.key).filter(n=>seen.get(f.key).has(n))
+ }
  const total=fields.length,covered=fields.filter(f=>f.count).length
  const gaps=fields.filter(f=>!f.count).map(f=>f.label)
  const partial=fields.filter(f=>f.count&&f.missing.length)

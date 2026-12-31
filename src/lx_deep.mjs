@@ -1,4 +1,3 @@
-import {probe} from './lx_probe.mjs'
 import {icConnectionCreds,icMcpOpen} from './integration_core.mjs'
 import {profileConnection} from './profile_mcp.mjs'
 const unwrap=x=>x?.data?.data??x?.data??x
@@ -31,7 +30,6 @@ export async function deepRead(db,master,a,scope,b,check){
  }
  async function attempt(name,fn){try{await fn()}catch{issues.push(name)}}
  const mode=b.targets[0]
- if(mode==='lx_probe')return probe({db,a,call,save,rows,asin,msku,sid,start,end,b,evidence})
  if(mode==='lx_finance'||mode==='lx_deep'){
   await attempt('利润报表',async()=>{
    const args={sids:[Number(sid)],startDate:start,endDate:end,searchField:'seller_sku',searchValue:[msku],currencyCode:'USD',isMonthly:false}
