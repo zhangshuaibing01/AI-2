@@ -8,8 +8,9 @@ const shared = {
   business_date:'日期|date|业务日期', marketplace:'marketplace-id|站点代码'
 };
 const aliases = {
-  D01:{child_asin:'asin1', listing_status:'status|商品状态|销售状态|上架状态', relation_type:'parentage|变体角色|父子关系'},
+  D01:{child_asin:'asin1', listing_status:'status|商品状态|销售状态|上架状态', relation_type:'parentage-level|parent-child|parentage|变体角色|父子关系'},
   D02:{product_model:'型号|品牌型号',use_case:'用途|使用场景',audience:'人群|目标人群',attribute_name:'规格名|属性名',attribute_value:'规格值|属性值',attribute_unit:'单位',manual_role:'定位|人工定位|子体定位',pack_size:'每套件数|套装数量',planned_channel:'推广渠道'},
+  D03:{raw_query:'关键词|关键词原文|Keyword',competitor_asin:'竞品ASIN|竞品编号'},
   D06:{
     marketplace:'sales-channel|销售渠道',order_id:'amazon-order-id|亚马逊订单编号|亚马逊订单号|订单号',order_line_id:'amazon-order-item-id|order-item-id|订单商品编号|订单行号',
     ordered_at:'purchase-date|购买日期|下单时间|购买时间|下单日期',status_updated_at:'last-updated-date|最后更新时间',
@@ -26,6 +27,10 @@ const aliases = {
     ordered_sales:'Ordered Product Sales|已订购商品销售额|订购产品销售额',
     buy_box_share:'Featured Offer (Buy Box) Percentage|Buy Box Percentage|购物车百分比|购物车获得率|推荐报价（购物车）百分比'
   },
+  D10:{query_raw:'关键词|查询词|流量词|Keyword|Search Query|Search Term',search_volume:'周搜索量|月搜索量|Search Volume|Search Query Volume',market_clicks:'Clicks: Total Count',market_purchases:'Purchases: Total Count'},
+  D11:{segment_name:'细分市场名称|市场名称',sample_count:'样本数|样本数量'},
+  D13:{sales_volume:'月销量|预估销量|销量|Monthly Sales',period_type:'统计周期|月份|Month'},
+  D14:{query_raw:'关键词|搜索词|Keyword|Search Term',market_cpc:'市场CPC|平均CPC',market_cpa:'市场CPA|获客成本',suggested_bid:'PPC竞价|建议竞价',top_asin:'点击前三ASIN|头部ASIN'},
   D12:{
     brand_raw:'品牌|Brand', bsr:'BSR排名|大类BSR', category_node:'类目|Category', listed_price:'价格|售价|Price|价格（$）|价格（USD）|售价（$）',
     seller_name:'卖家|卖家名称|Seller', rating:'评分|评分星级|星级评分', review_count:'评论数|评论数量|Reviews|Review Count',
@@ -33,15 +38,22 @@ const aliases = {
     availability:'商品可售状态', specification:'规格|商品规格'
   },
   D15:{
-    query_raw:'关键词|流量词|搜索词|Keyword|Search term', rank_channel:'流量词类型',
-    organic_rank:'自然排名|自然位|自然位排名|自然搜索排名|Organic rank',
+    query_raw:'关键词|流量词|搜索词|Keyword|Keywords|Search term|关键词名称|反查关键词', rank_channel:'流量词类型',
+    organic_rank:'自然排名|自然位次|自然搜索位|自然排名(位)|自然位|自然位排名|自然搜索排名|Organic rank',
     sp_position:'SP广告排名|SP排名|SP广告位|SP Rank', event_observed_at:'排名时间|采集排名时间|排名日期',
     result_asin:'曝光变体|曝光变体ASIN', page_number:'自然排名页码'
   },
-  D18:{disposition:'detailed-disposition', order_id:'amazon-order-id', reason_code:'reason', returned_units:'quantity', return_status:'status'},
-  D21:{ad_type:'Product',entity_level:'Entity',entity_status:'State',target_id:'Keyword ID',base_bid:'Bid'},
-  D22:{child_asin:'Advertised ASIN|推广的ASIN',seller_sku:'Advertised SKU|推广的SKU',impressions:'展示量|展示次数',clicks:'点击次数',spend:'花费|广告花费|支出'},
-  D25:{order_id:'amazon-order-id',order_line_id:'order-item-code',signed_amount:'amount',fee_type:'amount-description'},
+  D16:{title_text:'商品标题|Item Name|标题',description_text:'商品描述|Product Description',bullet_text:'五点描述|Bullet Point'},
+  D17:{review_id:'Review ID|评论ID',review_date:'评论日期|Review Date',review_stars:'评论星级|Review Rating'},
+  D18:{return_date:'return-date',disposition:'detailed-disposition', order_id:'amazon-order-id', reason_code:'reason', returned_units:'quantity', return_status:'status'},
+  D19:{search_query:'Search Query|搜索词',impressions:'Impressions|展示量',clicks:'Clicks|点击次数'},
+  D20:{channel:'流量来源|流量渠道',reported_share:'流量占比',traffic_score:'流量分'},
+  D21:{campaign_id:'Campaign ID',ad_group_id:'Ad Group ID',ad_type:'Product',entity_level:'Entity',entity_status:'State',target_id:'Keyword ID',base_bid:'Bid'},
+  D22:{campaign_id:'Campaign ID|广告活动ID',ad_group_id:'Ad Group ID|广告组ID',customer_search_term:'Customer Search Term|客户搜索词|实际搜索词',target_expression:'Targeting|投放',placement:'Placement',hour_bucket:'Hour|小时',child_asin:'Advertised ASIN|推广的ASIN',seller_sku:'Advertised SKU|推广的SKU',impressions:'展示量|展示次数',clicks:'点击次数',spend:'花费|广告花费|支出'},
+  D23:{advertised_asin:'Advertised ASIN|推广的ASIN',purchased_asin:'Purchased ASIN|购买的ASIN'},
+  D24:{purchase_unit_cost:'采购成本|单件采购价|采购价',inbound_unit_cost:'头程单价|单件头程',commission_rate:'佣金比例'},
+  D25:{settlement_id:'settlement-id',posted_date:'posted-date',transaction_type:'transaction-type',order_id:'amazon-order-id',order_line_id:'order-item-code',signed_amount:'amount',fee_type:'amount-description'},
+  D28:{inbound_shipment_id:'shipment-id|货件编号|货件ID',received_units:'接收数量|已接收',destination_warehouse:'目的仓库'},
   D27:{
     inventory_as_of:'snapshot-date',available_units:'afn-fulfillable-quantity|available',on_hand_units:'afn-warehouse-quantity',
     receiving_units:'afn-inbound-receiving-quantity',reserved_units:'afn-reserved-quantity',unsellable_units:'afn-unsellable-quantity'
@@ -51,7 +63,7 @@ const managed = new Set(['source_code','source_locator','batch_id','revision_id'
 const text = v => typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '';
 const key = v => text(v).normalize('NFKC').toLowerCase().replace(/[\s_.:()【】\[\]‐‑–—-]/g,'');
 const market = v => ['ATVPDKIKX0DER','AMAZON.COM','WWW.AMAZON.COM','美国','美国站','USA','US'].includes(v.toUpperCase())?'US':v.toUpperCase();
-function matchColumns(fields, table, rows, overrides, warn) {
+export function matchColumns(fields, table, rows, overrides, warn) {
   const dict = new Map();
   for (const [name,label] of fields) {
     if (managed.has(name)) continue;
@@ -88,7 +100,7 @@ function matchColumns(fields, table, rows, overrides, warn) {
   if(!cols.length)warn('未匹配标准列，请核对文件、表头或手动指定列。');
   return {headerIndex,headers,mapping};
 }
-function parseDay(str, fmt, us) {
+export function parseDay(str, fmt, us) {
   if(typeof str !== 'string' || !str)return;
   const iso=str.match(/^(\d{4})[-\/年](\d{1,2})[-\/月](\d{1,2})日?(?=$|[T\s])/);
   const local=us && str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?=$|[T\s])/);

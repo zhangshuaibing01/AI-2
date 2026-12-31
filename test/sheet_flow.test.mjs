@@ -287,13 +287,18 @@ async function verifySheetPage(factory){
   const rows=[['amazon-order-id','order-item-id','asin','sku','purchase-date','order-status','quantity'],['001','0001','B012345678','sku','2026-01-01','Shipped','3']]
   const data=new DataTransfer()
   data.items.add(new File([codec.buildXlsx([{name:'订单',rows}])],'mock.xlsx'))
-  $('code').value='A02a';$('code').dispatchEvent(new Event('change'))
-  $('start').value=$('end').value='2026-01-01'
+  if($('code')||$('dst')||document.querySelectorAll('input[type=file]').length!==1)throw Error('upload control mismatch')
+  $('guide').open=true
+  const help=$('list').querySelector('[data-route="0"]')
+  help.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))
+  if($('route').hidden||!$('route').textContent.includes('SIF → 关键词反查 → 下载表格'))throw Error('guide unavailable')
+  help.dispatchEvent(new MouseEvent('mouseout',{bubbles:true}))
+  $('guide').open=false
+  $('source').querySelector('button[value=A]').click()
   $('file').files=data.files
   $('file').dispatchEvent(new Event('change'))
-  await wait(()=>!$('preview').disabled,'file')
-  $('preview').click()
   await wait(()=>!$('previewBox').hidden,'preview')
+  if($('start').value!=='2026-01-01'||!$('state').textContent.includes('全部订单商品明细'))throw Error('date or source inference failed')
   if(!$('sample').textContent.includes('001'))throw Error('order not displayed')
   $('confirm').click();$('save').click()
   await wait(()=>$('history').textContent.includes('mock.xlsx')&&$('summary').textContent.includes('1 个批次'),'save')
@@ -308,6 +313,17 @@ async function verifySheetPage(factory){
    if(!tabs.find(t=>t.name.startsWith(tag))?.rows.some(r=>r.includes(name)))throw Error('failed '+tag+' download')
   }
   if(!$('task').value.includes('evidence_ids'))throw Error('no analysis prompt')
+  let opened=0
+  $('file').click=()=>{opened++}
+  $('guide').open=true
+  $('list').querySelector('[data-upload="0"]').click()
+  if(opened!==1)throw Error('shared input not opened')
+  const reverse=new DataTransfer()
+  reverse.items.add(new File([codec.buildXlsx([{name:'说明',rows:[['导出提示']]},{name:'流量词',rows:[['关键词','自然排名'],['basket',4]]}])],'other.xlsx'))
+  $('file').files=reverse.files
+  $('file').dispatchEvent(new Event('change'))
+  await wait(()=>$('state').textContent.includes('关键词反查表')&&$('tab').value==='1','SIF preview')
+  if(!$('sample').textContent.includes('basket'))throw Error('keyword not detected')
   await fetch('/done',{method:'POST',body:'passed'})
  }catch(e){await fetch('/done',{method:'POST',body:String(e.message).slice(0,400)})}
 }
@@ -348,4 +364,24 @@ test('Chrome · upload XLSX, preview, confirm, read F07, download D and F, re-op
   if(proc.exitCode==null){const end=new Promise(resolve=>proc.once('exit',resolve));proc.kill();await end}
   rmSync(dir,{force:true,recursive:true,maxRetries:3})
  }
+})
+
+test('origin-only upload previews, rechecks on save and leaves unclassified rows out of history',async t=>{
+ const {send,post,d}=fixture(t)
+ const first=files()[0]
+ const body={origin:'A',sourceName:'traffic.csv',sheetName:'Sales',rows:first.rows,note:'全部订单',op:'preview'}
+ const r=await send(body)
+ assert.deepEqual([r.matched,r.code,r.table,r.count,r.dateFrom,r.dateTo],[true,'A02a','D06',9,start,end])
+ const other={...body,origin:'S'}
+ assert.equal((await send(other)).matched,false)
+ assert.equal((await post({...other,op:'save',confirmed:true})).status,400)
+ const save={...body,op:'save',confirmed:true,dateFrom:r.dateFrom,dateTo:r.dateTo}
+ assert.equal((await post({...save,code:'A03a',table:'D07'})).status,400)
+ assert.equal(d.prepare("SELECT count(*) n FROM mcp_permanent_history WHERE dataset='sheet_upload'").get().n,0)
+ await send(save)
+ const read=await send({op:'read'})
+ assert.equal(read.data.D06.length,9)
+ assert.equal(JSON.parse(read.data.D30[0].source_header).note,'全部订单')
+ const scan=await send({op:'scan',origin:'S',tabs:[{name:'Intro',rows:[['Instructions']]},{name:'Data',rows:[['关键词','自然排名'],['alpha',3]]}]})
+ assert.deepEqual(scan.tabs.map(r=>r.matched),[false,true])
 })
