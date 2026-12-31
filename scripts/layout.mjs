@@ -415,7 +415,7 @@ try {
  }
  document.title=errors.join(', ')||'layout passed'
 }</script>`)
- const rendered=execFileSync(process.env.CHROME_BIN||'google-chrome',['--headless',...(process.env.CHROME_NO_SANDBOX?['--no-sandbox']:[]),'--disable-gpu','--disable-background-networking','--no-first-run','--user-data-dir='+directory+'/chrome','--dump-dom',pathToFileURL(page).href],{encoding:'utf8',timeout:30000,maxBuffer:12000000,stdio:['ignore','pipe','pipe']})
+ const rendered=execFileSync(process.env.CHROME_BIN||'google-chrome',['--headless',...(process.env.CHROME_NO_SANDBOX?['--no-sandbox']:[]),'--disable-gpu','--disable-background-networking','--no-first-run','--user-data-dir='+directory+'/chrome','--dump-dom',pathToFileURL(page).href],{encoding:'utf8',timeout:30000,maxBuffer:32*1024*1024,stdio:['ignore','pipe','pipe']})
  const result=rendered.match(/<title>([^<]*)<\/title>/)?.[1]
  assert.equal(result,'layout passed')
  console.log(result,sizes)
