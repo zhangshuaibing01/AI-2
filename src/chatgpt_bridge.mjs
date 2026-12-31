@@ -167,7 +167,7 @@ export async function amazonRefresh(db,env,deps,a,scope,b){
 export function skuWindows({start,end,targets}){
  if(!date(start)||!date(end)||start>end||!Array.isArray(targets)||targets.length!==1)return [];
  const iso=t=>new Date(t).toISOString().slice(0,10);
- if(targets[0]==="msku")return [{start,end}];
+ if(targets[0]==="msku"||targets[0]==="msku_settlement")return [{start,end}];
  if(targets[0]==="msku_compare"){
   const n=Date.parse(end)-Date.parse(start)+86400000;
   return [{start,end},{start:iso(Date.parse(start)-n),end:iso(Date.parse(start)-86400000)}];
@@ -203,7 +203,7 @@ async function lxCatalog(db,master,deps,a,scope,b){
   if(typeof term!=='string'||term.length>90)continue
   try{
    const args=term.startsWith('id:')?{toolId:term.slice(3)}:{keyword:term}
-   const x=await mcp.call('search',args)
+   const x=term.startsWith('id:')?await mcp.call('search',args):await mcp.call('help',/^page:[0-9]+$/.test(term)?{offset:Number(term.slice(5)),limit:50}:{query:term,limit:50})
    results.push({term,data:x?.data?.data??x?.data??x})
   }catch{results.push({term,error:'search_unavailable'})}
  }
@@ -232,6 +232,11 @@ async function skuRefresh(db,master,deps,a,scope,b){
   const schema=await mcp.call("search",{toolId});
   for(const w of windows){
    const params=skuFeeRequest(schema,scope,w);
+   if(b.targets[0]==='msku_settlement'){
+    const d=schema?.data?.data??schema?.data??schema
+    if(!d.inputSchema?.properties?.date_type?.enum?.includes('settlement'))throw Error('date type')
+    params.date_type='settlement'
+   }
    if(!params||params.summary_field!=="msku"||params.search_field!=="msku"||!same(a,await deps.selectedAdmission(db,OWNER,scope)))throw Error("scope");
    try{
     const raw=await mcp.call("action",{toolId,params}),item=skuObservation(raw,scope,w);
@@ -244,8 +249,9 @@ async function skuRefresh(db,master,deps,a,scope,b){
  if(!same(a,await deps.selectedAdmission(db,OWNER,scope)))throw Error("scope");
  const identity={customer_id:a.customer_id,store_id:a.store_id,connection_id:a.connection_id,admission_id:a.id,generation:a.generation,asin:a.asin,sku:scope.sku};
  const first=windows.at(-1).start<b.start?windows.at(-1).start:b.start;
- const rec=await write(db,"INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,period_start,period_end,scope_json,payload_json) VALUES(?,'lingxing','msku_periods',?,unixepoch(),?,?,?,?)",OWNER,b.request_id,first,b.end,JSON.stringify(identity),JSON.stringify({rows,missing}));
- return {evidence:[{id:rec.meta.last_row_id,source:"lingxing",dataset:"msku_periods",period_start:first,period_end:b.end}],complete:!missing.length&&rows.every(x=>x.counts.volume!=null),note:"MSKU窗口 "+rows.length+"/"+windows.length+"，费用与会话须独立核验。"};
+ const dataset=b.targets[0]==='msku_settlement'?'msku_settlement':'msku_periods'
+ const rec=await write(db,"INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,period_start,period_end,scope_json,payload_json) VALUES(?,'lingxing',?,?,unixepoch(),?,?,?,?)",OWNER,dataset,b.request_id,first,b.end,JSON.stringify(identity),JSON.stringify({rows,missing}));
+ return {evidence:[{id:rec.meta.last_row_id,source:"lingxing",dataset,period_start:first,period_end:b.end}],complete:!missing.length&&rows.every(x=>x.counts.volume!=null),note:"MSKU窗口 "+rows.length+"/"+windows.length+"，费用与会话须独立核验。"};
 }
 async function perform(db,master,deps,a,scope,b){
  const window={start:b.start,end:b.end},args={admission:a.id,sku:scope.sku,...window};
