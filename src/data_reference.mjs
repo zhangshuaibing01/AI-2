@@ -1,3 +1,4 @@
+import {topics} from './response_topics.mjs'
 import {questions} from './operating_questions.mjs'
 
 export const sources={
@@ -10,6 +11,7 @@ function entry(tab,title,question,keys,method,fields,rule,tool=''){
  return {tab,title,question,keys:keys.split(' '),method,fields,rule,tool}
 }
 const pages=[
+ ...topics.map(t=>entry(t.tab,t.title,t.question,'local report','已保存观测、P04 诊断和 P05 反馈',t.benchmark,'区分来源、日期、对象及统计窗口。缺失值不记零，报告建议须人工确认。',t.checks.map(x=>x.id+' '+x.name+' · '+x.sources).join('；'))),
  entry(39,'数据覆盖与缺口','哪些表能支持哪些经营问题？','manual local lx','已选择的上传版本和已核验领星回执','工作表、字段、范围、日期、证据、题号、预期指标','关键项须在同一行满足。题目只要有一项指标即标为有指标，不能视作结论完整。'),
  entry(40,'运营时光机','经营变化是否与价格、投放和季节有关？','manual local lx','领星及上传报表，截图或未配对的记录单列','活动时间、日销量、月份、平均售价、广告归属、同类对照','同一来源的相邻等长期间才比较变化。动作前后按完整窗口核对，不凭重合时间推断因果。'),
  entry(41,'父子体与关联竞争','流量由哪些子体承接，哪些商品需要重点比对？','manual local','SIF 流量结构与竞争格局、卖家精灵关联流量','商品关系、来源、流量得分、同父样本、关联记录和搜索交集','先隔离本品和同父子体，交集仍需区分场景、互补品与替代品。得分不能替代访客。'),

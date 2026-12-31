@@ -1,3 +1,4 @@
+import {topicAt} from './response_topics.mjs'
 import {catalog,sources} from './data_reference.mjs'
 
 const purposes={
@@ -43,7 +44,7 @@ export function helpData(tab){
  const id=legacy[tab]??tab
  const rows=catalog.filter(r=>r.tab===id||id===9&&(r.number||r.title==='全年表现'))
  if(id===26)rows.push({title:'查阅规则',keys:['local'],method:'内置数据对照表',fields:'使用页面、问题、来源、所需字段、判定标准',rule:'页面、来源和搜索条件同时生效。这里列出判断所需的数据，实际是否取到请查看对应报告的证据。'})
- return {id,purpose:purposes[id],rows:rows.map(({title,keys,method,fields,rule,tool})=>({title,source:keys.map(k=>sources[k]).join(' / '),method,fields,rule,tool}))}
+ return {id,purpose:topicAt(id)?.question||purposes[id],rows:rows.map(({title,keys,method,fields,rule,tool})=>({title,source:keys.map(k=>sources[k]).join(' / '),method,fields,rule,tool}))}
 }
 
 // The help client receives only static definitions. Never copy control values into help.

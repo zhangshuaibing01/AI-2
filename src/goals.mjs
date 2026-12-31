@@ -1,3 +1,4 @@
+import {topics} from './response_topics.mjs'
 const e=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]))
 const date=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v
 const numeric=v=>/^-?\d{1,10}(?:\.\d{1,4})?$/.test(v)
@@ -45,6 +46,12 @@ export async function goalsPage({request,q,db,owner,products,a,id,c,versions,v,p
    }else{
     if(!/^P[012]$/.test(get('priority'))||!get('criteria')||!get('reason')||goalId&&!goalBy(goalId))return fail('请填写任务依据、优先级及验收标准')
     data={manual:true,title,priority:get('priority'),reason:get('reason'),criteria:get('criteria'),goalId,due,report:version,phase:phases[0]}
+    if(get('monitor')){
+     const topic=topics.find(t=>t.code===get('monitor')),old=c.tasks.find(t=>t.item===get('previous'))
+     if(!topic||get('previous')&&!old||!['新增任务','修改任务','暂停或取消','调整优先级','调整时间','调整目标','调整策略'].includes(get('adjustment')))return fail('请核对监控来源和关联任务')
+     data.reason='['+topic.code+'] '+topic.title+' · '+get('adjustment')+(old?' · 原任务 '+old.title+' ('+old.item+')':'')+'\n'+data.reason
+     if(data.reason.length>4000)return fail('请缩短操作依据')
+    }
    }
   }else{
    const g=goalBy(item),t=c.tasks.find(x=>x.item===item)

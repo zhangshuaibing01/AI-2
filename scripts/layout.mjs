@@ -63,6 +63,9 @@ try {
  const analysis=await analysisResponse.text()
  assert.match(analysis,/data-page="P04"/)
  assert.match(analysis,/已填写 1 \/ 15 项/)
+ const responseView=await worker.fetch(new Request('https://example.invalid/workspace?tab=120',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB})
+ assert.equal(responseView.status,200)
+ const responseDoc=(await responseView.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
  const topics=[]
  for(const tab of [9,37,36,35,34,27,28,29,30,31,32,11,22,12,13,14,21,15,16]){
   const res=await worker.fetch(new Request('https://example.invalid/workspace?tab='+tab,{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB:tab===28?monitorDB:DB})
@@ -135,6 +138,7 @@ try {
  ${topics.flatMap(([tab,doc])=>sizes.map(([w,h])=>`<iframe data-topic="${tab}" width="${w}" height="${h}" srcdoc="${doc}"></iframe>`)).join('')}
  ${libraries.flatMap(([tab,doc])=>sizes.map(([w,h])=>`<iframe data-library="${tab}" width="${w}" height="${h}" srcdoc="${doc}"></iframe>`)).join('')}
  ${sizes.map(([w,h])=>`<iframe data-analysis width="${w}" height="${h}" srcdoc="${analysisDoc}"></iframe>`).join('')}
+ ${sizes.map(([w,h])=>`<iframe data-response width="${w}" height="${h}" srcdoc="${responseDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-goals width="${w}" height="${h}" srcdoc="${goalDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-calendar width="${w}" height="${h}" srcdoc="${calendarDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-inspection-catalog width="${w}" height="${h}" srcdoc="${inspectionCatalogDoc}"></iframe>`).join('')}
@@ -226,6 +230,10 @@ try {
    }
    continue
   }
+  if(frame.hasAttribute('data-response')){
+   if(d.querySelectorAll('aside .response-menu[open] a').length!==20||d.querySelectorAll('.respond [data-monitor]').length!==8||!d.querySelector('.respond form[method=post]')||d.documentElement.scrollWidth>w)errors.push(w+' monitor layout or navigation')
+   continue
+  }
   if(frame.hasAttribute('data-patrol')){
    if(d.querySelector('aside [aria-current=page]')?.textContent!=='巡检'||d.querySelectorAll('.patrol .job').length!==2||!d.querySelector('.record'))errors.push(w+' missing patrol')
    for(const x of d.querySelectorAll('.patrol details'))x.open=true
@@ -310,7 +318,7 @@ try {
     filter.dispatchEvent(new frame.contentWindow.Event('input'))
     if(d.querySelectorAll('.report-tables tr:not([hidden]) td').length!==2)errors.push(w+' filter failed '+tab)
    }
-   if(d.querySelectorAll('aside a').length!==36||!d.querySelector('aside a[href*="tab=38"]')||d.querySelector('aside [aria-current=page]')?.textContent!==(tab==='9'?'分析总览':d.querySelector('h1')?.textContent))errors.push(w+' wrong navigation '+tab)
+   if(d.querySelectorAll('aside a').length!==56||!d.querySelector('aside a[href*="tab=38"]')||d.querySelector('aside [aria-current=page]')?.textContent!==(tab==='9'?'分析总览':d.querySelector('h1')?.textContent))errors.push(w+' wrong navigation '+tab)
    const menu=d.querySelector('aside details.analysis-menu'),inside=['9','27','12','28','37','29','30','31','34','21','32','36','35'].includes(tab)
    if(!menu||menu.open!==inside||d.querySelector('main .analysis-menu,main .analysis-nav')||menu.querySelectorAll('a').length!==17||[39,40,41,42].some(t=>!menu.querySelector('a[href*="tab='+t+'"]'))||inside&&!menu.querySelector('[aria-current=page][href*="tab='+tab+'"]'))errors.push(w+' sidebar analysis menu '+tab)
    else{
@@ -358,7 +366,7 @@ try {
   }
   if(frame.hasAttribute('data-archive')||frame.hasAttribute('data-library')){
    const library=frame.dataset.library,nav=d.querySelector('aside'),links=[...nav.querySelectorAll('a')].map(a=>a.textContent)
-   if(links.length!==36||links.slice(0,9).join('|')!=='AI-2流程|数据对照表|插件对接|商品准入|商品档案|关键词库|竞品库|竞品监控|报表上传与分析')errors.push(w+' wrong library navigation')
+   if(links.length!==56||links.slice(0,9).join('|')!=='AI-2流程|数据对照表|插件对接|商品准入|商品档案|关键词库|竞品库|竞品监控|报表上传与分析')errors.push(w+' wrong library navigation')
    if(library==='23'){
     if(nav.querySelector('[aria-current=page]')?.textContent!=='竞品监控'||!d.querySelector('.mw-values')||!d.querySelector('.mw button[value=refresh]')||d.querySelector('textarea'))errors.push(w+' monitor layout')
    }else if(library){

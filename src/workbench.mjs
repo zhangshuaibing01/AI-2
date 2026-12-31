@@ -1,3 +1,5 @@
+import {topicAt,topics,groups} from './response_topics.mjs'
+import {responsePage} from './response_page.mjs'
 import {depthTabs,depthPage} from './depth_page.mjs'
 import {sheetAPI} from './sheet_store.mjs'
 import {sheetPage} from './sheet_ui.mjs'
@@ -90,22 +92,25 @@ tabs[25]='年度目标计划'
 tabs[26]='数据对照表'
 Object.assign(tabs,depthTabs)
 const analysisTabs=[9,39,40,41,42,27,12,28,37,29,30,31,34,21,32,36,35]
+for(const t of topics)tabs[t.tab]=t.title
 tabs[38]='报表上传与分析'
 const navTabs=[24,26,6,7,8,...Object.keys(libraryPages).map(Number),38,9,25,10,19,20,11,22,13,14,15,16]
 const css=`${theme}
+aside .response-menu nav small{display:block;color:#90c7c9;margin:14px 0 5px 9px;font-size:13px}
+aside .response-menu summary{white-space:nowrap}
 *{box-sizing:border-box}body{margin:0;background:#f3f6f9;color:var(--ink);font:15px/1.65 var(--font)}a{text-decoration:none;color:#08776f}main{margin-left:222px;padding:30px clamp(18px,3vw,54px);max-width:1560px}aside{position:fixed;inset:0 auto 0 0;width:222px;padding:26px 17px;background:#102739;color:white;overflow:auto}strong{font-size:19px}aside strong{display:flex;align-items:center;gap:8px;margin:0 8px 36px}aside a{display:block;color:#b9cbd7;padding:12px 16px;border-radius:8px;margin:5px 0}aside a:hover,.active{background:#20505b;color:white}aside .nav-divider{border-top:1px solid #355060;margin:15px 10px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{margin-bottom:20px}h1,h2,h3,p{margin:0 0 10px}h1{font-size:26px}h2{font-size:18px}h3{font-size:15px}small,.muted{color:var(--muted);font-size:13px}section,article{background:white;border:1px solid #dfe7ed;border-radius:13px;padding:22px;margin-bottom:16px;min-width:0;overflow-wrap:anywhere}article{background:linear-gradient(115deg,#11334a,#12645f);color:white;border:0;padding:28px}article small{color:#a9e5da}article p{font-size:16px;max-width:82ch}article a{color:white}b{display:block;font-size:26px;color:#123c53}.grid,.stats{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr))}.stats{grid-template-columns:repeat(4,minmax(0,1fr))}.stats a{background:white;border:1px solid #dfe7ed;padding:16px;border-radius:12px;margin-bottom:16px}button,.btn{display:inline-block;border:0;border-radius:7px;background:var(--accent);color:white;cursor:pointer;padding:9px 16px;font:inherit}button:hover,.btn:hover{background:#115551}form{margin:8px 0}input,select,textarea{max-width:100%;border:1px solid #cedbe3;padding:9px;font:inherit;border-radius:7px;background:white;color:inherit}textarea{width:100%;display:block;margin:6px 0 12px;min-height:95px}select{max-width:min(430px,65vw)}.tag{display:inline-block;margin:3px 4px 3px 0;background:#eaf5f3;color:#176b64;padding:3px 9px;border-radius:6px;font-size:13px}.line,details{padding:13px 0;border-top:1px solid #e6edf2}.body{white-space:pre-wrap;line-height:1.9}summary{cursor:pointer;color:#136961}.bar{display:grid;grid-template-columns:80px 1fr 60px;align-items:center;margin:8px 0}.bar i{background:#2ba795;height:12px;border-radius:3px}.warn{background:#fff5de;color:#855621;padding:12px;border-radius:8px;margin:10px 0}
 @media(max-width:960px){aside{overflow-x:auto;position:static;width:auto;padding:10px;white-space:nowrap}aside a{scroll-snap-align:start}aside{scroll-snap-type:x proximity;scrollbar-width:thin}aside strong,aside a{display:inline-flex;vertical-align:middle;min-height:44px;margin:0;padding:8px}aside .nav-divider{display:inline-block;border:0;border-left:1px solid #355060;height:28px;vertical-align:middle;margin:0 5px}main{margin:0;padding:16px}.stats{grid-template-columns:1fr 1fr;gap:8px}.grid{display:block}section,article{padding:16px}.stats a{margin-bottom:8px}}
-aside .analysis-menu{margin:5px 0;padding:0;border:0;background:none}
-aside .analysis-menu summary{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:48px;padding:10px 16px;list-style:none;color:#b9cbd7;border-radius:8px;font:inherit;cursor:pointer}
-aside .analysis-menu summary::-webkit-details-marker{display:none}
-aside .analysis-menu summary:after{content:'';width:7px;height:7px;transform:rotate(45deg);border:solid currentColor;border-width:0 2px 2px 0;margin:-4px 2px 0 0}
-aside .analysis-menu[open] summary:after{transform:rotate(225deg);margin-top:4px}
-aside .analysis-menu[open] summary,aside .analysis-menu summary:hover{background:#193b4b;color:white}
-aside .analysis-menu summary:focus-visible{outline:2px solid #8ccdc6}
-aside .analysis-menu nav{margin:4px 0 6px 20px;padding-left:8px;border-left:1px solid #41606d}
-aside .analysis-menu a{display:flex;align-items:center;margin:2px 0;padding:8px 10px;min-height:44px}
-aside .analysis-menu a.active{color:white;background:#20555c;box-shadow:inset 3px 0 #59d6c0}
-@media(max-width:960px){aside .analysis-menu{display:inline-block;vertical-align:top;scroll-snap-align:start;margin:0}aside .analysis-menu summary{min-height:44px;padding:8px}aside .analysis-menu nav{max-height:min(32vh,142px);overflow-y:auto}aside:has(.analysis-menu[open])>:is(strong,a){vertical-align:top}}
+aside :is(.analysis-menu,.response-menu){margin:5px 0;padding:0;border:0;background:none}
+aside :is(.analysis-menu,.response-menu) summary{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:48px;padding:10px 16px;list-style:none;color:#b9cbd7;border-radius:8px;font:inherit;cursor:pointer}
+aside :is(.analysis-menu,.response-menu) summary::-webkit-details-marker{display:none}
+aside :is(.analysis-menu,.response-menu) summary:after{content:'';width:7px;height:7px;transform:rotate(45deg);border:solid currentColor;border-width:0 2px 2px 0;margin:-4px 2px 0 0}
+aside :is(.analysis-menu,.response-menu)[open] summary:after{transform:rotate(225deg);margin-top:4px}
+aside :is(.analysis-menu,.response-menu)[open] summary,aside :is(.analysis-menu,.response-menu) summary:hover{background:#193b4b;color:white}
+aside :is(.analysis-menu,.response-menu) summary:focus-visible{outline:2px solid #8ccdc6}
+aside :is(.analysis-menu,.response-menu) nav{margin:4px 0 6px 20px;padding-left:8px;border-left:1px solid #41606d}
+aside :is(.analysis-menu,.response-menu) a{display:flex;align-items:center;margin:2px 0;padding:8px 10px;min-height:44px}
+aside :is(.analysis-menu,.response-menu) a.active{color:white;background:#20555c;box-shadow:inset 3px 0 #59d6c0}
+@media(max-width:960px){aside :is(.analysis-menu,.response-menu){display:inline-block;vertical-align:top;scroll-snap-align:start;margin:0}aside :is(.analysis-menu,.response-menu) summary{min-height:44px;padding:8px}aside :is(.analysis-menu,.response-menu) nav{max-height:min(32vh,142px);overflow-y:auto}aside:has(:is(.analysis-menu,.response-menu)[open])>:is(strong,a){vertical-align:top}}
 
 `
 const layout=(title,content,help)=>`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · AI-2 智能运营管理平台</title><style>${css}</style><body>${content}${help}</body></html>`
@@ -116,12 +121,13 @@ const baseNav=(tab,product,version,{item,archive=false}={})=>{
  const href=i=>{
   const path='/workspace?tab='+i
   if((i===8||libraryPages[i])&&item)return path+'&amp;item='+encodeURIComponent(item)
-  if(!product||!(reportPages[i]||depthTabs[i]||i===38))return path
+  if(!product||!(reportPages[i]||depthTabs[i]||topicAt(i)||i===38))return path
   return path+'&amp;product='+encodeURIComponent(product)+(version?'&amp;version='+encodeURIComponent(version):'')+(archive&&depthTabs[i]?'&amp;archive=1':'')
  }
  const link=(i,selected,label)=>'<a class="'+(selected?'active':'')+'" '+(selected?'aria-current="page"':'')+' href="'+href(i)+'">'+label+'</a>'
  const group='<details class="analysis-menu"'+(top===9?' open':'')+'><summary>'+tabs[9]+'</summary><nav aria-label="产品经营分析">'+analysisTabs.map(i=>link(i,tab===i,i===9?'分析总览':tabs[i])).join('')+'</nav></details>'
- return '<aside><strong>'+symbol+'AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+navTabs.map(i=>i===9?group:link(i,tab===i,tabs[i])).join('')+'</aside><main>'
+ const monitor='<details class="response-menu"'+(topicAt(tab)?' open':'')+'><summary>动态监控与应变</summary><nav aria-label="动态监控与应变">'+groups.map(name=>'<small>'+name+'</small>'+topics.filter(t=>t.group===name).map(t=>link(t.tab,tab===t.tab,t.title)).join('')).join('')+'</nav></details>'
+ return '<aside><strong>'+symbol+'AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+navTabs.map(i=>i===9?group:link(i,tab===i,tabs[i])+(i===20?monitor:"")).join('')+'</aside><main>'
 }
 const listProducts=(db,owner,scopeSql,requested)=>rows(db,`SELECT DISTINCT a.id,a.generation,a.store_name,a.store_id,a.connection_id,a.connection_name,a.customer_id,a.asin,d.product_name,d.parent_asin,d.marketplace_id,k.sku,
  (SELECT max(created_at) FROM chatgpt_analysis_reports r WHERE r.admission_id=a.id AND r.generation=a.generation AND r.sku=k.sku AND r.owner_id=a.owner_id) recent`+scopeSql.replace(' WHERE a.ops_enabled',' JOIN ic_product_skus k ON k.owner_id=a.owner_id AND k.discovery_product_id=d.id AND k.asin=d.asin WHERE a.ops_enabled')+' AND a.owner_id=? ORDER BY recent DESC,a.asin,k.sku'+([6,7].includes(requested)?' LIMIT 1':''),owner)
@@ -134,7 +140,7 @@ export async function desk({request,url,db,owner,reply:send,redirect,scopeSql,se
  const nonce=crypto.randomUUID()
  const html=(title,body)=>{
   const tab=tabs.indexOf(title)
-  const reveal=analysisTabs.includes(tab)?`<script nonce="${nonce}">document.querySelector('aside [aria-current="page"]')?.scrollIntoView({block:'nearest',inline:'nearest'})</script>`:''
+  const reveal=analysisTabs.includes(tab)||topicAt(tab)?`<script nonce="${nonce}">document.querySelector('aside [aria-current="page"]')?.scrollIntoView({block:'nearest',inline:'nearest'})</script>`:''
   return layout(title,body,pageHelp(tab,title,nonce)+reveal)
  }
  const reply=(body,...args)=>{
@@ -163,7 +169,7 @@ export async function desk({request,url,db,owner,reply:send,redirect,scopeSql,se
  if(post&&(request.headers.get('Origin')!==url.origin||!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')))return reply('请求来源无效',403)
  if(requested===26){
   if(!['GET','HEAD'].includes(request.method))return reply('数据对照表为只读页面。',405)
-  return reply(html(tabs[26],baseNav(26)+dataReference(q,tabs,navTabs.flatMap(i=>i===9?analysisTabs:i),e)+'</main>'))
+  return reply(html(tabs[26],baseNav(26)+dataReference(q,tabs,navTabs.flatMap(i=>i===9?analysisTabs:i===20?[20,...topics.map(t=>t.tab)]:i),e)+'</main>'))
  }
  if(requested===24){
   if(post)return reply('流程指南为只读页面。',405)
@@ -203,6 +209,13 @@ export async function desk({request,url,db,owner,reply:send,redirect,scopeSql,se
  const adminTab=requested===6||requested===7
  const a=adminTab?products[0]:q.has('product')?products.find(p=>id(p)===q.get('product')):q.has('asin')?products.find(p=>p.asin===q.get('asin')&&p.sku===q.get('sku')&&String(p.store_id)===q.get('store')):products[0]
  if(!a&&!adminTab&&(post||q.has('product')||q.has('asin')))return reply('商品未准入或授权已变更。<a href="/workspace">返回首页</a>',403)
+ const topic=topicAt(requested)
+ if(topic){
+  if(!['GET','HEAD'].includes(request.method))return reply('监控页面只读。',405)
+  const c=a?await context(db,owner,a,a.sku):null
+  const body=await responsePage({db,owner,topic,products,a,c,id,e,q,nonce,tabs})
+  return reply(html(topic.title,baseNav(requested,a&&id(a))+body+'</main>'))
+ }
  const tab=adminTab?requested:a&&requested>=0&&requested<=5?requested:a?0:6
  const link=(t,p=a,v='')=>'/workspace?'+new URLSearchParams({tab:t,...(p&&t<6?{product:id(p)}:{}),...(v&&t<6?{version:v}:{})})
  const nav=baseNav(tab)
