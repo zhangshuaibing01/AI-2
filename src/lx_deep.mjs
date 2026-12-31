@@ -37,7 +37,7 @@ export async function deepRead(db,master,a,scope,b,check){
    await save('lx_finance',{tool:'finance_amazon_profit_msku_total',args,fields:keys(d),values:scalar(d,/./)})
   })
  }
- if(mode==='lx_360'||mode==='lx_deep'){
+ if(mode==='lx_360'||mode==='lx_retry'||mode==='lx_deep'){
   await attempt('商品范围',async()=>{
    const stores=await call('asin360_product_store_options',{search_type:'msku',search_value:msku})
    const hit=rows(stores).some(x=>String(x.sid??x.store_id)===sid)
@@ -45,7 +45,7 @@ export async function deepRead(db,master,a,scope,b,check){
    const base={summary_field:'msku',msku,turn_on_summary:'0',currency_code:'USD'}
    const detail=await call('asin360_product_detail',{...base,sids:[Number(sid)]})
    const item=rows(detail)[0]||detail
-   if(item?.msku!==msku||item.asin!==asin){await save('lx_shape',{detail:keys(item),hasMsku:item?.msku===msku,hasAsin:item?.asin===asin});throw Error('item')}
+   if(!item||item.msku&&item.msku!==msku||item.asin!==asin||item.parent_asin&&item.parent_asin!==a.parent_asin){await save('lx_shape',{detail:keys(item),hasMsku:item?.msku===msku,hasAsin:item?.asin===asin});throw Error('item')}
    const period={...base,date_start:start,date_end:end,sids:[sid]}
    for(const tool of ['asin360_settlement_profit_summary','asin360_settlement_fee_breakdown','sales_stats_stockout_daily_history','asin360_overview_trend'])await attempt(tool,async()=>{
     const args=tool.startsWith('sales_')?{storeId:sid,asin,msku,beginDate:start,endDate:end}:tool.endsWith('trend')?{...period,sids:sid,date_summary_type:'1',same_week_compare:0,week_day:-1}:period
@@ -55,7 +55,7 @@ export async function deepRead(db,master,a,scope,b,check){
    })
   })
  }
- if(mode==='lx_terms'||mode==='lx_deep')await attempt('广告搜索词',async()=>{
+ if(mode==='lx_terms'||mode==='lx_retry'||mode==='lx_deep')await attempt('广告搜索词',async()=>{
   const snap=await db.prepare('SELECT snapshot_json FROM p02_ad_campaign_diagnostics WHERE owner_id=1 AND admission_id=? AND generation=? AND start_date=? AND end_date=?').bind(a.id,a.generation,start,end).first()
   const data=JSON.parse(snap.snapshot_json)
   if(data.sku!==msku||!data.profile)throw Error('scope')
@@ -63,7 +63,7 @@ export async function deepRead(db,master,a,scope,b,check){
   const list=[],seen=new Set()
   let fields=[],complete=false
   for(let page=1;page<=15;page++){
-   const d=await call('ad_campaign_search_term_report',{profile_ids:[Number(data.profile)],report_date:start+' - '+end,asin,page,length:200,with_ring:0})
+   const d=await call('ad_campaign_search_term_report',{profile_ids:[Number(data.profile)],report_date:start+' - '+end,asin,page,length:200,with_ring:false})
    const part=rows(d)
    if(!fields.length)fields=keys(part[0])
    const sig=JSON.stringify(part)
@@ -78,14 +78,21 @@ export async function deepRead(db,master,a,scope,b,check){
   }
   await save('lx_search_terms',{fields,complete,list})
  })
- if(mode==='lx_delivery'||mode==='lx_deep')await attempt('配送',async()=>{
-  const d=await call('amazon_sales_order_list',{sids:sid,startDate:start,endDate:end,searchField:'asin',searchValue:asin,exactSearch:1,pageNo:1,pageSize:100,isMcfOrder:'0'})
+ if(mode==='lx_delivery'||mode==='lx_retry'||mode==='lx_deep')await attempt('配送',async()=>{
+  const batch=[]
+  for(let pageNo=1;pageNo<=12;pageNo++){
+   const chunk=rows(await call('amazon_sales_order_list',{sids:sid,startDate:start,endDate:end,searchField:'asin',searchValue:asin,exactSearch:1,pageNo,pageSize:100,isMcfOrder:'0'}))
+   if(!chunk.length||batch.some(x=>x.amazonOrderId&&x.amazonOrderId===chunk[0].amazonOrderId))break
+   batch.push(...chunk)
+   if(chunk.length<100)break
+  }
+  const d=batch
   const orders=rows(d),dates=/^(purchase|earliest|latest|promis|delivery|ship|estimated|actual|arrival|expect).*(date|time)$/i
   const own=orders.filter(x=>String(x.sid)===sid&&JSON.stringify(x).includes(asin))
-  const output={fields:keys(orders[0]),matched:own.length,returned:orders.length,dates:own.map(x=>scalar(x,dates))}
+  const output={fields:keys(orders[0]),matched:own.length,returned:orders.length,dates:own.map(x=>[x.purchaseDateLocal,x.earliestShipDate,x.latestShipDate,x.earliestDeliveryDate,x.latestDeliveryDate])}
   const sample=own.find(x=>x.amazonOrderId||x.amazon_order_id)
   if(sample)await attempt('配送详情',async()=>{
-   const detail=await call('amazon_sc_order_detail',{sid:Number(sid),amazonOrderId:sample.amazonOrderId||sample.amazon_order_id})
+   const detail=await call('amazon_sc_order_detail',{sid,amazonOrderId:sample.amazonOrderId||sample.amazon_order_id})
    output.detailFields=keys(detail);output.detailDates=scalar(detail,dates)
   })
   await save('lx_delivery',output)
