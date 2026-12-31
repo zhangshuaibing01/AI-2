@@ -195,9 +195,10 @@ function sheetClient(config,makeCodec,ui,inferOrigin){
  }
  function showEvidence(r){
   const lx=r.lx||[],pending=r.pending||[]
-  $('lx').hidden=!lx.length
-  $('lx').innerHTML=lx.length?'<h3>领星 MCP · '+lx.length+' 条已核验记录</h3><p class="sub5">仅关联近 24 小时内已读取的记录。ASIN 与 SKU 分开对照，不叠加。'+(r.compared?'上传表已覆盖部分期间，对应领星经营数据只作对照。':'')+'</p>'+
-    table(['口径','期间或快照时间（北京）','已读取数据','证据'],lx.map(x=>[x.label+' · '+x.scope,x.start?x.start+' 至 '+x.end:new Date(x.at*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}),x.metrics.map(([name,value,unit])=>name+' '+value+' '+unit).join('　'),'#'+x.id])):''
+  const toggle=r.archiveDate?'<p><a href="'+url+(r.archive?'':'&amp;archive=1')+'">'+(r.archive?'切回近期领星':'查看 '+esc(r.archiveDate)+' 领星核验批次并下载固定表')+' →</a></p>':''
+  $('lx').hidden=!lx.length&&!toggle
+  $('lx').innerHTML=toggle+(lx.length?'<h3>领星 MCP · '+lx.length+' 条已核验记录</h3><p class="sub5">'+(r.archive?'当前使用已固定的历史回执。':'仅关联近 24 小时内已读取的记录。')+'ASIN 与 SKU 分开对照，不叠加。'+(r.compared?'上传表已覆盖部分期间，对应领星经营数据只作对照。':'')+'</p>'+
+    table(['口径','期间或快照时间（北京）','已读取数据','证据'],lx.map(x=>[x.label+' · '+x.scope,x.start?x.start+' 至 '+x.end:new Date(x.at*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}),x.metrics.map(([name,value,unit])=>name+' '+value+' '+unit).join('　'),'#'+x.id])):'')
   $('pending').hidden=!pending.length
   $('pending').innerHTML=pending.length?'<h3>补充资料 · '+pending.length+' 份</h3><p class="sub5">已按文件名和可读内容判断用途。样例和外部估计单独展示，不与本品实绩相加。</p>'+
    pending.map(x=>'<details><summary>'+esc(originOf(x.origin)||'未标明来源')+' · '+esc(x.assessment.title)+'　'+x.assessment.rowCount+' 行　#'+x.id+'</summary><p class="sub5">'+esc(x.file)+' / '+esc(x.sheetName)+'</p><p>'+esc(x.assessment.usage)+'</p><p class="sub5">'+esc(x.assessment.note)+'</p><button type="button" data-review="'+x.id+'">查看字段和样例</button><div></div></details>').join(''):''
@@ -476,7 +477,11 @@ function sheetClient(config,makeCodec,ui,inferOrigin){
   const n=++runEpoch
   busy(true);$('stateRun').textContent='正在核对批次…'
   try{
-   const r=await send(url,{op:'read',batches})
+   const archive=new URLSearchParams(location.search).get('archive')==='1'
+   const r=await send(url,{op:'read',batches,archive})
+   if(archive)for(const el of root.querySelectorAll('a[href*="tab=39"],a[href*="tab=40"],a[href*="tab=41"],a[href*="tab=42"]')){
+    const href=new URL(el.href);href.searchParams.set('archive','1');el.href=href.href
+   }
    if(n!==runEpoch)return
    busy(false);paint(r);$('stateRun').textContent='已更新'
   }catch(err){

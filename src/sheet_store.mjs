@@ -259,7 +259,7 @@ async function read(db,owner,a,b){
  const aux=b.version?null:await db.prepare("SELECT id,payload_json FROM mcp_permanent_history WHERE "+extraWhere+" AND json_extract(scope_json,'$.asin')=? AND json_extract(scope_json,'$.connection_id')=? ORDER BY id DESC LIMIT 1").bind(...params(owner,a),a.asin,a.connection_id).first()
  const note=aux&&JSON.parse(aux.payload_json)
  const observation=note?.version===1&&note.asin===a.asin?{...note,id:aux.id}:null
- const archived=depth&&b.archive===true
+ const archived=!b.version&&b.archive===true
  if(archived&&!observation?.linked?.length)return problem('当前商品无已固定的领星核验批次。')
  const lxOptions={ids:versionRefs??(archived?observation.linked:b.includeLx===false?[]:undefined)}
  const lx=await lxSheets(db,owner,a,lxOptions)
@@ -306,7 +306,7 @@ async function read(db,owner,a,b){
   return ok({ok:true,archive:archived,runId, ...depthModel({data,results,context,files,pending,lx:lx.summary,ads,observation})})
  }
  if(b.focus)return ok({ok:true,data:{D30:data.D30.map(r=>r.evidence_id)},results:results.filter(x=>x.analysis_table_id===b.focus),runId,review})
- return ok({ok:true,data,history,results,runId,review,lx:lx.summary,compared,pending:b.version?[]:await pendingSheets(db,owner,a)})
+ return ok({ok:true,data,history,results,runId,review,lx:lx.summary,compared,archive:archived,archiveDate:observation?.observed,pending:b.version?[]:await pendingSheets(db,owner,a)})
 }
 export async function sheetAPI(request,db,owner,a){
  if(!a)return problem('请选择仍在准入范围的商品和 SKU。',403)

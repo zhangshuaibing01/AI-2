@@ -31,7 +31,7 @@ const styles='<style>'+ `
 @media(max-width:820px){.dx .stats6{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.dx .stat,.dx .block{padding:13px}.dx .stat b{font-size:22px}.dx h1{font-size:21px}.dx .track{display:none}.dx .line{gap:6px}.dx nav{gap:0 12px}.dx summary{gap:7px}.dx select{width:100%}.dx .line{max-width:100%}.dx .dxbar{gap:8px}}
 `+'</style>'
 export function depthPage({tab,list,a,id,e,nonce,archive=false}){
- const link=i=>'/workspace?tab='+i+'&amp;product='+encodeURIComponent(id(a))+(archive&&i!==38?'&amp;archive=1':'')
+ const link=i=>'/workspace?tab='+i+'&amp;product='+encodeURIComponent(id(a))+(archive?'&amp;archive=1':'')
  const opts=list.map(x=>'<option value="'+e(id(x))+'" '+(a&&id(x)===id(a)?'selected':'')+'>'+e([x.store_name,x.asin,x.sku].join(' · '))+'</option>').join('')
  const top=styles+'<div class="dx" id="depth"><div class="dxbar"><div><div class="eyebrow">产品经营分析　 /　 报表与领星</div><h1>'+depthTabs[tab]+'</h1></div>'+
   '<form action="/workspace" method="get" class="line"><input type="hidden" name="tab" value="'+tab+'"><select aria-label="选择商品" name="product">'+opts+'</select><button>切换</button></form></div>'
