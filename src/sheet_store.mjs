@@ -1,3 +1,4 @@
+import {deepViews} from './lx_views.mjs'
 import {originalMetrics} from './original_metrics.mjs'
 import {originalFiles,rawSheetAPI} from './raw_sheets.mjs'
 import {sheetFacets} from './sheet_facets.mjs'
@@ -288,8 +289,9 @@ async function read(db,owner,a,b){
   }
  }
  ids.push(...lxIds)
+ const extraLx=!b.version&&!archived&&b.batches==null&&b.includeLx!==false?await deepViews(db,owner,a):null
  const raw=!b.version&&!archived&&b.batches==null?await originalMetrics(db,owner,a):null
- const runId='v1-'+(await hash(json([...ids,...(raw?.used||[])]))).slice(0,16)
+ const runId='v1-'+(await hash(json([...ids,...(raw?.used||[]),...(extraLx?.panels||[]).map(x=>x.note)]))).slice(0,16)
  const context={asin:a.asin,store:a.store_id,sku:a.sku,marketplace:'US',runId,siblings}
  const results=analyzeSheets(data,context)
  // Never join an AI verdict to an unrelated selection or a rewritten input.
@@ -306,6 +308,7 @@ async function read(db,owner,a,b){
   review={id:r.id,state:rep.state,stage:rep.stage,next:rep.next,count:linked.length}
   break
  }
+ if(extraLx)for(const [d,rows] of Object.entries(extraLx.data))(data[d]??=[]).push(...rows)
  if(raw){
   for(const [d,rows] of Object.entries(raw.data))(data[d]??=[]).push(...rows)
   results.push(...raw.metrics.map(x=>({...x,analysis_run_id:runId})))
@@ -323,6 +326,7 @@ async function read(db,owner,a,b){
   const pending=await pendingSheets(db,owner,a,true)
   const model=depthModel({data,results,context,files,pending,lx:lx.summary,ads,observation})
   if(raw)for(const p of raw.panels)model.panels[p.page].unshift(p)
+  if(extraLx)for(const p of extraLx.panels)model.panels[p.page].unshift(p)
   if(lx.timePanels?.length)model.panels[40].unshift(...lx.timePanels)
   return ok({ok:true,archive:archived,runId,...model})
  }
