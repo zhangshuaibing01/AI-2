@@ -299,9 +299,7 @@ async function verifySheetPage(factory){
   $('file').dispatchEvent(new Event('change'))
   await wait(()=>!$('batchFields').disabled&&$('history').textContent.includes('mock.xlsx')&&$('summary').textContent.includes('1 个批次'),'automatic save')
   if($('confirm')||$('batchConfirm')||$('batchSave')||$('queue').querySelector('input[type=checkbox]'))throw Error('manual confirmation remains')
-  if(!$('queue').textContent.includes('2026-01-01')||!$('queue').textContent.includes('全部订单商品明细'))throw Error('date or source inference failed')
-  $('queue').querySelector('details').open=true
-  await wait(()=>$('queue').textContent.includes('001'),'readback')
+  if(!$('queue').textContent.includes('mock.xlsx')||!$('queue').textContent.includes('已保存'))throw Error('original missing')
   $('f').value='F07';$('f').dispatchEvent(new Event('change'))
   if(!$('panel').textContent.includes('周期总件数'))throw Error('F07 not rendered')
   let blob
@@ -324,9 +322,7 @@ async function verifySheetPage(factory){
   $('file').dispatchEvent(new Event('change'))
   await wait(()=>!$('batchFields').disabled&&$('history').textContent.includes('other.xlsx'),'automatic SIF import')
   const last=$('queue').lastElementChild
-  if(!last.textContent.includes('关键词反查表')||last.querySelector('select[name=tab]').value!=='1')throw Error('incorrect sheet')
-  last.querySelector('details').open=true
-  await wait(()=>last.textContent.includes('basket'),'keyword readback')
+  if(!last.textContent.includes('说明')||!last.textContent.includes('流量词'))throw Error('not all sheets archived')
   $('source').querySelector('button[value=S]').click()
   if(!$('file').multiple)throw Error('multi-select disabled')
   const many=new DataTransfer()
@@ -337,13 +333,13 @@ async function verifySheetPage(factory){
   $('file').files=many.files
   $('file').dispatchEvent(new Event('change'))
   await wait(()=>!$('batchFields').disabled&&$('history').textContent.includes('more.csv'),'automatic multi')
-  if(!$('state').textContent.includes('失败 1 份'))throw Error('missing error')
+  if(!$('state').textContent.includes('1 份读取或网络错误'))throw Error('missing error')
   $('source').querySelector('button[value=A]').click()
   const dropped=new DataTransfer()
   dropped.items.add(new File([codec.buildXlsx([{name:'订单',rows}])],'copy.xlsx'))
   $('drop').dispatchEvent(new DragEvent('drop',{dataTransfer:dropped,bubbles:true,cancelable:true}))
-  await wait(()=>!$('batchFields').disabled&&$('state').textContent.includes('重复 3 份'),'append')
-  if(!$('state').textContent.includes('固定表 3 份'))throw Error($('state').textContent)
+  await wait(()=>!$('batchFields').disabled&&$('state').textContent.includes('已保存 7 / 7'),'append')
+  if(!$('state').textContent.includes('已保存 7 / 7'))throw Error($('state').textContent)
   $('clearBatch').click()
   if(!$('batch').hidden)throw Error('queue not cleared')
   const incoming=new DataTransfer()
@@ -351,16 +347,13 @@ async function verifySheetPage(factory){
   incoming.items.add(new File(['关键词,未知指标\nblue,3'],'卖家精灵_新表.csv'))
   incoming.items.add(new File(['关键词,自然排名\nhook,2'],'SIF_反查词.csv'))
   $('drop').dispatchEvent(new DragEvent('drop',{dataTransfer:incoming,bubbles:true,cancelable:true}))
-  await wait(()=>!$('batchFields').disabled&&$('pending').querySelectorAll('button').length===2&&$('history').textContent.includes('SIF_反查词.csv'),'automatic supplementary archive')
-  if(!$('queue').textContent.includes('卖家精灵')||!$('queue').textContent.includes('SIF')||!$('state').textContent.includes('补充资料 2 份'))throw Error('filename source')
-  $('pending').querySelector('details').open=true
-  $('pending').querySelector('button').click()
-  await wait(()=>$('pending').textContent.includes('字段分布'),'review readback')
+  await wait(()=>!$('batchFields').disabled&&$('pending').textContent.includes('卖家精灵_新表.csv')&&$('history').textContent.includes('SIF_反查词.csv'),'automatic supplementary archive')
+  if(!$('queue').textContent.includes('卖家精灵')||!$('queue').textContent.includes('SIF')||!$('state').textContent.includes('已保存 3 / 3'))throw Error('filename source')
   $('clearBatch').click()
   const unknown=new DataTransfer()
   unknown.items.add(new File(['mystery,feature\none,2'],'unknown.csv'))
   $('drop').dispatchEvent(new DragEvent('drop',{dataTransfer:unknown,bubbles:true,cancelable:true}))
-  await wait(()=>!$('batchFields').disabled&&$('pending').textContent.includes('unknown.csv')&&$('task').value.includes('pending_ids'),'single automatic archive')
+  await wait(()=>!$('batchFields').disabled&&$('pending').textContent.includes('unknown.csv')&&$('task').value.includes('original_ids'),'single automatic archive')
   location.assign('/workspace?tab=39')
  }catch(e){await fetch('/done',{method:'POST',body:String(e.message).slice(0,400)})}
 }
@@ -579,4 +572,34 @@ test('four analytical routes and a multi-tab workbook keep source observations s
  assert.equal(reread.counts.files,2)
  assert.equal(reread.counts.lx,0)
  assert.equal((await send({op:'read'})).data.D13.length,3)
+})
+
+test('original files and every raw worksheet survive unknown schema, page boundaries, and MCP readback',async t=>{
+ const {send,call,post}=fixture(t)
+ const upload=crypto.randomUUID(), key={upload,kind:'file'}
+ const bytes=Buffer.from('unclassified original bytes')
+ const data=bytes.toString('base64')
+ await send({...key,op:'rawPart',index:0,data})
+ assert.equal((await post({...key,op:'rawComplete',parts:2,total:bytes.length,name:'SIF-unknown.xlsx'})).status,400)
+ const f=await send({...key,op:'rawComplete',parts:1,total:bytes.length,name:'SIF-unknown.xlsx'})
+ const file=await send({...key,op:'rawRead',index:0})
+ assert.deepEqual(Buffer.from(file.data,'base64'),bytes)
+ const tabs=[{name:'说明',rows:[['说明']]},{name:'隐藏页',state:'hidden',rows:[['未知字段','ASIN'],['值'.repeat(17000),'B098765432']],formulas:[{cell:'C2',formula:'1+1',cached:null}]}]
+ const expected=[]
+ for(const [tab,p] of tabs.entries()){
+  const k={upload,kind:'tab',tab},raw=JSON.stringify(p),step=12000
+  let parts=0
+  for(let i=0;i<raw.length;i+=step)await send({...k,op:'rawPart',index:parts++,data:raw.slice(i,i+step)})
+  expected.push(await send({...k,op:'rawComplete',parts,total:raw.length,name:p.name,state:p.state,rows:p.rows.length,columns:p.rows[0].length}))
+ }
+ const context=await call('operating_context')
+ const original=context.original_files.files.find(x=>x.id===f.id)
+ assert.equal(original.tabs.length,2)
+ for(const [i,tab] of original.tabs.entries()){
+  let offset=0,raw=''
+  while(offset!==null){const d=await call('evidence_detail',{id:tab.id,offset});assert.equal(d.ok,true);raw+=d.raw_json_fragment;offset=d.next_offset}
+  assert.deepEqual(JSON.parse(raw),tabs[i])
+ }
+ assert.equal((await call('evidence_detail',{id:f.id})).tabs.length,2)
+ assert.equal((await send({op:'read'})).originals.length,1)
 })

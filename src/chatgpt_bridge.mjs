@@ -1,3 +1,4 @@
+import {rawEvidence} from './raw_sheets.mjs';
 import {questionsByTable,questionList} from './sheet_config.mjs';
 import {sheetContext,assessProfile} from './sheet_store.mjs';
 import {filterApplicable} from './keyword_scope.mjs'
@@ -302,7 +303,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
  if(b.action==="evidence"){
   const start=b.start||"",end=b.end||"",dataset=b.dataset||"",cursor=b.before_id??Number.MAX_SAFE_INTEGER,limit=b.limit??30;
   if((start&&!date(start))||(end&&!date(end))||(start&&end&&start>end)||(dataset&&!/^[a-z_]{1,80}$/.test(dataset))||!Number.isSafeInteger(cursor)||cursor<1||!Number.isInteger(limit)||limit<1||limit>60)return reply({ok:false,error:"invalid_filters"},400);
-  const rows=await all(db,`SELECT id,source,dataset,acquired_at,period_start,period_end,scope_json FROM mcp_permanent_history WHERE owner_id=? AND id<? AND (?='' OR dataset=?) AND (?='' OR period_end>=? OR period_end='') AND (?='' OR period_start<=? OR period_start='') AND json_extract(scope_json,'$.customer_id')=? AND CAST(COALESCE(json_extract(scope_json,'$.store_id'),json_extract(scope_json,'$.store_key')) AS TEXT)=? AND (json_extract(scope_json,'$.admission_id')=? OR json_extract(scope_json,'$.asin') IN (?,?) OR json_extract(scope_json,'$.self_asin') IN (?,?)) ORDER BY id DESC LIMIT 201`,OWNER,cursor,dataset,dataset,start,start,end,end,a.customer_id,String(a.store_id),a.id,a.asin,a.parent_asin||a.asin,a.asin,a.parent_asin||a.asin);
+  const rows=await all(db,`SELECT id,source,dataset,acquired_at,period_start,period_end,scope_json FROM mcp_permanent_history WHERE owner_id=? AND id<? AND dataset NOT IN ('sheet_original_chunk','sheet_raw_page') AND (?='' OR dataset=?) AND (?='' OR period_end>=? OR period_end='') AND (?='' OR period_start<=? OR period_start='') AND json_extract(scope_json,'$.customer_id')=? AND CAST(COALESCE(json_extract(scope_json,'$.store_id'),json_extract(scope_json,'$.store_key')) AS TEXT)=? AND (json_extract(scope_json,'$.admission_id')=? OR json_extract(scope_json,'$.asin') IN (?,?) OR json_extract(scope_json,'$.self_asin') IN (?,?)) ORDER BY id DESC LIMIT 201`,OWNER,cursor,dataset,dataset,start,start,end,end,a.customer_id,String(a.store_id),a.id,a.asin,a.parent_asin||a.asin,a.asin,a.parent_asin||a.asin);
   const filtered=rows.filter(r=>historyMatches(r,a,scope)),page=filtered.slice(0,limit);
   const more=filtered.length>limit||rows.length===201, next=more?(filtered.length>limit?page.at(-1)?.id:rows.at(-1)?.id):null;
   return reply({ok:true,evidence:page.map(({scope_json,...r})=>({...r,date_basis:r.period_start&&r.period_end?"explicit":"relative_or_undated"})),next_before_id:next,note:"无明确日期的相对窗口仍可检索，不应当作精确日期匹配；使用证据详情核对原始口径。"});
@@ -312,6 +313,8 @@ export async function handleChatgptBridge(request,env,ctx,deps){
   const r=await get(db,"SELECT id,source,dataset,acquired_at,period_start,period_end,scope_json,length(payload_json) bytes,CASE WHEN length(payload_json)<=45000 THEN payload_json ELSE NULL END payload_json FROM mcp_permanent_history WHERE owner_id=? AND id=?",OWNER,b.id);
   if(!r||!historyMatches(r,a,scope))return reply({ok:false,error:"evidence_not_in_scope"},403);
   const {scope_json,payload_json,...meta}=r;
+  if(['sheet_original','sheet_raw_tab'].includes(r.dataset))return reply(await rawEvidence(db,OWNER,{...a,sku:scope.sku},r,b.offset??0));
+  if(['sheet_original_chunk','sheet_raw_page'].includes(r.dataset))return reply({ok:false,error:'请从原始文件或工作表编号读取'},400);
   if(r.dataset==='sheet_review'){
    const payload=parse((await get(db,"SELECT json_remove(payload_json,'$.facets') brief FROM mcp_permanent_history WHERE owner_id=? AND id=?",OWNER,r.id)).brief)
    return reply({ok:true,...meta,payload,assessment:assessProfile(payload,a.asin),note:'补充资料，仅用于研判字段和探索用途。不得用于本品实绩、执行指令或作为正式诊断证据。'})
@@ -364,7 +367,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
   report?.sections?.slice(0,15).forEach((s,i)=>{const prefix=String(i+1).padStart(2,"0")+" ";if(s.title.startsWith(prefix))s.title=s.title.slice(prefix.length)});if(!report)return reply({ok:false,error:"请提交三问结论"},400);
   const rows=await all(db,"SELECT id,source,dataset,scope_json,period_start,period_end FROM mcp_permanent_history WHERE owner_id=? AND id IN (SELECT value FROM json_each(?))",OWNER,JSON.stringify(b.evidence_ids));
   if(rows.length!==b.evidence_ids.length)return reply({ok:false,error:"证据不存在"},403);
-  if(rows.some(r=>['sheet_review','sheet_observation'].includes(r.dataset)))return reply({ok:false,error:"待核资料不能作为正式经营证据。"},400)
+  if(rows.some(r=>['sheet_review','sheet_observation','sheet_original','sheet_original_chunk','sheet_raw_page','sheet_raw_tab'].includes(r.dataset)))return reply({ok:false,error:"待核资料不能作为正式经营证据。"},400)
   // The parent diagnosis may reference independently read, still-authorized
   // sibling SKU order metrics. Never relax the evidence_detail access check,
   // and never accept another store, seller, connection, parent or generation.

@@ -30,7 +30,7 @@ export function installSheetCodec() {
     return (c ^ 0xffffffff) >>> 0;
   }
 
-  function delimited(bytes, ext) {
+  function delimited(bytes, ext, full=false) {
     let src;
     const bomLE = bytes[0] === 255 && bytes[1] === 254;
     const bomBE = bytes[0] === 254 && bytes[1] === 255;
@@ -66,8 +66,8 @@ export function installSheetCodec() {
     const rows = hint ? [[]] : [];
     let row = [], value = '', quoted = false, closed = false, cells = 0;
     function push() {
-      if (++cells > maxCells || row.length >= maxCols) limit();
-      row.push(checkText(value)); value = ''; closed = false;
+      if (!full && (++cells > maxCells || row.length >= maxCols)) limit();
+      row.push(full?value:checkText(value)); value = ''; closed = false;
     }
     for (let i = hint ? hint[0].length : 0; i < src.length; i++) {
       const ch = src[i];
@@ -78,22 +78,22 @@ export function installSheetCodec() {
       } else if (ch === sep || ch === '\n') {
         push();
         if (ch === '\n') {
-          if (rows.length >= maxRows) limit();
+          if (!full && rows.length >= maxRows) limit();
           rows.push(row); row = [];
         }
       } else if (ch === '"' && !value && !closed) quoted = true;
       else if (closed && !/\s/.test(ch)) stop('第 ' + (rows.length+1) + ' 行的引号与分隔符不匹配。');
       else if (!closed) value += ch;
-      if (value.length > 32767) checkText(value);
+      if (!full && value.length > 32767) checkText(value);
     }
     if (quoted) stop('文本中有未闭合的引号，请检查第 ' + (rows.length+1) + ' 行。');
     if (row.length || value || closed) { push(); rows.push(row); }
-    if (rows.length > maxRows) limit();
+    if (!full && rows.length > maxRows) limit();
     return rows;
   }
 
   // Read only the workbook parts we use. Enforce both declared and streamed size limits.
-  function parts(bytes) {
+  function parts(bytes,full=false) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const u16 = p => view.getUint16(p, true), u32 = p => view.getUint32(p, true);
     const files = new Map();
@@ -110,7 +110,7 @@ export function installSheetCodec() {
       const nameLen = u16(p+28), size = u32(p+24), len = u32(p+20), start = u32(p+42);
       const path = text(bytes.subarray(p+46, p+46+nameLen));
       if (!path || path.startsWith('/') || path.includes('\\') || path.includes('\0') || path.split('/').includes('..') || files.has(path)) badZip();
-      if (/vbaProject\.bin$|^xl\/(activeX|embeddings)\//i.test(path)) stop('不能导入含宏或嵌入对象的文件，请另存纯数据表。');
+      if (!full && /vbaProject\.bin$|^xl\/(activeX|embeddings)\//i.test(path)) stop('不能导入含宏或嵌入对象的文件，请另存纯数据表。');
       if (start+30 > central || u32(start) !== 0x04034b50 || (u16(start+6)&1) || u16(start+8) !== u16(p+10)) badZip();
       const offset = start + 30 + u16(start+26) + u16(start+28);
       if (offset+len > central || text(bytes.subarray(start+30,start+30+u16(start+26))) !== path) badZip();
@@ -123,7 +123,7 @@ export function installSheetCodec() {
       if (!part && optional) return null;
       if (!part) badZip();
       total += part.size;
-      if (total > 80*MiB || part.size > 48*MiB) limit();
+      if (total > (full?256:80)*MiB || part.size > (full?128:48)*MiB) stop("工作簿解压超出安全内存范围，原始文件仍已保存。");
       let buf = part.data;
       if (part.method === 8) {
         if (typeof DecompressionStream === 'undefined') stop('请用新版 Chrome 或 Edge 打开压缩工作簿。');
@@ -183,8 +183,8 @@ export function installSheetCodec() {
       new Date((days - (mac ? 24107 : days < 60 ? 25568 : 25569))*86400000).toISOString().slice(0,10);
     return date + (style === 'datetime' ? ' ' + clock : '');
   }
-  async function workbook(bytes) {
-    const xml = parts(bytes);
+  async function workbook(bytes,full=false) {
+    const xml = parts(bytes,full);
     const book = await xml('xl/workbook.xml');
     const rels = await xml('xl/_rels/workbook.xml.rels');
     const targets = new Map();
@@ -199,7 +199,7 @@ export function installSheetCodec() {
     }
     const mac = /^(1|true)$/i.test(first(book,'workbookPr')?.getAttribute('date1904') || '');
     const tabs = nodes(book,'sheet');
-    if (tabs.length > maxTabs) stop('单个文件最多支持 64 张工作表。');
+    if (!full && tabs.length > maxTabs) stop('单个文件最多支持 64 张工作表。');
     const strings = Array.from(nodes(await xml('xl/sharedStrings.xml',true),'si'),rich);
     const styles = numberStyles(await xml('xl/styles.xml',true));
     const out = [];
@@ -209,12 +209,12 @@ export function installSheetCodec() {
       if (!path) continue; // chart sheets
       const doc = await xml(path);
       const name = tab.getAttribute('name') || 'Sheet' + (out.length+1);
-      const rows = [];
+      const rows = [], formulas=[], rawValues=[];
       for (const tr of nodes(first(doc,'sheetData'),'row')) {
         const index = Number(tr.getAttribute('r') || rows.length+1);
         if (!Number.isInteger(index) || index <= rows.length) badZip();
         rowCount += index - rows.length;
-        if (index > maxRows || rowCount > 250000) limit();
+        if (index > 1048576 || (!full && (index > maxRows || rowCount > 250000))) limit();
         while (rows.length < index-1) rows.push([]);
         const row = [];
         for (const td of nodes(tr,'c')) {
@@ -228,38 +228,41 @@ export function installSheetCodec() {
           }
           if (col <= row.length) badZip();
           cells += col-row.length;
-          if (col > maxCols || cells > maxCells) limit();
+          if (col > 16384 || (!full && (col > maxCols || cells > maxCells))) limit();
           const type = td.getAttribute('t') || 'n', v = first(td,'v');
           let value = v?.textContent ?? '';
-          if (first(td,'f') && (!v || !value && type === 'n')) stop(name+' 的 '+(ref || index+' 行')+' 公式无缓存值，请复制为值再上传。');
+          const formula=first(td,'f'), address=ref||colName(col)+index;
+          if(full&&formula)formulas.push({cell:address,formula:formula.textContent,attributes:Object.fromEntries(Array.from(formula.attributes,a=>[a.name,a.value])),cached:v?.textContent??null});
+          if (!full && formula && (!v || !value && type === 'n')) stop(name+' 的 '+(ref || index+' 行')+' 公式无缓存值，请复制为值再上传。');
           if (type === 's' && value !== '') {
             if (!/^\d+$/.test(value) || strings[+value] == null) badZip();
             value = strings[+value];
           } else if (type === 'inlineStr') value = rich(first(td,'is'));
           else if (type === 'b' && value !== '') value = /^(1|true)$/i.test(value) ? 'TRUE' : 'FALSE';
           else if (type === 'n') value = formatted(value,styles[Number(td.getAttribute('s'))],mac);
-          else if (type === 'e') stop(name+' 的 '+(ref || index+' 行')+' 含公式错误，请核对后再上传。');
+          else if (type === 'e' && !full) stop(name+' 的 '+(ref || index+' 行')+' 含公式错误，请核对后再上传。');
+          if(full && v && type!=='s' && v.textContent!==value)rawValues.push({cell:address,value:v.textContent,type,style:td.getAttribute('s')});
           chars += value.length;
-          if (chars > 48*MiB) limit();
+          if (chars > (full?256:48)*MiB) limit();
           while (row.length < col-1) row.push('');
           row.push(checkText(value));
         }
         rows.push(row);
       }
-      out.push({name, rows});
+      out.push(full?{name,rows,state:tab.getAttribute("state")||"visible",formulas,rawValues}:{name,rows});
     }
     if (!out.length) badZip();
     return out;
   }
-  async function readFile(file) {
+  async function readFile(file,full=false) {
     if (!file?.size) stop('请选择非空报表文件。');
-    if (file.size > 20*MiB) stop('文件超过 20 MB，请分批上传。');
+    if (!full && file.size > 20*MiB) stop('文件超过 20 MB，请分批上传。');
     const ext = file.name.toLowerCase().split('.').pop();
-    if (!['xlsx','txt','csv','tsv'].includes(ext)) stop('仅支持 .xlsx、.csv、.tsv 和 .txt，请将旧版 .xls 文件另存为 .xlsx。');
+    if (!(full?['xlsx','xlsm','txt','csv','tsv']:['xlsx','txt','csv','tsv']).includes(ext)) stop('仅支持 .xlsx、.csv、.tsv 和 .txt，请将旧版 .xls 文件另存为 .xlsx。');
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (bytes[0] === 208 && bytes[1] === 207) badZip();
-    if (ext !== 'xlsx') return [{ name: file.name.replace(/\.[^.]+$/,''), rows: delimited(bytes,ext) }];
-    try { return await workbook(bytes); }
+    if (!['xlsx','xlsm'].includes(ext)) return [{ name: file.name.replace(/\.[^.]+$/,''), rows: delimited(bytes,ext,full) }];
+    try { return await workbook(bytes,full); }
     catch (e) {
       if (e instanceof TypeError || e instanceof RangeError || e instanceof DOMException) badZip();
       throw e;
@@ -374,5 +377,5 @@ export function installSheetCodec() {
     document.body.appendChild(anchor); anchor.click(); anchor.remove();
     setTimeout(()=>URL.revokeObjectURL(url),60000);
   }
-  return {readFile,downloadXlsx,buildXlsx};
+  return {readFile,readFull:file=>readFile(file,true),downloadXlsx,buildXlsx};
 }
