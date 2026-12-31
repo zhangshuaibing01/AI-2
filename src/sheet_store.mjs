@@ -323,6 +323,7 @@ async function read(db,owner,a,b){
   const pending=await pendingSheets(db,owner,a,true)
   const model=depthModel({data,results,context,files,pending,lx:lx.summary,ads,observation})
   if(raw)for(const p of raw.panels)model.panels[p.page].unshift(p)
+  if(lx.timePanels?.length)model.panels[40].unshift(...lx.timePanels)
   return ok({ok:true,archive:archived,runId,...model})
  }
  if(b.focus)return ok({ok:true,data:{D30:data.D30.map(r=>r.evidence_id)},results:results.filter(x=>x.analysis_table_id===b.focus),runId,review})

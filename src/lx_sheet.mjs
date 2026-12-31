@@ -78,6 +78,35 @@ export async function lxSheets(db,owner,a,{ids}={}){
   data.D30.push({...base(r,sku),coverage_scope:scope,report_type:label,record_count:tables.length,
    report_version:'lx-'+id,source_header:JSON.stringify({dataset,tables}),time_grain:'批次'})
  }
+ // Present overlapping windows separately from additive business measures.
+ const trends=[],daily=[],monthly=[],seenPeriods=new Set()
+ for(const r of rows){
+  const args=JSON.parse(r.args_json)
+  if(r.dataset==='conversion'&&r.values.scopeGrain==='store/asin/period'){
+   const n=1+(Date.parse(r.end)-Date.parse(r.start))/86400000
+   if(![7,30].includes(n)||seenPeriods.has(n))continue
+   const prev=rows.find(p=>p.dataset==='conversion_prior'&&p.request_id===r.request_id&&p.values.scopeGrain==='store/asin/period'&&Date.parse(p.end)+86400000===Date.parse(r.start)&&Date.parse(p.end)-Date.parse(p.start)===(n-1)*86400000)
+   if(!prev)continue
+   seenPeriods.add(n)
+   for(const x of [r,prev]){
+    const v=x.values
+    trends.push([n+'天'+(x===r?'本期':'前期'),x.start,x.end,v.sessions||null,quantity(v.orders),quantity(v.units),v.sessions>0&&quantity(v.orders)!=null?Math.round(v.orders/v.sessions*10000)/100:null,verified(v.operating?.revenue),verified(v.operating?.ad_spend),x.id])
+   }
+  }
+  if(r.dataset!=='msku_periods'||!Array.isArray(r.values.rows))continue
+  const mode=args.targets?.[0]
+  if(!['msku_days','msku_months'].includes(mode))continue
+  for(const x of r.values.rows){
+   const w=x.window
+   if(x.grain!=='store/msku/period'||!day(w?.start)||!day(w.end)||w.start<r.start||w.end>r.end||w.end<w.start)continue
+   const dst=mode==='msku_days'?daily:monthly
+   if(dst===daily&&w.start!==w.end||dst.some(y=>y[0]===w.start))continue
+   dst.push([w.start,w.end,quantity(x.counts?.volume),quantity(x.counts?.order_items),quantity(x.counts?.fba_refunds_quantity),r.id])
+  }
+ }
+ out.timePanels=[]
+ if(trends.length)out.timePanels.push({id:'pairedPeriods',title:'领星 · 7 天与 30 天经营对照',note:'店铺子 ASIN。转化按订单数除以会话，每组本期与前期来自同次刷新。重叠窗口不相加。',head:['窗口','开始','截止','会话','订单','件数','转化 %','销售额 $','广告费 $','证据'],rows:trends})
+ for(const [id,title,items] of [['skuDays','领星 · SKU 每日销量',daily],['skuMonths','领星 · SKU 月销量',monthly]])if(items.length)out.timePanels.push({id,title,note:'仅当前 SKU。退货与下单可能跨期，不能直接计算同批退款率。',head:['开始','截止','件数','订单项目','FBA退款件数','证据'],rows:items.sort((a,b)=>a[0].localeCompare(b[0])),chart:{x:0,y:2}})
  const current=rows.find(r=>r.dataset==='conversion')
  if(current?.values.scopeGrain==='store/asin/period'){
   // The prior period must come from the same live refresh, not a prior run

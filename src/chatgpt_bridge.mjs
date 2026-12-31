@@ -367,7 +367,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
   report?.sections?.slice(0,15).forEach((s,i)=>{const prefix=String(i+1).padStart(2,"0")+" ";if(s.title.startsWith(prefix))s.title=s.title.slice(prefix.length)});if(!report)return reply({ok:false,error:"请提交三问结论"},400);
   const rows=await all(db,"SELECT id,source,dataset,scope_json,period_start,period_end FROM mcp_permanent_history WHERE owner_id=? AND id IN (SELECT value FROM json_each(?))",OWNER,JSON.stringify(b.evidence_ids));
   if(rows.length!==b.evidence_ids.length)return reply({ok:false,error:"证据不存在"},403);
-  if(rows.some(r=>['sheet_review','sheet_observation','sheet_original','sheet_original_chunk','sheet_raw_page','sheet_raw_tab'].includes(r.dataset)))return reply({ok:false,error:"待核资料不能作为正式经营证据。"},400)
+  if(rows.every(r=>r.dataset==='sheet_raw_tab')||rows.some(r=>['sheet_review','sheet_observation','sheet_original','sheet_original_chunk','sheet_raw_page'].includes(r.dataset)))return reply({ok:false,error:"待核资料不能作为正式经营证据。"},400)
   // The parent diagnosis may reference independently read, still-authorized
   // sibling SKU order metrics. Never relax the evidence_detail access check,
   // and never accept another store, seller, connection, parent or generation.
