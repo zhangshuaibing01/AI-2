@@ -313,14 +313,13 @@ export async function handleChatgptBridge(request,env,ctx,deps){
   if(!r||!historyMatches(r,a,scope))return reply({ok:false,error:"evidence_not_in_scope"},403);
   const {scope_json,payload_json,...meta}=r;
   if(r.dataset==='sheet_review'){
-   if(payload_json===null)return reply({ok:false,error:'摘要过大'},413)
-   const payload=parse(payload_json)
+   const payload=parse((await get(db,"SELECT json_remove(payload_json,'$.facets') brief FROM mcp_permanent_history WHERE owner_id=? AND id=?",OWNER,r.id)).brief)
    return reply({ok:true,...meta,payload,assessment:assessProfile(payload,a.asin),note:'补充资料，仅用于研判字段和探索用途。不得用于本品实绩、执行指令或作为正式诊断证据。'})
   }
   if(r.dataset==='sheet_upload'){
    const offset=b.offset??0,limit=b.limit??10
    if(!Number.isInteger(offset)||offset<0||offset>100000||!Number.isInteger(limit)||limit<1||limit>20)return reply({ok:false,error:'invalid_page'},400)
-   const details=await get(db,"SELECT json_remove(payload_json,'$.rows') info,json_array_length(payload_json,'$.rows') n FROM mcp_permanent_history WHERE owner_id=? AND id=?",OWNER,r.id)
+   const details=await get(db,"SELECT json_remove(payload_json,'$.rows','$.facets') info,json_array_length(payload_json,'$.rows') n FROM mcp_permanent_history WHERE owner_id=? AND id=?",OWNER,r.id)
    const rows=await all(db,"SELECT value FROM mcp_permanent_history h,json_each(h.payload_json,'$.rows') WHERE h.owner_id=? AND h.id=? ORDER BY key LIMIT ? OFFSET ?",OWNER,r.id,limit,offset)
    const data=[];let chars=0
    for(const item of rows){chars+=item.value.length;if(data.length&&chars>35000)break;data.push(parse(item.value))}
@@ -365,7 +364,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
   report?.sections?.slice(0,15).forEach((s,i)=>{const prefix=String(i+1).padStart(2,"0")+" ";if(s.title.startsWith(prefix))s.title=s.title.slice(prefix.length)});if(!report)return reply({ok:false,error:"请提交三问结论"},400);
   const rows=await all(db,"SELECT id,source,dataset,scope_json,period_start,period_end FROM mcp_permanent_history WHERE owner_id=? AND id IN (SELECT value FROM json_each(?))",OWNER,JSON.stringify(b.evidence_ids));
   if(rows.length!==b.evidence_ids.length)return reply({ok:false,error:"证据不存在"},403);
-  if(rows.some(r=>r.dataset==='sheet_review'))return reply({ok:false,error:"待核资料不能作为正式经营证据。"},400)
+  if(rows.some(r=>['sheet_review','sheet_observation'].includes(r.dataset)))return reply({ok:false,error:"待核资料不能作为正式经营证据。"},400)
   // The parent diagnosis may reference independently read, still-authorized
   // sibling SKU order metrics. Never relax the evidence_detail access check,
   // and never accept another store, seller, connection, parent or generation.

@@ -90,7 +90,9 @@ export function sheetPanel({a,tab,nonce,e,product,version}){
  const i=sheetTabs.indexOf(tab)
  if(i<0)return ''
  const key=Object.keys(fNames)[i],link=api(product)+'&focus='+key
- const html='<div class="ai2s" id="uploaded5">'+styles+'<div class="hero5"><a class="link5" href="'+e(link)+'">上传报表 · 下载固定表</a><button type="button" id="open5">查看 '+key+' 报表分析</button></div><div id="brief5" hidden></div></div>'
+ const depthTab=[39,41,40,41,42,40,40,40,42,40,42,40,39][i]
+ const more='<a class="link5" href="/workspace?tab='+depthTab+'&amp;product='+encodeURIComponent(product)+'">'+({39:'核对数据覆盖',40:'查看运营时光机',41:'查看父子体与关联竞争',42:'查看关键词与推荐专栏'})[depthTab]+' →</a>'
+ const html='<div class="ai2s" id="uploaded5">'+styles+'<div class="hero5">'+more+'<a class="link5" href="'+e(link)+'">上传报表 · 下载固定表</a><button type="button" id="open5">查看 '+key+' 报表分析</button></div><div id="brief5" hidden></div></div>'
  return html+'<script nonce="'+nonce+'">('+panelClient.toString()+')('+[js(api(product)),js(key),js(version),resultsUI.toString()].join(',')+')</script>'
 }
 function panelClient(url,key,version,ui){
@@ -113,7 +115,8 @@ export function sheetPage({list,a,id,e,nonce}){
  const picker=list.length?'<form class="line5 card5" action="/workspace" method="get"><input type="hidden" name="tab" value="38"><label for="target5">当前商品</label><select name="product" class="select5" id="target5">'+options+'</select><button>切换商品</button></form>':''
  if(!a)return head+picker+'<div class="card5">请先选择有效商品。 <a href="/workspace?tab=7">前往商品准入 →</a></div></div>'
  const configs={reportGuide,sources,dNames,dOrder,dFields,fNames,fFields,questionList,sheetTabs,product:id(a),asin:a.asin,sku:a.sku,store:a.store_name}
- return head+picker+`
+ const depthLinks='<div class="line5" style="margin:10px 0">'+['数据覆盖与缺口','运营时光机','父子体与关联竞争','关键词与推荐专栏'].map((t,i)=>'<a class="link5" href="/workspace?tab='+(39+i)+'&amp;product='+encodeURIComponent(id(a))+'">'+t+' →</a>').join('')+'</div>'
+ return head+picker+depthLinks+`
  <div class="card5" id="upload5">
   <div class="hero5"><h2>1　上传原始报表</h2><span class="flag5">自动识别报表与字段</span></div>
   <p class="sub5">选择或拖入文件后，系统自动判定用途、保存并分析。文件名未注明来源时，使用下方选择。</p>
@@ -124,13 +127,13 @@ export function sheetPage({list,a,id,e,nonce}){
    <strong id="fileName5">也可将多个文件拖到这里</strong>
    <span class="sub5">XLSX、CSV、TSV、TXT · 单个文件不超过 20 MB</span>
   </div>
-  <div class="sub5">请保留原始表头并移除买家个人信息。可靠字段进入固定表。其他资料自动保存文件名、页签、字段分布及少量脱敏样例，供分析参考。原文件请自行留存。</div>
+  <div class="sub5">请保留原始表头并移除买家个人信息。可靠字段进入固定表。其他资料自动保存文件名、页签、字段分布、少量脱敏样例与可识别的扩展字段，供分析参考。原文件请自行留存。</div>
   <details id="noteBox5"><summary>补充下载位置（选填）</summary>
    <label>下载位置<input id="note5" maxlength="180" placeholder="例如 SIF → 竞品调研 → 反查流量词"></label>
   </details>
   <div id="state5" role="status" aria-live="polite"></div>
   <div id="batch5" hidden><fieldset id="batchFields5">
-   <p class="sub5">每份自动选择一张工作表。可展开查看判断依据或切换页签，关闭列表不影响已存记录。</p>
+   <p class="sub5">自动处理全部数据页签（跳过仅一行的附页），每张工作表独立识别。可展开查看判断依据或切换页签，关闭列表不影响已存记录。</p>
    <div id="queue5"></div>
    <div class="line5"><button type="button" hidden id="retryAll5">重试失败文件</button><button type="button" id="clearBatch5">关闭本次列表</button></div>
   </fieldset></div>
@@ -285,7 +288,7 @@ function sheetClient(config,makeCodec,ui,inferOrigin){
   const name=a?.title||r?.purpose?.title||(r?titleOf(r.code):'读取失败')
   const detail=r?[originOf(x.origin)||'未标明来源',x.inferred?'文件名识别':'',x.names[x.tab],r.count+' 行',r.dateFrom?r.dateFrom+' 至 '+r.dateTo:'','#'+r.id].filter(Boolean).join(' · '):''
   el.innerHTML='<div class="hero5"><strong>'+esc(name)+'</strong><span class="flag5 '+(x.error?'amber5':'')+'">'+esc(label)+'</span></div>'+
-   '<p class="sub5">'+esc(x.f.name)+'</p><p class="sub5">'+esc(detail)+'</p>'+
+   '<p class="sub5">'+esc(x.f.name)+(x.more?.length?' · '+esc(x.more.join(' / ')):'')+'</p><p class="sub5">'+esc(detail)+'</p>'+
    (x.error?'<p class="call5 warn5">'+esc(x.error)+'</p>':'')+
    '<details><summary>'+(r?'查看判断依据和明细':'重试或调整')+'</summary><div class="sampleBatch5"></div>'+
    '<div class="box5"><label>来源<select name="origin">'+options(choices)+'</select></label>'+
@@ -332,6 +335,7 @@ function sheetClient(config,makeCodec,ui,inferOrigin){
   const tabs=(await readFile(x.f)).filter(s=>s.rows.some(row=>row.some(c=>String(c??'').trim())))
   if(!tabs.length)throw Error('未找到数据')
   x.names=tabs.map(t=>t.name)
+  const every=x.tab==null&&tabs.length>1||x.retryAllTabs===true
   if(x.tab==null&&tabs.length>1){
    const scan=await send(url,{...meta,op:'scan',tabs:tabs.map(t=>({name:t.name,rows:t.rows.slice(0,65)}))})
    x.tab=scan.tabs.reduce((best,t,i)=>(t.score||0)>(scan.tabs[best].score||0)?i:best,0)
@@ -339,9 +343,16 @@ function sheetClient(config,makeCodec,ui,inferOrigin){
   x.tab??=0
   const s=tabs[x.tab]
   if(!s)throw Error('未找到工作表')
-  const r=await send(url,{...meta,op:'ingest',dateFrom,dateTo,sheetName:s.name,rows:s.rows})
-  x.result=r
-  x.dateFrom=r.dateFrom||dateFrom;x.dateTo=r.dateTo||dateTo
+  x.more=[];x.retryAllTabs=false
+  const errors=[]
+  for(const t of every?[s,...tabs.filter(t=>t!==s&&t.rows.length>1)]:[s]){
+   try{
+    const r=await send(url,{...meta,op:'ingest',dateFrom:t===s?dateFrom:'',dateTo:t===s?dateTo:'',sheetName:t.name,rows:t.rows,multi:tabs.length>1})
+    if(t===s){x.result=r;x.dateFrom=r.dateFrom||dateFrom;x.dateTo=r.dateTo||dateTo}
+    else x.more.push(t.name+' · '+(r.duplicate?'重复':r.table||'补充资料')+' #'+r.id)
+   }catch(err){errors.push(t.name+' '+err.message)}
+  }
+  if(errors.length){x.retryAllTabs=every;throw Error(errors.join('、'))}
  }
  async function processBatch(items){
   if(saving||!items.length)return

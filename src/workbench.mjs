@@ -1,3 +1,4 @@
+import {depthTabs,depthPage} from './depth_page.mjs'
 import {sheetAPI} from './sheet_store.mjs'
 import {sheetPage} from './sheet_ui.mjs'
 import {pageHelp} from './help.mjs'
@@ -87,7 +88,8 @@ tabs[20]='巡检'
 tabs[24]='AI-2流程'
 tabs[25]='年度目标计划'
 tabs[26]='数据对照表'
-const analysisTabs=[9,27,12,28,37,29,30,31,34,21,32,36,35]
+Object.assign(tabs,depthTabs)
+const analysisTabs=[9,39,40,41,42,27,12,28,37,29,30,31,34,21,32,36,35]
 tabs[38]='报表上传与分析'
 const navTabs=[24,26,6,7,8,...Object.keys(libraryPages).map(Number),38,9,25,10,19,20,11,22,13,14,15,16]
 const css=`${theme}
@@ -111,7 +113,7 @@ const layout=(title,content,help)=>`<!doctype html><html lang="zh-CN"><meta char
 const baseNav=(tab,product,version,item)=>{
  if(!item&&product){try{item=JSON.parse(product)[0]}catch{/* use default selection */}}
  const top=analysisTabs.includes(tab)?9:tab
- const href=i=>'/workspace?tab='+i+((i===8||libraryPages[i])&&item?'&amp;item='+encodeURIComponent(item):(reportPages[i]||i===38)&&product?'&amp;product='+encodeURIComponent(product)+(version?'&amp;version='+encodeURIComponent(version):''):'')
+ const href=i=>'/workspace?tab='+i+((i===8||libraryPages[i])&&item?'&amp;item='+encodeURIComponent(item):(reportPages[i]||depthTabs[i]||i===38)&&product?'&amp;product='+encodeURIComponent(product)+(version?'&amp;version='+encodeURIComponent(version):''):'')
  const link=(i,selected,label)=>'<a class="'+(selected?'active':'')+'" '+(selected?'aria-current="page"':'')+' href="'+href(i)+'">'+label+'</a>'
  const group='<details class="analysis-menu"'+(top===9?' open':'')+'><summary>'+tabs[9]+'</summary><nav aria-label="产品经营分析">'+analysisTabs.map(i=>link(i,tab===i,i===9?'分析总览':tabs[i])).join('')+'</nav></details>'
  return '<aside><strong>'+symbol+'AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+navTabs.map(i=>i===9?group:link(i,tab===i,tabs[i])).join('')+'</aside><main>'
@@ -130,11 +132,17 @@ export async function desk({request,url,db,owner,reply:send,redirect,scopeSql,se
   const response=send(body,...args)
   if(response instanceof Response && typeof body==='string' && body.startsWith('<!doctype html>')){
    const csp=response.headers.get('Content-Security-Policy')
-   if(csp)response.headers.set('Content-Security-Policy',csp+"; script-src 'nonce-"+nonce+"'"+((reportPages[requested]||requested===38)&&requested!==10?"; connect-src 'self'":""))
+   if(csp)response.headers.set('Content-Security-Policy',csp+"; script-src 'nonce-"+nonce+"'"+((reportPages[requested]||depthTabs[requested]||requested===38)&&requested!==10?"; connect-src 'self'":""))
   }
   return response
  }
  const q=url.searchParams,post=request.method==='POST',requested=Number(q.get('tab'))||0
+ if(depthTabs[requested]){
+  if(!['GET','HEAD'].includes(request.method))return reply('分析页面只读。',405)
+  const list=await listProducts(db,owner,scopeSql,requested)
+  const a=q.has('product')?list.find(p=>id(p)===q.get('product')):list[0]
+  return reply(html(tabs[requested],baseNav(requested,a?id(a):null)+depthPage({tab:requested,list,a,id,e,nonce,archive:q.get('archive')==='1'})+'</main>'))
+ }
  if(requested===38){
   if(post&&request.headers.get('Origin')!==url.origin)return reply('请求来源无效',403)
   const list=await listProducts(db,owner,scopeSql,38)

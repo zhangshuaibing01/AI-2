@@ -168,10 +168,12 @@ function sales(data,ctx,emit) {
     if(s>0 && u!=null) values['件数转化率']=ratio(u,s)
     if(s>0 && aligned && closed) values['订单转化率']=ratio(d.orders,s)
     emit('08-01',meta,values)
+    if(closed&&r.source_code==='LX'&&u!=null&&[30,90].includes(n))
+     emit('07-01',{...meta,decision:'领星区间销售件数，未拆分到各日',gap:'日级稳定性与可售天数待核'},{'周期总件数':[u,'件']})
     emit('11-02',{...meta,answer_status:'部分支持',gap:'入口分母与重叠范围待核',decision:'仅列子体实际总会话',
       impact:'不能分解自然、广告或站外访问。',action:'按入口核对实际会话口径。'},{'实际会话':[s,'次']})
     if(closed) intervals.push({start,end,n,s,u,o:aligned?d.orders:null,window,e,zone:zones[0],source:r.source_code,
-      grain:r.report_grain || r.time_grain,scope:r.report_scope,uncertain})
+      amount:r.currency_code==='USD'?num(r.ordered_sales):null,grain:r.report_grain || r.time_grain,scope:r.report_scope,uncertain})
   }
   const at=new Map(intervals.map(x=>[x.end+'/'+x.n,x]))
   const compare=(a,b)=>a && a.source===b.source && a.grain===b.grain && a.scope===b.scope && a.zone===b.zone
@@ -209,7 +211,14 @@ function compareWindows(a,b,emit) {
       gap:'入口及异常起点待核',action:'按同星期逐日复核入口变化。'},
       {['近'+b.n+'天会话差']:[b.s-a.s,'次'],'两期变化率':a.s>0?ratio(b.s-a.s,a.s):null})
   }
-  if(a.o==null || b.o==null) return
+  const direct=a.source==='LX'&&b.source==='LX'&&a.grain==='区间'&&b.grain==='区间'&&a.u!=null&&b.u!=null
+  if(direct&&a.amount!=null&&b.amount!=null&&a.u>0&&b.u>0){
+   const old=a.amount/a.u,price=b.amount/b.u
+   emit('07-05',{...base,decision:'按先替换销量、后替换每件销售额分解',gap:'折扣和订单结构待核',impact:'不能直接归因为标价变化。',
+    action:'对照促销和商品组合。'},{'成交均价差':[price-old,'USD/件'],'销量影响额':[(b.u-a.u)*old,'USD'],'均价影响额':[(price-old)*b.u,'USD']})
+  }
+  if(!direct&&(a.o==null||b.o==null))return
+  if(direct&&![7,30].includes(b.n))return
   const delta=b.u-a.u
   emit('07-02',{...base,decision:delta===0?'件数持平':delta>0?'件数增加':'件数减少',gap:'可售天数待核',
     action:delta<0?'先核实供货，再查访问与成交。':'复核常态销量与单件贡献。'},
@@ -258,7 +267,7 @@ function product(data,ctx,emit){
     emit('02-04',meta,{'人工定位':r.manual_role})
     emit('06-01',meta,{'适用场景':r.use_case})
   }
-  const candidates=data.D12.filter(r=>str(r.child_asin) && r.child_asin!==ctx.asin)
+  const candidates=data.D12.filter(r=>str(r.child_asin) && r.child_asin!==ctx.asin&&!ctx.siblings?.includes(r.child_asin))
   const sample=group(candidates,r=>r.child_asin)
   for(const [id,rows] of [...sample].slice(0,100)){
     const badge=rows.find(r=>qty(r.purchase_lower_bound)!=null)
@@ -308,6 +317,12 @@ function supporting(data,emit){
     const meta={object_level:r.report_level,object_key:r.ad_group_id||r.campaign_id,
       current_window:basis(r),detail_key:ref(r),evidence_id:ref(r),sample_scope:'按报表原行，最多列前 100 行',
       decision:'单一层级表现',gap:'启用状态、归因回补及成本待核',impact:'不能直接判盈亏或据此停投。',action:'核对成熟归因窗口及可归属贡献。'}
+    if(r.source_code==='LX'&&r.report_level.startsWith('活动整体')){
+      const note={...meta,gap:'购买归属、归因成熟度与成本需核实',decision:'活动级支出单列，不能相加作为本品花费',
+        action:'核实共享活动的商品级广告报告。'}
+      emit('10-01',note,{'启用活动清单':String(r.campaign_id),'独享与共享标记':r.report_level})
+      if(spend!=null&&r.currency_code)emit('10-02',note,{'活动花费':[spend,r.currency_code]})
+    }
     const mature=/^(已成熟|成熟|已回补|完整|mature|complete)$/i.test(str(r.attribution_status)) && str(r.attribution_window)
     emit('10-04',meta,{'点击率':views>0 && clicks!=null && clicks<=views?ratio(clicks,views):null,
       '实际点击成本':clicks>0 && spend!=null && r.currency_code?ratio(spend,clicks,r.currency_code+'/点击'):null,

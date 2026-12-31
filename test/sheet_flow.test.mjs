@@ -361,6 +361,25 @@ async function verifySheetPage(factory){
   unknown.items.add(new File(['mystery,feature\none,2'],'unknown.csv'))
   $('drop').dispatchEvent(new DragEvent('drop',{dataTransfer:unknown,bubbles:true,cancelable:true}))
   await wait(()=>!$('batchFields').disabled&&$('pending').textContent.includes('unknown.csv')&&$('task').value.includes('pending_ids'),'single automatic archive')
+  location.assign('/workspace?tab=39')
+ }catch(e){await fetch('/done',{method:'POST',body:String(e.message).slice(0,400)})}
+}
+async function verifyDepth(factory){
+ try{
+  const tab=Number(new URL(location).searchParams.get('tab'))
+  const button=document.getElementById('dxexport')
+  for(let i=0;i<150&&button?.disabled;i++)await new Promise(ok=>setTimeout(ok,30))
+  if(!button||button.disabled||document.querySelectorAll('.stats6 .stat').length!==4||!document.querySelector('#questions details'))throw Error('depth page '+tab+' '+document.getElementById('dxnote')?.textContent)
+  if(tab===39){
+   if(document.querySelectorAll('#coverage details').length!==30||document.querySelectorAll('#answers details').length!==13)throw Error('coverage layout')
+   let blob
+   URL.createObjectURL=b=>{blob=b;return 'blob:mock'}
+   HTMLAnchorElement.prototype.click=()=>{}
+   button.click()
+   const tabs=await factory().readFile(new File([blob],'analysis.xlsx'))
+   if(tabs.find(t=>t.name==='分析表逐题')?.rows.length!==134||tabs.find(t=>t.name==='扩展经营问题')?.rows.length!==17)throw Error('incomplete workbook')
+  }
+  if(tab<42){location.assign('/workspace?tab='+(tab+1));return}
   await fetch('/done',{method:'POST',body:'passed'})
  }catch(e){await fetch('/done',{method:'POST',body:String(e.message).slice(0,400)})}
 }
@@ -382,7 +401,7 @@ test('Chrome · mixed batch, drag, dedup, automatic XLSX ingest and assessment, 
    let html=await r.text()
    if(req.method==='GET'){
     const nonce=html.match(/<script nonce="([^"]+)"/)?.[1]
-    html=html.replace('</body>','<script nonce="'+nonce+'">('+verifySheetPage+')('+installSheetCodec+')</script></body>')
+    html=html.replace('</body>','<script nonce="'+nonce+'">('+(u.searchParams.get('tab')==='38'?verifySheetPage:verifyDepth)+')('+installSheetCodec+')</script></body>')
    }
    res.writeHead(r.status,Object.fromEntries(r.headers))
    res.end(html)
@@ -526,4 +545,38 @@ test('re-upload enriches old summaries without overwriting evidence or counting 
  assert.equal((await send(body)).duplicate,true)
  assert.deepEqual((await send({op:'read'})).pending.map(x=>x.id),[richer.id])
  assert.deepEqual((await call('evidence_detail',{id:oldId})).payload,old)
+})
+
+test('four analytical routes and a multi-tab workbook keep source observations separate from actuals',async t=>{
+ const {send,page,post,d}=fixture(t)
+ for(const [tab,title] of [[39,'数据覆盖与缺口'],[40,'运营时光机'],[41,'父子体与关联竞争'],[42,'关键词与推荐专栏']]){
+  const r=await page(origin+'/workspace?tab='+tab)
+  assert.equal(r.status,200)
+  assert.match(r.headers.get('Content-Security-Policy'),/connect-src 'self'/)
+  const html=await r.text()
+  assert.ok(html.includes('<h1>'+title+'</h1>'))
+  for(const script of html.matchAll(/<script nonce="[^"]+">([\s\S]+?)<\/script>/g))assert.doesNotThrow(()=>new Function(script[1]))
+ }
+ const base={op:'ingest',multi:true,sourceName:'卖家精灵-销量趋势Sales-B012345678.xlsx'}
+ const summary=await send({...base,sheetName:'月度',rows:[['ASIN','月份','月销量','平均单价'],[a.asin,'2024-02',12,23.5],[a.asin,'2025-02',18,24]]})
+ const second=await send({...base,sheetName:'子体趋势',rows:[['ASIN','月份','月销量','平均单价'],[a.asin,'2024-01',7,23.5]]})
+ const upload=await send({op:'read'})
+ assert.equal(upload.history.filter(x=>x.selected).length,2)
+ assert.notEqual(summary.id,second.id)
+ assert.equal(upload.data.D13.find(r=>r.sales_volume===12).period_end,'2024-02-29')
+ const detail=await send({op:'depth'})
+ assert.equal(detail.coverage.data.length,30)
+ assert.equal(detail.coverage.analysis.flatMap(x=>x.fields).length,133)
+ assert.equal(detail.rules.rows.length,16)
+ assert.equal(detail.panels[40].find(x=>x.id==='history').rows.find(x=>x[0]==='2025-02')[4],50)
+ assert.equal(detail.panels[40].find(x=>x.id==='daily').rows.length,0)
+ assert.equal((await post({op:'depth'},'other')).status,403)
+ assert.equal((await post({op:'depth',archive:true})).status,400)
+ const scope=d.prepare("SELECT scope_json FROM mcp_permanent_history WHERE id=?").get(summary.id).scope_json
+ d.prepare("INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,scope_json,payload_json) VALUES(1,'mixed','sheet_observation','fixture',unixepoch(),?,?)").run(scope,JSON.stringify({version:1,asin:a.asin,monthly:[['2025-03',8,20,2.5]],family:[[a.asin,50,1]],linked:[99999]}))
+ const reread=await send({op:'depth',archive:true})
+ assert.equal(reread.counts.months,4)
+ assert.equal(reread.counts.files,2)
+ assert.equal(reread.counts.lx,0)
+ assert.equal((await send({op:'read'})).data.D13.length,3)
 })
