@@ -11,6 +11,8 @@ function entry(tab,title,question,keys,method,fields,rule,tool=''){
  return {tab,title,question,keys:keys.split(' '),method,fields,rule,tool}
 }
 const pages=[
+ entry(43,'本品资料','哪些内容需要我提供？','manual local','录入前台商品页、卖家后台或草稿原文，评论可粘贴或读取 XLSX、TXT、CSV、TSV','标题、亮点、商品详情、五点、长描述、评论、实物、图片说明、A+、问答、关键词、采集日期','允许分次补齐，未提供的字段留空。文件在浏览器读取，核对评论并去除个人信息后保存。旧版可查。','ai2_operating_context / ai2_evidence_detail'),
+ entry(43,'竞品资料','如何逐个对照竞品？','manual local','从竞品库选择或直接填入竞品 ASIN，使用与本品相同的字段','当前 SKU、竞品 ASIN、来源、原文、采集日期、资料编号','每个竞品分别保留历史，手动录入不修改父体竞品库。评论样本不能代表全部买家。','ai2_operating_context / ai2_evidence_detail'),
  entry(43,'优化建议','当前 Listing 哪些地方要改，为什么，怎么改？','report manual local','读取 ChatGPT 归档的「附表·Listing维护」或用户导入的专项分析','优先级、位置、现状、依据、动作、证据、验收、证据缺口','只展示当前准入版本和 SKU 的明确判断。人工导入与已关联证据的报告区分标记。','ai2_operating_context / ai2_save_analysis / ai2_analysis_history'),
  entry(43,'使用场景与竞品功能','哪些场景、问题和功能没有覆盖？','report manual local','展示同一分析版本的场景与竞品对照','场景、解决问题、本品、竞品、判断与行动、证据','由 ChatGPT 区分页面表达不足和实物功能缺失，缺资料标为待核查。','Listing 维护'),
  entry(43,'机制研究','这条判断依据哪一项机制？','local','12 类 150 条研究项目','编号、机制判断、核查方法、维护建议、依据类型','平台说明、研究线索、运营推断与待证假设分别展示。研究项目不会自动产生商品结论。'),

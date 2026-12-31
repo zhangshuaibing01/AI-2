@@ -792,3 +792,33 @@ test('Listing import, priority order, feedback, audit trail, stale revisions and
  assert.equal(d.prepare('SELECT count(*) n FROM ops_journal').get().n,4)
  d.close()
 })
+
+test('Listing peer entry offers only the selected parent library and saves independent competitor versions',async()=>{
+ const {run,d}=fixture()
+ const add=(item,values)=>run(item,{kind:'competitors',op:'add',generation:1,values},'',18)
+ assert.equal((await add('a','B123456789')).status,303)
+ assert.equal((await add('c','B123456788')).status,303)
+ const scope=JSON.stringify(['a',1,'sku-a']),url='&product='+encodeURIComponent(scope)
+ const path=url+'&materials=peer'
+ const initial=(await run(null,null,path,43)).body
+ assert.ok(initial.includes('B123456789 · 竞品库')&&!initial.includes('B123456788'))
+ const payload={op:'material',scope,base:0,role:'peer',subject:'B123456789',title:'竞品初版',origin:'前台商品页'}
+ assert.equal((await run(null,payload,path+'&peer='+payload.subject,43)).status,303)
+ assert.equal((await run(null,payload,path,43)).status,409)
+ assert.equal((await run(null,{...payload,subject:'B000000003'},path,43)).status,409)
+ assert.equal((await run(null,{...payload,subject:'B123456780'},path,43)).status,303)
+ const page=(await run(null,null,url,43)).body
+ assert.ok(page.includes('竞品资料 · 2 个'))
+ const id=d.prepare("SELECT min(id) id FROM mcp_permanent_history WHERE dataset='listing_material'").get().id
+ assert.equal((await run(null,{...payload,base:id,title:'竞品新版'},path+'&peer='+payload.subject,43)).status,303)
+ const other='&product='+encodeURIComponent(JSON.stringify(['b',1,'sku-b']))
+ assert.ok((await run(null,null,other,43)).body.includes('竞品资料 · 0 个'))
+ assert.equal((await run(null,null,other+'&materials=peer&peer='+payload.subject+'&input_version='+id,43)).status,404)
+ const result={admission_id:'a',sku:'sku-a',asin:'B000000002',generation:1,date:'2026-03-01',items:[],gaps:'待核查',material_ids:[9999]}
+ const submit=()=>run(null,{op:'import',scope,revision:0,data:JSON.stringify(result)},url,43)
+ assert.equal((await submit()).status,400)
+ result.material_ids=[id]
+ assert.equal((await submit()).status,303)
+ assert.ok((await run(null,null,url,43)).body.includes('本版引用的资料已有更新'))
+ d.close()
+})

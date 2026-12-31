@@ -139,9 +139,16 @@ try {
  assert.equal(listingResponse.status,200)
  const listingDoc=(await listingResponse.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
  assert.ok(listingDoc.includes('核查依据')&&listingDoc.includes('测试修改')&&listingDoc.includes('lm-vs'))
+ const editors=[]
+ for(const role of ['self','peer']){
+  const r=await worker.fetch(new Request('https://example.invalid/workspace?tab=43&materials='+role,{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB:listingDB})
+  assert.equal(r.status,200)
+  editors.push([role,(await r.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')])
+ }
  const page=join(directory,'check.html')
  writeFileSync(page,`<!doctype html><meta charset=utf-8><title>checking</title>
  ${sizes.map(([w,h])=>`<iframe width="${w}" height="${h}" srcdoc="${src}"></iframe>`).join('')}
+ ${editors.flatMap(([role,doc])=>sizes.map(([w,h])=>`<iframe data-listing-form="${role}" width="${w}" height="${h}" srcdoc="${doc}"></iframe>`)).join('')}
  ${sizes.map(([w,h])=>`<iframe data-listing width="${w}" height="${h}" srcdoc="${listingDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-daily width="${w}" height="${h}" srcdoc="${dailyDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-flow width="${w}" height="${h}" srcdoc="${flowDoc}"></iframe>`).join('')}
@@ -163,9 +170,16 @@ try {
  const errors=[]
  for(const frame of document.querySelectorAll('iframe')){
   const d=frame.contentDocument, w=+frame.width, h=+frame.height
+  if(frame.hasAttribute('data-listing-form')){
+   const entry=d.querySelector('#lm-entry')
+   if(!entry||entry.querySelectorAll('textarea[data-content]').length!==18||!entry.querySelector('[type=file]')||!!d.querySelector('#lm-peer-picker')!==(frame.dataset.listingForm==='peer'))errors.push(w+' listing fields')
+   for(const details of entry.querySelectorAll('details'))details.open=true
+   if(d.documentElement.scrollWidth>w||entry.scrollWidth>entry.clientWidth+1)errors.push(w+' listing form overflow '+frame.dataset.listingForm)
+   continue
+  }
   if(frame.hasAttribute('data-listing')){
    const search=d.querySelector('#lm-search')
-   if(!search||d.querySelectorAll('[data-rule]').length!==150||d.querySelectorAll('[data-group]').length!==12||d.querySelectorAll('.lm-triple>div').length!==3||d.documentElement.scrollWidth>w)errors.push(w+' listing page')
+   if(!search||d.querySelectorAll('#lm-inputs a').length<2||d.querySelectorAll('[data-rule]').length!==150||d.querySelectorAll('[data-group]').length!==12||d.querySelectorAll('.lm-triple>div').length!==3||d.documentElement.scrollWidth>w)errors.push(w+' listing page')
    d.querySelector('[data-jump]').click()
    d.querySelector('#lm-ask').open=true
    d.querySelector('.lm-card details').open=true

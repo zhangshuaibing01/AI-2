@@ -13,6 +13,11 @@ if(process.env.POST_DEPLOY){
  const listing=await get('/workspace?tab=43')
  assert.equal(listing.status,303)
  assert.equal(listing.headers.get('location'),'/login')
+ for(const role of ['self','peer']){
+  const editor=await get('/workspace?tab=43&materials='+role)
+  assert.equal(editor.status,303)
+  assert.equal(editor.headers.get('location'),'/login')
+ }
  const upload=await get('/workspace?tab=38')
  assert.equal(upload.status,303)
  assert.equal(upload.headers.get('location'),'/login')

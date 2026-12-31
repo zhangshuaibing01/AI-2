@@ -13,7 +13,7 @@ export function identity(a){
 }
 const matrixFields={scene:180,problem:180,ours:300,peer:300,verdict:180,evidence:350}
 export const format='items 为建议数组，每项含 rule（研究编号，如 M01-03）、priority（P0 先修正 / P1 优先优化 / P2 可试验）、where（字段和具体位置）、issue（当前问题或原文）、why（为什么，区分证据与推断）、how（具体改法，能提供替换文案就直接写出）、evidence（来源、日期、原文或数值）、check（验收和回退条件）。根字段 gaps 写证据缺口，无则空字符串。无充分证据请用空数组并列明缺口，禁止把假设当成已证实的排名规则。请归纳使用场景、问题和竞品功能，放入根字段 coverage 数组。每行含 scene（使用场景）、problem（解决什么问题）、ours（本品功能与页面表达）、peer（竞品 ASIN 与功能差异）、verdict（表达不足、功能缺失、差异优势、已覆盖或待核查，写明下一步）、evidence（来源）。竞品不明时写待补，不得虚构。研究项目只需引用相关编号。'
-export const listingContext={index:ruleIndex,appendix:'分析 Listing 时由 ChatGPT 独立判断。完整经营诊断可在原标准章节后追加「'+title+'」，body 为一个不超过 4000 字的 JSON 对象，含 items、gaps，items 和 coverage 每项另加整数 evidence_id 引用本次该 SKU 的证据 ID。'+format}
+export const listingContext={index:ruleIndex,appendix:'分析 Listing 时由 ChatGPT 独立判断。根据 materials 读取并核实本品与竞品资料，将实际引用的资料编号放入 evidence_ids。完整经营诊断可在原标准章节后追加「'+title+'」，body 为一个不超过 4000 字的 JSON 对象，含 items、gaps，items 和 coverage 每项另加整数 evidence_id 引用本次该 SKU 的证据 ID。'+format}
 export function readListing(raw,a,ids=null){
  const obj=parse(raw)
  const bad=error=>({error})
@@ -53,7 +53,8 @@ export function readListing(raw,a,ids=null){
   }
   items.push(item)
  }
- return {items,coverage,gaps:obj.gaps?.trim()||'',...(!ids?{date:obj.date}:{})}
+ if(!ids&&obj.material_ids!==undefined&&(!Array.isArray(obj.material_ids)||obj.material_ids.some(x=>!Number.isSafeInteger(x)||x<1)))return bad('资料编号应为正整数数组。')
+ return {items,coverage,...(!ids?{material_ids:[...new Set(obj.material_ids||[])]}:{}),gaps:obj.gaps?.trim()||'',...(!ids?{date:obj.date}:{})}
 }
 
 const all=async(db,sql,...args)=>(await db.prepare(sql).bind(...args).all()).results
@@ -74,17 +75,19 @@ export async function readVersions(db,owner,a,pick){
  let data
  if(vid.startsWith('r-')){
   const row=await db.prepare(`SELECT json_extract(j.value,'$.body') body,r.evidence_json FROM chatgpt_analysis_reports r, json_each(r.report_json,'$.sections') j WHERE r.owner_id=? AND r.admission_id=? AND r.generation=? AND r.sku=? AND r.id=? AND json_extract(j.value,'$.title')=?`).bind(...args,ref,title).first()
-  data=readListing(row?.body,a,parse(row?.evidence_json)||[])
+  result.materialIds=parse(row?.evidence_json)||[]
+  data=readListing(row?.body,a,result.materialIds)
  }else{
   const row=await db.prepare("SELECT payload FROM ops_journal WHERE "+scope+" AND item='listing-import' AND id=?").bind(...args,ref).first()
   data=parse(row?.payload)?.data
+  result.materialIds=data?.material_ids||[]
  }
  if(!data||data.error)return {...result,error:data?.error||'记录不可用。'}
  const history=await all(db,"SELECT payload,created_at,revision FROM ops_journal WHERE "+scope+" AND item GLOB 'listing-step:*' AND json_extract(payload,'$.version')=? ORDER BY id DESC",...args,vid)
  return {...result,data,history:history.map(r=>({...parse(r.payload),revision:r.revision,at:r.created_at}))}
 }
 
-export async function record({db,owner,a,request,id,reply,redirect,scopeSql,state}){
+export async function record({db,owner,a,request,id,reply,redirect,scopeSql,state,rows}){
  const fail=(msg,status=400)=>reply('Listing 维护未保存。'+msg+' 请返回核对。',status,{'Content-Type':'text/plain; charset=utf-8'})
  if(!a||!state)return fail('请选择有效的 SKU。',409)
  if(Number(request.headers.get('content-length'))>400000)return fail('记录过长。',413)
@@ -98,6 +101,8 @@ export async function record({db,owner,a,request,id,reply,redirect,scopeSql,stat
   if(get('data').length>40000)return fail('分析内容请控制在 40000 字以内。')
   const data=readListing(get('data'),a)
   if(data.error)return fail(data.error)
+  const allowed=new Set(rows.map(x=>x.id))
+  if(data.material_ids.some(x=>!allowed.has(x)))return fail('资料编号不属于当前商品和 SKU。')
   if(rev!==state.revision)return fail('已有其他人导入新版本，请刷新。',409)
   item='listing-import'
   payload={kind:'listing-import',title:'Listing 维护 · 人工导入 '+data.items.length+' 条建议',data}

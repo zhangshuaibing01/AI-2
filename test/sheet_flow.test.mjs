@@ -62,7 +62,8 @@ function fixture(t) {
     return result
   }
   const page=url=>worker.fetch(new Request(url,{headers:{Cookie:cookie}}),env,{})
-  return {d,call,post,send,page}
+  const form=(url,data,originHeader=origin)=>worker.fetch(new Request(url,{method:'POST',headers:{Cookie:cookie,Origin:originHeader},body:new URLSearchParams(data)}),env,{})
+  return {d,call,post,send,page,form}
 }
 
 function files() {
@@ -398,9 +399,39 @@ async function verifyOverview(){
   await fetch('/done',{method:'POST',body:'passed'})
  }catch(e){await fetch('/done',{method:'POST',body:String(e.message).slice(0,400)})}
 }
-test('Chrome · mixed batch, drag, dedup, automatic XLSX ingest and assessment, read F07, download D and F, re-open both',
+async function verifyListingEntry(factory){
+ const by=id=>document.getElementById(id)
+ const done=msg=>location.replace('/done?listing='+encodeURIComponent(msg))
+ try{
+  if(new URL(location).searchParams.has('material_saved')){
+   if(!by('lm-inputs')?.textContent.includes('竞品 B012345680 资料已保存'))throw Error('missing peer save receipt')
+   return done('passed')
+  }
+  const form=by('lm-entry')
+  form.elements.namedItem('subject').value='B012345680'
+  by('lm-paste').value='first\nsecond\nthird\nfourth\nfifth'
+  by('lm-split').click()
+  if(form.elements.namedItem('bullet5').value!=='fifth')throw Error('split failed')
+  const file=by('lm-review-file')
+  async function load(data,name){
+   const files=new DataTransfer()
+   files.items.add(new File([data],name))
+   file.files=files.files
+   await file.onchange()
+  }
+  await load(factory().buildXlsx([{name:'封面',rows:[['忽略']]},{name:'评论',rows:[['星级','正文'],['4','保留此条']]}]),'review.xlsx')
+  if(by('lm-sheet-chooser').hidden)throw Error('missing review selector '+by('lm-review-status').textContent)
+  by('lm-review-sheet').value='1'
+  by('lm-use-sheet').click()
+  await load('5,second review','reviews.csv')
+  const reviews=form.elements.namedItem('reviews').value
+  if(reviews.includes('忽略')||!reviews.includes('保留此条')||!reviews.includes('second review'))throw Error('review import failed')
+  form.requestSubmit()
+ }catch(err){done(err.message)}
+}
+for(const listing of [false,true])test(listing?'Chrome · Listing peer entry, five points, XLSX sheet choice, CSV append and save':'Chrome · mixed batch, drag, dedup, automatic XLSX ingest and assessment, read F07, download D and F, re-open both',
  {skip:!chromeReady,timeout:45000},async t=>{
- const {page,post}=fixture(t)
+ const {page,post,form}=fixture(t)
  const dir=mkdtempSync(join(tmpdir(),'ai2-sheets-'))
  let done
  const outcome=new Promise(resolve=>{done=resolve})
@@ -410,20 +441,21 @@ test('Chrome · mixed batch, drag, dedup, automatic XLSX ingest and assessment, 
    if(u.pathname==='/favicon.ico'){res.writeHead(204);return res.end()}
    let body=''
    for await(const chunk of req)body+=chunk.toString()
-   if(u.pathname==='/done'){res.end('ok');done(body);return}
+   if(u.pathname==='/done'){res.end('ok');done(listing?u.searchParams.get('listing'):body);return}
    if(u.pathname!=='/workspace'){res.writeHead(404);return res.end()}
-   const r=req.method==='POST'?await post(JSON.parse(body)):await page(u)
+   const r=req.method==='POST'?(listing?await form(u,body):await post(JSON.parse(body))):await page(u)
+   if(listing&&r.status>=400)done('editor response '+r.status+' '+(await r.clone().text()).slice(0,120))
    let html=await r.text()
    if(req.method==='GET'){
     const nonce=html.match(/<script nonce="([^"]+)"/)?.[1]
-    html=html.replace('</body>','<script nonce="'+nonce+'">('+(u.searchParams.get('tab')==='38'?verifySheetPage:u.searchParams.get('tab')==='9'?verifyOverview:verifyDepth)+')('+installSheetCodec+')</script></body>')
+    html=html.replace('</body>','<script nonce="'+nonce+'">('+(listing?verifyListingEntry:u.searchParams.get('tab')==='38'?verifySheetPage:u.searchParams.get('tab')==='9'?verifyOverview:verifyDepth)+')('+installSheetCodec+')</script></body>')
    }
    res.writeHead(r.status,Object.fromEntries(r.headers))
    res.end(html)
   }catch(err){done(String(err));res.end()}
  })
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
- const proc=spawn(chrome,['--headless','--disable-gpu','--no-first-run','--disable-background-networking','--user-data-dir='+dir,...(process.env.CHROME_NO_SANDBOX?['--no-sandbox']:[]),'http://127.0.0.1:'+server.address().port+'/workspace?tab=38'],{stdio:'ignore'})
+ const proc=spawn(chrome,['--headless','--disable-gpu','--no-first-run','--disable-background-networking','--user-data-dir='+dir,...(process.env.CHROME_NO_SANDBOX?['--no-sandbox']:[]),'http://127.0.0.1:'+server.address().port+(listing?'/workspace?tab=43&materials=peer':'/workspace?tab=38')],{stdio:'ignore'})
  let timer
  try{
   proc.once('exit',code=>done('Unexpected browser exit '+code))
@@ -653,4 +685,75 @@ test('original weekly search series feeds current D10 and F03 without affecting 
  assert.ok(Math.abs(res.results.find(x=>x.question_id==='03-03').value_numeric+0.2)<1e-8)
  assert.equal((await send({op:'depth'})).panels[40].find(x=>x.id==='weeklyQuery').rows.length,2)
  assert.equal((await send({op:'read',batches:[]})).data.D10?.length||0,0)
+})
+
+test('Listing inputs → scoped manual evidence → ChatGPT material references, revisions and stale notices',async t=>{
+ const {d,page,form,call}=fixture(t)
+ const scope=JSON.stringify([a.id,a.generation,a.sku])
+ const root=origin+'/workspace?tab=43&product='+encodeURIComponent(scope)
+ const self=root+'&materials=self',peer=root+'&materials=peer'
+ const manual={op:'material',scope,subject:a.asin,role:'self',base:'0',observed:'2026-01-02',origin:'前台商品页'}
+ const reviews='测'.repeat(11997)+'🌷'.repeat(16001)+'最后一条'
+ const own={...manual,title:'测试标题</textarea><script>bad()</script>',highlights:'亮点测试',details:'产品详情',bullet1:'第一点',bullet5:'第五点',description:'长描述',reviews}
+ const other={...manual,role:'peer',subject:'B012345680',title:'竞品独立标题',details:'竞品规格',aplus:'竞品A+'}
+ const index=async()=> (await call('operating_context')).listing_maintenance.materials
+ const landing=await (await page(root)).text()
+ assert.ok(landing.includes('填写本品资料')&&landing.includes('录入竞品资料'))
+ assert.equal((await index()).self,null)
+ assert.equal((await form(self,own,'https://other.invalid')).status,403)
+ assert.equal((await form(self,manual)).status,400)
+ assert.equal((await form(self,{...own,observed:'2026-02-30'})).status,400)
+ assert.equal((await form(self,other)).status,409)
+ assert.equal((await form(peer,{...other,subject:a.asin})).status,400)
+ assert.equal((await form(peer,{...other,subject:'bad'})).status,400)
+ const r=await form(self,own)
+ assert.equal(r.status,303)
+ assert.match(r.headers.get('location'),/material_saved=\d+#lm-inputs/)
+ assert.equal((await form(self,own)).status,409)
+ assert.equal((await form(peer,other)).status,303)
+ const meta=await index()
+ const id=meta.self.id,pid=meta.competitors[0].id
+ assert.equal(meta.competitors.length,1)
+ assert.equal(meta.self.observed,manual.observed)
+ assert.ok(meta.self.filled.includes('第 5 点'))
+ assert.ok(!JSON.stringify(meta).includes('最后一条'))
+ const read=(id,offset=0)=>call('evidence_detail',{id,offset})
+ const pr=await read(pid)
+ assert.equal(pr.payload.fields.title,'竞品独立标题')
+ assert.equal(pr.payload.role,'peer')
+ assert.equal(pr.payload.subject_asin,other.subject)
+ let offset=0,actual=''
+ while(offset!==null){
+  const chunk=await read(id,offset)
+  assert.equal(chunk.ok,true)
+  actual+=chunk.payload.fields.reviews||''
+  offset=chunk.next_offset
+ }
+ assert.equal(actual,reviews)
+ assert.equal((await read(id,100)).ok,false)
+ const edit=await (await page(self)).text()
+ assert.ok(edit.includes('测试标题&lt;/textarea&gt;')&&!edit.includes('<script>bad()'))
+ assert.ok(!edit.includes('竞品独立标题'))
+ assert.equal((await page(self+'&input_version='+pid)).status,404)
+ assert.ok((await (await page(peer+'&peer='+other.subject)).text()).includes('竞品独立标题'))
+ const report=reportFor('测试')
+ report.sections.push({title:'附表·Listing维护',body:JSON.stringify({items:[{rule:'M01-02',priority:'P1',where:'标题',issue:'测试原文',why:'测试原因',how:'测试建议',evidence:'测试依据',check:'测试验收',evidence_id:id}]})})
+ const saved=await call('save_analysis',{request_id:'test_listing_material',start,end,evidence_ids:[id,pid],report})
+ assert.ok(saved.ok,saved.error)
+ assert.ok((await (await page(root)).text()).includes('本版关联资料'))
+ assert.equal((await form(self,{...manual,base:id,title:'本品第二版'})).status,303)
+ const latest=await index()
+ assert.notEqual(latest.self.id,id)
+ assert.equal(latest.competitors[0].id,pid)
+ assert.ok((await (await page(root)).text()).includes('本版引用的资料已有更新'))
+ assert.ok((await (await page(self+'&input_version='+id)).text()).includes('最后一条'))
+ assert.equal((await read(id)).payload.fields.highlights,own.highlights)
+ assert.equal((await read(latest.self.id)).payload.fields.title,'本品第二版')
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM market_competitors').get().n,0)
+ d.exec("INSERT INTO ic_product_skus(id,owner_id,discovery_product_id,asin,sku) VALUES('new',1,'p','B012345678','sku2')")
+ assert.equal((await call('evidence_detail',{id,sku:'sku2'})).ok,false)
+ assert.equal((await call('operating_context',{sku:'sku2'})).listing_maintenance.materials.self,null)
+ d.exec("UPDATE ic_product_admissions SET generation=3 WHERE id='a'")
+ assert.equal((await read(id)).ok,false)
+ assert.equal((await form(self,own)).status,409)
 })
