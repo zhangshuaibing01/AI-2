@@ -6,10 +6,33 @@ import { matchColumns,parseDay } from './normalize.mjs'
 const known=new Map(sources.map(x=>[x[0],x]))
 const format=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'})
 const str=v=>String(v??'').trim()
+
+// Keep this self-contained: the same function runs in the upload control.
+export function inferOrigin(filename){
+ const name=String(filename??'').normalize('NFKC').split(/[\\/]/).pop().slice(0,512)
+ const hits=[]
+ if(/(?:^|[^a-z0-9])sif(?:tool)?(?![a-z])/i.test(name))hits.push('S')
+ if(/卖家精灵|賣家精靈|(?:^|[^a-z0-9])seller[\s._-]*sprite(?![a-z])/i.test(name))hits.push('E')
+ if(/亚马逊|亞馬遜|(?:^|[^a-z0-9])(?:amazon(?:ads)?|seller[\s._-]*central)(?![a-z])/i.test(name))hits.push('A')
+ if(/自填产品|内部资料|内部台账|产品基础信息|产品基础资料/.test(name))hits.push('I')
+ return hits.length===1?hits[0]:''
+}
+
+// A name helps rank interpretations, but each candidate still requires business data.
+const reportHint={
+ D10:/关键词需求|关键词挖掘|搜索量趋势|关键词趋势|关键词选品|历史搜索量/,
+ D12:/查竞品|竞品列表|商品概况|价格监控|竞品快照/,
+ D13:/调研销量|月度销量|变体销量|销量明细|历史销量|销量趋势/,
+ D14:/词级推广|推广成本|出单词|头部商品|竞争集中度|查转化率/,
+ D15:/关键词反查|反查流量词|反查关键词|流量词反查|多商品关键词对比/,
+ D17:/评论分析|原始评论|评论明细|评论下载/,
+ D20:/流量结构|流量来源|流量渠道/
+}
 export function detectReport({origin,note='',sourceName='',sheetName='',rows}){
+ if(origin==null||origin==='')origin=inferOrigin(sourceName)
  if(!['A','E','S','I'].includes(origin))throw Error('请注明文件来自哪里。')
  if(!Array.isArray(rows)||!rows.length)throw Error('工作表为空。')
- const hints=[note,sourceName,sheetName].map(v=>str(v).slice(0,200)).join(' ')
+ const hints=[note,sourceName,sheetName].map(v=>str(v).slice(0,200)).join(' ').normalize('NFKC')
  const sample=rows.slice(0,65)
  const candidates=[],keys=new Map()
  const inspect=table=>{
@@ -26,11 +49,12 @@ export function detectReport({origin,note='',sourceName='',sheetName='',rows}){
   const {mapping,headers,data,business}=inspect(table)
   const has=(...names)=>names.some(k=>Object.hasOwn(mapping,k))
   const header=rx=>headers.some(t=>rx.test(t))
+  const named=(origin==='E'||origin==='S')&&reportHint[table]?.test(hints)
   const add=(code,weight=6)=>{
    if(code[0]!==origin||!known.get(code)?.[3].includes(table)||!business.length||!data.length)return
    const used=business.filter(k=>data.some(r=>str(r[mapping[k]])))
    if(!used.length)return
-   candidates.push({code,table,score:weight+Math.min(4,used.length),signals:business.map(k=>headers[mapping[k]]).slice(0,5)})
+   candidates.push({code,table,score:weight+Math.min(4,used.length)+(named?3:0),signals:used.map(k=>headers[mapping[k]]).slice(0,5)})
   }
   const product=has('child_asin','seller_sku')
   switch(table){
@@ -51,15 +75,17 @@ export function detectReport({origin,note='',sourceName='',sheetName='',rows}){
      add(origin==='A'?'A06a':origin==='S'?'S01a':has('trend_index')||/历史趋势|关键词趋势/.test(hints)?'E04b':'E04a')
     break
    case 'D12':
-    if(has('child_asin')&&has('purchase_badge','listed_price','rating','brand_raw','bsr','seller_name')&&(business.length>=2||has('purchase_badge')))
+    if(has('child_asin')&&has('purchase_badge','listed_price','rating','brand_raw','bsr','seller_name','review_count')&&(business.length>=2||has('purchase_badge')||named&&has('listed_price','bsr','rating')))
      add(origin==='E'?'E02a':has('purchase_badge')?'S05a':'S05b')
     break
    case 'D13':
-    if(has('child_asin')&&has('sales_volume')&&(has('business_date','period_type','period_start')||/月度|历史|变体销量|销量明细/.test(hints)))add(origin==='S'?'S05a':'E03a',10)
+    if(has('child_asin')&&has('sales_volume')&&(has('business_date','period_type','period_start')||named||/月度|历史/.test(hints)))add(origin==='S'?'S05a':'E03a',10)
     break
    case 'D14':
-    if(has('query_raw')&&has('market_cpa','market_cpc','suggested_bid','top_asin','top3_click_share','item_click_share')){
-     const top=has('top_asin','top3_click_share','item_click_share')
+    if(has('query_raw')){
+     const top=has('top_asin','top3_click_share','item_click_share')||
+       origin!=='A'&&has('top3_conversion_share','item_conversion_share','top10_traffic_share')
+     if(!top&&!has('market_cpa','market_cpc','suggested_bid')&&!(origin!=='A'&&has('market_click_cvr')))break
      add(origin==='A'?'A07a':origin==='S'?top?'S02b':'S02a':top?'E04c':'E04a',top?9:5)
     }
     break
@@ -72,9 +98,11 @@ export function detectReport({origin,note='',sourceName='',sheetName='',rows}){
     break
    case 'D16':
     if(has('title_text','bullet_text','description_text','asset_ref')&&(business.length>1||product))add(origin==='E'?'E06b':origin==='I'?'I06':'A08a',4)
+    else if(origin==='E'&&product&&has('attribute_name')&&has('attribute_raw'))add('E06b',4)
     break
    case 'D17':
     if(has('review_id','review_body','review_date')&&business.length>=2)add('E06a',9)
+    else if(has('child_asin')&&has('rating')&&has('rating_count','review_count'))add(origin==='E'?'E02a':'S05b',4)
     break
    case 'D18':
     if(has('return_id','return_date','reason_code','disposition')&&has('order_id','returned_units'))add('A09a',14)
@@ -83,7 +111,7 @@ export function detectReport({origin,note='',sourceName='',sheetName='',rows}){
     if(has('impressions','clicks','purchases')&&has('tracking_tag','scope_type','traffic_source','search_query'))add(has('tracking_tag')?'A15a':has('search_query')?'A06a':'A06b')
     break
    case 'D20':
-    if(has('channel','parent_channel','referring_asin')&&has('reported_share','traffic_score'))add(origin==='S'?'S04a':'E05a')
+    if(has('channel','parent_channel','referring_asin')&&has('reported_share','traffic_score'))add(origin==='S'?'S04a':/历史累计|历史全量/.test(hints)?'E05b':'E05a')
     break
    case 'D21':
     if(has('budget_status','budget_exhausted_at')&&business.length>1)add('A13c')

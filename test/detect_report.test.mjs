@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {detectReport} from '../src/detect_report.mjs'
+import {detectReport,inferOrigin} from '../src/detect_report.mjs'
 import {reportGuide} from '../src/report_guide.mjs'
 import {sources} from '../src/sheet_config.mjs'
 
@@ -44,4 +44,31 @@ test('order range uses Pacific dates and ignores file name',()=>{
   ['1','2','2026-01-03T02:00:00Z',3],['1','1','2026-01-01T08:00:00Z',2]
  ]})
  assert.deepEqual([r.code,r.first,r.last],['A02a','2026-01-01','2026-01-02'])
+})
+test('infer only unambiguous platform names and require business columns with data',()=>{
+ for(const [filename,origin] of [
+  ['SIF-关键词反查-B000000001.xlsx','S'],['ＳｉＦ_反查流量词_美国.csv','S'],
+  ['美国-卖家精灵-关键词反查.xlsx','E'],['SellerSprite_US_20261231.xlsx','E'],['seller-sprite-关键词.csv','E'],
+  ['亚马逊后台-业务报告.txt','A'],['Seller Central_订单.csv','A'],['Amazon Ads-搜索词.csv','A'],
+  ['自填产品资料.xlsx','I'],['内部台账.xlsx','I'],['SIF-卖家精灵-对比.xlsx',''],['Amazon_SellerSprite.csv',''],
+  ['B0SIF00000.csv',''],['classify.xlsx',''],['关键词反查.xlsx',''],['SIF/export.xlsx','']
+ ])assert.equal(inferOrigin(filename),origin,filename)
+ assert.equal(sample('','关键词,自然搜索位次','SIF 关键词反查.csv').code,'S03a')
+ assert.equal(sample('E','关键词,自然搜索位次','SIF 关键词反查.csv').code,'E05a')
+ assert.equal(sample('','ASIN,SKU','卖家精灵_查竞品.xlsx').matched,false)
+ assert.equal(sample('','关键词,流量占比,广告排名','SIF_关键词反查.xlsx').matched,false)
+ assert.equal(detectReport({sourceName:'卖家精灵_反查.csv',rows:[['关键词','自然搜索位次']]}).matched,false)
+})
+test('distinguish keyword cost from demand only with supporting content and a clear hint',()=>{
+ const cols='搜索词,月搜索量,PPC竞价($)'
+ assert.equal(sample('S',cols).matched,false)
+ assert.equal(sample('',cols,'SIF_推广成本.xlsx').code,'S02a')
+ assert.equal(sample('',cols,'SIF_关键词需求.xlsx').code,'S01a')
+ assert.equal(sample('','搜索词,月搜索量','SIF_推广成本.xlsx').code,'S01a')
+ assert.equal(sample('','ASIN,Price(USD)','卖家精灵_查竞品.xlsx').code,'E02a')
+ assert.equal(sample('','ASIN,预估月销量','SIF 调研销量.xlsx').code,'S05a')
+ assert.equal(sample('','关键词,前三转化占比','卖家精灵_出单词.xlsx').code,'E04c')
+ assert.equal(sample('','Traffic Source,Traffic Share','SIF 结构.xlsx').code,'S04a')
+ assert.equal(sample('','ASIN,平均评分,评分数','卖家精灵_查竞品.xlsx').table,'D17')
+ assert.equal(sample('','ASIN,属性名称,属性原值','卖家精灵_商品属性.xlsx').table,'D16')
 })

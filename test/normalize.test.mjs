@@ -56,6 +56,23 @@ test('E05a/S03a: unknown and SP are distinct, reverse share is not keyword share
   const s=y.records[0];
   assert.equal(s.query_status,'有位');assert.equal(s.organic_rank,6);assert.equal(s.sp_position,'3');assert.equal(s.result_asin,'B000000003');
 });
+test('rank, share, demand and cost aliases stay source-specific, with ambiguous columns left out',()=>{
+  const x=run('S03a','D15',[
+    ['反查流量词','自然搜索位次','SP广告位排名','自然流量占比','SP广告流量占比','总流量占比','流量占比'],
+    ['test',12,4,'15%','3%','18%','71%']
+  ]);
+  const [r]=x.records;
+  assert.deepEqual([r.query_raw,r.organic_rank,r.sp_position,r.organic_share,r.sp_share,r.total_share],['test',12,'4',.15,.03,.18]);
+  assert.ok(!Object.values(x.mapping).includes(6));
+  const e=run('E05a','D15',[['Search Query','Organic Ranking','SP Ad Rank'],['test',10,3]]).records[0];
+  assert.deepEqual([e.query_raw,e.organic_rank,e.sp_position],['test',10,'3']);
+  const demand=run('E04a','D10',[['搜索词','月搜索量（次）'],['test','1,200']]);
+  assert.equal(demand.records[0].search_volume,1200);
+  const mixed=run('E04a','D10',[['搜索词','月搜索量（次）','周搜索量'],['test','1,200',240]]);
+  assert.equal(mixed.records[0].search_volume,undefined);
+  const cost=run('S02a','D14',[['流量词','PPC竞价($)'],['test','$1.50']]);
+  assert.equal(cost.records[0].suggested_bid,1.5);
+});
 test('I01: facts remain manual. Other sheets accept explicit mapping; no inherited identity or forged evidence',()=>{
   const x=run('I01','D02',[['ASIN','用途','属性名','属性值','人工定位'],[ctx.asin,'A','size','S','主推']]);
   assert.equal(x.records[0].manual_role,'主推');
