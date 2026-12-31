@@ -367,12 +367,15 @@ async function verifyDepth(factory){
    if(document.querySelectorAll('#coverage details').length!==30||document.querySelectorAll('#answers details').length!==13)throw Error('coverage layout')
    let blob
    URL.createObjectURL=b=>{blob=b;return 'blob:mock'}
+   const click=HTMLAnchorElement.prototype.click
    HTMLAnchorElement.prototype.click=()=>{}
-   button.click()
+   try{button.click()}finally{HTMLAnchorElement.prototype.click=click}
    const tabs=await factory().readFile(new File([blob],'analysis.xlsx'))
    if(tabs.find(t=>t.name==='分析表逐题')?.rows.length!==134||tabs.find(t=>t.name==='扩展经营问题')?.rows.length!==17)throw Error('incomplete workbook')
   }
-  if(tab<42){location.assign('/workspace?tab='+(tab+1));return}
+  const menu=document.querySelector('aside .analysis-menu[open]')
+  if(!menu?.querySelector('a[aria-current="page"][href*="tab='+tab+'"]')||document.querySelector('main nav'))throw Error('duplicate or missing navigation '+tab)
+  if(tab<42){menu.querySelector('a[href*="tab='+(tab+1)+'"]').click();return}
   await fetch('/done',{method:'POST',body:'passed'})
  }catch(e){await fetch('/done',{method:'POST',body:String(e.message).slice(0,400)})}
 }
@@ -540,6 +543,15 @@ test('re-upload enriches old summaries without overwriting evidence or counting 
  assert.deepEqual((await call('evidence_detail',{id:oldId})).payload,old)
 })
 
+test('archived evidence stays selected between analysis pages in the sidebar',async t=>{
+ const {page}=fixture(t)
+ const product=encodeURIComponent(JSON.stringify([a.id,a.generation,a.sku]))
+ const html=await (await page(origin+'/workspace?tab=40&archive=1&product='+product)).text()
+ const sidebar=html.split('</aside>')[0]
+ for(const tab of [39,40,41,42])assert.ok(sidebar.includes('href="/workspace?tab='+tab+'&amp;product='+product+'&amp;archive=1"'))
+ assert.ok(sidebar.includes('href="/workspace?tab=38&amp;product='+product+'"'))
+})
+
 test('four analytical routes and a multi-tab workbook keep source observations separate from actuals',async t=>{
  const {send,page,post,d}=fixture(t)
  for(const [tab,title] of [[39,'数据覆盖与缺口'],[40,'运营时光机'],[41,'父子体与关联竞争'],[42,'关键词与推荐专栏']]){
@@ -548,6 +560,10 @@ test('four analytical routes and a multi-tab workbook keep source observations s
   assert.match(r.headers.get('Content-Security-Policy'),/connect-src 'self'/)
   const html=await r.text()
   assert.ok(html.includes('<h1>'+title+'</h1>'))
+  const [sidebar,main]=html.split('<main>')
+  assert.equal(sidebar.split('aria-current="page"').length-1,1)
+  assert.ok(sidebar.includes('aria-current="page" href="/workspace?tab='+tab+'&amp;product='))
+  assert.doesNotMatch(main,/<nav\b|报表与领星|上传与固定表下载/)
   for(const script of html.matchAll(/<script nonce="[^"]+">([\s\S]+?)<\/script>/g))assert.doesNotThrow(()=>new Function(script[1]))
  }
  const base={op:'ingest',multi:true,sourceName:'卖家精灵-销量趋势Sales-B012345678.xlsx'}

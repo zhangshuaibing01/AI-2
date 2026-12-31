@@ -2,17 +2,17 @@ import {installSheetCodec} from './codec.mjs'
 const js=v=>JSON.stringify(v).replaceAll('<','\\u003c').replaceAll('>','\\u003e').replaceAll('&','\\u0026')
 export const depthTabs={39:'数据覆盖与缺口',40:'运营时光机',41:'父子体与关联竞争',42:'关键词与推荐专栏'}
 const styles='<style>'+ `
-.dx{--dark:#102e40;--soft:#eff7f6;--gray:#596d7b;color:var(--dark);font-size:14px;overflow-wrap:anywhere}
+.dx{--dark:#102e40;--soft:#eff7f6;--gray:#596d7b;color:var(--dark);font-size:15px;overflow-wrap:anywhere}
 .dx h1{font-size:26px;letter-spacing:.02em;margin:0}.dx h2{font-size:18px;margin:0}.dx h3{font-size:15px;margin:0}
-.dx .dxbar,.dx nav,.dx .line{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.dx .dxbar{justify-content:space-between}
-.dx p{margin:5px 0 10px;color:var(--gray);line-height:1.7}.dx .eyebrow{color:#08766e;font-weight:700;font-size:12px;letter-spacing:.11em}
-.dx :is(input,select,button,.btn){font:inherit;background:white;border:1px solid #cbd9df;border-radius:7px;padding:9px 12px;color:var(--dark);max-width:100%;min-height:40px}
+.dx .dxbar,.dx .line{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.dx .dxbar{justify-content:space-between}
+.dx p{margin:5px 0 10px;color:var(--gray);line-height:1.7}.dx .line{border:0;padding:0;max-width:100%;min-width:0}
+.dx :is(input,select,button,.btn){font:inherit;background:white;border:1px solid #cbd9df;border-radius:7px;padding:9px 12px;color:var(--dark);max-width:100%;min-height:44px}
 .dx button:hover,.dx .btn:hover{background:#eef8f7;border-color:#86bcb4}.dx button:disabled{opacity:.45;cursor:default}.dx .go{background:#066c65;color:white;border-color:#066c65}.dx button.go:hover{background:#02554d}
-.dx nav{border-bottom:1px solid #cddbe1;gap:6px 22px;margin-top:16px}.dx nav a{color:#536675;border-bottom:3px solid transparent;padding:10px 0}.dx nav a[aria-current]{color:#08766e;border-color:#08766e;font-weight:700}
+.dx select,.dx input.search{font-size:16px}.dx select{min-width:0}
 .dx .stats6{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:16px 0}
 .dx .stat,.dx .block{background:white;border:1px solid #dce5e9;border-radius:12px;padding:20px;margin:0;box-shadow:0 3px 10px #11334304;min-width:0}
 .dx .stat:first-child{background:#123b49;color:white}.dx .stat:first-child span,.dx .stat:first-child small{color:#c0e6e1}
-.dx .stat b{display:block;font-size:27px;line-height:1.4;margin:6px 0}.dx .stat span,.dx small{color:var(--gray);font-size:13px}
+.dx .stat b{color:inherit;display:block;font-size:27px;line-height:1.4;margin:6px 0}.dx .stat span,.dx small{color:var(--gray);font-size:13px}
 .dx .block{margin:14px 0;scroll-margin-top:10px}
 .dx .notice{border-left:3px solid #0c8278;background:#e6f4f1;color:#215851;padding:10px 14px;margin:12px 0}
 .dx .chip{border-radius:5px;color:#06675f;background:#e3f4ef;padding:4px 9px;font-size:12px;white-space:nowrap}.dx .dim{color:#8a5413;background:#fff2df}
@@ -20,24 +20,22 @@ const styles='<style>'+ `
 .dx td,.dx th{padding:10px 12px;border:0;border-bottom:1px solid #e2e9eb;text-align:left;white-space:nowrap;vertical-align:top}
 .dx th{background:#f1f6f8;color:#435c6b;position:sticky;top:0;z-index:1}.dx td.wrap{white-space:normal;min-width:170px;max-width:350px}.dx tr:hover{background:#f7fbfb}
 .dx details{background:white;border:0;border-bottom:1px solid #e2eaee;padding:0;margin:0}.dx summary{display:flex;align-items:center;gap:12px;cursor:pointer;padding:12px 0;list-style:none;flex-wrap:wrap}
-.dx summary:before{content:'+';color:#08766e;font-weight:bold}.dx details[open] summary:before{content:'−'}.dx summary b{flex:1;min-width:146px}
+.dx summary:before{content:'+';color:#08766e;font-weight:bold}.dx details[open] summary:before{content:'−'}.dx summary b{font-size:16px;flex:1;min-width:146px}
 .dx .track{width:110px;height:6px;background:#e6edee;border-radius:20px;overflow:hidden}.dx .track i{background:#0a8d80;height:100%;display:block}
 .dx .plot{display:flex;gap:7px;align-items:end;min-height:190px;background:repeating-linear-gradient(to top,#e9eff2 0 1px,transparent 1px 36px);padding:10px 0;overflow:auto}
 .dx .col{min-width:48px;flex:1;text-align:center;display:flex;flex-direction:column;justify-content:end;align-items:center;color:#486473;font-size:11px}
 .dx .col i{width:65%;max-width:46px;background:#13897f;border-radius:4px 4px 0 0;margin:5px 0}.dx .col em{font-style:normal;white-space:nowrap;background:white}
 .dx .col i.flag{background:#cc853c}.dx .col i.off{background:#bcc9ce}.dx .col b{font-size:12px}
 .dx .jump{display:flex;flex-wrap:wrap;gap:8px 14px;padding:5px 0}.dx .jump a{font-size:13px}
-.dx .error{color:#ad3828}.dx .search{min-width:170px;max-width:100%;font-size:13px}.dx .meta{padding:10px 0}
-@media(max-width:820px){.dx .stats6{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.dx .stat,.dx .block{padding:13px}.dx .stat b{font-size:22px}.dx h1{font-size:21px}.dx .track{display:none}.dx .line{gap:6px}.dx nav{gap:0 12px}.dx summary{gap:7px}.dx select{width:100%}.dx .line{max-width:100%}.dx .dxbar{gap:8px}}
+.dx .error{color:#ad3828}.dx .search{min-width:170px;max-width:100%}.dx .meta{padding:10px 0}
+@media(max-width:820px){.dx .stats6{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.dx .stat,.dx .block{padding:13px}.dx .stat b{font-size:22px}.dx h1{font-size:21px}.dx .track{display:none}.dx .line{gap:6px}.dx summary{gap:7px}.dx select{width:100%}.dx .dxbar{gap:8px}}
 `+'</style>'
 export function depthPage({tab,list,a,id,e,nonce,archive=false}){
- const link=i=>'/workspace?tab='+i+'&amp;product='+encodeURIComponent(id(a))+(archive?'&amp;archive=1':'')
  const opts=list.map(x=>'<option value="'+e(id(x))+'" '+(a&&id(x)===id(a)?'selected':'')+'>'+e([x.store_name,x.asin,x.sku].join(' · '))+'</option>').join('')
- const top=styles+'<div class="dx" id="depth"><div class="dxbar"><div><div class="eyebrow">产品经营分析　 /　 报表与领星</div><h1>'+depthTabs[tab]+'</h1></div>'+
+ const top=styles+'<div class="dx" id="depth"><div class="dxbar"><h1>'+depthTabs[tab]+'</h1>'+
   '<form action="/workspace" method="get" class="line"><input type="hidden" name="tab" value="'+tab+'"><select aria-label="选择商品" name="product">'+opts+'</select><button>切换</button></form></div>'
  if(!a)return top+'<p>请先选择已准入商品。</p></div>'
- return top+'<nav>'+Object.entries(depthTabs).map(([k,title])=>'<a '+(+k===tab?'aria-current="page"':'')+' href="'+link(k)+'">'+title+'</a>').join('')+
- '<a href="'+link(38)+'">上传与固定表下载 ↗</a></nav><div class="dxbar meta"><div id="dxnote" role="status">正在核对已保存的证据…</div>'+
+ return top+'<div class="dxbar meta"><div id="dxnote" role="status">正在核对已保存的证据…</div>'+
  '<div class="line"><button id="dxreload">重新核对</button><button class="go" id="dxexport" disabled>下载扩展分析 Excel</button></div></div>'+
  '<div id="dxbody"></div></div><script nonce="'+nonce+'">('+client.toString()+')('+js({product:id(a),asin:a.asin,tab,archive})+','+installSheetCodec.toString()+')</script>'
 }
@@ -145,7 +143,9 @@ function client(cfg,codec){
   }
   blocks.splice(1,0,hints)
   const links=div('div','jump',blocks.map(x=>'<a href="#'+x.id+'">'+esc(x.querySelector('h2').textContent)+'</a>').join(''))
-  body.append(links,...blocks)
+  const contents=div('details','block','<summary>本页目录</summary>')
+  contents.append(links)
+  body.append(contents,...blocks)
   if(location.hash)$(location.hash.slice(1))?.scrollIntoView()
   download.onclick=()=>{
    try{

@@ -105,15 +105,20 @@ aside .analysis-menu summary:focus-visible{outline:2px solid #8ccdc6}
 aside .analysis-menu nav{margin:4px 0 6px 20px;padding-left:8px;border-left:1px solid #41606d}
 aside .analysis-menu a{display:flex;align-items:center;margin:2px 0;padding:8px 10px;min-height:44px}
 aside .analysis-menu a.active{color:white;background:#20555c;box-shadow:inset 3px 0 #59d6c0}
-@media(max-width:960px){aside .analysis-menu{display:inline-block;vertical-align:top;scroll-snap-align:start;margin:0}aside .analysis-menu summary{min-height:44px;padding:8px}aside:has(.analysis-menu[open])>:is(strong,a){vertical-align:top}}
+@media(max-width:960px){aside .analysis-menu{display:inline-block;vertical-align:top;scroll-snap-align:start;margin:0}aside .analysis-menu summary{min-height:44px;padding:8px}aside .analysis-menu nav{max-height:min(32vh,142px);overflow-y:auto}aside:has(.analysis-menu[open])>:is(strong,a){vertical-align:top}}
 
 `
 const layout=(title,content,help)=>`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · AI-2 智能运营管理平台</title><style>${css}</style><body>${content}${help}</body></html>`
 // The archive and parent libraries share the selected admission ID.
-const baseNav=(tab,product,version,item)=>{
+const baseNav=(tab,product,version,{item,archive=false}={})=>{
  if(!item&&product){try{item=JSON.parse(product)[0]}catch{/* use default selection */}}
  const top=analysisTabs.includes(tab)?9:tab
- const href=i=>'/workspace?tab='+i+((i===8||libraryPages[i])&&item?'&amp;item='+encodeURIComponent(item):(reportPages[i]||depthTabs[i]||i===38)&&product?'&amp;product='+encodeURIComponent(product)+(version?'&amp;version='+encodeURIComponent(version):''):'')
+ const href=i=>{
+  const path='/workspace?tab='+i
+  if((i===8||libraryPages[i])&&item)return path+'&amp;item='+encodeURIComponent(item)
+  if(!product||!(reportPages[i]||depthTabs[i]||i===38))return path
+  return path+'&amp;product='+encodeURIComponent(product)+(version?'&amp;version='+encodeURIComponent(version):'')+(archive&&depthTabs[i]?'&amp;archive=1':'')
+ }
  const link=(i,selected,label)=>'<a class="'+(selected?'active':'')+'" '+(selected?'aria-current="page"':'')+' href="'+href(i)+'">'+label+'</a>'
  const group='<details class="analysis-menu"'+(top===9?' open':'')+'><summary>'+tabs[9]+'</summary><nav aria-label="产品经营分析">'+analysisTabs.map(i=>link(i,tab===i,i===9?'分析总览':tabs[i])).join('')+'</nav></details>'
  return '<aside><strong>'+symbol+'AI-2　<small style="color:#8ccdc6">V2.1</small></strong>'+navTabs.map(i=>i===9?group:link(i,tab===i,tabs[i])).join('')+'</aside><main>'
@@ -127,7 +132,11 @@ export async function inspectCalendar(db,owner,scopeSql){
 }
 export async function desk({request,url,db,owner,reply:send,redirect,scopeSql,settings,admissions,master,service}){
  const nonce=crypto.randomUUID()
- const html=(title,body)=>layout(title,body,pageHelp(tabs.indexOf(title),title,nonce))
+ const html=(title,body)=>{
+  const tab=tabs.indexOf(title)
+  const reveal=analysisTabs.includes(tab)?`<script nonce="${nonce}">document.querySelector('aside [aria-current="page"]')?.scrollIntoView({block:'nearest',inline:'nearest'})</script>`:''
+  return layout(title,body,pageHelp(tab,title,nonce)+reveal)
+ }
  const reply=(body,...args)=>{
   const response=send(body,...args)
   if(response instanceof Response && typeof body==='string' && body.startsWith('<!doctype html>')){
@@ -141,7 +150,8 @@ export async function desk({request,url,db,owner,reply:send,redirect,scopeSql,se
   if(!['GET','HEAD'].includes(request.method))return reply('分析页面只读。',405)
   const list=await listProducts(db,owner,scopeSql,requested)
   const a=q.has('product')?list.find(p=>id(p)===q.get('product')):list[0]
-  return reply(html(tabs[requested],baseNav(requested,a?id(a):null)+depthPage({tab:requested,list,a,id,e,nonce,archive:q.get('archive')==='1'})+'</main>'))
+  const archive=q.get('archive')==='1'
+  return reply(html(tabs[requested],baseNav(requested,a?id(a):null,null,{archive})+depthPage({tab:requested,list,a,id,e,nonce,archive})+'</main>'))
  }
  if(requested===38){
   if(post&&request.headers.get('Origin')!==url.origin)return reply('请求来源无效',403)
@@ -174,7 +184,7 @@ export async function desk({request,url,db,owner,reply:send,redirect,scopeSql,se
  }
  if(requested===8||libraryPages[requested]){
   return archivePage({request,url,db,owner,reply,redirect,scopeSql,master,service,nonce,tab:requested,render:(body,item)=>{
-   const response=reply(html(tabs[requested],baseNav(requested,null,null,item)+body+'</main>'))
+   const response=reply(html(tabs[requested],baseNav(requested,null,null,{item})+body+'</main>'))
    return response
   }})
  }
