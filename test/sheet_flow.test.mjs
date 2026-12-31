@@ -364,14 +364,14 @@ async function verifyDepth(factory){
   for(let i=0;i<150&&button?.disabled;i++)await new Promise(ok=>setTimeout(ok,30))
   if(!button||button.disabled||document.querySelectorAll('.stats6 .stat').length!==4||!document.querySelector('#questions details'))throw Error('depth page '+tab+' '+document.getElementById('dxnote')?.textContent)
   if(tab===39){
-   if(document.querySelectorAll('#coverage details').length!==30||document.querySelectorAll('#answers details').length!==13)throw Error('coverage layout')
+   if(document.querySelectorAll('#coverage details').length!==26||document.querySelectorAll('#answers details').length!==13)throw Error('coverage layout')
    let blob
    URL.createObjectURL=b=>{blob=b;return 'blob:mock'}
    const click=HTMLAnchorElement.prototype.click
    HTMLAnchorElement.prototype.click=()=>{}
    try{button.click()}finally{HTMLAnchorElement.prototype.click=click}
    const tabs=await factory().readFile(new File([blob],'analysis.xlsx'))
-   if(tabs.find(t=>t.name==='分析表逐题')?.rows.length!==134||tabs.find(t=>t.name==='扩展经营问题')?.rows.length!==17)throw Error('incomplete workbook')
+   if(tabs.find(t=>t.name==='分析表逐题')?.rows.length!==132||tabs.find(t=>t.name==='扩展经营问题')?.rows.length!==17)throw Error('incomplete workbook')
   }
   const menu=document.querySelector('aside .analysis-menu[open]')
   if(!menu?.querySelector('a[aria-current="page"][href*="tab='+tab+'"]')||document.querySelector('main nav'))throw Error('duplicate or missing navigation '+tab)

@@ -1,3 +1,4 @@
+import {offQuestions,offTables,optional} from './intake.mjs'
 import {inferOrigin} from './detect_report.mjs'
 import {reportGuide} from './report_guide.mjs'
 import { installSheetCodec } from './codec.mjs'
@@ -90,8 +91,8 @@ export function sheetPanel({a,tab,nonce,e,product,version}){
  const i=sheetTabs.indexOf(tab)
  if(i<0)return ''
  const key=Object.keys(fNames)[i],link=api(product)+'&focus='+key
- const depthTab=[39,41,40,41,42,40,40,40,42,40,42,40,39][i]
- const more='<a class="link5" href="/workspace?tab='+depthTab+'&amp;product='+encodeURIComponent(product)+'">'+({39:'核对数据覆盖',40:'查看运营时光机',41:'查看父子体与关联竞争',42:'查看关键词与推荐专栏'})[depthTab]+' →</a>'
+ const depthTab=[39,41,41,41,42,39,40,40,42,40,42,40,39][i]
+ const more='<a class="link5" href="/workspace?tab='+depthTab+'&amp;product='+encodeURIComponent(product)+(key==='F06'?'#listingCheck':key==='F03'?'#baseline':key==='F13'?'#stockRules':'')+'">'+(key==='F06'?'核对产品内容':key==='F03'?'查看竞品样本体量':key==='F13'?'查看补货依据':{39:'核对数据覆盖',40:'查看运营时光机',41:'查看父子体与关联竞争',42:'查看关键词与推荐专栏'}[depthTab])+' →</a>'
  const html='<div class="ai2s" id="uploaded5">'+styles+'<div class="hero5">'+more+'<a class="link5" href="'+e(link)+'">上传报表 · 下载固定表</a><button type="button" id="open5">查看 '+key+' 报表分析</button></div><div id="brief5" hidden></div></div>'
  return html+'<script nonce="'+nonce+'">('+panelClient.toString()+')('+[js(api(product)),js(key),js(version),resultsUI.toString()].join(',')+')</script>'
 }
@@ -105,6 +106,12 @@ function panelClient(url,key,version,ui){
    const r=await send(url,{op:'read',version,focus:key,probeHistory:new URLSearchParams(location.search).get("probe")==="1"})
    box.innerHTML='<p class="sub5">'+(r.cutoff?'当前报表与领星历史实测':version?'所选版本引用的上传批次':'按所选报表与近期领星记录计算')+' · '+r.data.D30.length+' 份证据</p><div></div>'
    render(box.lastElementChild,r.results.filter(x=>x.analysis_table_id===key))
+   for(const p of [...(r.panels||[])].reverse()){
+    const section=document.createElement('section'),title=document.createElement('h3'),note=document.createElement('p')
+    title.textContent=p.title;note.textContent=p.note;section.append(title,note)
+    if(p.rows.length)section.insertAdjacentHTML('beforeend',table(p.head,p.rows))
+    box.prepend(section)
+   }
    if(r.detail?.length)box.insertAdjacentHTML('beforeend','<details><summary>逐题看计算条件与缺口（'+r.detail.length+' 题）</summary>'+table(['题号','经营问题','程度','已算','缺少指标','计算逻辑','判断规则','证据条件'],r.detail)+'</details>')
   }catch(err){box.textContent=err.message}
   finally{btn.disabled=false;btn.textContent='收起报表分析'}
@@ -115,7 +122,7 @@ export function sheetPage({list,a,id,e,nonce}){
  const options=list.map(x=>'<option value="'+e(id(x))+'" '+(a&&id(x)===id(a)?'selected':'')+'>'+e([x.store_name,x.asin,x.sku].join('　·　'))+'</option>').join('')
  const picker=list.length?'<form class="line5 card5" action="/workspace" method="get"><input type="hidden" name="tab" value="38"><label for="target5">当前商品</label><select name="product" class="select5" id="target5">'+options+'</select><button>切换商品</button></form>':''
  if(!a)return head+picker+'<div class="card5">请先选择有效商品。 <a href="/workspace?tab=7">前往商品准入 →</a></div></div>'
- const configs={reportGuide,sources,dNames,dOrder,dFields,fNames,fFields,questionList,sheetTabs,product:id(a),asin:a.asin,sku:a.sku,store:a.store_name}
+ const configs={reportGuide:reportGuide.filter(x=>x[0]!=='A14a'),sources,dNames,dOrder,dFields,fNames,fFields,questionList:questionList.filter(q=>!offQuestions[q[0]]),offTables,optional,sheetTabs,product:id(a),asin:a.asin,sku:a.sku,store:a.store_name}
  const depthLinks='<div class="line5" style="margin:10px 0">'+['数据覆盖与缺口','运营时光机','父子体与关联竞争','关键词与推荐专栏'].map((t,i)=>'<a class="link5" href="/workspace?tab='+(39+i)+'&amp;product='+encodeURIComponent(id(a))+'">'+t+' →</a>').join('')+'</div>'
  return head+picker+depthLinks+`
  <div class="card5" id="upload5">
@@ -168,7 +175,7 @@ export function sheetPage({list,a,id,e,nonce}){
 }
 
 function sheetClient(config,makeCodec,ui,inferOrigin){
- const {reportGuide,sources,dNames,dOrder,dFields,fNames,fFields,questionList,sheetTabs,product,asin,sku}=config
+ const {reportGuide,sources,dNames,dOrder,dFields,fNames,fFields,questionList,offTables,optional,sheetTabs,product,asin,sku}=config
  const {readFull,downloadXlsx}=makeCodec()
  const root=document.getElementById('sheet5'), $=name=>root.querySelector('#'+name+'5')
  const {esc,table,send,render}=ui(root)
@@ -394,7 +401,7 @@ function sheetClient(config,makeCodec,ui,inferOrigin){
   try{
    const list=Object.entries(isData?dNames:fNames).map(([k,name])=>{
     const fld=isData?dOrder[k].map(key=>dFields[k].find(x=>x[0]===key)):fFields
-    const rows=isData?(snapshot.data[k]||[]):snapshot.results.filter(r=>r.analysis_table_id===k)
+    const rows=isData?(offTables[k]?[]:snapshot.data[k]||[]):snapshot.results.filter(r=>r.analysis_table_id===k)
     const payload=[fld.map(x=>x[1]),...rows.map(r=>fld.map(([key])=>r[key]??''))]
     if(!isData){
      const used=new Set(rows.map(r=>r.question_id+' '+r.metric_name))
@@ -403,9 +410,9 @@ function sheetClient(config,makeCodec,ui,inferOrigin){
       payload.push(fld.map(([key])=>obj[key]??''))
      }
     }
-    return {name:k+' '+name,rows:payload}
+    return {name:k+' '+(offTables[k]||name),rows:payload}
    })
-   if(isData)list.push({name:'待核字段',rows:[['表号','字段','内部名','本轮说明'],...Object.entries(dFields).flatMap(([k,fields])=>fields.filter(x=>x[3]).map(([key,n])=>[k,n,key,'待核 · 本批列名及提示见 D30']))]})
+   if(isData)list.push({name:'待核字段',rows:[['表号','字段','内部名','本轮说明'],...Object.entries(dFields).flatMap(([k,fields])=>fields.filter(x=>x[3]&&!offTables[k]&&!optional[k]?.includes(x[0])).map(([key,n])=>[k,n,key,'待核 · 本批列名及提示见 D30']))]})
    downloadXlsx(list,'AI-2_'+asin+'_'+(isData?'数据表':'分析表')+'_'+snapshot.runId+'.xlsx')
   }catch(err){$('stateRun').textContent=err.message}
  }
@@ -414,7 +421,7 @@ function sheetClient(config,makeCodec,ui,inferOrigin){
   const rows=r.results,ids=r.data.D30.map(x=>+x.evidence_id).sort((a,b)=>a-b)
   const selected=r.history.filter(x=>x.selected)
   paintHistory(r.history);showEvidence(r)
-  $('summary').textContent=selected.length+' 个批次 · '+(r.originals||[]).length+' 份原始文件 · '+r.lx.length+' 条领星记录 · '+new Set(rows.map(x=>x.question_id)).size+' / 133 题有指标 · '+rows.length+' 行结果。空白不计为零。'
+  $('summary').textContent=selected.length+' 个批次 · '+(r.originals||[]).length+' 份原始文件 · '+r.lx.length+' 条领星记录 · '+new Set(rows.map(x=>x.question_id)).size+' / '+questionList.length+' 题有指标 · '+rows.length+' 行结果。空白不计为零。'
   const terms=new Map()
   for(const row of r.data.D15||[]){
    if(!row.query_raw||row.child_asin!==asin||row.result_asin&&row.result_asin!==asin||!['S03a','E05a'].includes(row.source_code))continue
@@ -431,7 +438,7 @@ function sheetClient(config,makeCodec,ui,inferOrigin){
   const old=$('f').value
   $('f').innerHTML=options(Object.entries(fNames).map(([k,n])=>[k,k+' · '+n+'（'+rows.filter(x=>x.analysis_table_id===k).length+'）']))
   $('f').value=Object.hasOwn(fNames,focus)?focus:rows.some(x=>x.analysis_table_id===old)?old:rows.some(x=>x.analysis_table_id==='F07')?'F07':rows[0]?.analysis_table_id||'F01'
-  $('d').innerHTML=options(Object.entries(dNames).map(([k,n])=>[k,k+' · '+n+'（'+(r.data[k]?.length||0)+'）']))
+  $('d').innerHTML=options(Object.entries(dNames).filter(([k])=>!offTables[k]).map(([k,n])=>[k,k+' · '+n+'（'+(r.data[k]?.length||0)+'）']))
   $('d').value=selected[0]?.table||'D01'
   showResults();showData()
   const originalIds=(r.originals||[]).map(x=>x.id)

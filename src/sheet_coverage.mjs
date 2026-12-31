@@ -18,14 +18,14 @@ const rules={
  D08:[`${product} offer_observed_at|business_date listing_price|offer_price currency_code listing_status|purchasable_flag|stock_status`,'领星 MCP 在售快照及历史报价'],
  D09:[`${product} event_type event_start_at event_end_at event_price|discount_value+discount_type`,'促销、优惠券或活动备案表'],
  D10:[`query_raw ${period} search_volume|trend_index market_scope volume_basis`,'SIF 或卖家精灵逐词搜索趋势及统计范围'],
- D11:[`segment_name|category_node ${period} coverage_scope entity_level sample_count sales_basis segment_units`,'卖家精灵细分市场报告和筛选条件'],
+ D11:[`segment_name|category_node ${period} coverage_scope entity_level sample_count sales_basis segment_units`,'登记竞品与可比销量，原表窗口须与自然月分开'],
  D12:['child_asin offer_time|business_date brand_raw|seller_name listed_price currency_code','卖家精灵商品详情或 SIF 竞品报价快照，排除同父体'],
  D13:[`child_asin|parent_asin ${period} entity_level period_type sales_basis sales_volume`,'卖家精灵月销量或 SIF 历史销量，保留年月和父子层级'],
  D14:[`query_raw ${period} market_cpc+currency_code|market_cpa+currency_code|suggested_bid+currency_code|top3_click_share|top3_conversion_share|top10_traffic_share`,'SIF 关键词竞价、卖家精灵竞争份额'],
  D15:['child_asin|result_asin query_raw event_observed_at|business_date record_type organic_rank|sp_position|share_rank','SIF、卖家精灵反查词及排名观测时间'],
  D16:['child_asin|parent_asin content_slot displayed_at|valid_from|business_date title_text|bullet_text|description_text|attribute_name+attribute_raw|asset_ref','Listing 各版内容及展示时间'],
  D17:['child_asin|parent_asin review_date|business_date|period_start+period_end record_type rating+rating_count|rating+review_count|review_id+review_stars','卖家精灵评分历史、脱敏评论及共享组'],
- D18:[`${product} order_id return_date returned_units return_status reason_code`,'退货明细及关联订单行'],
+ D18:[`${product} order_id return_date returned_units return_status`,'实物退货明细与订单行，原因可不提供'],
  D19:[`${scope} ${period} scope_type traffic_source sessions|clicks|purchases dedup_scope|attribution_window`,'实际入口访问或归因报告，流量得分不折算为访客'],
  D20:[`child_asin|parent_asin ${period} channel|referral_placement|referring_asin traffic_score|reported_share+share_base_scope`,'SIF 流量结构、推荐专栏原表及占比分母'],
  D21:['profile_id campaign_id entity_level entity_status status_effective_at|business_date','广告设置、对象状态及生效时间'],
@@ -36,7 +36,7 @@ const rules={
  D26:['cash_record_id|settlement_id cash_type cash_state actual_cash_date|expected_cash_date cash_amount currency_code','收付款记录及对应结算单'],
  D27:[`${product} inventory_as_of inventory_view available_units|aged_units+age_bucket`,'领星 MCP 库存快照及分仓库龄'],
  D28:[`${product} purchase_lot_id|inbound_shipment_id logistics_stage expected_stage_at|actual_stage_at confirmed_units|shipped_units|received_units|stocked_units|transit_units`,'采购及入库货件明细、物流节点'],
- D29:[`${product} supply_option_id lead_days|lead_stage+stage_lead_days safety_days minimum_order_units units_per_carton`,'采购方案中的交期、安全库存、起订量和装箱数'],
+ D29:[`${product} supply_option_id lead_days|lead_stage+stage_lead_days safety_days`,'库存健康页补货周期与安全天数，起订及整箱参数可选'],
  D30:['source_code report_type coverage_scope observed_at record_count report_version','AI-2 按标准批次和领星证据自动登记']
 }
 const inputs={

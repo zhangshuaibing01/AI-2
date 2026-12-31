@@ -1,3 +1,4 @@
+import {stockDefaults} from './intake.mjs'
 import {icOne,icParse} from './integration_core.mjs'
 import {selectedAdmission} from './p02_diagnosis.mjs'
 import {refreshMcpProfile} from './profile_mcp.mjs'
@@ -69,7 +70,7 @@ export function forecast(stock,rate,lead,safe){
  return {days,target,gap,status}
 }
 
-function planner(stock,s7,s30,forecast){
+function planner(stock,s7,s30,forecast,scales){
  const root=document.getElementById('stock-health'),form=root.querySelector('form')
  form.addEventListener('submit',()=>{const b=form.querySelector('button');b.disabled=true;b.textContent='更新中…'})
  const input=k=>root.querySelector('#stock-'+k)
@@ -84,7 +85,7 @@ function planner(stock,s7,s30,forecast){
   const fmt=(x,u)=>x===null?'—':x.toLocaleString('zh-CN',{maximumFractionDigits:2})+u
   out.innerHTML='<strong>'+f.status+'</strong>　可售 '+fmt(f.days,' 天')+'　补货缺口 '+fmt(f.gap,' 件')+
    '<div class="stock-grid">'+['需求下降 30%','基准需求','需求上涨 30%'].map((name,i)=>{
-    const scale=[.7,1,1.3][i],v=calc(scale)
+    const scale=scales[i],v=calc(scale)
     return '<div>'+name+'<b>'+fmt(v.gap,' 件')+'</b>目标 '+fmt(v.target,' 件')+' · 可售 '+fmt(v.days,' 天')+'</div>'
    }).join('')+'</div>'
  }
@@ -117,9 +118,9 @@ export async function inventoryPanel({db,owner,a,nonce,e,stamp,urlFor,q}){
  <small>— 表示数据缺失或无法唯一核对。${end?'销量截至美国太平洋时间 '+e(end)+'。':'销量采用领星采集时的滚动周期。'}</small>
  <h2>补货测算</h2>
  <div class="stock-grid"><label>预测日销（件）<input id="stock-rate" type="number" min="0" max="10000000" step="any" placeholder="${baseline===null?'请输入日销':baseline.toFixed(2)+' · 近 '+(s30!==null?30:7)+' 天均值'}"></label>
- <label>补货周期（天）<input id="stock-lead" type="number" required min="0" max="730" value="30"></label>
- <label>安全天数（天）<input id="stock-safe" type="number" required min="0" max="365" value="7"></label></div>
+ <label>补货周期（天）<input id="stock-lead" type="number" required min="0" max="730" value="${stockDefaults.lead}"></label>
+ <label>安全天数（天）<input id="stock-safe" type="number" required min="0" max="365" value="${stockDefaults.safe}"></label></div>
  <output aria-live="polite"></output>
- <small>缺口为覆盖补货周期和安全天数所需件数减去当前可售，最低为 0。请扣除能及时上架的在途量后再下单。覆盖超过 90 天且超过目标天数的两倍时提示积压。参数仅用于本次试算。</small>`:''}
- <script nonce="${nonce}">(${planner.toString()})(${JSON.stringify(stock??null)},${JSON.stringify(s7??null)},${JSON.stringify(s30??null)},${forecast.toString()})</script></section>`
+ <small>缺口为覆盖补货周期和安全天数所需件数减去当前可售，最低为 0。请扣除能及时上架的在途量后再下单。覆盖超过 90 天且超过目标天数的两倍时提示积压。起订量与整箱数为可选项，不影响接入测算。参数仅用于本次试算。</small>`:''}
+ <script nonce="${nonce}">(${planner.toString()})(${JSON.stringify(stock??null)},${JSON.stringify(s7??null)},${JSON.stringify(s30??null)},${forecast.toString()},${JSON.stringify(stockDefaults.scales)})</script></section>`
 }

@@ -9,7 +9,7 @@ const shared = {
 };
 const aliases = {
   D01:{child_asin:'asin1', listing_status:'status|商品状态|销售状态|上架状态', relation_type:'parentage-level|parent-child|parentage|变体角色|父子关系'},
-  D02:{product_model:'型号|品牌型号',use_case:'用途|使用场景',audience:'人群|目标人群',attribute_name:'规格名|属性名',attribute_value:'规格值|属性值',attribute_unit:'单位',manual_role:'定位|人工定位|子体定位',pack_size:'每套件数|套装数量',planned_channel:'推广渠道'},
+  D02:{product_model:'型号|品牌型号',use_case:'用途|使用场景',audience:'人群|目标人群',attribute_name:'规格名|属性名',attribute_value:'规格值|属性值',attribute_unit:'单位',manual_role:'定位|人工定位|子体定位',pack_size:'每套件数|套装数量',planned_channel:'推广渠道',product_contents:'配件清单|产品包含物|包装清单|配件及数量'},
   D03:{raw_query:'关键词|关键词原文|Keyword',competitor_asin:'竞品ASIN|竞品编号'},
   D06:{
     marketplace:'sales-channel|销售渠道',order_id:'amazon-order-id|亚马逊订单编号|亚马逊订单号|订单号',order_line_id:'amazon-order-item-id|order-item-id|订单商品编号|订单行号',
@@ -48,7 +48,7 @@ const aliases = {
     event_observed_at:'排名时间|采集排名时间|排名日期|Rank Date',result_asin:'曝光变体|曝光变体ASIN', page_number:'自然排名页码|自然排名所在页',
     share_rank:'流量份额排名', organic_share:'自然流量占比|Organic Traffic Share', sp_share:'SP广告流量份额|SP广告流量占比',total_share:'总流量占比|Total Traffic Share'
   },
-  D16:{title_text:'商品标题|Item Name|标题',description_text:'商品描述|Product Description',bullet_text:'五点描述|Bullet Point'},
+  D16:{title_text:'商品标题|Item Name|标题',description_text:'商品描述|Product Description|长描|长描述',bullet_text:'五点描述|Bullet Point'},
   D17:{review_id:'Review ID|评论ID',review_date:'评论日期|Review Date',review_stars:'评论星级|Review Rating',
     rating:'平均评分|Average Rating',rating_count:'评分数|评分数量|Rating Count',review_count:'评论数|评论数量|Review Count'},
   D18:{return_date:'return-date',disposition:'detailed-disposition', order_id:'amazon-order-id', reason_code:'reason', returned_units:'quantity', return_status:'status'},
@@ -57,7 +57,7 @@ const aliases = {
   D21:{campaign_id:'Campaign ID',ad_group_id:'Ad Group ID',ad_type:'Product',entity_level:'Entity',entity_status:'State',target_id:'Keyword ID',base_bid:'Bid'},
   D22:{campaign_id:'Campaign ID|广告活动ID',ad_group_id:'Ad Group ID|广告组ID',customer_search_term:'Customer Search Term|客户搜索词|实际搜索词',target_expression:'Targeting|投放',placement:'Placement',hour_bucket:'Hour|小时',child_asin:'Advertised ASIN|推广的ASIN',seller_sku:'Advertised SKU|推广的SKU',impressions:'展示量|展示次数',clicks:'点击次数',spend:'花费|广告花费|支出'},
   D23:{advertised_asin:'Advertised ASIN|推广的ASIN',purchased_asin:'Purchased ASIN|购买的ASIN'},
-  D24:{purchase_unit_cost:'采购成本|单件采购价|采购价',inbound_unit_cost:'头程单价|单件头程',commission_rate:'佣金比例'},
+  D24:{purchase_unit_cost:'采购成本|单件采购价|采购价',inbound_unit_cost:'头程单价|单件头程|头程物流|头程物流费|单件头程物流费|单位头程物流费',commission_rate:'佣金比例'},
   D25:{settlement_id:'settlement-id',posted_date:'posted-date',transaction_type:'transaction-type',order_id:'amazon-order-id',order_line_id:'order-item-code',signed_amount:'amount',fee_type:'amount-description'},
   D28:{inbound_shipment_id:'shipment-id|货件编号|货件ID',received_units:'接收数量|已接收',destination_warehouse:'目的仓库'},
   D27:{

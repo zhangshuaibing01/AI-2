@@ -173,20 +173,6 @@ function transitions(all,asin){
  }
  return out
 }
-function eventWindows(data,daily){
- const days=new Map(daily.map(r=>[r[0],r[1]]))
- const out=[]
- for(const r of data.D05||[]){
-  const day=r.executed_at?.slice(0,10)
-  if(!iso(day)||!r.action_type)continue
-  for(const n of [7,14,30]){
-   const window=sign=>Array.from({length:n},(_,i)=>days.get(shift(day,sign*(i+1)))).filter(num)
-   const a=window(-1),b=window(1),sum=l=>l.length===n?l.reduce((x,y)=>x+y,0):null
-   out.push([day,r.action_type,n,a.length,b.length,sum(a),sum(b),diff(sum(b),sum(a)),r.evidence_id])
-  }
- }
- return out
-}
 function panel(id,title,note,head,rows,chart=null){
  return {id,title,note,head:head.split('|'),rows,chart}
 }
@@ -197,7 +183,7 @@ export function depthModel({data,results,context:ctx,files,pending,lx,ads,observ
  const metrics=compareLx(lx),cur=lx.find(r=>r.dataset==='conversion'),pre=lx.find(r=>r.dataset==='conversion_prior')
  const m=monthly(all,o,ctx.asin),seasons=season(m)
  const d=(data.D07||[]).filter(r=>r.source_code==='LX'&&r.report_level!=='MSKU'&&r.business_date&&num(r.ordered_units)).map(r=>[r.business_date,r.ordered_units,r.evidence_id]).sort((a,b)=>a[0].localeCompare(b[0]))
- const changes=eventWindows(data,d),ranks=transitions(all,ctx.asin)
+ const ranks=transitions(all,ctx.asin)
  const enabled=ads?.campaigns||[],checked=enabled.filter(x=>x.detailComplete),dedicated=checked.filter(x=>x.exclusive)
  const sources=lx.flatMap(r=>r.metrics.map(([n,v,u])=>[r.id,r.label,r.start,r.end,r.scope,n,v,u]))
  const placements=[],edges=[],timeline=[],extras=[],rivals=[]
@@ -236,7 +222,6 @@ export function depthModel({data,results,context:ctx,files,pending,lx,ads,observ
    panel('season','淡季基准与旺季放大',seasonHint+' 比较同市场需求后再判断产品是否衰退。','年度|7—9 月合计|月均|11 月销量|放大倍数|来源',seasons),
    panel('daily','领星逐日销量','仅展示本轮取回的逐日明细和证据编号。缺失日保留空白，不能将样本之和当成区间销量。','业务日|实际件数|证据',d,{x:0,y:1,daily:true}),
    panel('events','运营时间轴',known+'日期仅精确到阶段的观察不进入定量事件窗口。','发生阶段|来源|观察与核验方向',o?.events||[]),
-   panel('windows','运营动作前后对照','按 D05 执行日分割，剔除当天。两侧每天都有领星销量才计算变化，需再控制节假日、库存与价格。','执行日|动作|窗口天数|前期覆盖天|后期覆盖天|前期件数|后期件数|变化 %|动作证据',changes),
    panel('ads','启用广告活动',ads?'领星 #'+ads.id+' · '+ads.start+' 至 '+ads.end+'。'+checked.length+' 个活动核实到商品关系，'+dedicated.length+' 个确认独占。下列为活动整体指标，禁止合算为本品支出。':'未取得已验明归属的广告活动回执。','活动名称|类型|归属范围|活动花费 $|销售额 $|曝光|点击|订单|活动 ID',enabled.map(x=>[x.name,x.type,x.exclusive?'独占':x.skuCoverage==='shared'?'共享':'待验证',x.spend,x.sales,x.impressions,x.clicks,x.orders,x.id])),
    panel('timeline','价格、排名与口碑联动','仅保留同一原表行中明确的价格类型、排名和流量单位。按 ASIN 搜索，时间顺序对照。',tracks,timeline.sort((a,b)=>a[0].localeCompare(b[0])))],
   41:[
@@ -259,11 +244,11 @@ export function depthModel({data,results,context:ctx,files,pending,lx,ads,observ
  rule(40,'F03 / F07','淡季基准走弱了吗？','同来源同层级比较完整 7—9 月合计',baseline.length?seasonHint:null,'D13 月份与商品层级、市场同期','核对同类需求与市占变化')
  rule(40,'F01 / F07','旺季反弹能力是否变弱？','11 月 ÷ 当年 7—9 月月均，区分相对放大和绝对销量',baseline.length?baseline.map(x=>x[0]+' 年 '+x[4]+' 倍').join('，'):null,'完整月及同类对照','相对倍数升高时仍须核对低基数效应')
  rule(40,'F07 / F08','销量变化是否伴随流量质量变化？','等长相邻期间分开比较会话和件数转化率',metrics.length?effect:null,'相同站点、子体、业务期间','先查低质量入口及季节效应')
- rule(40,'F07 / F12','历史动作是否值得复制？','事件前后同长度且逐日完整，比较利润和销量',changes.length?changes.filter(r=>num(r[7])).length+' 组完整销量窗口，增量利润待核':null,'D05 执行日、D25 利润和对照组','先复原活动日历，再做小范围验证')
- rule(40,'F10','能把活动支出归给本品吗？','仅对已核验且独占商品的活动认定范围',ads?enabled.length+' 个启用，'+dedicated.length+' 个确认独占':null,'广告组、投放商品、购买商品','共享活动拆到商品后再调预算')
+ rule(40,'F07 / F12','接入时能确认哪些经营实绩？','按对象与日期分开销量、销售额和利润',d.length?d.length+' 天子 ASIN 记录':'本品实绩不足','未上架时只分析资料和市场样本','不要求执行记录')
+ rule(40,'F10','能把活动支出归给本品吗？','仅对已核验且独占商品的活动认定范围',ads?enabled.length+' 个启用，'+dedicated.length+' 个确认独占':null,'广告组与投放商品归属','共享活动拆到商品后再调预算')
  rule(40,'F06','评分跳升来自什么？','比对同日评价增量、共享评论组和合并记录',o?.events?.length?'截图有变化线索，原因未确认':null,'D01 变体时间、D17 评价组','排除合并影响再计算留评率')
  rule(41,'F02','流量集中在哪些子体？','按子体流量分值与同一分母份额排序',f.length?f[0][0]+' 最高，份额 '+fmtPct(f[0][3]):null,'D20 同期完整子体流量','优先核对主力子体库存和转化')
- rule(41,'F02 / F10','哪些子体有引流作用？','逐子体比较广告得分占比，再核实实际购买 ASIN',f.some(r=>num(r[6]))?'有流量结构观察，尚不能确认跨体成交':null,'D23 投放及购买商品配对','核对父体新增成交后再判断引流价值')
+ rule(41,'F02 / F10','哪些子体获得广告曝光？','按可识别子体对比广告来源得分占比',f.some(r=>num(r[6]))?'已有结构观察':null,'仅比较同来源同期数据','按广告与自然得分核对渠道结构')
  rule(41,'F04','哪些是双渠道竞争候选？','取搜索竞争和关联集合交集，再隔离同父样本',c.s&&c.e?c.both+' 个候选，同父隔离 '+c.inside+' 个':null,'同用途、套装、价格及配送条件','按规格复筛，互补品转入商品投放观察')
  rule(41,'F11','哪些位置带来访问？','按关联类型与方向记录，再与点击匹配',o?.relation?o.relation[0]+' 条关联，未确认访客流向':null,'位置方向、时间与点击','优先尝试高相关的互补品位置')
  rule(41,'F04 / F07','竞品何时发生变化？','同商品多日价格、BSR 与口碑对照',rivals.length?rivals.length+' 条有时间的候选记录':null,'同一竞品连续快照','结合排名领先时间核对促销节奏')

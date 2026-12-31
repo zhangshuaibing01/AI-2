@@ -112,7 +112,7 @@ export const logic={
  "03-02": [
   "逐月统计去重商品销量和覆盖数，区分全市场总量、模型估算和样本实销量。仅同口径完整月可加总全年。",
   "完整覆盖且可核实才报市场总量。模型结果标估算。只有竞品时报样本销量与覆盖数。仅有购买档位则报观察日的下限。",
-  "完整细分样本、去重及覆盖范围"
+  "用户登记的竞品、去重结果及销量覆盖范围"
  ],
  "03-03": [
   "对两期都有同口径记录的词计算搜索量差，按日找拐点、按周确认、按月检查持续性，列有效词数。",
@@ -492,7 +492,7 @@ export const logic={
  "10-08": [
   "逐项关联买家搜索词、投放目标、匹配方式、花费、点击及订单，核实意图和订单贡献。",
   "意图相符且多次盈利成交，列单独投放候选。明确不兼容列否定候选。相关但样本少继续观察。",
-  "成交品与成本配对"
+  "可归属的搜索词及本品单位成本"
  ],
  "10-09": [
   "按搜索顶部、其余搜索位、商品页拆分花费和成交。把实际点击成本与各位置的保本点击成本比较。",
@@ -677,42 +677,42 @@ const gaps=[
 ['补证','历史报价已读取，地区、资格及购买前配送承诺需独立观察。'],
 ['补取明细','促销时间和状态可读，需补适用条件、成交价和活动费用。'],
 ['口径对齐','周、月需求分别保存，趋势指数不能用搜索量替代。'],
-['补资料','缺同一细分类目完整样本与覆盖范围。关联推荐清单不能替代全市场。'],
+['竞品样本','仅对已登记 ASIN 补同一窗口销量，不要求全市场报告。'],
 ['口径对齐','展示样本先核对同规格、同邮编、同一快照时间。'],
 ['口径对齐','日、月、变体估算分开使用，不能累加。'],
 ['口径对齐','推荐竞价不等于实际点击成本，前三集中度不能推算前十。'],
 ['连续观察','多平台排名分开保留。需同词同深度跨期快照。'],
 ['补资料','商品页标题和图片引用不证明设备端展示。需页面版本及素材。'],
 ['补资料','星级及评分数可见，评论数与评论原文需另取。'],
-['补取明细','退货查询外层总数不能代替退货行。核对订单号、实退日期及原因。'],
+['补取明细','退货查询外层总数不能代替退货行。核对订单号和实退日期，原因可省略。'],
 ['口径对齐','仅可归属的广告样本。缺自然和站外实际访问、去重及归因窗口。'],
 ['口径对齐','流量分值只在来源内比较，不能换算成实际会话。'],
 ['补取明细','已读取活动预算与组出价。补投放设置、生效时间和位置。'],
 ['补取明细','分层读取实绩。位置、小时和回补状态须保留完整明细。'],
 ['补关联','需推广品与购买品配对，间接销售额不提供购买商品标识。'],
-['补资料','区间已扣成本不能当采购单价。需采购凭证、费率和生效日。'],
+['产品基础表','通过表格提供单位采购价、头程、费率、币种和生效日。领星合计只作对照。'],
 ['查看权限','结算毛利可见，结算中心需单独授权查交易流水。'],
 ['补资料','毛利并非回款。需银行实收、外部支出与分摊凭证。'],
 ['补取明细','有可售快照。库存、断货和库龄分别核对时间与仓库。'],
 ['补关联','先取得本品采购单与货件号，再查接收和可售时间。'],
-['内部维护','缺目标覆盖天数、提前期、起订量与处置报价。'],
+['内部维护','沿用库存健康页的试算规则，实际采购交期另计。'],
 ['系统处理','保留回执、原始定位和异常，最后完整日需按来源判定。']]
 export function evidencePlan(model){
- const {data,analysis}=model.coverage
+ const {data,analysis}=model.active||model.coverage
  const ledger=data.map((x,i)=>{
-  const [type,action]=gaps[i]
+  const [type,action]=gaps[Number(x.id.slice(1))-1]
   const absent=x.fields.filter(y=>y.business&&!y.count)
   return [x.id,x.name,x.fieldHits,x.fieldTotal,x.rate,x.valid,absent.length?type:'已映射',absent.map(y=>y.label).join('、'),action]
  })
  const rules=analysis.flatMap(x=>x.fields.map(y=>{
   const [calc,test,need]=logic[y.key]
-  const inputs=y.inputs.map(k=>ledger[Number(k.slice(1))-1])
+  const inputs=y.inputs.map(k=>ledger.find(x=>x[0]===k))
   const issues=inputs.filter(z=>!z[2]).map(z=>z[0]+' '+z[6])
   const step=!y.missing.length?'核对条件':issues.length?'分支有空表':inputs.some(z=>!z[5])?'缺同一行或同口径证据':'复查计算及细分条件'
   return [y.key,y.label,y.level,y.present.join('、'),y.missing.join('、'),step,issues.join('、'),y.missing.length?need:'核对跨期可比性',calc,test]
  }))
  model.panels[39].unshift(perColumn(data,model.panels[39].find(p=>p.id==='retained')?.rows||[]),{id:'evidencePlan',page:39,title:'数据缺口与补齐方式',note:'仅统计当前已映射且有值的业务列。补取明细指需从接口重新读取或展开，补资料指当前输入缺少证据。未覆盖不等于接口不支持。',head:['表号','数据表','有值','业务列','覆盖 %','齐备行','优先处理','无有效值列','下一步'],rows:ledger},
- {id:'decisionRules',page:39,title:'133 题计算规则与证据边界',note:'按题号查公式、判定条件和剩余证据。主用或条件分支有空表时，仍可保留其他分支的实测结果。规则说明不计作已计算指标。',head:['题号','经营问题','程度','已算指标','未算指标','核查方向','空表与原因','重点条件','计算逻辑','判断规则'],rows:rules})
+ {id:'decisionRules',page:39,title:rules.length+' 题计算规则与证据边界',note:'按题号查公式、判定条件和剩余证据。主用或条件分支有空表时，仍可保留其他分支的实测结果。规则说明不计作已计算指标。',head:['题号','经营问题','程度','已算指标','未算指标','核查方向','空表与原因','重点条件','计算逻辑','判断规则'],rows:rules})
 }
 
 // A candidate field name is only a lead for re-extraction, never a value.
@@ -735,7 +735,7 @@ function perColumn(data,inventory){
  for(const x of inventory)for(const k of x[5].split('、'))if(k&&!refs.has(k))refs.set(k,x[0]+' #'+x[6])
  const rows=data.flatMap((d,i)=>d.fields.filter(f=>f.business).map(f=>{
   const possible=(leads[d.id]?.[f.key]||'').split(' ').filter(k=>refs.has(k))
-  return [d.id,d.name,f.key,f.label,f.count,f.count?'已取值':possible.length?'仅见候选列名':gaps[i][0],f.sources?.join('、')||'',f.example||possible.map(k=>k+' · '+refs.get(k)).join(' / '),f.count?'':gaps[i][1]]
+  return [d.id,d.name,f.key,f.label,f.count,f.count?'已取值':possible.length?'仅见候选列名':gaps[Number(d.id.slice(1))-1][0],f.sources?.join('、')||'',f.example||possible.map(k=>k+' · '+refs.get(k)).join(' / '),f.count?'':gaps[Number(d.id.slice(1))-1][1]]
  }))
  return {page:39,id:'businessFields',title:'逐字段取值与补齐路径',note:'按表名或字段搜索。每列展示首条有效证据或可补取的候选列名。候选仍需核对粒度、币种与归属。其余按本表优先处理方式列示，不推断接口能力。',head:['表号','表名','字段','含义','有效值行数','处理方向','已用来源','证据示例或候选列','核对方式'],rows}
 }

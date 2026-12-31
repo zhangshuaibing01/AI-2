@@ -97,7 +97,7 @@ function client(cfg,codec){
   return node
  }
  function matrix(all,analysis){
-  const node=div('section','block','<div class="dxbar"><h2>'+(analysis?'13 张分析表 · 逐题核对':'30 张数据表 · 逐字段核对')+'</h2><div class="line"><input class="search" type="search" placeholder="搜索表名、字段或题目" aria-label="查找固定表"><select aria-label="覆盖情况"><option>全部</option><option>有内容</option><option>有缺口</option></select></div></div>'+
+  const node=div('section','block','<div class="dxbar"><h2>'+(analysis?'13 张分析表 · 逐题核对':'接入阶段 · 逐字段核对')+'</h2><div class="line"><input class="search" type="search" placeholder="搜索表名、字段或题目" aria-label="查找固定表"><select aria-label="覆盖情况"><option>全部</option><option>有内容</option><option>有缺口</option></select></div></div>'+
     '<p>'+(analysis?'进度为至少有一个指标的题数。展开查看完整问题及其缺失指标。':'进度按有有效值的业务字段数计算。22 个公共列单列，不进分母。关键组齐备要求同一行通过校验。')+'</p>')
   node.id=analysis?'answers':'coverage'
   const list=div('div','',''),input=node.querySelector('input'),choice=node.querySelector('select')
@@ -120,10 +120,10 @@ function client(cfg,codec){
   input.oninput=choice.onchange=render;render();node.append(list);return node
  }
  function show(m){
-  const c=m.counts,d=m.coverage.data,f=m.coverage.analysis,q=f.reduce((n,x)=>n+x.covered,0)
+  const scope=m.active||m.coverage,c=m.counts,d=scope.data,f=scope.analysis,eligible=f.reduce((n,x)=>n+x.total,0),q=f.reduce((n,x)=>n+x.covered,0)
   const has=d.filter(x=>x.rows).length,valid=d.filter(x=>x.valid).length
   const dat={
-   39:[['上传原件',c.originals||c.files,c.originals?c.tabs+' 张工作表 · '+c.files+' 条处理记录':'标准及补充记录'],['领星证据',c.lx,'含日记录及活动凭证'],['有记录的数据表',has+' / 30',valid+' 张至少一行关键项齐备'],['有指标的问题',q+' / 133',f.filter(x=>x.covered).length+' / 13 个板块有指标']],
+   39:[['上传原件',c.originals||c.files,c.originals?c.tabs+' 张工作表 · '+c.files+' 条处理记录':'标准及补充记录'],['领星证据',c.lx,'含日记录及活动凭证'],['有记录的数据表',has+' / '+d.length,valid+' 张至少一行关键项齐备'],['有指标的问题',q+' / '+eligible,f.filter(x=>x.covered).length+' / 13 个板块有指标']],
    40:[['月度观察',c.months,'第三方估算记录'],['ASIN 逐日实绩',c.days+' 天','不推算缺失日'],['启用活动',c.active,'活动级指标'],['归属已核',c.checked,'含共享活动']],
    41:[['结构样本',c.children,'按 ASIN 区分'],['两渠道交集',c.candidates+c.inside,'搜索竞争与关联展示'],['交集中同父',c.inside,'从外部候选中隔离'],['优先比对',c.candidates,'仍需核实规格与用途']],
    42:[['合并关键词',c.words,'反查词去重'],['共同覆盖',c.common,'两平台均有记录'],['独有词合计',c.words-c.common,'分别核实搜索深度'],['专栏观察',m.panels[42].find(x=>x.id==='placement').rows.length,'含截图可读行']]
@@ -138,7 +138,7 @@ function client(cfg,codec){
    const total=d.reduce((n,x)=>n+x.fieldTotal,0),hit=d.reduce((n,x)=>n+x.fieldHits,0)
    const all=f.flatMap(x=>x.fields),nums=all.reduce((a,x)=>a+x.count,0),expected=all.reduce((a,x)=>a+x.total,0)
    const full=all.filter(x=>x.level==='指标齐备').length
-   body.append(div('p','notice','业务字段 '+hit+' / '+total+'（'+(100*hit/total).toFixed(1)+'%）　·　已算指标 '+nums+' / '+expected+'　·　指标齐备 '+full+' 题　·　部分可分析 '+(q-full)+' 题　·　无已算指标 '+(133-q)+' 题。样本有值不等于全期齐备，未算出指标不代表数据源缺失。'))
+   body.append(div('p','notice','接入适用 '+eligible+' 题（保留原题号） · 业务字段 '+hit+' / '+total+'（'+(100*hit/total).toFixed(1)+'%）　·　已算指标 '+nums+' / '+expected+'　·　指标齐备 '+full+' 题　·　部分可分析 '+(q-full)+' 题　·　无已算指标 '+(eligible-q)+' 题。样本有值不等于全期齐备，未算出指标不代表数据源缺失。'))
   }
   if(m.cutoff)note.textContent=cfg.asin+' · 当前报表 + 实测历史（截至 '+new Date(m.cutoff*1000).toISOString().slice(0,10)+' UTC 前 24 小时）'
   if(m.cutoff&&cfg.tab===39)body.append(div('a','btn','<span>按实测批次下载固定表 →</span>'))

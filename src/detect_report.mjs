@@ -177,7 +177,8 @@ export function detectReport({origin,note='',sourceName='',sheetName='',rows}){
      if(type)add(type,9)
     }
     break
-   case 'D23':if(has('purchased_asin')&&has('advertised_asin'))add('A14a',13);break
+   case 'D23':break
+   case 'D24':if(origin==='I'&&product&&has('purchase_unit_cost','inbound_unit_cost','commission_rate','fulfillment_fee'))add('I04',business.length>=2||/产品基础信息|产品基础资料/.test(hints)?15:6);break
    case 'D25':if(has('signed_amount')&&has('fee_type','transaction_type','settlement_id'))add(origin==='I'?'I04':'A16a',11);break
    case 'D27':if(product&&has('available_units','on_hand_units','age_bucket','aged_units','unsellable_units','reserved_units'))add(has('age_bucket','aged_units')||header(/inv-age|库龄/i)?'A17b':'A17a',10);break
    case 'D28':if(has('inbound_shipment_id','purchase_lot_id')&&business.length>=2)add(origin==='I'?'I05':has('received_units')?'A18a':'A18b');break

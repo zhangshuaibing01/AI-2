@@ -1,3 +1,4 @@
+import {contentReceipts,stageCoverage,intakePanels,offQuestions} from './intake.mjs'
 import {sheetCoverage} from './sheet_coverage.mjs'
 import {logic,evidencePlan} from './decision_rules.mjs'
 import {expandRaw,research,goals} from './reuse.mjs'
@@ -305,9 +306,10 @@ async function read(db,owner,a,b){
  const raw=!b.version&&!archived&&b.batches==null?await originalMetrics(db,owner,a):null
  const register=!b.version&&!archived&&b.batches==null?await research(db,owner,a):[]
  const plans=!b.version&&!archived&&b.batches==null&&a.connection_name?await goals(db,owner,a):[]
- const runId='v1-'+(await hash(json([...ids,...plans.map(x=>x.evidence_id),...register.map(x=>x.evidence_id+'-'+x.list_version),...(raw?.decoded||[]).map(t=>'raw-'+t.id),...(extraLx?.panels||[]).map(x=>x.note)]))).slice(0,16)
- const context={asin:a.asin,store:a.store_id,sku:a.sku,marketplace:'US',runId,siblings}
- const results=analyzeSheets(data,context)
+ const content=!b.version&&!archived&&b.batches==null&&b.includeLx!==false?await contentReceipts(db,owner,a):[]
+ const runId='v2-'+(await hash(json([...ids,...content.map(x=>'listing-'+x.id),...plans.map(x=>x.evidence_id),...register.map(x=>x.evidence_id+'-'+x.list_version),...(raw?.decoded||[]).map(t=>'raw-'+t.id),...(extraLx?.panels||[]).map(x=>x.note)]))).slice(0,16)
+ const context={asin:a.asin,parent:a.parent_asin,store:a.store_id,sku:a.sku,marketplace:'US',runId,siblings}
+ const results=analyzeSheets(data,context).filter(r=>!offQuestions[r.question_id])
  // Never join an AI verdict to an unrelated selection or a rewritten input.
  const reports=ids.length?await query(db,'SELECT id,report_json,evidence_json,period_start,period_end FROM chatgpt_analysis_reports WHERE owner_id=? AND admission_id=? AND generation=? AND sku=? AND (? IS NULL OR id=?) ORDER BY created_at DESC,id DESC LIMIT 20',owner,a.id,a.generation,a.sku,b.version||null,b.version||null):[]
  let review=null
@@ -317,7 +319,7 @@ async function read(db,owner,a,b){
   const extras=refs.filter(id=>!ids.includes(id))
   if(extras.length && await db.prepare("SELECT id FROM mcp_permanent_history WHERE owner_id=? AND dataset='sheet_upload' AND id IN (SELECT value FROM json_each(?)) LIMIT 1").bind(owner,json(extras)).first())continue
   const rep=JSON.parse(r.report_json)
-  const linked=reviewRows(rep,ids)
+  const linked=reviewRows(rep,ids).filter(x=>!offQuestions[x.question_id])
   results.push(...linked.map(m=>({...m,analysis_run_id:r.id,object_level:'SKU',object_key:a.sku,current_window:r.period_start+' 至 '+r.period_end,rule_version:'ChatGPT · 2026-12-31.1'})))
   review={id:r.id,state:rep.state,stage:rep.stage,next:rep.next,count:linked.length}
   break
@@ -341,6 +343,7 @@ async function read(db,owner,a,b){
  if(plans.length)(data.D04??=[]).push(...plans)
  if(register.length)(data.D03??=[]).push(...register)
  if(!b.version&&!archived&&b.batches==null)computeMore(data,results,context,ads,lx)
+ const intake=intakePanels(data,context,raw?.decoded||[],content,results)
  if(depth){
   const pending=await pendingSheets(db,owner,a,true)
   const model=depthModel({data,results,context,files,pending,lx:lx.summary,ads,observation})
@@ -352,13 +355,17 @@ async function read(db,owner,a,b){
   if(raw)for(const p of raw.panels)model.panels[p.page].unshift(p)
   if(extraLx)for(const p of extraLx.panels)model.panels[p.page].unshift(p)
   if(lx.timePanels?.length)model.panels[40].unshift(...lx.timePanels)
+  model.active=stageCoverage(model.coverage)
   evidencePlan(model)
+  model.panels[39].unshift(...intake.F06,...intake.F01)
+  model.panels[41].unshift(...intake.F03)
+  model.panels[39].push(...intake.F13)
   return ok({ok:true,archive:archived,cutoff,runId,...model})
  }
  if(b.focus){
-  const f=sheetCoverage(data,results,context).analysis.find(x=>x.id===b.focus)
+  const f=stageCoverage(sheetCoverage(data,results,context)).analysis.find(x=>x.id===b.focus)
   const detail=(f?.fields||[]).map(y=>[y.key,y.label,y.level,y.present.join('、'),y.missing.join('、'),...logic[y.key]])
-  return ok({ok:true,detail,cutoff,data:{D30:data.D30.map(r=>r.evidence_id)},results:results.filter(x=>x.analysis_table_id===b.focus),runId,review})
+  return ok({ok:true,detail,panels:intake[f?.id]||[],cutoff,data:{D30:data.D30.map(r=>r.evidence_id)},results:results.filter(x=>x.analysis_table_id===b.focus),runId,review})
  }
  return ok({ok:true,data,history,results,cutoff,runId,review,lx:lx.summary,compared,archive:archived,archiveDate:observation?.observed,originals:await originalFiles(db,owner,a),pending:b.version?[]:await pendingSheets(db,owner,a)})
 }
