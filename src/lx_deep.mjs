@@ -1,3 +1,4 @@
+import {readContent} from './lx_content.mjs'
 import {icConnectionCreds,icMcpOpen} from './integration_core.mjs'
 import {profileConnection} from './profile_mcp.mjs'
 const unwrap=x=>x?.data?.data??x?.data??x
@@ -30,6 +31,10 @@ export async function deepRead(db,master,a,scope,b,check){
  }
  async function attempt(name,fn){try{await fn()}catch{issues.push(name)}}
  const mode=b.targets[0]
+ if(mode.startsWith('lx_content')){
+  const checks=await readContent(call,save,{asin,sid,msku,start,end},mode)
+  return {evidence,complete:checks.every(x=>!x.failed&&x.returned!=null),note:checks.map(x=>x.tool+' '+(x.failed?'读取失败':x.returned==null?'无明细列表':x.items.length+' 条匹配')).join('，')}
+ }
  if(mode==='lx_finance'||mode==='lx_deep'){
   await attempt('利润报表',async()=>{
    const args={sids:[Number(sid)],startDate:start,endDate:end,searchField:'seller_sku',searchValue:[msku],currencyCode:'USD',isMonthly:false}
