@@ -1,3 +1,4 @@
+import {originalMetrics} from './original_metrics.mjs'
 import {originalFiles,rawSheetAPI} from './raw_sheets.mjs'
 import {sheetFacets} from './sheet_facets.mjs'
 import {depthModel,excludedFamily,projectFacets} from './depth_model.mjs'
@@ -27,7 +28,7 @@ const problem=(error,status=400)=>ok({ok:false,error},status)
 // coexist under one report code. Revisions of the same use still compete.
 const purposeOf=x=>/^[SE]/.test(x.code)?filePurpose(x.file):null
 const stream=x=>['D10','D12','D13','D14','D15','D20'].includes(x.table)?[x.table==='D15'?'':x.purpose?.title||'',x.tabStream||''].join('|'):''
-const overlap=(x,y)=>x.code===y.code&&x.table===y.table&&stream(x)===stream(y)&&(!x.start||!y.start||x.start<=y.end&&x.end>=y.start)
+const overlap=(x,y)=>x.code===y.code&&x.table===y.table&&(stream(x)===stream(y)||x.file===y.file&&(!x.tabStream||!y.tabStream)&&x.count===y.count)&&(!x.start||!y.start||x.start<=y.end&&x.end>=y.start)
 export function assessProfile(p,asin){
  const v=p.info,known=v.columns.filter(c=>c.filled&&!/未核|字段未识别/.test(c.name))
  const named=filePurpose(p.file,p.sheetName)
@@ -245,8 +246,8 @@ async function read(db,owner,a,b){
   if(batch&&!batch.description){
    const headers=Object.values(p.columns||{}).slice(0,8)
    const note=batch.purpose?.usage||''
-   const missing=/cpcCategory|查关键词竞价/i.test(p.file)&&table!=='D14'?'只提取了关键词需求，未取得竞价。':
-    table==='D13'&&!p.columns.business_date&&!p.columns.period_type&&!p.dateFrom?'月份未保留，不能按行序推算月份。':
+   const missing=/cpcCategory|查关键词竞价/i.test(p.file)&&table!=='D14'?'竞价策略见最新原表扩展 D14。':
+    table==='D13'&&!p.columns.business_date&&!p.columns.period_type&&!p.dateFrom?'最新原表按来源行和销量匹配月份。':
     table==='D10'&&batch.purpose?.target==='D14'?'仅保留已匹配的需求字段，不推算转化或竞争成本。':''
    batch.description=[note,missing,'已匹配 '+headers.join('、')+'。'].filter(Boolean).join(' ')
   }
@@ -287,7 +288,8 @@ async function read(db,owner,a,b){
   }
  }
  ids.push(...lxIds)
- const runId='v1-'+(await hash(json(ids))).slice(0,16)
+ const raw=!b.version&&!archived&&b.batches==null?await originalMetrics(db,owner,a):null
+ const runId='v1-'+(await hash(json([...ids,...(raw?.used||[])]))).slice(0,16)
  const context={asin:a.asin,store:a.store_id,sku:a.sku,marketplace:'US',runId,siblings}
  const results=analyzeSheets(data,context)
  // Never join an AI verdict to an unrelated selection or a rewritten input.
@@ -304,9 +306,24 @@ async function read(db,owner,a,b){
   review={id:r.id,state:rep.state,stage:rep.stage,next:rep.next,count:linked.length}
   break
  }
+ if(raw){
+  for(const [d,rows] of Object.entries(raw.data))(data[d]??=[]).push(...rows)
+  results.push(...raw.metrics.map(x=>({...x,analysis_run_id:runId})))
+  const months=raw.panels.find(p=>p.id==='salesMonths')?.rows
+  if(months)for(const r of data.D13||[]){
+   if(r.child_asin!==a.asin||r.source_code!=='E03a'||r.business_date)continue
+   const idx=Number(r.source_locator?.split('!').at(-1))-2
+   const x=months[months.length-1-idx]
+   if(x&&x[1]===r.sales_volume&&r.source_locator.split('!')[0].endsWith('-月销量')){
+    r.business_date=x[0]+'-01';r.period_type='月';r.time_grain='月';r.period_price=x[3];r.price_basis='月均价';r.sales_basis='卖家精灵月估计'
+   }
+  }
+ }
  if(depth){
   const pending=await pendingSheets(db,owner,a,true)
-  return ok({ok:true,archive:archived,runId, ...depthModel({data,results,context,files,pending,lx:lx.summary,ads,observation})})
+  const model=depthModel({data,results,context,files,pending,lx:lx.summary,ads,observation})
+  if(raw)for(const p of raw.panels)model.panels[p.page].unshift(p)
+  return ok({ok:true,archive:archived,runId,...model})
  }
  if(b.focus)return ok({ok:true,data:{D30:data.D30.map(r=>r.evidence_id)},results:results.filter(x=>x.analysis_table_id===b.focus),runId,review})
  return ok({ok:true,data,history,results,runId,review,lx:lx.summary,compared,archive:archived,archiveDate:observation?.observed,originals:await originalFiles(db,owner,a),pending:b.version?[]:await pendingSheets(db,owner,a)})

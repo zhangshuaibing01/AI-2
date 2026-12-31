@@ -603,3 +603,19 @@ test('original files and every raw worksheet survive unknown schema, page bounda
  assert.equal((await call('evidence_detail',{id:f.id})).tabs.length,2)
  assert.equal((await send({op:'read'})).originals.length,1)
 })
+
+test('original weekly search series feeds current D10 and F03 without affecting explicit selections',async t=>{
+ const {send}=fixture(t),upload=crypto.randomUUID()
+ const key={upload,kind:'file'}
+ await send({...key,op:'rawPart',index:0,data:'YQ=='})
+ await send({...key,op:'rawComplete',parts:1,total:1,name:'SIF-产品时光机.xlsx',origin:'S'})
+ const rows=[['日期','hook的周搜索量'],['周:2026-12-13','100'],['周:2026-12-20','80']]
+ const raw=JSON.stringify({name:'搜索趋势',rows}),tab={upload,kind:'tab',tab:0}
+ await send({...tab,op:'rawPart',index:0,data:raw})
+ await send({...tab,op:'rawComplete',parts:1,total:raw.length,name:'搜索趋势',rows:3,columns:2})
+ const res=await send({op:'read'})
+ assert.equal(res.data.D10.length,2)
+ assert.ok(Math.abs(res.results.find(x=>x.question_id==='03-03').value_numeric+0.2)<1e-8)
+ assert.equal((await send({op:'depth'})).panels[40].find(x=>x.id==='weeklyQuery').rows.length,2)
+ assert.equal((await send({op:'read',batches:[]})).data.D10?.length||0,0)
+})
