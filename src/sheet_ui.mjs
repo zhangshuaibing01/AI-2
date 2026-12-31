@@ -9,7 +9,7 @@ const styles=`<style>
 .ai2s h1,.ai2s h2,.ai2s h3,.ai2s p{margin:0;color:inherit}.ai2s h1{font-size:25px}.ai2s h2{font-size:18px}.ai2s h3{font-size:15px}
 .ai2s .line5,.ai2s .hero5,.ai2s .tabs5{display:flex;flex-wrap:wrap;align-items:center;gap:9px;min-width:0}
 .ai2s .hero5{justify-content:space-between;gap:14px}.ai2s .sub5{color:var(--sub);line-height:1.65;font-size:13px;margin:6px 0}
-.ai2s button,.ai2s a.link5,.ai2s select,.ai2s input:not([type=checkbox]),.ai2s textarea{font:inherit;border:1px solid #ccdbdf;display:inline-flex;align-items:center;background:white;border-radius:8px;color:var(--deep);padding:8px 12px;max-width:100%;min-width:0;min-height:40px;box-shadow:none;white-space:normal;line-height:1.5;height:auto}
+.ai2s button,.ai2s a.link5,.ai2s select,.ai2s input:not([type=checkbox]),.ai2s textarea{font:inherit;border:1px solid #ccdbdf;display:inline-flex;align-items:center;background:white;border-radius:8px;color:var(--deep);padding:8px 12px;max-width:100%;min-width:0;min-height:46px;box-shadow:none;white-space:normal;line-height:1.5;height:auto}
 .ai2s button,.ai2s a.link5{font-weight:600;cursor:pointer;justify-content:center;width:auto}
 .ai2s input[type=checkbox]{width:16px;height:16px;min-height:0;vertical-align:middle;accent-color:var(--green)}
 .ai2s button.strong5,.ai2s .tabs5 button[aria-pressed=true]{background:var(--green);border-color:var(--green);color:white}
@@ -21,7 +21,7 @@ const styles=`<style>
 .ai2s table{border-collapse:separate;border-spacing:0;min-width:100%;table-layout:auto;width:max-content;font-size:13px;line-height:1.5;color:var(--deep)}
 .ai2s table td,.ai2s table th{text-align:left;padding:10px 12px;border:none;border-bottom:1px solid var(--line);max-width:295px;white-space:normal;overflow-wrap:anywhere;background:#fff;font-weight:400}
 .ai2s table th{position:sticky;top:0;z-index:1;background:#eef5f6;font-weight:600;min-width:78px;color:#304e60}
-.ai2s details{background:transparent;border:0;padding:0;margin:8px 0}.ai2s summary{cursor:pointer;color:var(--green);padding:6px 0;list-style:revert;display:list-item;min-height:32px}
+.ai2s details{background:transparent;border:0;padding:0;margin:8px 0}.ai2s summary{cursor:pointer;color:var(--green);padding:6px 0;list-style:revert;display:list-item;min-height:44px}
 .ai2s .call5{padding:13px 15px;background:#eff7f7;border-radius:10px;margin:10px 0;line-height:1.75}
 .ai2s .warn5{color:#864b0e;background:#fff5e2}.ai2s .metric5{background:#edf6f5;border-radius:10px;padding:12px 14px;min-width:0}
 .ai2s .metric5 b{display:block;font-size:21px;line-height:1.45;color:var(--green);font-variant-numeric:tabular-nums}
