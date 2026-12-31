@@ -6,8 +6,12 @@ export async function probe({db,a,call,save,rows,asin,msku,sid,start,end,b,evide
  const s=JSON.parse(snap.snapshot_json)
  if(s.sku!==msku||!s.profile)throw Error('scope')
  const profile_id=Number(s.profile),S=Number(sid),camps=s.campaigns.filter(c=>c.state==='enabled'),sp=camps.find(c=>c.type==='sp'&&c.skuCoverage==='exclusive'),sb=camps.find(c=>c.type==='sb2')
- const report_date=start+' - '+end,ad={report_date,profile_ids:[profile_id],page:1,length:50,sort_field:'spends',sort_type:'desc'},dates={startDate:start,endDate:end},page={offset:0,length:20},range={start_date:start,end_date:end},period={date_start:start,date_end:end},base={summary_field:'msku',msku,sids:sid,turn_on_summary:'0',currency_code:'USD'},od={...dates,sids:sid,searchField:'asin',searchValue:asin,exactSearch:1,pageNo:1,pageSize:50,isMcfOrder:'0'},keyword='light up crochet hooks'
- let orders,po,detail,reason
+ const report_date=start+' - '+end,ad={report_date,profile_ids:[profile_id],page:1,length:50,sort_field:'spends',sort_type:'desc'},dates={startDate:start,endDate:end},page={offset:0,length:20},range={start_date:start,end_date:end},period={date_start:start,date_end:end},base={summary_field:'msku',msku,sids:sid,turn_on_summary:'0',currency_code:'USD'},od={...dates,sids:sid,searchField:'asin',searchValue:asin,exactSearch:1,pageNo:1,pageSize:50,isMcfOrder:'0'},keyword='light up crochet hook'
+ let orders,po,detail,reason,listing
+ const sku=async()=>{
+  listing??=await call(ids[37],await cfg(37))
+  return rows(listing).find(x=>x.msku===msku&&x.asin===asin&&String(x.store_id)===sid)?.local_sku
+ }
  const find=(o,key)=>o&&typeof o==='object'?(o[key]??Object.values(o).map(x=>find(x,key)).find(Boolean)):null
  const cfg=async i=>{
   const cid=sp?.id
@@ -20,7 +24,7 @@ export async function probe({db,a,call,save,rows,asin,msku,sid,start,end,b,evide
   }
   switch(i){
   case 0:case 12:return {}
-  case 1:case 2:case 6:return {...ad,campaign_id:[Number(cid)],...(i===2?{}:{with_ring:0})}
+  case 1:case 2:case 6:return {...ad,...(i===6?{length:'25'}:{}),campaign_id:[Number(cid)],...(i===2?{}:{with_ring:0})}
   case 3:return {profile_id,report_date,campaign_id:String(cid),page:1,length:50}
   case 4:return {...ad,asin}
   case 5:return {profile_ids:[profile_id],report_date,asin,page:1,length:100,with_ring:false}
@@ -29,7 +33,7 @@ export async function probe({db,a,call,save,rows,asin,msku,sid,start,end,b,evide
   case 9:return {...dates,storeIds:sid,searchField:'asin',searchValue:asin}
   case 10:case 11:case 13:return {storeIds:[S],searchField:'sellerSku',searchValues:[msku]}
   case 14:return {storeId:S,sellerSku:msku}
-  case 15:return {...page,time_type:1,is_new:1,search_field:'asin',search_value:[asin]}
+  case 15:return await sku()?{...page,time_type:1,is_new:1,search_field:'sku',search_value:[await sku()]}:null
   case 16:case 18:return {mode:'data',namespace:'chat_gpt',...(i===16?{url:'https://www.amazon.com/hz/reviews-render/ajax/reviews/get/?asin='+asin}:{urls:['https://www.amazon.com/gp/product-reviews/'+asin]})}
   case 17:return {asin,countryCode:'US'}
   case 19:return od
@@ -48,8 +52,8 @@ export async function probe({db,a,call,save,rows,asin,msku,sid,start,end,b,evide
    detail??=await call(ids[21],{sid,amazonOrderId})
    return detail.amazonOrderId===amazonOrderId?{orderReqList:[{sid:S,amazonOrderId}]}:null}
   case 24:return {sids:sid,seller_type:1}
-  case 25:return {...range,summary_type:'msku',page_size:20,sids:[S],search_field:'msku',search_value:[msku]}
-  case 26:return {...dates,...page,asinType:'asin',dateType:0,searchField:'asin',searchValue:[asin],storeId:[S]}
+  case 25:return {...range,summary_type:'msku',page_size:20,sids:[sid],search_field:'msku',search_value:[msku]}
+  case 26:return {...dates,...page,asinType:'asin',dateType:0,searchField:'asin',searchValue:[asin],storeId:[sid]}
   case 27:return {...dates,sids:sid,searchFieldTime:'returnDateLocale',pageNo:1,pageSize:20,reason:'',hasComment:1,searchField:'asin',searchValue:asin}
   case 28:case 35:return base
   case 29:return {sid,asin,keyword,...period,type:'0'}
@@ -62,14 +66,15 @@ export async function probe({db,a,call,save,rows,asin,msku,sid,start,end,b,evide
   case 33:case 34:return {...period,...base,sids:[sid]}
   case 36:return {...period,sids:sid,summary_field:'parent_asin',parent_asin:a.parent_asin,compare_type:'seller',sort_field:'sales_volume',turn_on_summary:'0'}
   case 37:return {...page,pvi_ids:'',sids:sid,search_field:'msku',search_value:[msku]}
-  case 38:return {...page,sid,status:'',cid:'',bid:'',attribute:'',asin_principal:'',search_field:'asin',search_value:asin,senior_search_list:'[]',fulfillment_channel_type:'',is_hide_zero_stock:'0',is_parant_asin_merge:'0',is_cost_page:0}
+  case 38:return {...page,sid,status:'',cid:'',bid:'',attribute:'',asin_principal:'',search_field:'asin',search_value:asin,senior_search_list:'[]',fulfillment_channel_type:'FBA',is_hide_zero_stock:'0',is_parant_asin_merge:'0',is_cost_page:0}
   case 39:return {...dates,sids:[S],searchField:'seller_sku',searchValue:[msku],currencyCode:'USD',isMonthly:false}
   case 41:case 59:{
    po??=await call(ids[60],await cfg(60))
-   const sn=rows(po).find(x=>JSON.stringify(x).includes(asin)||JSON.stringify(x).includes(msku))?.order_sn
+   const local=await sku();if(!local)return null
+   const sn=rows(po).find(x=>JSON.stringify(x).includes(asin)||JSON.stringify(x).includes(msku)||JSON.stringify(x).includes(local))?.order_sn
    return sn?(i===59?{order_sn:sn}:{search_field:'order_sn',search_value:sn}):null}
   case 42:return {...range,sids:sid,search_field:'msku',search_value:msku}
-  case 60:return {sid:[S],search_field:'msku',search_value:msku}
+  case 60:return await sku()?{...page,sid:[S],search_field:'sku',search_value:await sku()}:null
   case 61:case 62:return {...page,search_field:'asin',search_value:asin}
   case 63:case 64:return {...page,search_value:i===63?asin:keyword}
   case 65:return {storeIdList:[S],searchField:'asin',searchValue:asin}
@@ -91,19 +96,22 @@ export async function probe({db,a,call,save,rows,asin,msku,sid,start,end,b,evide
     if(i===19)orders=d
     if(i===21)detail=d
     if(i===60)po=d
-    const list=[d,d?.list,d?.rows,d?.records,d?.data,d?.reportList,d?.items].find(Array.isArray)
+    const list=[d,d?.list,d?.rows,d?.records,d?.data,d?.reportList,d?.items,d?.data?.list,d?.data?.records].find(Array.isArray)
     const body=list||[d],fields=new Set(),values=new Set()
     for(const row of body)for(const [k,v] of Object.entries(row||{}))if(/^[a-zA-Z_][a-zA-Z0-9_]{0,75}$/.test(k)){
      fields.add(k)
      if(v!=null&&v!==''&&typeof v!=='object')values.add(k)
     }
     item.state=list?list.length?'返回记录':'空列表':values.size?'返回对象':fields.size?'嵌套结构':'空响应'
+    if(d?.code!=null&&d?.msg&&!list&&Object.keys(d).length<=6){item.state='业务响应 '+String(d.code).slice(0,10);item.error=String(d.msg).replace(/[a-zA-Z0-9_-]{10,}/g,'…').slice(0,90)}
+    if(d?.total===0&&!list)item.state='空列表'
     item.n=list?.length??null;item.fields=[...fields].slice(0,450);item.values=[...values].slice(0,450)
     item.outer=Array.isArray(d)?[]:Object.keys(d||{}).filter(k=>/^[a-zA-Z_]\w{0,60}$/.test(k)).slice(0,40)
-    if([9,10,11,13,19,21,26,27,30,31,33,34,35,37,38,67,69].includes(i))item.sample=body.slice(0,50).map(x=>Object.fromEntries(Object.entries(x||{}).filter(([k,v])=>/^(asin|sellerSku|msku|seller_sku|status|listing_status|price|quantity|returnDateLocale|returnDate|reason|returnReason|disposition|returnStatus|purchaseDateLocal|shipmentDate|orderStatus|orderTotalAmount|beginDate|endDate|outStockDays|estimatedSalesQuantity|afn_fulfillable_quantity|afn_reserved_quantity|afn_unsellable_quantity|afn_inbound_receiving_quantity|grossProfit|grossRate|totalSalesQuantity|totalSalesAmount|date|stat_date|posted_date_locale|settlement_id|transaction_type|currency_code|amount|type|event_type|startDate|endDate|startTime|endTime|discount|couponId|promotionId|age|volume|sessions_total|page_views_total|buy_box_percentage|order_items)$/i.test(k)&&v!=null&&typeof v!=='object'&&String(v).length<90)))
+    if(i===19)item.lines=body.flatMap(x=>String(x.sid)!==sid?[]:(x.slist||[]).filter(y=>y.asin===asin&&y.sellerSku===msku).map(y=>({order_id:x.amazonOrderId,ordered_at:x.purchaseDateLocal,order_status:x.orderStatus,ordered_units:y.quantityOrdered,shipment:x.shipmentDate})))
+    if([9,10,11,13,19,21,26,27,30,31,33,34,35,37,38,67,69].includes(i))item.sample=body.slice(0,50).map(x=>Object.fromEntries(Object.entries(x||{}).filter(([k,v])=>/^(asin|sellerSku|msku|seller_sku|status|listing_status|price|quantity|returnDateLocale|returnDate|reason|returnReason|disposition|returnStatus|purchaseDateLocal|shipmentDate|orderStatus|orderTotalAmount|beginDate|endDate|outStockDays|estimatedSalesQuantity|afn_fulfillable_quantity|afn_reserved_quantity|afn_unsellable_quantity|afn_inbound_receiving_quantity|grossProfit|grossRate|totalSalesQuantity|totalSalesAmount|date|stat_date|posted_date_locale|settlement_id|transaction_type|currency_code|amount|type|event_type|startDate|endDate|startTime|endTime|discount|couponId|promotionId|promotionStartTime|promotionEndTime|age|volume|sessions_total|page_views_total|buy_box_percentage|order_items)$/i.test(k)&&v!=null&&typeof v!=='object'&&String(v).length<90)))
    }
   }catch(err){item.state=phase+'失败';item.error=['scope','tool','http','auth','protocol'].includes(err.message)?err.message:'request'}
-  if(JSON.stringify(item).length>15500)delete item.sample
+  if(JSON.stringify(item).length>15500)item.sample=item.sample?.slice(0,3)
   await save('lx_probe',item)
  }
  return {evidence,complete:false,note:'仅取样，不代表全量经营数据'}
