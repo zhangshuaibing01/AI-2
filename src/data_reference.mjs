@@ -46,7 +46,7 @@ const pages=[
  entry(14,'关键词推广','哪些词值得继续投放或调整竞价？','sif lx ads report','诊断取数','市场点击与转化、预估 CPA、实际花费、归因订单、目标 CPA','市场估算仅作参考。按可归属的实际词级花费 ÷ 归因订单计算 CPA，缺少词级报表时不建议直接调价。','market_assess_keyword_promotion'),
  entry(21,'投放明细','问题出在活动、广告组还是搜索词？','lx ads report','诊断取数','SKU 归属、活动与广告组状态、搜索词、曝光、点击、订单、花费','逐层定位已启用对象，排除暂停或归档项。共享活动只计可归属部分，商品广告报表无法替代搜索词明细。','ad_campaigns · amazon_sp_ad_states'),
  entry(15,'利润与库存','盈利能否支持补货？','local report','读取经营报告','利润及投入回收、库存健康','核对补货周期和单件收益，结合库存风险评估投入。','报告第 13、14 项'),
- entry(16,'证据完整性','哪些结论有依据，还缺什么数据？','local report','读取报告与证据','报告版本、证据 ID、来源、时间区间、样本量、章节状态与缺口','逐项核对商品范围、日期和必备证据。缺关键证据标为部分，无有效依据标为缺失，报告已归档不代表证据齐全。','ai2_evidence_detail')
+ entry(16,'入库与追溯','哪些数据已入库，哪些被报告引用？','local report manual lx sif sp ads','查询历史记录与报告引用','原件、工作表、来源、数据类型、业务日期、采集与入库时间、证据 ID、报告版本与缺口','当前准入版本内区分 SKU 和子 ASIN 共享数据。日期筛选仅影响记录明细，原件分块不单计。引用可追溯不代表分析完整。','mcp_permanent_history · chatgpt_analysis_reports')
 ]
 
 // Use the same question text, order and destination as the operating review.

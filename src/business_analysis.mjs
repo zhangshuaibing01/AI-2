@@ -1,3 +1,4 @@
+import {databasePanel} from './database.mjs'
 import {sheetPanel} from './sheet_ui.mjs';
 import {keywordCompetition} from './keyword_competition.mjs'
 import {profitPanel} from './profitability.mjs'
@@ -45,7 +46,7 @@ export const reportPages={
  14:{title:'关键词分析',ids:[10]},
  21:{title:'广告表现',ids:[12]},
  15:{title:'利润与库存',ids:[13,14]},
- 16:{title:'数据与证据',ids:[]}
+ 16:{title:'数据库',ids:[]}
 }
 function appendixTab(title){
  if(/执行复盘/.test(title))return 9
@@ -431,8 +432,8 @@ export async function businessAnalysis({service,request,url,db,owner,reply,maste
  const show=content=>render(base+content+'</div>',id(a),selected?.id)
  const urlFor=n=>e('/workspace?'+new URLSearchParams({tab:n,product:id(a),...(selected?{version:selected.id}:{})}))
  const versionPicker=versions.length>1?'<form class="ba-select ba-report-form" method="get" action="/workspace"><input type="hidden" name="tab" value="'+tab+'"><input type="hidden" name="product" value="'+e(id(a))+'"><div><label for="ba-version">历史报告</label><select id="ba-version" name="version">'+versions.map(v=>'<option value="'+e(v.id)+'" '+(v===selected?'selected':'')+'>'+e(stamp(v.created_at)+' · '+v.period_start+' — '+v.period_end)+'</option>').join('')+'</select></div><button>查看</button></form>':''
- const check=tab===32||tab===34||tab===27||tab===28||tab===37||tab===35||tab===29?null:await icOne(db,"SELECT id,success,created_at FROM chatgpt_mcp_audit WHERE owner_id=? AND method='tools/call' AND tool_name='ai2_list_products' ORDER BY created_at DESC,id DESC LIMIT 1",owner)
- const inFlight=tab===32||tab===34||tab===27||tab===28||tab===37||tab===35||tab===29?[]:await pendingReports(db,owner,a,a.sku).catch(()=>[])
+ const check=tab===16||tab===32||tab===34||tab===27||tab===28||tab===37||tab===35||tab===29?null:await icOne(db,"SELECT id,success,created_at FROM chatgpt_mcp_audit WHERE owner_id=? AND method='tools/call' AND tool_name='ai2_list_products' ORDER BY created_at DESC,id DESC LIMIT 1",owner)
+ const inFlight=tab===16||tab===32||tab===34||tab===27||tab===28||tab===37||tab===35||tab===29?[]:await pendingReports(db,owner,a,a.sku).catch(()=>[])
  const ad=tab===21?await adPanel({db,owner,a,master,service,q,nonce,e,stamp,urlFor,update}):''
  if(adPost)return reply(JSON.stringify(ad),200,{'Content-Type':'application/json'})
  const context=`<section class="product-panel"  data-block="W01">
@@ -440,9 +441,11 @@ export async function businessAnalysis({service,request,url,db,owner,reply,maste
  ${sheetPanel({a,tab,nonce,e,product:id(a),version:q.get("version")})}
  <div class="ba-product-title">${e(a.product_name||'商品标题未同步')}</div>
  <dl><div><dt>店铺</dt><dd>${e(a.store_name)}</dd></div><div><dt>父 ASIN</dt><dd>${e(a.parent_asin&&a.parent_asin!==a.asin?a.parent_asin:'独立商品')}</dd></div><div><dt>当前 SKU</dt><dd>${e(a.sku)}</dd></div></dl>
- ${tab===21||tab===32||tab===34||tab===27||tab===28||tab===37||tab===35||tab===29?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
+ ${tab===16||tab===21||tab===32||tab===34||tab===27||tab===28||tab===37||tab===35||tab===29?'':tab===9&&raw&&!full?'<details style="padding:0"><summary style="display:flex;align-items:center;min-height:44px">发起 ChatGPT 分析与检查连接 ›</summary>'+launch(a,nonce,versions[0]?.id||"",check)+'</details>':tab===9||!raw?launch(a,nonce,versions[0]?.id||"",check):''}
  ${inFlight.map(x=>'<p class="ba-quiet">Amazon '+(x.operation==='ad_campaigns'?'广告':'销售流量')+'报表生成中 · '+e(x.start)+' 至 '+e(x.end)+'。发起 ChatGPT 分析时先查询原请求，归档数据不会自动改写。</p>').join('')}
- ${tab!==34&&tab!==27&&tab!==12&&tab!==28&&tab!==37&&tab!==29&&tab!==30&&tab!==35&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
+ ${tab!==16&&tab!==34&&tab!==27&&tab!==12&&tab!==28&&tab!==37&&tab!==29&&tab!==30&&tab!==35&&raw?'<div class="report-strip"><div><p class="ba-report-date">'+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>':''}</section>`
+ const inventory=tab===16?await databasePanel({db,owner,a,product:id(a),version:selected?.id,q,e,stamp,datasets}):''
+ if(tab===16&&!raw)return show(context+inventory+'<section><h2>报告引用</h2><p>当前 SKU 尚无诊断报告，已入库的记录可独立查询。</p></section>')
  if(tab===37)return show(context+await keywordCompetition({db,owner,a,products,e,stamp,nonce,urlFor}))
  if(tab===34)return show(context+await keywordPerformance({db,owner,a,master,refresh,e,stamp,nonce,urlFor}))
  if(tab===35)return show(context+await inventoryPanel({db,owner,a,nonce,e,stamp,urlFor,q}))
@@ -537,10 +540,13 @@ export async function businessAnalysis({service,request,url,db,owner,reply,maste
  if(tab===21){
   const adTasks=tasks.filter(t=>/广告|投放|竞价|否词|搜索词|ACOS|ROAS|CPC|campaign/i.test(t.title))
   const actions=adTasks.length?'<section><div class="ba-head"><h2>广告相关任务</h2><a class="ba-link" href="'+urlFor(10)+'#list">跟进任务 →</a></div>'+adTasks.map(t=>'<details class="ba-dimension"><summary><span class="ba-row-title">'+e(t.title)+'</span><span class="ba-row-status">'+e(t.due)+'</span></summary><div class="ba-detail">'+prose(t.reason||'')+(t.criteria?'<h3>验收条件</h3>'+prose(t.criteria):'')+'</div></details>').join('')+'</section>':''
-  const details=otherBlock||'<section><h2>广告明细</h2><p class="ba-quiet">本版报告未附活动、广告组或搜索词明细，无法据此判断是否有投放。</p><a class="ba-link" href="'+urlFor(16)+'">查看数据与证据 →</a></section>'
+  const details=otherBlock||'<section><h2>广告明细</h2><p class="ba-quiet">本版报告未附活动、广告组或搜索词明细，无法据此判断是否有投放。</p><a class="ba-link" href="'+urlFor(16)+'">查看数据库 →</a></section>'
   return show(context+ad+'<h2>所选诊断报告</h2>'+dimensionsBlock+details+actions+links)
  }
- if(tab===16)return show(context+qualityBlock+proof+otherBlock+links)
+ if(tab===16){
+  const sourceReport='<div class="report-strip"><div><p class="ba-report-date">报告区间 · '+e(selected.period_start)+' — '+e(selected.period_end)+'</p><p class="ba-quiet">归档于 '+e(stamp(selected.created_at))+' 北京时间</p></div>'+versionPicker+'</div>'
+  return show(context+inventory+'<section><h2>报告引用</h2>'+sourceReport+'</section>'+qualityBlock+proof+otherBlock+links)
+ }
  if(tab===9){
   const status='<div class="row"><a href="'+urlFor(16)+'">'+e(qualityTitle)+' · 查看证据 →</a><a class="ba-link" href="'+urlFor(9)+'&amp;view=full">完整报告</a></div>'
   return show(context+status+'<p class="ba-quiet">17 个分析维度 · 点击问题展开报告内容</p>'+table(map)+summary+objective+otherBlock+(!goals.length?taskBlock:''))
