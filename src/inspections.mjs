@@ -3,7 +3,7 @@ import {inspectionView,inspectionTaskView} from './inspection_view.mjs'
 
 const jobs={
  deadlines:{name:'运营事项逾期',description:'检查日历中未完成的任务、目标、复核和节点。',href:'/workspace?tab=19&view=late#agenda',link:'查看逾期事项'},
- requests:{name:'数据请求异常',description:'检查近 24 小时的 MCP 请求，以及更早仍超时的请求。',href:'/workspace?tab=16',link:'查看数据与证据'}
+ requests:{name:'数据请求异常',description:'检查近 24 小时的 MCP 请求，以及更早仍超时的请求。',href:'/workspace?tab=16',link:'查看数据库'}
 }
 const now=()=>Math.floor(Date.now()/1000)
 const base='/workspace?tab=20'
