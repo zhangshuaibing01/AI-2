@@ -440,7 +440,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
   let state="failed",result={note:"更新失败，原有数据保留"};
   try{
    const skuMode=b.operation==="conversion"&&Array.isArray(b.targets)&&b.targets[0]?.startsWith("msku");
-   const direct=b.operation==='conversion'&&['lx_deep','lx_retry','lx_terms','lx_360','lx_finance','lx_delivery'].includes(b.targets?.[0])?await deepRead(db,env.CONNECTION_MASTER_KEY,a,scope,b,async()=>same(a,await deps.selectedAdmission(db,OWNER,scope))):b.operation==='profile'&&b.targets?.[0]==='lx_catalog'?await lxCatalog(db,env.CONNECTION_MASTER_KEY,deps,a,scope,b):skuMode?await skuRefresh(db,env.CONNECTION_MASTER_KEY,deps,a,scope,b):await amazonRefresh(db,env,deps,a,scope,b);
+   const direct=b.operation==='conversion'&&['lx_probe','lx_deep','lx_retry','lx_terms','lx_360','lx_finance','lx_delivery'].includes(b.targets?.[0])?await deepRead(db,env.CONNECTION_MASTER_KEY,a,scope,b,async()=>same(a,await deps.selectedAdmission(db,OWNER,scope))):b.operation==='profile'&&b.targets?.[0]==='lx_catalog'?await lxCatalog(db,env.CONNECTION_MASTER_KEY,deps,a,scope,b):skuMode?await skuRefresh(db,env.CONNECTION_MASTER_KEY,deps,a,scope,b):await amazonRefresh(db,env,deps,a,scope,b);
    if(!direct&&b.operation==="daily_sales"&&b.targets?.[0]==="monthly")throw Error("monthly_amazon_only");
    const received=direct||await perform(db,env.CONNECTION_MASTER_KEY,deps,a,scope,b);
    const current=await admission(db,deps,a.id,scope.sku);
