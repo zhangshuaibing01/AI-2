@@ -196,7 +196,7 @@ export async function refreshAdCampaigns(db,owner,{admission,sku,start,end},mast
      campaigns[i]={...c,groups,skuCoverage:prev.skuCoverage,exclusive:prev.exclusive,detailComplete:true,detailAttempted:true,detailAt:prev.detailAt||0};continue;
     }
    }
-   if(count++>=Math.max(0,Math.min(6,detailLimit))){if(prev?.detailAttempted)campaigns[i]={...c,groups:prev.groups||c.groups,detailAttempted:true,detailAt:prev.detailAt,detailNote:prev.detailNote,skuCoverage:prev.skuCoverage};continue}
+   if(count++>=Math.max(0,Math.min(20,detailLimit))){if(prev?.detailAttempted)campaigns[i]={...c,groups:prev.groups||c.groups,detailAttempted:true,detailAt:prev.detailAt,detailNote:prev.detailNote,skuCoverage:prev.skuCoverage};continue}
    c.detailAttempted=true;
    c.detailAt=Math.floor(now.getTime()/1000);
    try{

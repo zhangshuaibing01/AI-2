@@ -191,6 +191,34 @@ export function skuWindows({start,end,targets}){
  }
  return out;
 }
+async function lxCatalog(db,master,deps,a,scope,b){
+ const c=await profileConnection(db,OWNER,scope);
+ if(!c||c.id!==a.connection_id||c.admission_id!==a.id||c.admission_generation!==a.generation)throw Error("scope");
+ const cred=await icConnectionCreds(db,OWNER,master,c),url=new URL(cred.address);
+ if(url.protocol!=="https:"||!/(^|\.)lingxing\.com$/.test(url.hostname))throw Error("source");
+ const mcp=await icMcpOpen(cred.address,cred.key,20000,cred.header_name);
+ const listed=await mcp.listTools(),catalog=listed.map(t=>({name:t.name,description:t.description?.slice(0,500),inputSchema:t.inputSchema}))
+ const results=[]
+ for(const term of b.targets.slice(1,11)){
+  if(typeof term!=='string'||term.length>90)continue
+  try{
+   const args=term.startsWith('id:')?{toolId:term.slice(3)}:{keyword:term}
+   const x=await mcp.call('search',args)
+   results.push({term,data:x?.data?.data??x?.data??x})
+  }catch{results.push({term,error:'search_unavailable'})}
+ }
+ if(!same(a,await deps.selectedAdmission(db,OWNER,scope)))throw Error('scope')
+ const identity={customer_id:a.customer_id,store_id:a.store_id,connection_id:a.connection_id,admission_id:a.id,generation:a.generation,asin:a.asin,sku:scope.sku}
+ const evidence=[]
+ for(const item of [{catalog},...results]){
+  const raw=JSON.stringify(item)
+  for(let i=0;i<raw.length;i+=18000){
+   const rec=await write(db,"INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,scope_json,payload_json) VALUES(?,'lingxing','lx_catalog',?,unixepoch(),?,?)",OWNER,b.request_id+':'+evidence.length,JSON.stringify(identity),JSON.stringify({term:item.term||'catalog',fragment:raw.slice(i,i+18000)}))
+   evidence.push({id:rec.meta.last_row_id,source:'lingxing',dataset:'lx_catalog',term:item.term||'catalog'})
+  }
+ }
+ return {evidence,complete:true,note:'领星只读工具目录与字段说明，不含经营实绩。'}
+}
 async function skuRefresh(db,master,deps,a,scope,b){
  const windows=skuWindows(b);
  if(!windows.length)throw Error("window");
@@ -227,7 +255,7 @@ async function perform(db,master,deps,a,scope,b){
  switch(b.operation){
  case "daily_sales": return {note:await deps.refreshP02DailySales(db,OWNER,scope,window,master,{force:true}),data:await deps.loadP02DailySales(db,OWNER,scope,window)};
  case "conversion": return {data:await deps.refreshP02Conversion(db,OWNER,{...args,includeMarket:false},master,{force:true})};
- case "ad_campaigns": return {data:await deps.refreshAdCampaigns(db,OWNER,args,master,{detailLimit:6,freshOnly:true})};
+ case "ad_campaigns": return {data:await deps.refreshAdCampaigns(db,OWNER,args,master,{detailLimit:20,freshOnly:b.targets?.[0]!=="continue"})};
  case "profile": case "inventory": return {data:await deps.refreshMcpProfile({db,owner:OWNER,master,scope,inventoryOnly:b.operation==="inventory"})};
  case "traffic": return {note:await deps.refreshPeriodTraffic({db,owner:OWNER,scope,window,master,force:true}),data:await deps.loadPeriodTraffic(db,OWNER,scope,window)};
  case "competitor_profile":{
@@ -367,7 +395,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
   report?.sections?.slice(0,15).forEach((s,i)=>{const prefix=String(i+1).padStart(2,"0")+" ";if(s.title.startsWith(prefix))s.title=s.title.slice(prefix.length)});if(!report)return reply({ok:false,error:"请提交三问结论"},400);
   const rows=await all(db,"SELECT id,source,dataset,scope_json,period_start,period_end FROM mcp_permanent_history WHERE owner_id=? AND id IN (SELECT value FROM json_each(?))",OWNER,JSON.stringify(b.evidence_ids));
   if(rows.length!==b.evidence_ids.length)return reply({ok:false,error:"证据不存在"},403);
-  if(rows.every(r=>r.dataset==='sheet_raw_tab')||rows.some(r=>['sheet_review','sheet_observation','sheet_original','sheet_original_chunk','sheet_raw_page'].includes(r.dataset)))return reply({ok:false,error:"待核资料不能作为正式经营证据。"},400)
+  if(rows.every(r=>r.dataset==='sheet_raw_tab')||rows.some(r=>['lx_catalog','sheet_review','sheet_observation','sheet_original','sheet_original_chunk','sheet_raw_page'].includes(r.dataset)))return reply({ok:false,error:"待核资料不能作为正式经营证据。"},400)
   // The parent diagnosis may reference independently read, still-authorized
   // sibling SKU order metrics. Never relax the evidence_detail access check,
   // and never accept another store, seller, connection, parent or generation.
@@ -405,7 +433,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
   let state="failed",result={note:"更新失败，原有数据保留"};
   try{
    const skuMode=b.operation==="conversion"&&Array.isArray(b.targets)&&b.targets[0]?.startsWith("msku");
-   const direct=skuMode?await skuRefresh(db,env.CONNECTION_MASTER_KEY,deps,a,scope,b):await amazonRefresh(db,env,deps,a,scope,b);
+   const direct=b.operation==='profile'&&b.targets?.[0]==='lx_catalog'?await lxCatalog(db,env.CONNECTION_MASTER_KEY,deps,a,scope,b):skuMode?await skuRefresh(db,env.CONNECTION_MASTER_KEY,deps,a,scope,b):await amazonRefresh(db,env,deps,a,scope,b);
    if(!direct&&b.operation==="daily_sales"&&b.targets?.[0]==="monthly")throw Error("monthly_amazon_only");
    const received=direct||await perform(db,env.CONNECTION_MASTER_KEY,deps,a,scope,b);
    const current=await admission(db,deps,a.id,scope.sku);
