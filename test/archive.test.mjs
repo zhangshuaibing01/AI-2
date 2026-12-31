@@ -38,7 +38,7 @@ test('P03 opens from the main navigation and keeps the selected child across pag
  const {run}=fixture()
  const archiveLink=body=>body.match(/<aside>.*?href="([^"]+)">商品档案<\/a>/)?.[1]
  assert.equal(archiveLink((await run(null,null,'',24)).body),'/workspace?tab=8')
- for(const tab of [9,27,17,18,23]){
+ for(const tab of [9,27,17,18,23,106,117,119]){
   const link=archiveLink((await run('b',null,'',tab)).body)
   assert.equal(link,'/workspace?tab=8&amp;item=b')
   const item=new URL(link.replaceAll('&amp;','&'),'https://test.invalid').searchParams.get('item')
@@ -54,7 +54,8 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.doesNotMatch(page,/<section id="(?:competitors|keywords)"/)
  for(const i of [1,2,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
  const nav=page.match(/<aside>[\s\S]*?<\/aside>/)[0]
- assert.equal((nav.match(/<a /g)||[]).length,36)
+ assert.equal((nav.match(/<a /g)||[]).length,56)
+ for(let tab=101;tab<=120;tab++)assert.ok(nav.includes("tab="+tab))
  for(const tab of [39,40,41,42])assert.ok(nav.includes('tab='+tab))
  assert.match(nav,/tab=38[^>]*>报表上传与分析/)
  assert.match(nav,/tab=35[^>]*>库存健康/)
@@ -723,4 +724,15 @@ test('keyword competition keeps missing economics unknown and deduplicates ASINs
  assert.equal(competitionRecord({},null,2).roi,null)
  assert.equal(competitionRecord({},10,0).roi,null)
  assert.equal(competitionRecord({},5,10).roi,-0.5)
+})
+
+test('monitor navigation keeps admitted item and excludes disabled or cross-store siblings',async()=>{
+ const {run}=fixture()
+ const archive=await run('b')
+ assert.match(archive.body,/tab=106&amp;item=b/)
+ const monitor=await run('b',null,'',117)
+ assert.equal(monitor.status,200)
+ assert.match(monitor.body,/同父已准入子体 2 个/)
+ assert.match(monitor.body,/selected>[^<]*sku-b/)
+ assert.equal((await run('off',null,'',106)).status,403)
 })

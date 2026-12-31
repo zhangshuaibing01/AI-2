@@ -120,7 +120,7 @@ const baseNav=(tab,product,version,{item,archive=false}={})=>{
  const top=analysisTabs.includes(tab)?9:tab
  const href=i=>{
   const path='/workspace?tab='+i
-  if((i===8||libraryPages[i])&&item)return path+'&amp;item='+encodeURIComponent(item)
+  if((i===8||libraryPages[i]||topicAt(i)&&!product)&&item)return path+'&amp;item='+encodeURIComponent(item)
   if(!product||!(reportPages[i]||depthTabs[i]||topicAt(i)||i===38))return path
   return path+'&amp;product='+encodeURIComponent(product)+(version?'&amp;version='+encodeURIComponent(version):'')+(archive&&depthTabs[i]?'&amp;archive=1':'')
  }
@@ -207,9 +207,9 @@ export async function desk({request,url,db,owner,reply:send,redirect,scopeSql,se
  }
  if(!post&&!q.has('tab')&&!q.has('asin')&&!q.has('product')&&products.length)return redirect('/workspace?tab=17')
  const adminTab=requested===6||requested===7
- const a=adminTab?products[0]:q.has('product')?products.find(p=>id(p)===q.get('product')):q.has('asin')?products.find(p=>p.asin===q.get('asin')&&p.sku===q.get('sku')&&String(p.store_id)===q.get('store')):products[0]
- if(!a&&!adminTab&&(post||q.has('product')||q.has('asin')))return reply('商品未准入或授权已变更。<a href="/workspace">返回首页</a>',403)
  const topic=topicAt(requested)
+ const a=adminTab?products[0]:q.has('product')?products.find(p=>id(p)===q.get('product')):topic&&q.has('item')?products.find(p=>p.id===q.get('item')):q.has('asin')?products.find(p=>p.asin===q.get('asin')&&p.sku===q.get('sku')&&String(p.store_id)===q.get('store')):products[0]
+ if(!a&&!adminTab&&(post||q.has('product')||q.has('asin')||topic&&q.has('item')))return reply('商品未准入或授权已变更。<a href="/workspace">返回首页</a>',403)
  if(topic){
   if(!['GET','HEAD'].includes(request.method))return reply('监控页面只读。',405)
   const c=a?await context(db,owner,a,a.sku):null
