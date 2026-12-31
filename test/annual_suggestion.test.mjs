@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
 import {addMonth,monthAt,forecast,combine,adopt,basket} from '../src/annual_model.mjs'
 import {schedule} from '../src/annual_plan.mjs'
+import {planner} from '../src/calendar_plan.mjs'
 import {annualPage} from '../src/annual.mjs'
 
 function make(){
@@ -126,6 +127,14 @@ test('SQLite annual preview reads registered rivals, reports, keywords and costs
  assert.equal(saved.target.sales,192000)
  assert.equal(saved.basis.items[0].signals.length,3)
  assert.ok(saved.fixed.m12.units>saved.fixed.m1.units)
+ const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date())
+ const date=monthAt(day.slice(0,7),3)+'-01'
+ const q=new URLSearchParams({plan:1,product:id(a),date})
+ const pace=await planner({q,products:[a],id,db,owner:1},day,[])
+ assert.match(pace,/已采用 3 \/ 3 类趋势/)
+ assert.match(pace,/1 个适用词/)
+ assert.match(pace,/将勾选节点排入日历/)
+ if(date.startsWith(year+'-'))assert.ok(pace.includes('窗口首月目标 '+saved.fixed['m'+Number(date.slice(5,7))].units+' 件'))
  assert.deepEqual(schedule(year,saved).year.target,saved.target)
  assert.match((await run(null,1,'',[a,{...a,sku:'S2'}])).body,/暂不能采用/)
 })

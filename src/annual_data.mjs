@@ -146,7 +146,7 @@ async function marketData(db,owner,a,products){
  ])
  return {market,words,state}
 }
-async function productData({db,owner,year,today,products,cache,id},a,allowReference){
+export async function productData({db,owner,year,today,products,cache,id,includePlanning=false},a,allowReference){
  const key=id(a),parent=a.parent_asin||a.asin
  const peers=products.filter(p=>p.connection_id===a.connection_id&&p.store_id===a.store_id&&p.customer_id===a.customer_id&&p.marketplace_id===a.marketplace_id)
  const single=peers.filter(p=>p.asin===a.asin).length===1
@@ -215,7 +215,7 @@ async function productData({db,owner,year,today,products,cache,id},a,allowRefere
  await sheets(db,owner,a,input,ctx)
  await rawTrends(db,owner,a,input,ctx)
  const result=forecast(input)
- return {...result,key,asin:a.asin,sku:a.sku,store:a.store_name,refs:input.refs,report:input.report,registered:rivals.size,terms:allowed.size,gaps:[...input.notes,...result.gaps]}
+ return {...result,...(includePlanning?{planning:{terms,market,rivals,cost,journals}}:{}),key,asin:a.asin,sku:a.sku,store:a.store_name,refs:input.refs,report:input.report,registered:rivals.size,terms:allowed.size,gaps:[...input.notes,...result.gaps]}
 }
 export async function buildDraft({db,owner,products,options,scope,year,today,id}){
  const selected=options.get(scope)

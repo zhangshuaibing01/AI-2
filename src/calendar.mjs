@@ -1,8 +1,10 @@
+import {planner,saveCycle} from './calendar_plan.mjs'
+import {paceStyle} from './calendar_plan_style.mjs'
 import {isDateStr,allRows} from './keywords_core.mjs'
 import {calendarStyle} from './calendar_style.mjs'
 
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
-const types=['大促','备货','广告','上新','价格','复盘','其他']
+const types=['大促','参考价','活动','关键词','竞品','备货','广告','上新','价格','复盘','其他']
 const statuses=['计划中','已完成','已取消']
 const valid=x=>isDateStr(x)&&x>='1900-01-01'&&x<='2199-12-31'
 const iso=d=>d.toISOString().slice(0,10)
@@ -72,6 +74,7 @@ export async function loadCalendar({db,owner,selected,assembleContext,reportFiel
 async function save(args){
  const {request,owner,db,products,id,reply,redirect}=args
  const f=new URLSearchParams(await request.text()),get=k=>(f.get(k)||'').trim()
+ if(get('op')==='cycle')return saveCycle(args,f)
  const fail=(msg,status=400)=>reply('<p>'+msg+'</p><a href="/workspace?tab=19">返回运营日历</a>',status)
  const product=get('scope'),p=products.find(x=>id(x)===product)
  if(!f.has('scope')||(product&&!p))return fail('商品未准入或版本已变更。',403)
@@ -81,7 +84,9 @@ async function save(args){
   !title||title.length>120||!types.includes(type)||!statuses.includes(status)||!valid(due)||!valid(start)||start>due||note.length>1500)
   return fail('请检查节点名称、类型和日期，准备日不能晚于截止日。')
  const keys=[owner,...identity(p),item]
- const record=JSON.stringify({kind:'calendar',title,type,start,due,note,status})
+ const prior=revision?await db.prepare('SELECT payload FROM ops_journal WHERE owner_id=? AND admission_id=? AND generation=? AND sku=? AND item=? AND revision=?').bind(...keys,revision).first():null
+ const cycle=prior&&JSON.parse(prior.payload).cycle
+ const record=JSON.stringify({kind:'calendar',title,type,start,due,note,status,...(cycle?{cycle}:{})})
  const result=await db.prepare(`INSERT OR IGNORE INTO ops_journal(owner_id,admission_id,generation,sku,item,revision,payload)
   SELECT ?,?,?,?,?,?,? WHERE ?=COALESCE((SELECT MAX(revision) FROM ops_journal WHERE owner_id=? AND admission_id=? AND generation=? AND sku=? AND item=?),0)`)
   .bind(...keys,revision+1,record,revision,...keys).run()
@@ -175,13 +180,14 @@ export async function calendarPage(args){
  const savedIndex=items.findIndex(x=>x.item&&x.item===q.get('saved'))
  const page=Math.min(Math.max(savedIndex>=0?1+Math.floor(savedIndex/20):parseInt(q.get('page'))||1,1),Math.max(1,Math.ceil(items.length/20)))
  const filters=Object.entries(params).filter(([k])=>!['product','kind'].includes(k)).map(([k,v])=>hidden(k,v)).join('')
- return render(`<div class="oc" data-page="P14">${calendarStyle}
+ return render(`<div class="oc" data-page="P14">${calendarStyle}${paceStyle}
  <header><div><h1>运营日历</h1><small>${today} · 北京时间　${selected.length} 个 SKU</small></div>
  <a class="btn" href="${link({create:1},'#create')}">＋ 新建节点</a></header>
  ${q.has('create')?`<section id="create"><div class="row"><h2>新建运营节点</h2><a href="${link({})}">取消</a></div>${editor({products,id,product,day})}</section>`:''}
+ ${await planner(args,today,all)}
  <form class="scope" method="get">${filters}
  <select aria-label="商品范围" name="product">${opt('','全部商品',product)}${products.map(p=>opt(id(p),productLabel(p),product)).join('')}</select>
- <select aria-label="节点类型" name="kind">${opt('','全部类型',kind)}${Object.keys(names).map(k=>opt(k,{calendar:'手动节点',review:'阶段复核',task:'运营任务',goal:'手动目标'}[k],kind)).join('')}</select>
+ <select aria-label="节点类型" name="kind">${opt('','全部类型',kind)}${Object.keys(names).map(k=>opt(k,{calendar:'运营节点',review:'阶段复核',task:'运营任务',goal:'手动目标'}[k],kind)).join('')}</select>
  <button>筛选</button>${product||kind?'<a href="'+link({product:'',kind:''})+'">重置</a>':''}</form>
  <nav class="totals" aria-label="重点跟进">${summary}</nav>
  <div class="layout" id="board">

@@ -32,47 +32,7 @@ export async function keywordCompetition({db,owner,a,products,e,stamp,nonce,urlF
  const words=await filterApplicable(db,owner,a,await loadParentKeywords(db,owner,scope))
  const link='<a class="ba-link" href="/workspace?tab=17&amp;item='+encodeURIComponent(a.id)+'">维护与更新关键词 →</a>'
  if(!words.length)return '<section><h2>暂无适用关键词 · 待接入数据</h2><p>在父体关键词库添加关键词，并确认当前子体的适用范围。</p>'+link+'</section>'
- const saved=await icOne(db,"SELECT payload FROM ops_journal WHERE owner_id=? AND admission_id=? AND generation=? AND sku=? AND item='unit-profit' ORDER BY revision DESC LIMIT 1",owner,a.id,a.generation,a.sku)
- const input=icParse(saved?.payload,{})?.inputs
- const result=input?estimate(input):null
- const cap=Number.isFinite(result?.acos)&&input.sale>0?Number((input.sale*result.acos/100).toFixed(8)):null
- const {history,available}=await comparisonRows({db,owner,a,products})
- const profiles=new Map(available.map(r=>[r.asin,r.current]))
- const observed=await keywordObservations({db,owner,member:a,scope:{...scope,asin:a.asin,sku:a.sku},product:{parentAsin:a.parent_asin}})
- const ranks=new Map(summarize(observed.words,observed.latest?.attempted_at).rows.map(x=>[x.id,x]))
- const tools=new Map()
- for(const t of await icAll(db,"SELECT keyword_id,tool,fields,fetched,state FROM kw_tool_values WHERE owner_id=? AND keyword_id IN (SELECT value FROM json_each(?)) AND tool IN ('market_get_keyword_competition','market_assess_keyword_promotion')",owner,JSON.stringify(words.map(w=>w.id)))){
-  tools.set(t.keyword_id+t.tool,{...icParse(t.fields,{}),at:t.fetched,status:t.state})
- }
- const data=words.map(w=>{
-  const k=keywordStats([w],history)
-  const c=tools.get(w.id+'market_get_keyword_competition'),p=tools.get(w.id+'market_assess_keyword_promotion')
-  const m=icParse(w.metrics_json,{})||{}
-  const dates=p?.['weekly_data.dates'],series=p?.['weekly_data.cpc_fixed_exact']??p?.['weekly_data.cpc']
-  const i=Array.isArray(dates)?dates.indexOf(m.period):-1
-  const cpc=p?.status!=='未取得数据'&&i>=0&&Array.isArray(series)?num(series[i]):null
-  const cpa=w.market_status==='error'||p?.status==='未取得数据'?null:num(m.cpa)
-  const {natural,sp}=ranks.get(w.id)||{}
-  const points=icParse(w.history_json,[])
-  const common=cpa>0?commonWeek(points,m.period):null
-  const trend=fourWeeks(points,common?.date||k.date)
-  const r={natural,sp,trend,word:w.keyword,date:k.date,...k.terms[0],...common,match:titleMatch(w.keyword,a.product_name),latest:k.date,m,cpa,cpc,c,p,at:w.fetched_at,failed:w.market_status==='error'||w.history_status==='error'||c?.status==='未取得数据'||p?.status==='未取得数据',...competitionRecord(c?.status==='未取得数据'?null:c,cap,cpa)}
-  for(const item of r.list){
-   const v=profiles.get(item.asin)
-   item.profile={price:item.price>0?item.price:v?.price,rating:item.rating>0&&item.rating<=5?item.rating:v?.rating,reviews:item.reviews??v?.reviews,brand:v?.brand}
-  }
-  const week=c?.['query_context.data_window.week_start']
-  const aligned=week&&week===r.date
-  if(aligned){
-   r.click??=share(c['market_structure.top3_click_share'])
-   r.conversion??=share(c['market_structure.top3_conversion_share'])
-  }
-  const score=evaluate({...r,click:r.failed?null:r.click,top10:aligned?r.top10:null},profiles,a.asin,input?.sale)
-  const mismatch=cpa>0&&(!r.date||!m.period||m.period!==r.date)
-  const expired=!!r.date&&Date.now()-Date.parse(r.date)>56*86400000
-  const row={...r,...score,mismatch,expired}
-  return {...row,...selectPromotion(row,cap)}
- }).sort(priorityOrder)
+ const {data,input,cap}=await promotionCandidates({db,owner,a,products,scope,words})
  const picks=data.filter(r=>r.priority<=2)
  const stats=[['适用关键词',words.length],['优先推广',data.filter(r=>r.priority===0).length],['小额验证',data.filter(r=>r.priority===1).length],['推广候选',data.filter(r=>r.priority===2).length],['待核对或补数据',data.filter(r=>r.priority>=6).length]]
  const rank=x=>x?.has?e(String(x.rank))+' · '+e(x.date||pending):x?.valid?'未观测到排名':pending
@@ -158,4 +118,49 @@ export async function keywordCompetition({db,owner,a,products,e,stamp,nonce,urlF
  buttons.forEach((button,i)=>button.onclick=()=>{q=q===i?-1:i;buttons.forEach((x,j)=>x.setAttribute('aria-pressed',String(q===j)));filter()})
  order.onchange=()=>{const value=g=>g.dataset[order.value]===''?-Infinity:Number(g.dataset[order.value]);groups.sort((a,b)=>value(b)-value(a)).forEach(g=>table.append(g))}
  })()</script>`
+}
+
+export async function promotionCandidates({db,owner,a,products,scope,words,market,cost}){
+ const saved=cost===undefined?await icOne(db,"SELECT payload FROM ops_journal WHERE owner_id=? AND admission_id=? AND generation=? AND sku=? AND item='unit-profit' ORDER BY revision DESC LIMIT 1",owner,a.id,a.generation,a.sku):cost
+ const input=icParse(saved?.payload,{})?.inputs
+ const result=input?estimate(input):null
+ const cap=Number.isFinite(result?.acos)&&input.sale>0?Number((input.sale*result.acos/100).toFixed(8)):null
+ const {history,available}=market??await comparisonRows({db,owner,a,products})
+ const profiles=new Map(available.map(r=>[r.asin,r.current]))
+ const observed=await keywordObservations({db,owner,member:a,scope:{...scope,asin:a.asin,sku:a.sku},product:{parentAsin:a.parent_asin}})
+ const ranks=new Map(summarize(observed.words,observed.latest?.attempted_at).rows.map(x=>[x.id,x]))
+ const tools=new Map()
+ for(const t of await icAll(db,"SELECT keyword_id,tool,fields,fetched,state FROM kw_tool_values WHERE owner_id=? AND keyword_id IN (SELECT value FROM json_each(?)) AND tool IN ('market_get_keyword_competition','market_assess_keyword_promotion')",owner,JSON.stringify(words.map(w=>w.id)))){
+  tools.set(t.keyword_id+t.tool,{...icParse(t.fields,{}),at:t.fetched,status:t.state})
+ }
+ const data=words.map(w=>{
+  const k=keywordStats([w],history)
+  const c=tools.get(w.id+'market_get_keyword_competition'),p=tools.get(w.id+'market_assess_keyword_promotion')
+  const m=icParse(w.metrics_json,{})||{}
+  const dates=p?.['weekly_data.dates'],series=p?.['weekly_data.cpc_fixed_exact']??p?.['weekly_data.cpc']
+  const i=Array.isArray(dates)?dates.indexOf(m.period):-1
+  const cpc=p?.status!=='未取得数据'&&i>=0&&Array.isArray(series)?num(series[i]):null
+  const cpa=w.market_status==='error'||p?.status==='未取得数据'?null:num(m.cpa)
+  const {natural,sp}=ranks.get(w.id)||{}
+  const points=icParse(w.history_json,[])
+  const common=cpa>0?commonWeek(points,m.period):null
+  const trend=fourWeeks(points,common?.date||k.date)
+  const r={natural,sp,trend,word:w.keyword,date:k.date,...k.terms[0],...common,match:titleMatch(w.keyword,a.product_name),latest:k.date,m,cpa,cpc,c,p,at:w.fetched_at,failed:w.market_status==='error'||w.history_status==='error'||c?.status==='未取得数据'||p?.status==='未取得数据',...competitionRecord(c?.status==='未取得数据'?null:c,cap,cpa)}
+  for(const item of r.list){
+   const v=profiles.get(item.asin)
+   item.profile={price:item.price>0?item.price:v?.price,rating:item.rating>0&&item.rating<=5?item.rating:v?.rating,reviews:item.reviews??v?.reviews,brand:v?.brand}
+  }
+  const week=c?.['query_context.data_window.week_start']
+  const aligned=week&&week===r.date
+  if(aligned){
+   r.click??=share(c['market_structure.top3_click_share'])
+   r.conversion??=share(c['market_structure.top3_conversion_share'])
+  }
+  const score=evaluate({...r,click:r.failed?null:r.click,top10:aligned?r.top10:null},profiles,a.asin,input?.sale)
+  const mismatch=cpa>0&&(!r.date||!m.period||m.period!==r.date)
+  const expired=!!r.date&&Date.now()-Date.parse(r.date)>56*86400000
+  const row={...r,...score,mismatch,expired}
+  return {...row,...selectPromotion(row,cap)}
+ }).sort(priorityOrder)
+ return {data,input,cap}
 }

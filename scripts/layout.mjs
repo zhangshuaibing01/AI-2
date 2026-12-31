@@ -119,6 +119,10 @@ try {
  const budget=await proposed.text()
  assert.match(budget,/确认采用草案/)
  annualDocs.push(budget.replaceAll('&','&amp;').replaceAll('"','&quot;'))
+ const paceQuery=new URLSearchParams({tab:19,product:JSON.stringify([ar.id,ar.generation,'SAMPLE-LONG-SKU-123456789']),plan:1,date:new Date(Date.now()+90*86400000).toISOString().slice(0,10)})
+ const pace=await worker.fetch(new Request('https://example.invalid/workspace?'+paceQuery,{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB:draftDB})
+ assert.equal(pace.status,200)
+ const paceDoc=(await pace.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
  const salesItem={id:'sales-demo',generation:1,connection_id:'demo',customer_id:'sample',store_id:'shop',sku:'example',asin:'example'}
  const samples=Array.from({length:7},(_,i)=>{
   const date='2025-12-'+(21+i)
@@ -140,6 +144,7 @@ try {
  ${sizes.map(([w,h])=>`<iframe data-analysis width="${w}" height="${h}" srcdoc="${analysisDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-response width="${w}" height="${h}" srcdoc="${responseDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-goals width="${w}" height="${h}" srcdoc="${goalDoc}"></iframe>`).join('')}
+ ${sizes.map(([w,h])=>`<iframe data-pace width="${w}" height="${h}" srcdoc="${paceDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-calendar width="${w}" height="${h}" srcdoc="${calendarDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-inspection-catalog width="${w}" height="${h}" srcdoc="${inspectionCatalogDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-patrol width="${w}" height="${h}" srcdoc="${patrolDoc}"></iframe>`).join('')}
@@ -242,6 +247,11 @@ try {
     const rect=el.getBoundingClientRect(),panel=el.closest('section').getBoundingClientRect()
     if(rect.height<44||rect.right>panel.right||rect.left<panel.left)errors.push(w+' patrol clipped '+el.tagName)
    }
+   continue
+  }
+  if(frame.hasAttribute('data-pace')){
+   if(d.querySelectorAll('.pace-month').length!==12||d.querySelectorAll('.pace-step').length!==8||!d.querySelector('.pace [name=token]'))errors.push(w+' missing cadence plan')
+   if(d.documentElement.scrollWidth>w)errors.push(w+' cadence plan overflow')
    continue
   }
   if(frame.hasAttribute('data-calendar')){
