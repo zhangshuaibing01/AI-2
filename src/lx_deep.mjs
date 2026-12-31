@@ -79,21 +79,18 @@ export async function deepRead(db,master,a,scope,b,check){
   await save('lx_search_terms',{fields,complete,list})
  })
  if(mode==='lx_delivery'||mode==='lx_retry'||mode==='lx_deep')await attempt('配送',async()=>{
-  const batch=[]
-  for(let pageNo=1;pageNo<=12;pageNo++){
-   const chunk=rows(await call('amazon_sales_order_list',{sids:sid,startDate:start,endDate:end,searchField:'asin',searchValue:asin,exactSearch:1,pageNo,pageSize:100,isMcfOrder:'0'}))
-   if(!chunk.length||batch.some(x=>x.amazonOrderId&&x.amazonOrderId===chunk[0].amazonOrderId))break
-   batch.push(...chunk)
-   if(chunk.length<100)break
-  }
-  const d=batch
-  const orders=rows(d),dates=/^(purchase|earliest|latest|promis|delivery|ship|estimated|actual|arrival|expect).*(date|time)$/i
-  const own=orders.filter(x=>String(x.sid)===sid&&JSON.stringify(x).includes(asin))
-  const output={fields:keys(orders[0]),matched:own.length,returned:orders.length,dates:own.map(x=>[x.purchaseDateLocal,x.earliestShipDate,x.latestShipDate,x.earliestDeliveryDate,x.latestDeliveryDate])}
-  const sample=own.find(x=>x.amazonOrderId||x.amazon_order_id)
-  if(sample)await attempt('配送详情',async()=>{
-   const detail=await call('amazon_sc_order_detail',{sid,amazonOrderId:sample.amazonOrderId||sample.amazon_order_id})
-   output.detailFields=keys(detail);output.detailDates=scalar(detail,dates)
+  const page=Number(b.targets[1]||1)
+  if(!Number.isInteger(page)||page<1||page>100)throw Error('page')
+  const orders=rows(await call('amazon_sales_order_list',{sids:sid,startDate:start,endDate:end,searchField:'asin',searchValue:asin,exactSearch:1,pageNo:page,pageSize:200,isMcfOrder:'0'}))
+  const own=orders.filter(x=>String(x.sid)===sid&&Array.isArray(x.slist)&&x.slist.some(y=>y.asin===asin||y.msku===msku||y.sellerSku===msku))
+  const output={page,matched:own.length,returned:orders.length,fields:keys(orders[0]?.slist?.[0]),samples:[]}
+  const grouped=new Map()
+  for(const x of own)if(x.purchaseDateLocal&&x.amazonOrderId)grouped.set(x.purchaseDateLocal.slice(0,10),x)
+  for(const [day,x] of [...grouped].slice(-15))await attempt(day,async()=>{
+   const detail=await call('amazon_sc_order_detail',{sid,amazonOrderId:x.amazonOrderId})
+   if(String(detail.sid)!==sid||detail.amazonOrderId!==x.amazonOrderId||detail.purchaseDateLocal?.slice(0,10)!==day)throw Error('scope')
+   const date=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\d/.test(v)?v.slice(0,19):null
+   output.samples.push({day,ordered:date(x.purchaseDateLocal),earliest:date(detail.earliestDeliveryDateLocaleISO),latest:date(detail.latestDeliveryDateLocaleISO),estimated:date(detail.estimatedArrivalDateLocaleISO)||date(detail.estimatedArrivalDate),shipped:date(detail.shipmentDate)})
   })
   await save('lx_delivery',output)
  })
