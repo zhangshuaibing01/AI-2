@@ -510,3 +510,20 @@ test('ingest automatically separates supplements and distinct market purposes, r
  assert.equal(ctx.pending_sheets.files.find(x=>x.id===legacy.id).assessment.target,'D13')
  assert.equal(ctx.uploaded_tables.batches.length,2)
 })
+
+test('re-upload enriches old summaries without overwriting evidence or counting two copies',async t=>{
+ const {d,send,call}=fixture(t)
+ const body={op:'ingest',sourceName:'SIF-查广告asinAdKwView_B012345678.csv',rows:[['关键词','搜索量'],['hook',153]]}
+ const identity={admission_id:a.id,generation:a.generation,connection_id:'c',customer_id:'u',store_id:'s',sku:a.sku,asin:a.asin,marketplace_id:'ATVPDKIKX0DER'}
+ const digest=createHash('sha256').update(JSON.stringify([identity,'S',body.sourceName,'工作表',body.rows])).digest('hex')
+ const old={file:body.sourceName,origin:'S',sheetName:'工作表',sourceDigest:digest,info:{rowCount:1,columnCount:2,summary:'原摘要',columns:[],hints:[],sampleRows:[]}}
+ const oldId=d.prepare("INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,scope_json,payload_json) VALUES(1,'mixed','sheet_review',?,unixepoch(),?,?)")
+  .run('review:'+digest,JSON.stringify(identity),JSON.stringify(old)).lastInsertRowid
+ const richer=await send(body)
+ assert.equal(richer.upgraded,true)
+ assert.notEqual(oldId,richer.id)
+ assert.ok(richer.profile.info.breakdown.length)
+ assert.equal((await send(body)).duplicate,true)
+ assert.deepEqual((await send({op:'read'})).pending.map(x=>x.id),[richer.id])
+ assert.deepEqual((await call('evidence_detail',{id:oldId})).payload,old)
+})

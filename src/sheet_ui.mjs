@@ -281,7 +281,7 @@ function sheetClient(config,makeCodec,ui,inferOrigin){
  function draw(x){
   const r=x.result,el=x.el
   const a=r?.profile?.assessment
-  const label=r?.duplicate?'重复，已跳过':a?'已归类 · 补充资料':r?'已写入 '+r.table:'未保存'
+  const label=r?.duplicate?'重复，已跳过':r?.upgraded?'已更新补充资料':a?'已归类 · 补充资料':r?'已写入 '+r.table:'未保存'
   const name=a?.title||r?.purpose?.title||(r?titleOf(r.code):'读取失败')
   const detail=r?[originOf(x.origin)||'未标明来源',x.inferred?'文件名识别':'',x.names[x.tab],r.count+' 行',r.dateFrom?r.dateFrom+' 至 '+r.dateTo:'','#'+r.id].filter(Boolean).join(' · '):''
   el.innerHTML='<div class="hero5"><strong>'+esc(name)+'</strong><span class="flag5 '+(x.error?'amber5':'')+'">'+esc(label)+'</span></div>'+

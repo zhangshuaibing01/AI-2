@@ -66,7 +66,8 @@ export async function sheetHistory(db,owner,a){
 }
 const reviewWhere=scopeWhere.replace("dataset='sheet_upload'","dataset='sheet_review'")
 async function pendingSheets(db,owner,a){
- const rows=await query(db,"SELECT id,acquired_at,payload_json FROM mcp_permanent_history WHERE "+reviewWhere+" ORDER BY id DESC LIMIT 60",...params(owner,a))
+ // One visible summary per immutable source, including earlier profile versions.
+ const rows=await query(db,"SELECT id,acquired_at,payload_json FROM mcp_permanent_history WHERE id IN (SELECT MAX(id) FROM mcp_permanent_history WHERE "+reviewWhere+" GROUP BY substr(entity_key,1,71) ORDER BY MAX(id) DESC LIMIT 60) ORDER BY id DESC",...params(owner,a))
  return rows.map(row=>{
   const {file,sheetName,origin,assessment,info}=profileView(JSON.parse(row.payload_json),a)
   return {id:row.id,at:row.acquired_at,file,sheetName,origin,assessment,summary:info.summary,hints:info.hints}
@@ -84,7 +85,12 @@ async function saveReview(db,owner,a,b,reason='补充资料，不计入本品实
  const p=rawProfile(a,b,reason)
  const scope=scopeOf(a)
  const digest=await hash(json([scope,p.origin,p.file,p.sheetName,b.rows]))
- const key='review:'+digest
+ const original='review:'+digest
+ const previous=await db.prepare("SELECT id,json_type(payload_json,'$.info.breakdown') ranges FROM mcp_permanent_history WHERE "+reviewWhere+" AND entity_key=?").bind(...params(owner,a),original).first()
+ // Older summaries discarded dates and series. A resubmitted original can
+ // supply those values without changing the evidence its older ID denotes.
+ const upgraded=!!previous&&!previous.ranges
+ const key=upgraded?original+':v2':original
  const {info,...base}=p
  const review={...base,summary:info.summary,hints:info.hints}
  const sc=json({...scope,review})
@@ -93,7 +99,7 @@ async function saveReview(db,owner,a,b,reason='补充资料，不计入本品实
  const saved=await db.prepare("INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,scope_json,payload_json) SELECT ?,'mixed','sheet_review',?,unixepoch(),?,? WHERE NOT EXISTS (SELECT 1 FROM mcp_permanent_history WHERE owner_id=? AND source='mixed' AND dataset='sheet_review' AND entity_key=?) AND EXISTS (SELECT 1 FROM ic_product_admissions WHERE id=? AND owner_id=? AND generation=? AND ops_enabled=1 AND external_accessible=1 AND identity_verified=1)").bind(owner,key,sc,payload,owner,key,a.id,owner,a.generation).run()
  const row=await db.prepare("SELECT id,payload_json FROM mcp_permanent_history WHERE "+reviewWhere+" AND entity_key=?").bind(...params(owner,a),key).first()
  if(!row)return problem('商品状态已变化，请重新核对。',409)
- return ok({ok:true,id:row.id,ids:[row.id],review:true,...(b.op==='ingest'?{profile:profileView(JSON.parse(row.payload_json),a)}:{}),count:info.rowCount,duplicate:!saved.meta.changes})
+ return ok({ok:true,id:row.id,ids:[row.id],review:true,upgraded:upgraded&&!!saved.meta.changes,...(b.op==='ingest'?{profile:profileView(JSON.parse(row.payload_json),a)}:{}),count:info.rowCount,duplicate:!saved.meta.changes})
 }
 function inspectInput(b){
  if(!b.origin)return {matched:false,reason:'来源待核，可按文件内容先读入。'}
