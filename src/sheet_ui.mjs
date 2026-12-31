@@ -81,7 +81,7 @@ function panelClient(url,key,version,ui){
   box.hidden=false;btn.disabled=true;box.textContent='加载已选商品的报表…'
   try{
    const r=await send(url,{op:'read',version,focus:key})
-   box.innerHTML='<p class="sub5">'+(version?'该历史报告引用的上传批次':'按最新不重叠批次计算，独立于接口视图')+' · '+r.data.D30.length+' 份证据</p><div></div>'
+   box.innerHTML='<p class="sub5">'+(version?'所选版本引用的上传批次':'按最新不重叠批次计算，独立于接口视图')+' · '+r.data.D30.length+' 份证据</p><div></div>'
    render(box.lastElementChild,r.results.filter(x=>x.analysis_table_id===key))
   }catch(err){box.textContent=err.message}
   finally{btn.disabled=false;btn.textContent='收起报表分析'}

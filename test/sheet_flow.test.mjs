@@ -139,6 +139,7 @@ test('sheet upload → D06/D07 → F07 → scoped MCP evidence → saved report 
     assert.equal(detail.dataset,'sheet_upload')
     assert.equal(detail.code,id===first.id?'A02a':'A03a')
     assert.equal(detail.rows.length,id===first.id?9:2)
+    assert.ok(detail.question_fields['07-04'].includes('主导因素'))
   }
   const window1=await call('evidence_detail',{id:first.id,offset:0,limit:4})
   assert.equal(window1.next_offset,4)
@@ -190,6 +191,10 @@ test('sheet upload → D06/D07 → F07 → scoped MCP evidence → saved report 
   assert.equal((await post({op:'read',batches:[first.batch,second.batch,replacement.batch]})).status,400)
   const historical=await send({op:'read',batches:[second.batch,first.batch]})
   assert.equal(historical.review.id,saved.id)
+  const viaVersion=await send({op:'read',version:saved.id,focus:'F07'})
+  assert.equal(viaVersion.runId,historical.runId)
+  assert.ok(viaVersion.results.every(x=>x.analysis_table_id==='F07'))
+  assert.equal((await post({op:'read',version:'no-such-id'})).status,403)
   assert.equal(historical.data.D07.find(r=>r.business_date===end).sessions,200)
   assert.equal(historical.runId,reviewed.runId)
   assert.notEqual(revised.runId,historical.runId)
