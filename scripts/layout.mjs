@@ -194,8 +194,14 @@ try {
   }
   if(frame.hasAttribute('data-inspection-catalog')){
    const tasks=d.querySelectorAll('[data-task]')
-   if(tasks.length!==55||d.querySelectorAll('.ic-block').length!==10||!d.querySelector('.ic-tabs a[href*="view=runs"]')||d.querySelector('form[method=post]'))errors.push(w+' inspection catalog')
+   if(tasks.length!==55||d.querySelectorAll('.ic-block').length!==10||!d.querySelector('.ic-tabs a[href*="view=runs"]')||d.querySelectorAll('.ic-plan [role=switch][aria-checked=false]').length!==55||d.querySelectorAll('.ic-plan select').length!==55||d.querySelector('.ic-group[open]'))errors.push(w+' inspection catalog')
    if(d.documentElement.scrollWidth>w)errors.push(w+' inspection catalog overflow')
+   const groups=d.querySelectorAll('.ic-group')
+   groups[0].querySelector('summary').click()
+   if(!groups[0].open||groups[1].open)errors.push(w+' independent group expansion')
+   groups[0].querySelector('summary').click()
+   if(groups[0].open)errors.push(w+' group collapse')
+   for(const group of groups)group.open=true
    for(const t of tasks)t.open=true
    if(d.documentElement.scrollWidth>w)errors.push(w+' expanded inspection overflow')
    for(const el of d.querySelectorAll('.ic-catalog input:not([type=hidden]),.ic-catalog select,.ic-catalog button,.ic-catalog summary,.ic-counts a')){

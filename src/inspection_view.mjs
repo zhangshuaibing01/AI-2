@@ -37,26 +37,27 @@ function row(r,job,open){
  <summary><span>${fmt(r.started)}</span><span>${job.name}<small> · ${triggers[r.trigger_type]}</small></span>
  ${badge(r)}<span>${esc(r.summary)||'正在检查，请稍后刷新。'}</span></summary>
  <div class="detail">
- <div class="facts"><span>执行编号 #${r.id}</span><span>计划时间 ${fmt(r.due)}</span><span>结束时间 ${fmt(r.finished)}</span><span>耗时 ${duration}</span></div>
+ <div class="facts"><span>执行编号 #${r.job.startsWith('X')?r.job+'-':''}${r.id}</span><span>计划时间 ${fmt(r.due)}</span><span>结束时间 ${fmt(r.finished)}</span><span>耗时 ${duration}</span></div>
  ${details.length?'<ul>'+details.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':''}
  <a href="${esc(job.href)}">${job.link} →</a></div></details>`
 }
 
-export function inspectionTaskView(q){
+export function inspectionTaskView(q,plans){
  return `<div class="patrol" data-page="P15">${styles}${catalogStyle}
- <header><div><h1>巡检</h1><small>查看每项任务所需数据和接口覆盖情况。清单尚未排期，原有两项检查的计划和记录单独保留。</small></div></header>
- ${inspectionNav(false)}${inspectionCatalog(q)}</div>`
+ <header><div><h1>巡检</h1><small>展开分类，选择执行频率后点击开关。仅保存频率不会开启任务。时间按北京时间显示。</small></div></header>
+ ${inspectionNav(false)}${inspectionCatalog(q,plans)}</div>`
 }
 
 export function inspectionView({cards,history,filters,page,jobs,q,at}){
  const saved=cards.find(p=>q.get('saved')===p.job)
  const link=n=>esc('/workspace?'+new URLSearchParams({tab:20,view:"runs",...filters,page:n})+'#history')
- const jobNames=Object.fromEntries(cards.map(p=>[p.job,p.name]))
+ const jobNames=Object.fromEntries(Object.entries(jobs).map(([id,p])=>[id,p.name]))
  const refresh=esc('/workspace?'+new URLSearchParams({tab:20,view:"runs",...filters,page}))
  return `<div class="patrol" data-page="P15">${styles}${catalogStyle}
  <header><div><h1>巡检</h1><small>北京时间 · ${fmt(at)} 更新</small></div><a class="refresh" href="${refresh}">刷新结果</a></header>
  ${inspectionNav(true)}
  ${saved?'<p class="notice" role="status">'+saved.name+'的执行计划已保存。</p>':''}
+ <h2>专项检查</h2><p class="muted">以下两项与 X44、X54 共用开关。其他任务的数据更新检查可在下方执行记录中查看。</p>
  <div class="grid">${cards.map(p=>card(p,at)).join('')}</div>
  <section id="history"><div class="row"><h2>执行记录</h2><small>展开记录查看明细和耗时</small></div>
  <form class="filter" action="/workspace" method="get"><input type="hidden" name="tab" value="20"><input type="hidden" name="view" value="runs">

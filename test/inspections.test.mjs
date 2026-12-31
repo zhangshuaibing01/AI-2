@@ -109,18 +109,23 @@ test('history pagination, exact filters and manual runs while paused',async()=>{
  assert.doesNotMatch(second,/下一页/)
 })
 
-test('P15 defaults to the read-only 55 task catalog, no job or run is created',async()=>{
+test('P15 defaults to the collapsed 55 task catalog, no job or run is created',async()=>{
  const {db,page,history}=setup()
  const doc=await (await page()).text()
  assert.match(doc,/巡检任务 · 55/)
  assert.match(doc,/tab=20&amp;view=runs/)
- assert.doesNotMatch(doc,/method="post"|name="hour"|name="cadence"|undefined/)
+ assert.doesNotMatch(doc,/class="ic-group" open|aria-checked="true"|undefined/)
+ assert.equal((doc.match(/class="ic-group"/g)||[]).length,10)
+ assert.equal((doc.match(/role="switch" aria-checked="false"/g)||[]).length,55)
+ assert.equal((doc.match(/name="choice"/g)||[]).length,55)
+ assert.equal((doc.match(/disabled title="核心数据待接入"/g)||[]).length,14)
+ assert.equal((await (await page(null,'&fold=open')).text()).match(/class="ic-group" open/g).length,10)
  assert.equal((doc.match(/class="ic-block"/g)||[]).length,10)
  const rows=[...doc.matchAll(/<details data-task="(X\d+)" data-capacity="([ABCD])"[^>]*>([\s\S]*?)<\/details>/g)]
  assert.deepEqual(rows.map(m=>m[1]),Array.from({length:55},(_,i)=>'X'+String(i+1).padStart(2,'0')))
  assert.deepEqual([...'ABCD'].map(k=>rows.filter(m=>m[2]===k).length),[11,8,22,14])
  for(const [,id,cap,row] of rows){
-  for(const key of ['数据需求','数据来源','当前可用范围','接口与判断依据','执行频率 · 待确定','执行时间 · 待确定'])assert.ok(row.includes(key),id+' '+key)
+  for(const key of ['数据需求','数据来源','当前可用范围','接口与判断依据','开启后检查'])assert.ok(row.includes(key),id+' '+key)
   assert.equal(row.includes('待接入数据'),['C','D'].includes(cap),id)
  }
  for(const action of ['run','plan']){
@@ -142,4 +147,53 @@ test('P15 filters by capability, category, task and interface, preserves old exe
  assert.doesNotMatch(unsafe,/<svg onload/)
  assert.match(await get('&job=requests&latest=1'),/id="history"/)
  assert.match(await get('&saved=deadlines'),/执行计划已保存/)
+})
+
+test('task schedule persists independently, checks stored inputs once, and stops on switch off',async()=>{
+ const {db,DB,page,tick}=setup()
+ const data={action:'schedule',task:'X01',choice:'daily-16',enable:'0',revision:0}
+ assert.equal((await page(data)).status,303)
+ assert.equal((await page(data)).status,409)
+ const doc=await (await page(null,'&find=x01')).text()
+ assert.match(doc,/value="daily-16" selected/)
+ assert.match(doc,/aria-checked="false"/)
+ assert.equal((await page({...data,task:'X03',enable:'1'})).status,400)
+ assert.equal((await page({...data,task:'X56'})).status,400)
+ assert.equal((await page({...data,choice:'daily-24'})).status,400)
+ assert.equal((await page({...data,enable:'1',revision:1,choice:'hourly'})).status,303)
+ assert.match(await (await page(null,'&find=x01')).text(),/aria-checked="true"/)
+ const due=db.prepare('SELECT first_due FROM inspection_task_plans WHERE revision=2').get().first_due
+ db.prepare("INSERT INTO mcp_permanent_history(owner_id,source,dataset,entity_key,acquired_at,scope_json,payload_json) VALUES (1,'lingxing','listing','test',?,'{}','{}')").run(due-1)
+ const {checkSavedInputs}=await import('../src/inspection_schedule.mjs')
+ const count=()=>db.prepare('SELECT count(*) n FROM inspection_task_runs').get().n
+ await tick()
+ await checkSavedInputs(DB,due-1)
+ assert.equal(count(),0)
+ await Promise.all([checkSavedInputs(DB,due),checkSavedInputs(DB,due)])
+ await checkSavedInputs(DB,due+5)
+ assert.equal(count(),1)
+ assert.match(await (await page(null,'&job=X01')).text(),/有更新的相关数据集 1 个/)
+ await checkSavedInputs(DB,due+3600)
+ assert.equal(count(),2)
+ assert.match(await (await page(null,'&job=X01&state=warning')).text(),/未发现本周期更新/)
+ assert.equal((await page({...data,revision:2,choice:'hourly'})).status,303)
+ await checkSavedInputs(DB,due+7200)
+ assert.equal(count(),2)
+})
+
+test('linked schedules use one timer and both editors see changes, stale settings refused',async()=>{
+ const {db,page,history,tick}=setup()
+ db.exec(seed)
+ const post={action:'schedule',task:'X44',revision:1,choice:'daily-12',enable:0}
+ assert.equal((await page(post)).status,303)
+ await tick()
+ assert.equal(history().length,0)
+ assert.match(await (await page(null,'&view=runs')).text(),/已暂停/)
+ assert.equal((await page({...post,revision:2,enable:1})).status,303)
+ assert.match(await (await page(null,'&view=runs')).text(),/每天 12:00/)
+ assert.equal((await page({action:'plan',job:'deadlines',revision:3,hour:8,cadence:'off'})).status,303)
+ assert.equal((await page({...post,revision:3})).status,409)
+ assert.match(await (await page(null,'&find=X44')).text(),/aria-checked="false"/)
+ assert.equal((await page({...post,task:'X54',revision:0,enable:1})).status,303)
+ assert.match(await (await page(null,'&find=X54')).text(),/aria-checked="true"/)
 })

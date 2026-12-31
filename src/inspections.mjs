@@ -1,3 +1,5 @@
+import {readSchedules,saveSchedule,checkSavedInputs,links} from './inspection_schedule.mjs'
+import {inspectionTasks} from './inspection_tasks.mjs'
 import {allRows} from './keywords_core.mjs'
 import {inspectionView,inspectionTaskView} from './inspection_view.mjs'
 
@@ -110,10 +112,12 @@ export async function scheduledInspections(db,calendar){
   const slot=due(p)
   if(slot!=null&&slot<=now())await execute(db,p,()=>calendar(p.owner_id))
  }
+ await checkSavedInputs(db)
 }
 
-async function submit({db,owner,request,reply,redirect,deadlines}){
+async function submit({db,owner,request,reply,redirect,deadlines,q}){
  const f=new URLSearchParams(await request.text()),job=f.get('job'),action=f.get('action')
+ if(action==='schedule')return saveSchedule({db,owner,reply,redirect,q},f,nextSlot)
  const fail=(msg,status=400)=>reply(msg+' <a href="'+base+'">返回巡检</a>',status)
  if(!Object.hasOwn(jobs,job)||!/^\d{1,9}$/.test(f.get('revision')))return fail('无效的巡检任务。')
  const revision=Number(f.get('revision'))
@@ -138,19 +142,24 @@ export async function inspectionPage(args){
  if(request.method==='POST')return submit(args)
  // Keep pre-catalog history links and form redirects working.
  const runs=q.get('view')==='runs'||['job','state','trigger_type','saved','latest','page'].some(k=>q.has(k))
- if(!runs)return render(inspectionTaskView(q))
  const plans=await allRows(db,current+' AND p.owner_id=?',owner)
+ if(!runs)return render(inspectionTaskView(q,await readSchedules(db,owner,plans)))
  const cards=await Promise.all(Object.entries(jobs).map(async ([job,info])=>{
   const p=plans.find(x=>x.job===job)||{revision:0,cadence:'off',hour:9}
   const latest=await first(db,'SELECT * FROM inspection_runs WHERE owner_id=? AND job=? ORDER BY id DESC LIMIT 1',owner,job)
   return {...info,job,...p,next:due(p),latest}
  }))
- const filters={job:Object.hasOwn(jobs,q.get('job'))?q.get('job'):'',
+ const historyJobs={...jobs}
+ for(const t of inspectionTasks)if(!links[t.id]&&t.capacity!=='D')historyJobs[t.id]={name:t.id+' '+t.name,href:'/workspace?tab=20&find='+t.id,link:'查看巡检任务'}
+ const filters={job:Object.hasOwn(historyJobs,q.get('job'))?q.get('job'):'',
   state:['success','warning','failed','running'].includes(q.get('state'))?q.get('state'):'',
   trigger_type:['manual','scheduled'].includes(q.get('trigger_type'))?q.get('trigger_type'):''}
  const where=['owner_id=?'],values=[owner]
  for(const [key,value] of Object.entries(filters))if(value){where.push(key+'=?');values.push(value)}
  const page=/^[1-9]\d{0,5}$/.test(q.get('page'))?Number(q.get('page')):1
- const history=await allRows(db,'SELECT * FROM inspection_runs WHERE '+where.join(' AND ')+' ORDER BY id DESC LIMIT 21 OFFSET ?',...values,(page-1)*20)
- return render(inspectionView({cards,history,filters,page,jobs,q,at:now()}))
+ const history=await allRows(db,`SELECT * FROM inspection_runs WHERE ${where.join(' AND ')}
+ UNION ALL SELECT * FROM (SELECT id,owner_id,task job,revision,'scheduled' trigger_type,'' run_key,due,started,started finished,state,summary,details
+ FROM inspection_task_runs) WHERE ${where.join(' AND ')}
+ ORDER BY started DESC,id DESC LIMIT 21 OFFSET ?`,...values,...values,(page-1)*20)
+ return render(inspectionView({cards,history,filters,page,jobs:historyJobs,q,at:now()}))
 }
