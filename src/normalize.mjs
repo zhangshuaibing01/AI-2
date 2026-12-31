@@ -29,11 +29,11 @@ const aliases = {
   },
   D10:{query_raw:'关键词|查询词|流量词|搜索词|Keyword|Keywords|Search Query|Search Term',
     search_volume:'周搜索量|月搜索量|月均搜索量|月度搜索量|周搜索量（次）|月搜索量（次）|Search Volume|Search Query Volume|Monthly Search Volume|Weekly Search Volume',
-    market_clicks:'Clicks: Total Count',market_purchases:'Purchases: Total Count'},
+    market_clicks:'Clicks: Total Count|周点击量|月点击量',market_purchases:'Purchases: Total Count|周购买量|月购买量'},
   D11:{segment_name:'细分市场名称|市场名称',sample_count:'样本数|样本数量'},
   D13:{sales_volume:'月销量|预估销量|销量|预估月销量|月销量（件）|Monthly Sales|Monthly Units Sold',period_type:'统计周期|月份|Month'},
   D14:{query_raw:'关键词|搜索词|流量词|Keyword|Keywords|Search Term',market_cpc:'市场CPC|平均CPC|市场CPC($)|平均CPC($)',market_cpa:'市场CPA|获客成本|市场CPA($)',
-    suggested_bid:'PPC竞价|建议竞价|PPC竞价($)|PPC竞价(USD)|建议竞价($)|PPC Bid|Suggested Bid',top_asin:'点击前三ASIN|头部ASIN',
+    suggested_bid:'关键词竞价|关键词竞价($)|参考竞价|推荐竞价|PPC竞价|建议竞价|PPC竞价($)|PPC竞价(USD)|建议竞价($)|PPC Bid|Suggested Bid',top_asin:'点击前三ASIN|头部ASIN',
     top3_click_share:'Top 3 Click Share|前三点击占比',top3_conversion_share:'Top 3 Conversion Share|前三转化占比'},
   D12:{
     brand_raw:'品牌|Brand|品牌名称|Brand Name', bsr:'BSR排名|大类BSR|BSR|Best Sellers Rank', category_node:'类目|Category', listed_price:'价格|售价|Price|价格（$）|价格（USD）|售价（$）|售价（USD）|Price($)|Price(USD)',

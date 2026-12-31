@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {detectReport,inferOrigin} from '../src/detect_report.mjs'
+import {detectReport,inferOrigin,filePurpose} from '../src/detect_report.mjs'
 import {reportGuide} from '../src/report_guide.mjs'
 import {sources} from '../src/sheet_config.mjs'
 
@@ -71,4 +71,66 @@ test('distinguish keyword cost from demand only with supporting content and a cl
  assert.equal(sample('','Traffic Source,Traffic Share','SIF 结构.xlsx').code,'S04a')
  assert.equal(sample('','ASIN,平均评分,评分数','卖家精灵_查竞品.xlsx').table,'D17')
  assert.equal(sample('','ASIN,属性名称,属性原值','卖家精灵_商品属性.xlsx').table,'D16')
+})
+
+const cpcFile='SIF-查关键词竞价cpcCategory_demo+search..._1234567890000.xlsx'
+const adFile='SIF-查广告asinAdKwView_B000000001_1234567891111.xlsx'
+test('dedicated bid and ad observations do not become search demand or measured ad performance',()=>{
+ for(const field of ['市场CPC','PPC竞价($)','建议竞价']){
+  const r=sample('','关键词,月搜索量,自然排名,'+field,cpcFile)
+  assert.deepEqual([r.table,r.code],['D14','S02a'])
+ }
+ for(const rows of [
+  [['关键词','月搜索量'],['query',100]],
+  [['关键词','月搜索量','平均CPC'],['query',100,'-'],['',1,0.8]],
+  [['关键词','市场CPA'],['query',100]]
+ ]){
+  const r=detectReport({sourceName:cpcFile,rows})
+  assert.equal(r.matched,false)
+  assert.match(r.reason,/竞价/)
+ }
+ for(const fields of ['关键词,月搜索量,广告排名','关键词,广告展示位置','Campaign ID,Clicks,Spend']){
+  const r=sample('',fields,adFile)
+  assert.equal(r.matched,false)
+  assert.match(r.reason,/广告词观察/)
+ }
+})
+
+test('file purpose distinguishes each extension without assigning an ASIN or business row',()=>{
+ const cases=[
+  [cpcFile,'D14'],[adFile,'D15'],
+  ['SIF-查流量结构_美国站_20260101110000.xlsx','D20'],
+  ['SIF-查推荐专栏-B000000001-US-推荐专栏流量趋势-2026.12.31.xlsx','D20'],
+  ['SIF-查推荐专栏-B000000001-US-推荐专栏流量占比.xlsx','D20'],
+  ['SIF-产品时光机asinSummary_demo+search.xlsx','D12'],
+  ['SIF-流量时光机_流量变化_B000000001.xlsx','D20'],
+  ['卖家精灵-关键词反查-ASIN透视-历史趋势keepa-B000000001.xlsx','D12'],
+  ['卖家精灵-关键词反查-子ASIN透视-历史趋势keepa-B000000001.xlsx','D13'],
+  ['卖家精灵-关联流量RelatedProducts-US-B000000001.xlsx','D20'],
+  ['卖家精灵-关键词转化率KeywordConversionRate-US-demo query.xlsx','D14'],
+  ['卖家精灵-关键词反查-AIN透视-销量趋势Sales-B000000001.xlsx','D13'],
+  ['SIF-流量位竞争格局competePattern_20261231.xlsx','D14'],
+  ['SIF-流量位竞品数量competeAsinAssay_20261231.xlsx','D14'],
+  ['SIF-查销量boughtByAsin_20261231.xlsx','D12'],
+  ['SIF-关键词转化率keywordConversion_light.xlsx','D14'],
+  ['SIF-关键词反查asinKeywords_B000000001.xlsx','D15'],
+  ['卖家精灵-查流量来源KeywordCompetitors-US-B000000001.xlsx','D20'],
+  ['卖家精灵关键词反查-ReverseASIN-US-B000000001.xlsx','D15'],
+  ['卖家精灵-关键词挖掘KeywordMining-US-light.xlsx','D10']
+ ]
+ const seen=new Set()
+ for(const [file,target] of cases){
+  const use=filePurpose(file)
+  assert.equal(use?.target,target,file)
+  assert.equal(use.asin,file.includes('B000000001')?'B000000001':'',file)
+  assert.ok(use.usage.length>10)
+  assert.doesNotMatch(use.title,/\d{4}/)
+  assert.equal(sample('','说明,备注',file).matched,false)
+  seen.add(use.title)
+ }
+ assert.equal(seen.size,cases.length)
+ assert.equal(filePurpose('SIF-B000000001.xlsx'),null)
+ assert.equal(filePurpose('sif_B000000001_b000000002.xlsx','查流量结构').asin,'')
+ assert.equal(filePurpose('测试.xlsx','B000000001 关键词挖掘').asin,'')
+ assert.equal(filePurpose('sif_b000000001.xlsx','查流量结构').asin,'B000000001')
 })

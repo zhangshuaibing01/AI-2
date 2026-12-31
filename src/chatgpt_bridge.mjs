@@ -1,5 +1,5 @@
 import {questionsByTable,questionList} from './sheet_config.mjs';
-import {sheetContext} from './sheet_store.mjs';
+import {sheetContext,assessProfile} from './sheet_store.mjs';
 import {filterApplicable} from './keyword_scope.mjs'
 import {familyMembers} from './family_roles.mjs'
 import {checkReviews,pendingReports} from './stage_plan.mjs'
@@ -314,7 +314,8 @@ export async function handleChatgptBridge(request,env,ctx,deps){
   const {scope_json,payload_json,...meta}=r;
   if(r.dataset==='sheet_review'){
    if(payload_json===null)return reply({ok:false,error:'摘要过大'},413)
-   return reply({ok:true,...meta,payload:parse(payload_json),note:'待核摘要。仅用于核对字段和探索用途。不得用于经营指标、执行指令或作为正式诊断证据。'})
+   const payload=parse(payload_json)
+   return reply({ok:true,...meta,payload,assessment:assessProfile(payload,a.asin),note:'补充资料，仅用于研判字段和探索用途。不得用于本品实绩、执行指令或作为正式诊断证据。'})
   }
   if(r.dataset==='sheet_upload'){
    const offset=b.offset??0,limit=b.limit??10
