@@ -57,6 +57,14 @@ P04 发起分析时先读取 MCP 返回的完整规范。新报告严格校验�
 
 对于 SP-API 已准入的美国站商品，MCP 的 daily_sales 调用 Amazon Sales API，按已核实卖家和 SKU 返回太平洋时间的逐日订单、件数和销售额；targets=["monthly"] 获取日历月粒度（最长730天，受 Amazon 接口数据保留期约束）。profile 读取 Listing 在售状态及报价，inventory 读取 FBA Inventory API。每次调用先核验 Listing SKU/ASIN，结果追加在现有永久证据表（兼容 source=mixed 的约束，dataset=amazon_*、payload.source=amazon_sp_api）。前台标明实际来源。Amazon conversion 和 ad_campaigns 分别发起 SKU Sales and Traffic 和 SP advertised product 异步报表，最多31天，按同一 request_id 查询状态，不重复创建。不将全店流量或共享广告归因混入本SKU。profile targets=["fees"] 查询按SKU当前报价估算的平台费用；ad_campaigns targets=["states","广告证据ID"] 查询经该SKU报表验证的活动和组当前状态。搜索词、SB/SD及实际财务成本仍需独立核实，不使用其他店铺领星数据代替。
 
+### Listing 维护（独立一级页面）
+
+打开 `/workspace?tab=43`，按有效准入版本和 SKU 查看优化建议、场景与竞品功能、执行情况。美国站研究手册含 12 大机制、150 个固定编号和 41 份参考资料。研究项目用于核查，不自动产生商品结论。
+
+- 完整报告通过 `ai2_operating_context.listing_maintenance` 获取规则和格式，ChatGPT 在原 15 项后追加「附表·Listing维护」。建议和场景对照须引用本次当前商品证据，保存后按 request_id 核验。旧报告仅展示已有的第 15 问摘要。
+- 单独维护时，复制当前商品的专项分析指令到 ChatGPT，附上实际素材，导入返回的 JSON。页面核对准入、SKU、ASIN 和日期，明确标记人工来源。建议按优先级展示，运营可记录执行说明、前后文案和复核结果。
+- 导入及反馈按版本追加到 ops_journal，保留商品档案和操作历史。页面不自动调用数据源、不更改亚马逊商品。
+
 ### 经营分析页面层级
 
 保留 P04 经营结论、定位、阶段与突降预案，P05 继续承接目标与任务。完整报告通过 tab=9&view=full 查看。左侧「产品经营分析」可展开或收起，内含分析总览、父子体运营规则、市场与趋势、市场竞争四个独立页面。进入任一页面后菜单保持展开。各页按商品和报告版本读取，切换页面不重新取数。

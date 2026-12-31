@@ -527,7 +527,7 @@ export async function businessAnalysis({service,request,url,db,owner,reply,maste
   update()
  })()
  </script>`:''
- const otherBlock=other.length?'<section class="report-tables"><div class="ba-head"><h2>'+tableTitle+'</h2>'+filter+'</div>'+other.map((s,index)=>'<details class="ba-dimension" '+(focused&&!index?'open':'')+'><summary><span class="ba-row-title">'+e(s.title)+'</span><span class="ba-row-status">查看详情</span></summary><div class="ba-detail">'+(s.title==='附表·执行复盘'?prose(s.body.split('\n').map(x=>x.split('｜').slice(2).join(' · ')).join('\n')):tabulate(s.body,s.title))+'</div></details>').join('')+'</section>'+searchScript:''
+ const otherBlock=other.length?'<section class="report-tables"><div class="ba-head"><h2>'+tableTitle+'</h2>'+filter+'</div>'+other.map((s,index)=>'<details class="ba-dimension" '+(focused&&!index?'open':'')+'><summary><span class="ba-row-title">'+e(s.title)+'</span><span class="ba-row-status">查看详情</span></summary><div class="ba-detail">'+(s.title==='附表·Listing维护'?'<a href="'+urlFor(43)+'&amp;listing=r-'+encodeURIComponent(selected.id)+'">查看本版 Listing 优化建议与执行记录 →</a>':s.title==='附表·执行复盘'?prose(s.body.split('\n').map(x=>x.split('｜').slice(2).join(' · ')).join('\n')):tabulate(s.body,s.title))+'</div></details>').join('')+'</section>'+searchScript:''
  const tasks=Array.isArray(report.tasks)?report.tasks.filter(t=>t&&typeof t.title==='string'):[]
  const legacy=tasks.length&&!planBody(report)?await icOne(db,'SELECT payload FROM ops_journal WHERE '+where+' AND item=? ORDER BY revision DESC LIMIT 1',...args,'plan-'+selected.id).catch(()=>null):null
  const goals=parsePlan(planBody(report)||icParse(legacy?.payload,{})?.body,tasks)

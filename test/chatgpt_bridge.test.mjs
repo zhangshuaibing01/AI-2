@@ -12,6 +12,7 @@ test("internal endpoint rejects invalid secret before DB",async()=>{const r=awai
 import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
 import {dispatchTool} from '../gateway/worker.mjs'
+import {readVersions} from '../src/listing_store.mjs'
 import {desk} from '../src/workbench.mjs'
 import {diagnosisTitles,expectedMonths,diagnosisQuality} from '../src/diagnosis_contract.mjs'
 const fixtureReport=(end,base)=>({...base,gaps:'费用和市场证据待补齐',sections:diagnosisTitles.map(title=>({title,body:'状态：部分\n业务问题：测试\n数据与对照：证据不足\n判断与反证：还需核实\n经营影响：暂不扩大\n动作与复核：继续核验\n来源与缺口：测试证据'})).concat({title:'附表·阶段运营目标',body:'测试目标｜样本少｜确认口径｜2027-01-02｜范围不符则停止｜1'}),monthly:expectedMonths(end).map(month=>({month,sales:null})),tasks:[{title:'验证数据',priority:'P0',due:end,reason:'需要数据',criteria:'核对原始证据'}]})
@@ -74,5 +75,13 @@ test('same verified parent sibling sales may be linked only in report saving',as
  assert.equal(saved.status,200);
  const failed=await send({action:'save_analysis',request_id:'family_test_02',start:'2026-11-20',end:'2026-12-19',report,evidence_ids:[own,bad]});assert.equal(failed.status,403);
  assert.equal((await send({action:'evidence_detail',id:sameFamily})).status,403);
+ const append=evidence_id=>({title:'附表·Listing维护',body:JSON.stringify({items:[{rule:'M01-02',priority:'P1',where:'标题',issue:'测试原文',why:'测试原因',how:'测试改法',check:'核对',evidence:'测试依据',evidence_id}]})})
+ const submit=(row,key)=>send({action:'save_analysis',request_id:'listing_test_'+key,start:'2026-11-20',end:'2026-12-19',report:{...report,sections:[...report.sections,row]},evidence_ids:[own,sameFamily]})
+ assert.equal((await submit(append(sameFamily),'01')).status,422)
+ assert.equal((await submit(append(own),'02')).status,200)
+ const savedListing=await readVersions(db,1,{...a,sku:'sku'})
+ assert.equal(savedListing.versions.length,1)
+ assert.equal(savedListing.data.items[0].evidence_id,own)
+ assert.equal(savedListing.data.items[0].how,'测试改法')
  d.close();
 });

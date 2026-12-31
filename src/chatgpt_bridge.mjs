@@ -1,3 +1,4 @@
+import {listingContext,readListing,title as listingTitle} from './listing_store.mjs'
 import {deepRead} from './lx_deep.mjs'
 import {rawEvidence} from './raw_sheets.mjs';
 import {questionsByTable,questionList} from './sheet_config.mjs';
@@ -332,7 +333,7 @@ export async function handleChatgptBridge(request,env,ctx,deps){
   const conn=await get(db,"SELECT source_type,subtype FROM ic_connections WHERE owner_id=? AND id=?",OWNER,a.connection_id);
   const amazon=conn?.source_type==="amazon_api"&&conn.subtype==="sp_api";
   return reply({ok:true,asin:a.asin,parent:a.parent_asin,sku:scope.sku,...await context(db,OWNER,a,scope.sku),...await sheetContext(db,OWNER,a,scope.sku),family:await familyMembers(db,OWNER,a),pending_reports:amazon?await pendingReports(db,OWNER,a,scope.sku):[],primary_source:conn?.source_type||null,diagnosis_template:diagnosisInstructions+(conn?.source_type==="lingxing_mcp"?'\n领星 conversion 默认按店铺/ASIN，不能充当SKU；targets=["msku"]查单窗口，["msku_compare"]同时查等长前期，["msku_days"]按SKU逐日拆分1至4天，逐段核对日合计与窗口，不用ASIN替代；["msku_months"]按整月查1至3个月。仅按实际返回统计。SKU有订单而会话为零时转化未知。原始金额不等同已核实结算。':'')+(amazon?'\n亚马逊API商品：先检查pending_reports，已有请求按next_poll时间用原request_id调用ai2_refresh_status，未返回不得重复创建。优先以本店SP-API daily_sales 获取SKU逐日订单、件数、销售额、客单价；同操作 targets:["monthly"] 请求最近12完整月的真实月度销量及销售额（可至730天）。用 profile 获取Listing及报价，profile 的 targets:["fees"] 获取SKU当前平台费估算，inventory获取FBA数量。销售统计使用美国太平洋时间和USD，不能把SKU销量当父体销量；对同店同父体已准入兄弟SKU分别读取后计算贡献；其Amazon销量证据可注明兄弟归属后关联到父体分析，禁止混为目标SKU销量或跨店引用。SIF仍用于竞品、搜索及流量分。conversion 请求亚马逊 SKU 级销售流量报表（会话、浏览量、购物车、件数转化），ad_campaigns 请求 SP 商品广告日明细。每次最多31天，报表异步生成时通过相同 request_id 调用 refresh_status，至少间隔30秒，禁止重复创建；近7日广告有归因回补。ad_campaigns 的 targets:["states","本SKU广告报表证据ID"] 读取广告活动和组的当前状态/预算。实际采购费用、搜索词、SB/SD若缺少，明确缺口；不能拿SIF流量分代替会话。':''),
-  last_complete_business_day:deps.perfWindows?.()[0]?.end||null});
+  listing_maintenance:listingContext,last_complete_business_day:deps.perfWindows?.()[0]?.end||null});
  }
  if(b.action==="sif_live")return liveSif(db,env,deps,a,scope,b);
  if(b.action==="evidence"){
@@ -415,6 +416,11 @@ export async function handleChatgptBridge(request,env,ctx,deps){
    if(!other||!historyMatches(r,other.a,other.scope)||other.a.parent_asin!==a.parent_asin||other.a.connection_id!==a.connection_id||other.a.store_id!==a.store_id||other.a.customer_id!==a.customer_id||other.a.asin!==s.asin)return reply({ok:false,error:"兄弟SKU证据归属或准入状态未核实"},403);
   }
   const validation=diagnosisQuality(report,b.end,ownRows);
+  const listing=report.sections?.find(s=>s.title===listingTitle)
+  if(listing){
+   const parsed=readListing(listing.body,a,ownRows.map(r=>r.id))
+   if(parsed.error)validation.errors.push(listingTitle+' · '+parsed.error)
+  }
   if(validation.errors.length)return reply({ok:false,error:"V1.0 报告结构未通过校验，请按原证据修正后重试",details:validation.errors,expected_months:expectedMonths(b.end),template:diagnosisInstructions},422);
   try{checkReviews(report,await context(db,OWNER,a,scope.sku,true),ownRows.map(x=>x.id))}
   catch(err){return reply({ok:false,error:err.message},422)}

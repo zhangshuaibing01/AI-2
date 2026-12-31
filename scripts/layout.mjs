@@ -130,9 +130,19 @@ try {
  })
  const salesDb={prepare:()=>({bind:()=>({all:async()=>({results:samples})})})}
  const dailyDoc=('<!doctype html><meta charset=utf-8>'+await salesPanel({db:salesDb,a:salesItem,owner:1,evidenceIds:[1],selected:{period_end:'2025-12-27'},q:new URLSearchParams(),urlFor:()=>'/'})).replaceAll('&','&amp;').replaceAll('"','&quot;')
+ const listingData={items:[{rule:'M01-03',priority:'P0',where:'标题',issue:'测试原文'+'X'.repeat(120),why:'核查依据',how:'测试修改',evidence:'示例',check:'验收',evidence_id:1}],coverage:[{scene:'场景',problem:'问题',ours:'本品',peer:'X'.repeat(120),verdict:'对比',evidence:'示例',evidence_id:1}]}
+ const listingDB={prepare:sql=>{
+  if(sql.includes('FROM sessions')||sql.startsWith('SELECT DISTINCT a.id'))return DB.prepare(sql)
+  return {bind:()=>({all:()=>({results:sql.includes('FROM chatgpt_analysis_reports')?[{vid:'r-layout',created_at:1700000000,stamp:'2026-11-01'}]:[]}),first:()=>sql.includes('r.evidence_json')?{body:JSON.stringify(listingData),evidence_json:'[1]'}:null})}
+ }}
+ const listingResponse=await worker.fetch(new Request('https://example.invalid/workspace?tab=43',{headers:{cookie:'__Host-ai2_session='+'a'.repeat(64)}}),{DB:listingDB})
+ assert.equal(listingResponse.status,200)
+ const listingDoc=(await listingResponse.text()).replaceAll('&','&amp;').replaceAll('"','&quot;')
+ assert.ok(listingDoc.includes('核查依据')&&listingDoc.includes('测试修改')&&listingDoc.includes('lm-vs'))
  const page=join(directory,'check.html')
  writeFileSync(page,`<!doctype html><meta charset=utf-8><title>checking</title>
  ${sizes.map(([w,h])=>`<iframe width="${w}" height="${h}" srcdoc="${src}"></iframe>`).join('')}
+ ${sizes.map(([w,h])=>`<iframe data-listing width="${w}" height="${h}" srcdoc="${listingDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-daily width="${w}" height="${h}" srcdoc="${dailyDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-flow width="${w}" height="${h}" srcdoc="${flowDoc}"></iframe>`).join('')}
  ${sizes.map(([w,h])=>`<iframe data-reference width="${w}" height="${h}" srcdoc="${refDoc}"></iframe>`).join('')}
@@ -153,6 +163,20 @@ try {
  const errors=[]
  for(const frame of document.querySelectorAll('iframe')){
   const d=frame.contentDocument, w=+frame.width, h=+frame.height
+  if(frame.hasAttribute('data-listing')){
+   const search=d.querySelector('#lm-search')
+   if(!search||d.querySelectorAll('[data-rule]').length!==150||d.querySelectorAll('[data-group]').length!==12||d.querySelectorAll('.lm-triple>div').length!==3||d.documentElement.scrollWidth>w)errors.push(w+' listing page')
+   d.querySelector('[data-jump]').click()
+   d.querySelector('#lm-ask').open=true
+   d.querySelector('.lm-card details').open=true
+   if(!d.querySelector('#M01-03').open||d.documentElement.scrollWidth>w)errors.push(w+' listing open or overflow')
+   search.value='M11-02'
+   search.dispatchEvent(new frame.contentWindow.Event('input'))
+   if(d.querySelectorAll('[data-rule]:not([hidden])').length!==1||!d.querySelector('#M11-02').closest('[data-group]').open)errors.push(w+' listing search')
+   d.querySelector('[data-show="已完成"]').click()
+   if(d.querySelector('#lm-no-items').hidden)errors.push(w+' listing status toggle')
+   continue
+  }
   if(frame.hasAttribute('data-daily')){
    const plot=d.querySelector('.daily-scroll'),slider=d.querySelector('.daily-nav input')
    if(!plot||!slider||plot.scrollLeft<=0||plot.querySelectorAll('[data-date]').length!==90||plot.querySelectorAll('circle').length!==7||d.documentElement.scrollWidth>w){

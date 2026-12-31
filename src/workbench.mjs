@@ -1,3 +1,4 @@
+import {listingPage} from './listing_page.mjs'
 import {topicAt,topics,groups} from './response_topics.mjs'
 import {responsePage} from './response_page.mjs'
 import {depthTabs,depthPage} from './depth_page.mjs'
@@ -94,7 +95,8 @@ Object.assign(tabs,depthTabs)
 const analysisTabs=[9,39,40,41,42,27,12,28,37,29,30,31,34,21,32,36,35]
 for(const t of topics)tabs[t.tab]=t.title
 tabs[38]='报表上传与分析'
-const navTabs=[24,26,6,7,8,...Object.keys(libraryPages).map(Number),38,9,25,10,19,20,11,22,13,14,15,16]
+tabs[43]='Listing 维护'
+const navTabs=[24,26,6,7,8,...Object.keys(libraryPages).map(Number),38,43,9,25,10,19,20,11,22,13,14,15,16]
 const css=`${theme}
 aside .response-menu nav small{display:block;color:#90c7c9;margin:14px 0 5px 9px;font-size:13px}
 aside .response-menu summary{white-space:nowrap}
@@ -120,6 +122,7 @@ const baseNav=(tab,product,version,{item,archive=false}={})=>{
  const top=analysisTabs.includes(tab)?9:tab
  const href=i=>{
   const path='/workspace?tab='+i
+  if(i===43)return path+(product?'&amp;product='+encodeURIComponent(product):item?'&amp;item='+encodeURIComponent(item):'')
   if((i===8||libraryPages[i]||topicAt(i)&&!product)&&item)return path+'&amp;item='+encodeURIComponent(item)
   if(!product||!(reportPages[i]||depthTabs[i]||topicAt(i)||i===38))return path
   return path+'&amp;product='+encodeURIComponent(product)+(version?'&amp;version='+encodeURIComponent(version):'')+(archive&&depthTabs[i]?'&amp;archive=1':'')
@@ -140,7 +143,7 @@ export async function desk({request,url,db,owner,reply:send,redirect,scopeSql,se
  const nonce=crypto.randomUUID()
  const html=(title,body)=>{
   const tab=tabs.indexOf(title)
-  const reveal=analysisTabs.includes(tab)||topicAt(tab)?`<script nonce="${nonce}">document.querySelector('aside [aria-current="page"]')?.scrollIntoView({block:'nearest',inline:'nearest'})</script>`:''
+  const reveal=analysisTabs.includes(tab)||topicAt(tab)||tab===43?`<script nonce="${nonce}">document.querySelector('aside [aria-current="page"]')?.scrollIntoView({block:'nearest',inline:'nearest'})</script>`:''
   return layout(title,body,pageHelp(tab,title,nonce)+reveal)
  }
  const reply=(body,...args)=>{
@@ -167,6 +170,13 @@ export async function desk({request,url,db,owner,reply:send,redirect,scopeSql,se
   return reply(html(tabs[38],baseNav(38,a?id(a):null)+sheetPage({list,a:a||(!q.has('product')?list[0]:null),id,e,nonce})+'</main>'))
  }
  if(post&&(request.headers.get('Origin')!==url.origin||!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')))return reply('请求来源无效',403)
+ if(requested===43){
+  if(!['GET','HEAD','POST'].includes(request.method))return reply('不支持该操作',405)
+  const list=await listProducts(db,owner,scopeSql,43)
+  const a=q.has('product')?list.find(p=>id(p)===q.get('product')):q.has('item')?list.find(p=>p.id===q.get('item')):list[0]
+  return listingPage({request,q,db,owner,scopeSql,reply,redirect,list,a,id,e,nonce,
+   render:(body,status=200)=>reply(html(tabs[43],baseNav(43,a&&id(a))+body+'</main>'),status)})
+ }
  if(requested===26){
   if(!['GET','HEAD'].includes(request.method))return reply('数据对照表为只读页面。',405)
   return reply(html(tabs[26],baseNav(26)+dataReference(q,tabs,navTabs.flatMap(i=>i===9?analysisTabs:i===20?[20,...topics.map(t=>t.tab)]:i),e)+'</main>'))

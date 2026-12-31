@@ -11,6 +11,10 @@ function entry(tab,title,question,keys,method,fields,rule,tool=''){
  return {tab,title,question,keys:keys.split(' '),method,fields,rule,tool}
 }
 const pages=[
+ entry(43,'优化建议','当前 Listing 哪些地方要改，为什么，怎么改？','report manual local','读取 ChatGPT 归档的「附表·Listing维护」或用户导入的专项分析','优先级、位置、现状、依据、动作、证据、验收、证据缺口','只展示当前准入版本和 SKU 的明确判断。人工导入与已关联证据的报告区分标记。','ai2_operating_context / ai2_save_analysis / ai2_analysis_history'),
+ entry(43,'使用场景与竞品功能','哪些场景、问题和功能没有覆盖？','report manual local','展示同一分析版本的场景与竞品对照','场景、解决问题、本品、竞品、判断与行动、证据','由 ChatGPT 区分页面表达不足和实物功能缺失，缺资料标为待核查。','Listing 维护'),
+ entry(43,'机制研究','这条判断依据哪一项机制？','local','12 类 150 条研究项目','编号、机制判断、核查方法、维护建议、依据类型','平台说明、研究线索、运营推断与待证假设分别展示。研究项目不会自动产生商品结论。'),
+ entry(43,'执行记录','实际改了什么，如何复盘？','manual local','追加记录至商品档案与运营日志','分析版本、状态、变更前、变更后、执行说明、记录时间','每个建议按分析版本独立留痕。完成表示人工记录，不代表已验证效果或写入亚马逊。'),
  ...topics.map(t=>entry(t.tab,t.title,t.question,'local report','已保存观测、P04 诊断和 P05 反馈',t.benchmark,'区分来源、日期、对象及统计窗口。缺失值不记零，报告建议须人工确认。',t.checks.map(x=>x.id+' '+x.name+' · '+x.sources).join('；'))),
  entry(39,'数据覆盖与缺口','哪些表能支持哪些经营问题？','manual local lx','已选择的上传版本和已核验领星回执','工作表、字段、范围、日期、证据、题号、预期指标','关键项须在同一行满足。题目只要有一项指标即标为有指标，不能视作结论完整。'),
  entry(40,'运营时光机','经营变化是否与价格、投放和季节有关？','manual local lx','领星及上传报表，截图或未配对的记录单列','活动时间、日销量、月份、平均售价、广告归属、同类对照','同一来源的相邻等长期间才比较变化。动作前后按完整窗口核对，不凭重合时间推断因果。'),

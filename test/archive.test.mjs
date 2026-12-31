@@ -54,7 +54,8 @@ test('P12/P13 independent libraries share parent-scoped lists and retain P03 his
  assert.doesNotMatch(page,/<section id="(?:competitors|keywords)"/)
  for(const i of [1,2,5])assert.match(page,new RegExp('data-block="W0'+i+'"'))
  const nav=page.match(/<aside>[\s\S]*?<\/aside>/)[0]
- assert.equal((nav.match(/<a /g)||[]).length,56)
+ assert.equal((nav.match(/<a /g)||[]).length,57)
+ assert.match(nav,/tab=43&amp;item=a">Listing 维护<\/a>/)
  for(let tab=101;tab<=120;tab++)assert.ok(nav.includes("tab="+tab))
  for(const tab of [39,40,41,42])assert.ok(nav.includes('tab='+tab))
  assert.match(nav,/tab=38[^>]*>报表上传与分析/)
@@ -735,4 +736,59 @@ test('monitor navigation keeps admitted item and excludes disabled or cross-stor
  assert.match(monitor.body,/同父已准入子体 2 个/)
  assert.match(monitor.body,/selected>[^<]*sku-b/)
  assert.equal((await run('off',null,'',106)).status,403)
+})
+
+test('Listing maintenance has its own navigation, 150 stable IDs and no invented SKU recommendations',async()=>{
+ const {run,d}=fixture()
+ const page=await run('a',null,'',43)
+ assert.equal(page.status,200)
+ const nav=page.body.match(/<aside>.*?<\/aside>/s)[0]
+ assert.ok(nav.indexOf('>Listing 维护</a>')<nav.indexOf('class="analysis-menu"'))
+ assert.equal((page.body.match(/<details data-group=/g)||[]).length,12)
+ assert.equal(new Set(Array.from(page.body.matchAll(/data-rule="(M\d\d-\d\d)"/g),x=>x[1])).size,150)
+ assert.ok(page.body.includes('研究依据与适用边界 · 41 份资料'))
+ assert.ok(page.body.includes('待 GPT 诊断')&&!page.body.includes('class="lm-card"'))
+ assert.ok(!page.body.includes('sku-off'))
+ assert.ok((await run('off',null,'',43)).body.includes('请重新选择'))
+ d.exec('UPDATE ic_product_admissions SET ops_enabled=0')
+ const empty=await run(null,null,'',43)
+ assert.ok(empty.body.includes('尚无可用的已准入商品')&&empty.body.includes('data-rule="M12-09"'))
+ d.close()
+})
+
+test('Listing import, priority order, feedback, audit trail, stale revisions and version isolation',async()=>{
+ const {run,d,db}=fixture()
+ const scope=JSON.stringify(['a',1,'sku-a']),url='&product='+encodeURIComponent(scope)
+ const item={rule:'M11-02',priority:'P2',where:'五点',issue:'测试原文<script>bad()</script>',why:'核查依据',how:'修改建议',evidence:'测试素材',check:'复核条件'}
+ const row={scene:'测试使用场景',problem:'解决问题',ours:'本品情况',peer:'对照竞品',verdict:'表达不足',evidence:'测试来源'}
+ const data={admission_id:'a',sku:'sku-a',asin:'B000000002',generation:1,date:'2026-03-01',items:[item,{...item,priority:'P0',where:'标题'}],coverage:[row]}
+ const save=(revision,overrides={})=>run(null,{op:'import',revision,scope,data:JSON.stringify({...data,...overrides})},url,43)
+ for(const bad of [{sku:'sku-b'},{generation:2},{date:'2026-02-29'},{items:[{...item,rule:'M99-01'}]},{coverage:[{}]},{items:[{...item,how:''}]}])assert.equal((await save(0,bad)).status,400)
+ const created=await save(0)
+ assert.equal(created.status,303)
+ assert.equal((await save(0)).status,409)
+ const page=(await run(null,null,url,43)).body
+ assert.ok(page.indexOf('P0 · 先修正')<page.indexOf('P2 · 可试验'))
+ assert.ok(page.includes('测试使用场景')&&page.includes('对照竞品'))
+ assert.ok(page.includes('测试原文&lt;script&gt;')&&!page.includes('<script>bad()'))
+ const version=new URL(created.location,'https://test.invalid').searchParams.get('listing')
+ assert.match(version,/^i-\d+$/)
+ const scoped=url+'&listing='+version
+ const step={op:'step',scope,version,index:1,revision:0,status:'处理中',note:'首轮测试',before:'旧版本',after:'新版本'}
+ assert.equal((await run(null,step,scoped,43)).status,303)
+ assert.equal((await run(null,step,scoped,43)).status,409)
+ assert.equal((await run(null,{...step,revision:1,status:'观察中',note:'等待复核'},scoped,43)).status,303)
+ assert.equal((await run('b',null,'&listing='+version,43)).status,404)
+ assert.equal((await save(1,{items:[],coverage:[],gaps:'仅此版缺少实物资料'})).status,303)
+ const current=(await run(null,null,url,43)).body
+ assert.ok(current.includes('仅此版缺少实物资料')&&!current.includes('首轮测试'))
+ const prior=(await run(null,null,scoped,43)).body
+ assert.ok(prior.includes('历史版本')&&prior.includes('首轮测试')&&prior.includes('等待复核')&&prior.includes('旧版本'))
+ const ctx=await context(db,1,{id:'a',generation:1},'sku-a',true)
+ assert.equal(ctx.log.filter(x=>x.kind==='listing-step').length,2)
+ assert.equal(ctx.tasks.length,0)
+ d.exec("UPDATE ic_product_admissions SET generation=2 WHERE id='a'")
+ assert.equal((await run(null,step,scoped,43)).status,409)
+ assert.equal(d.prepare('SELECT count(*) n FROM ops_journal').get().n,4)
+ d.close()
 })
